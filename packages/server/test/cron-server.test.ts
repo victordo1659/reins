@@ -417,6 +417,18 @@ describe('scheduled chats in a real server', () => {
       expect(w.jobs()[0]!.runs[0]).toMatchObject({ status: 'needs-you' });
     });
 
+    it('false with the global setting on keeps asking after a person answers the first card (only an approve-all rule ends)', async () => {
+      const w = await boot([{ tools: [SHELL, { ...SHELL, input: { command: 'echo two > two.txt' } }] }]);
+      w.store.putSetting('autoApprove', true);
+      writeJobs(w.dir, [job(w.cwd, { autoApprove: false })]);
+      await w.tick();
+      const id = w.chats()[0]!.id;
+      const first = await askedQuestion(w.store, id, 'tool');
+      expect((await request(w.srv, 'POST', `/api/sessions/${id}/answer`, { body: { questionId: first.id, answer: 'y' } })).status).toBe(200);
+      await until(() => openQuestions(w.store.readLog(id)).some((q) => q.kind === 'tool' && q.id !== first.id), 20_000);
+      expect(chatAuto(w, id)).toEqual([false]);
+    });
+
     it('a person taking over (a message) ends the rule: the next tool call asks, also after a restart', async () => {
       const w = await boot([{ tools: [SHELL] }, { text: 'REINS: ok' }, { tools: [SHELL] }]);
       writeJobs(w.dir, [job(w.cwd, { autoApprove: true })]);

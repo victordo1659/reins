@@ -2174,6 +2174,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const sent = file !== undefined ? s.runFile(file) : s.message(job.prompt!);
       return sent.ok ? { sessionId: id } : { error: sent.error };
     },
+    hasChat: (id) => sessions.has(id),
     chatState: (id) => {
       const s = sessions.get(id);
       if (!s) return undefined;

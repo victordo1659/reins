@@ -114,12 +114,12 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     expect(text).not.toContain('—');
 
     // 8. hidden: no poll for 5 s; visible again: it polls
-    await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'));");
     await page.waitForTimeout(500);
     const before = polls;
     await page.waitForTimeout(5000);
     expect(polls).toBe(before);
-    await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange'));");
     await expect.poll(() => polls).toBeGreaterThan(before);
     expect(errors).toEqual([]);
     await page.context().close();

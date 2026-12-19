@@ -2985,8 +2985,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (p.title !== undefined) store.updateSession(id, { title: p.title });
     // The chat's own limit has no column: the row is the record (the newest one wins, `chatCap`).
     // This chat's own approval rule is a row, never `putSetting`. Ending a rule that is not there writes nothing.
-    const ruled = p.chatAuto !== undefined && (p.chatAuto !== null || chatAuto !== undefined);
-    if (p.chatAuto !== undefined) chatAuto = p.chatAuto ?? undefined;
+    // A person stepping in (`null`) ends only an "approve all" rule: an "Ask me" job keeps asking for the life of its chat.
+    const ruled = p.chatAuto === null ? chatAuto === true : p.chatAuto !== undefined;
+    if (ruled) chatAuto = p.chatAuto ?? undefined;
     const logged = { ...patch, ...(p.capUsd !== undefined ? { capUsd: p.capUsd } : {}), ...(ruled ? { chatAuto: p.chatAuto } : {}) };
     if (Object.keys(logged).length) log('settings', logged);
     if (p.approve === 'fence') ownFence = true;

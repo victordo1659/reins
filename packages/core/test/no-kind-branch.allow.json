@@ -1358,7 +1358,8 @@
         "if (typeof t !== 'object' || t === null || typeof t.run !== 'function' || typeof t.spec !== 'object' || t.spec === null) throw new Error('a tool needs a `spec` and a `run` function.');"
       ],
       "packages/server/src/mods/scheduler/api.ts": [
-        "if (act === 'run') {"
+        "if (act === 'run') {",
+        "if (req.by === 'agent' && old.autoApprove === true && (act === 'run' || act === 'resume')) return bad('Not done: that job approves everything. A person must start it.');"
       ],
       "packages/server/src/mods/scheduler/deliver.ts": [
         "const header = (job: Job, run: Run) => [",

@@ -53,6 +53,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
   function save(req: CronReq, old?: Job): CronReply {
     const by = req.by ?? 'user';
     if (by === 'agent' && old && old.by !== 'agent') return bad('Not saved: the agent can change only jobs it made.');
+    if (by === 'agent' && old?.autoApprove === true) return bad('Not saved: that job approves everything. Only a person can change it.');
     // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
     const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (req.body.prompt !== undefined) delete base.playbook;
@@ -88,7 +89,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const old = jobs.find((j) => j.id === id);
     if (!id) {
       // `gone`: the run's chat was deleted (the page then says so instead of offering Open or Watch).
-      const seen = (r: Job['runs'][number]) => (r.sessionId && !host.chatState(r.sessionId) ? { ...r, gone: true } : r);
+      const seen = (r: Job['runs'][number]) => (r.sessionId && !(host.hasChat ? host.hasChat(r.sessionId) : host.chatState(r.sessionId)) ? { ...r, gone: true } : r);
       if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
       return req.method === 'POST' ? save(req) : bad('Not found.', 404);
     }
@@ -100,6 +101,8 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
       return bad('Not found.', 404);
     }
     if (req.method !== 'POST') return bad('Not found.', 404);
+    // A job that approves everything starts only when a person says so (Run now or Resume), never the agent.
+    if (req.by === 'agent' && old.autoApprove === true && (act === 'run' || act === 'resume')) return bad('Not done: that job approves everything. A person must start it.');
     if (act === 'run') {
       const made = await runNow(id);
       return 'error' in made ? bad(made.error) : { status: 200, body: { ok: true, sessionId: made.sessionId } };
