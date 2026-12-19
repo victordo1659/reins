@@ -22,6 +22,10 @@ export interface AppCtx {
   newChat: () => void; newHere: () => void; open: (id: string) => void; runPlaybook: (path: string) => void; flip: () => void; goSide: (s: Side) => void; openMods: () => void; openSettings: (id: string) => void;
   stop: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;
   togglePanel: () => void; closeTab: () => void; stepTab: (by: 1 | -1) => void; openShortcuts: () => void;
+  /** How many panes; how many tabs the focused pane has; the numbers (from 1) of the other panes. */
+  panes: number; paneTabs: number; others: number[];
+  /** `split` and `moveTo` act on the open chat; `join` puts every chat in one pane. */
+  split: (side: 'right' | 'bottom') => void; moveTo: (n: number) => void; nextPane: () => void; join: () => void;
 }
 
 /** What the command bar offers. What does not apply is left out: a playbook needs an idle session, a step needs the Playbook open, Stop needs a busy chat. */
@@ -54,6 +58,9 @@ export function appCommands(c: AppCtx): Cmd[] {
     add('tab-next', 'Tabs', 'Next tab', key('tab-next'), () => c.stepTab(1));
     add('tab-prev', 'Tabs', 'Previous tab', key('tab-prev'), () => c.stepTab(-1));
   }
+  if (cur && c.paneTabs > 1 && c.panes < 4) { add('split-right', 'Panes', 'Split right', undefined, () => c.split('right')); add('split-down', 'Panes', 'Split down', undefined, () => c.split('bottom')); }
+  if (cur) for (const n of c.others) add(`move:${n}`, 'Panes', c.others.length === 1 ? 'Move to other pane' : `Move to pane ${n}`, undefined, () => c.moveTo(n));
+  if (c.panes > 1) { add('pane-next', 'Panes', 'Next pane', key('pane-next'), c.nextPane); add('join', 'Panes', 'Put all chats in one pane', undefined, c.join); }
   add('help', 'Help', 'Keyboard shortcuts', key('help'), c.openShortcuts);
   return cmds;
 }

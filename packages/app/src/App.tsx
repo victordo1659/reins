@@ -34,10 +34,10 @@ import { appCommands } from './commandBar.js';
 import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
-import { archiveWithUndo } from './ContextMenu.js';
+import { archiveWithUndo, type MenuItem } from './ContextMenu.js';
 import { pruneUnsent } from './unsent.js';
 import { next, nth } from './tabs.js';
-import { closeIn, openIn, order, paneOf, prune, readLayout, resize, writeLayout, type Layout } from './layout.js';
+import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
 import { Panes } from './Panes.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
@@ -500,12 +500,46 @@ export function App() {
   useShortcut('tab-next', () => go(next(tabsRef.current, view.current.selected, 1)));
   useShortcut('tab-prev', () => go(next(tabsRef.current, view.current.selected, -1)));
   useShortcut('focus-box', () => document.getElementById('chat-input')?.focus());
-  useShortcut('pane-next', () => {
+  const nextPane = () => {
     const l = layoutRef.current;
     const o = order(l);
     const to = o[(o.indexOf(l.focus) + 1) % o.length]!;
     if (o.length > 1 && focusPane(to)) document.getElementById(`ctab-${layoutRef.current.panes[to]!.active}`)?.focus();
-  });
+  };
+  useShortcut('pane-next', nextPane);
+  // The menu and the bar split or move a chat without dragging. The layout goes through dropLayout (focus, the shown chat, a refused leave); the chat's tab gets the keyboard focus after.
+  const refocus = (id: string) => setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0);
+  const splitChat = (id: string, side: 'right' | 'bottom') => {
+    const l = layoutRef.current;
+    const p = paneOf(l, id);
+    const box = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`)?.getBoundingClientRect();
+    if (!p || !box) return;
+    if (side === 'right' ? box.width < 560 : box.height < 400) return say('No room for another pane here.', { calm: true });
+    const n = splitAt(l, p, side, id);
+    if (n === l) return;
+    dropLayout(n);
+    refocus(id);
+  };
+  const moveChat = (id: string, n: number) => {
+    const l = layoutRef.current;
+    const to = order(l)[n - 1];
+    if (!to) return;
+    dropLayout(moveTo(l, id, to));
+    refocus(id);
+  };
+  const joinAll = () => { const l = layoutRef.current; if (order(l).length > 1) { dropLayout(joinPanes(l)); if (selected) refocus(selected); } };
+  const othersOf = (p: string) => order(layoutRef.current).flatMap((q, i) => (q === p ? [] : [i + 1]));
+  const more = (p: string, id: string): MenuItem[] => {
+    const l = layoutRef.current;
+    const o = othersOf(p);
+    const stuck = l.panes[p]!.tabs.length < 2 || order(l).length >= MAX_PANES;
+    return [
+      { label: 'Split right', go: () => splitChat(id, 'right'), disabled: stuck },
+      { label: 'Split down', go: () => splitChat(id, 'bottom'), disabled: stuck },
+      ...o.map((n): MenuItem => ({ label: o.length === 1 ? 'Move to other pane' : `Move to pane ${n}`, go: () => moveChat(id, n) })),
+      '-',
+    ];
+  };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const n = /^tab-([1-9])$/.exec(matchShortcut(e) ?? '')?.[1];
@@ -557,6 +591,8 @@ export function App() {
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
     compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => say(e.message)); },
     togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
+    panes: order(layout).length, paneTabs: tabs.length, others: othersOf(layout.focus),
+    split: (side) => { if (selected) splitChat(selected, side); }, moveTo: (n) => { if (selected) moveChat(selected, n); }, nextPane, join: joinAll,
   });
 
   return (
@@ -613,7 +649,7 @@ export function App() {
             return (
               <>
                 <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active}
-                  onSelect={select} onClose={closeTab} onDrag={drag} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />
+                  onSelect={select} onClose={closeTab} onDrag={drag} more={(id) => more(p, id)} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />
                 {cur ? (
                   <Chat
                     key={cur.id} sess={cur} focused={on} autoApprove={st.autoApprove === true} providers={providers} tab={on ? tab : 'chat'} onRename={() => { setSide('sessions'); setRenaming(cur.id); }}

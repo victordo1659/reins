@@ -11,6 +11,7 @@ describe('appCommands', () => {
   const no = () => {};
   const ctx = (over: Partial<AppCtx> = {}): AppCtx => ({
     sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark', settings: false, side: 'sessions' as Side, desktop: true, panelOpen: true, tabs: ['s1', 's2'], compressWords: undefined, sections: ['providers', 'roles', 'safety', 'memory', 'mods'].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
+    panes: 1, paneTabs: 2, others: [], split: no, moveTo: no, nextPane: no, join: no,
     openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
   });
   const ids = (c: AppCtx) => appCommands(c).map((x) => x.id);
@@ -68,6 +69,29 @@ describe('appCommands', () => {
     expect(list.find((c) => c.id === 'v:sessions')!.label).toBe('Chats');
     for (const id of ['s:s1', 'v:agents', 'set:roles', 'tab-prev', 'help']) list.find((c) => c.id === id)!.run();
     expect(calls).toEqual(['open s1', 'side agents', 'set roles', 'step -1', 'keys']);
+  });
+  describe('panes', () => {
+    const pane = (c: AppCtx) => appCommands(c).filter((x) => x.group === 'Panes').map((x) => x.label);
+    it('one pane with one tab offers no Split or Move; with two tabs, Split right and Split down', () => {
+      expect(pane(ctx({ paneTabs: 1 }))).toEqual([]);
+      expect(pane(ctx())).toEqual(['Split right', 'Split down']);
+    });
+    it('two panes say "Move to other pane"; three name the others; four offer no Split', () => {
+      expect(pane(ctx({ panes: 2, others: [1] }))).toEqual(['Split right', 'Split down', 'Move to other pane', 'Next pane', 'Put all chats in one pane']);
+      expect(pane(ctx({ panes: 3, others: [1, 3] }))).toContain('Move to pane 1');
+      expect(pane(ctx({ panes: 3, others: [1, 3] }))).toContain('Move to pane 3');
+      const four = pane(ctx({ panes: 4, others: [1, 3, 4] }));
+      expect(four.some((l) => l.startsWith('Split'))).toBe(false);
+      expect(four).toContain('Move to pane 4');
+    });
+    it('no chat: no Split or Move; the lines run their handlers', () => {
+      expect(pane(ctx({ sess: undefined, panes: 2, others: [1] }))).toEqual(['Next pane', 'Put all chats in one pane']);
+      const calls: string[] = [];
+      const list = appCommands(ctx({ panes: 3, others: [1, 3], split: (s) => calls.push(`split ${s}`), moveTo: (n) => calls.push(`move ${n}`), nextPane: () => calls.push('next'), join: () => calls.push('join') }));
+      for (const l of ['Split down', 'Move to pane 3', 'Next pane', 'Put all chats in one pane']) list.find((c) => c.label === l)!.run();
+      expect(calls).toEqual(['split bottom', 'move 3', 'next', 'join']);
+      expect(list.find((c) => c.label === 'Next pane')!.hint).toBeTruthy();
+    });
   });
   it('Mods opens the Mods dialog, not a side', () => {
     const calls: string[] = [];
