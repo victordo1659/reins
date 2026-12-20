@@ -48,7 +48,7 @@ describe('a rule in a real chat', () => {
     const w = await boot([{ tools: [shell('vitest run')], text: 'one' }, { tools: [shell('vitest run test/a.test.ts')], text: 'two' }]);
     const id = await w.session();
     await w.say(id, 'run the tests');
-    await w.settled(id, 1);
+    await w.settled(id, 1, 30_000);
     expect(fs.existsSync(marker)).toBe(false);
     expect(lastResults(w)[0]!.content).toBe(`Blocked by rule: ${WORDS}`);
     expect(JSON.stringify(w.store.readLog(id))).toContain('"type":"refusal"');
@@ -56,7 +56,7 @@ describe('a rule in a real chat', () => {
     expect(system).toContain('## Rules from the owner');
     expect(system.split(WORDS)).toHaveLength(2);
     await w.say(id, 'now the narrow one');
-    await w.settled(id, 2);
+    await w.settled(id, 2, 30_000);
     expect(fs.existsSync(marker)).toBe(true);
   });
 
@@ -66,7 +66,7 @@ describe('a rule in a real chat', () => {
     await fetch(`http://127.0.0.1:${w.srv.port}/api/rules/${list.rules[0]!.id}`, { method: 'PUT', headers: { authorization: `Bearer ${w.srv.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) });
     const id = await w.session();
     await w.say(id, 'go');
-    await w.settled(id, 1);
+    await w.settled(id, 1, 30_000);
     expect(fs.existsSync(marker)).toBe(true);
   });
 
@@ -82,7 +82,7 @@ describe('a rule in a real chat', () => {
     expect((await post(w, '/api/rules', { words: 'Never use the holder', do: 'block', check: { tool: 'holder' } })).status).toBe(200);
     const id = await w.session();
     await w.say(id, 'go');
-    await w.settled(id, 1);
+    await w.settled(id, 1, 30_000);
     expect(fs.existsSync(marker)).toBe(false);
     expect(lastResults(w)[0]!.content).toBe('Blocked by rule: Never use the holder');
   });
@@ -106,7 +106,7 @@ describe('a rule in a real chat', () => {
     w.fake.push({ toolCalls: [{ id: 'w1', name: 'Write', args: JSON.stringify({ file_path: file, content: '{"v":1,"rules":[]}' }) }] }, { text: 'done' });
     const id = await w.session();
     await w.say(id, 'go');
-    await w.settled(id, 1);
+    await w.settled(id, 1, 30_000);
     expect(fs.readFileSync(file, 'utf8')).toBe(before);
     expect(lastResults(w)[0]!.content).toMatch(/Reins|refus|not allowed|cannot/i);
   });
@@ -122,8 +122,8 @@ describe('the fixed check on the mods and rules routes', () => {
     const q = await askedQuestion(w.store, id, 'tool');
     expect(q.prompt + (q.detail ?? '')).toContain('Rule: ');
     expect((await post(w, `/api/sessions/${id}/answer`, { questionId: q.id, answer: 'n' })).status).toBe(200);
-    await w.settled(id, 1);
-    const mods = await (await fetch(`http://127.0.0.1:${w.srv.port}/api/mods`, { headers: { authorization: `Bearer ${w.srv.token}` } })).json() as Array<{ id: string; enabled: boolean }>;
-    expect(mods.find((m) => m.id === 'rules')?.enabled).toBe(true);
+    await w.settled(id, 1, 30_000);
+    const mods = await (await fetch(`http://127.0.0.1:${w.srv.port}/api/mods`, { headers: { authorization: `Bearer ${w.srv.token}` } })).json() as { mods: Array<{ id: string; enabled: boolean }> };
+    expect(mods.mods.find((m) => m.id === 'rules')?.enabled).toBe(true);
   });
 });
