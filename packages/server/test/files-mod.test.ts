@@ -118,16 +118,16 @@ describe('read', () => {
       expect(JSON.stringify(r.body)).not.toContain('"text"');
     }
   });
-  it('refuses a read through a junction, and a file symlink to an outside file', async () => {
+  it('refuses a read through a junction, and a file symlink to an outside file', async (ctx) => {
     const s = setup(); const out = tmp(); put(w(out, 'o.txt'), 'no');
     fs.symlinkSync(out, w(s.cwd, 'jn'), 'junction');
     expect((await s.read('jn/o.txt')).status).toBe(400);
-    try { fs.symlinkSync(w(out, 'o.txt'), w(s.cwd, 'fl.txt'), 'file'); } catch { return; } // the OS refused to make a file link: skipped
+    try { fs.symlinkSync(w(out, 'o.txt'), w(s.cwd, 'fl.txt'), 'file'); } catch { ctx.skip(); } // the OS refused to make a file link
     expect((await s.read('fl.txt')).status).toBe(400);
   });
-  it('reads a link that stays inside the folder', async () => {
+  it('reads a link that stays inside the folder', async (ctx) => {
     const s = setup(); put(w(s.cwd, 'real.txt'), 'in');
-    try { fs.symlinkSync(w(s.cwd, 'real.txt'), w(s.cwd, 'ln.txt'), 'file'); } catch { return; }
+    try { fs.symlinkSync(w(s.cwd, 'real.txt'), w(s.cwd, 'ln.txt'), 'file'); } catch { ctx.skip(); }
     expect((await s.read('ln.txt')).body).toEqual({ text: 'in' });
   });
   it('the home: a file in it, and a hard link to it, give HOME_WORDS', async () => {
@@ -157,9 +157,9 @@ describe('read', () => {
     expect((await s.read('.env.example')).body).toEqual({ text: 'A=1' });
     expect((await s.read('id_rsa.pub')).body).toEqual({ text: 'pub' });
   });
-  it('a link notes.txt to .env gives 400', async () => {
+  it('a link notes.txt to .env gives 400', async (ctx) => {
     const s = setup(); put(w(s.cwd, '.env'), 'SECRET=1');
-    try { fs.symlinkSync(w(s.cwd, '.env'), w(s.cwd, 'notes.txt'), 'file'); } catch { return; }
+    try { fs.symlinkSync(w(s.cwd, '.env'), w(s.cwd, 'notes.txt'), 'file'); } catch { ctx.skip(); }
     const r = await s.read('notes.txt');
     expect(r.status).toBe(400);
     expect(r.body).toEqual({ error: 'Reins does not open files that may hold keys.' });
