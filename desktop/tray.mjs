@@ -11,6 +11,36 @@ export async function readTray(url, fetchFn) {
   } catch { return true; }
 }
 
+const tokenOf = (u) => new globalThis.URLSearchParams(u.hash.replace(/^#/, '')).get('token') ?? '';
+
+// desktop.tray and start.atLogin together. atLogin is undefined when the server does not give it (not saved, or an older server).
+export async function readStart(url, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const r = await fetchFn(`${u.origin}/api/restore/settings`, { headers: { authorization: `Bearer ${tokenOf(u)}` }, signal: globalThis.AbortSignal.timeout(5000) });
+    if (!r.ok) return { tray: true, atLogin: undefined };
+    const j = await r.json();
+    return { tray: j['desktop.tray'] !== false, atLogin: typeof j['start.atLogin'] === 'boolean' ? j['start.atLogin'] : undefined };
+  } catch { return { tray: true, atLogin: undefined }; }
+}
+
+// Save start.atLogin once, from the old tray choice. True when the server took it.
+export async function seedLogin(url, value, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const r = await fetchFn(`${u.origin}/api/restore/settings`, { method: 'PUT', headers: { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'start.atLogin', value }), signal: globalThis.AbortSignal.timeout(5000) });
+    return r.ok === true;
+  } catch { return false; }
+}
+
+// Ask the server to remove the plain server's login item, since the desktop has its own. Quiet on any failure, including a 404 from a server without the route.
+export async function dropPlainLogin(url, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    await fetchFn(`${u.origin}/api/park/login-plain`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' }, body: JSON.stringify({ on: false }), signal: globalThis.AbortSignal.timeout(5000) });
+  } catch { /* ignored */ }
+}
+
 // The live background items and holds from /api/background/count. Any failure reads as nothing running.
 export async function readBackground(url, fetchFn) {
   try {
@@ -52,8 +82,8 @@ export function quitWords(count) {
 }
 
 // The argument for app.setLoginItemSettings; Electron has no login item on Linux, so nothing there.
-export function loginItem(tray, platform) {
-  return platform === 'win32' || platform === 'darwin' ? { openAtLogin: tray, args: ['--hidden'] } : undefined;
+export function loginItem(atLogin, platform) {
+  return platform === 'win32' || platform === 'darwin' ? { openAtLogin: atLogin, args: ['--hidden'] } : undefined;
 }
 
 // What a click on the window's close button does: hide it to the tray, or really close it (which stops the server).

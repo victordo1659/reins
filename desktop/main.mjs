@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, dropPlainLogin, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -27,11 +27,19 @@ let quitting = false;
 
 const show = () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
 
-// Read desktop.tray from the server and set the login item to match; returns the value.
+// Read desktop.tray and start.atLogin from the server and set the login item to match start.atLogin; returns the tray value.
+// The first time, start.atLogin is saved from desktop.tray so a person who had the tray on keeps starting at login.
 async function applyTray() {
-  const on = await readTray(address, globalThis.fetch);
-  const item = loginItem(on, process.platform);
+  const { tray: on, atLogin } = await readStart(address, globalThis.fetch);
+  const marker = path.join(app.getPath('userData'), 'login-seeded');
+  let login = atLogin === true;
+  if (!fs.existsSync(marker) && atLogin !== true && await seedLogin(address, on, globalThis.fetch)) {
+    login = on;
+    fs.writeFileSync(marker, '1');
+  }
+  const item = loginItem(login, process.platform);
   if (item) app.setLoginItemSettings(item);
+  if (login) void dropPlainLogin(address, globalThis.fetch);
   return on;
 }
 
