@@ -565,6 +565,15 @@ Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:
 - `mediaPath(sha)`: the file of a media id in the store (an attachment), or `undefined`. A command can read it.
 - `env()`: the environment without keys, as a shell gets, for a process the tool starts. Start long processes with `spawnHeld` so they end when Reins is killed.
 
+### Rules (the bundled `rules` mod)
+
+The owner's rules live in `rules.json` in the Reins home and are edited on Settings > Rules (`/api/rules`). A rule has words, On or Off, Block or Ask, an optional folder, and an optional check (a tool name, a command pattern, a path pattern). The words of every rule that is on go into the prompt at the start of a chat. A rule with a check is tested before each tool runs, in a chat, a subagent and `reins run`: Block stops the call and the model reads `Blocked by rule: <words>`; Ask needs a person's yes, even with auto-approve on.
+
+- A file that cannot be read blocks every tool call until it is fixed.
+- A command that runs `reins mods ...` or names `/api/rules` or `/api/mods` always asks a person. This is fixed: it is not in the file and cannot be turned off, so the agent cannot remove the mod.
+- The mod is required: it cannot be removed or turned off.
+- A path rule does not read paths inside a shell command, and does not see files under a folder that Glob or Grep is given.
+
 ## Search mods
 
 A `search` mod is data only: one backend for `web_search`. The agent never picks the address, so it is not under the private-address rule below.
