@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
+import { ApiError, checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
+import { showText } from '../../core/src/display.js';
+import { CopyButton } from './copy.js';
+import { FileViewer } from './FileViewer.js';
+import './files.css';
 import { RestorePreview } from './RestorePreview.js';
 import { ChangesView } from './ChangesView.js';
 import { Composer } from './Composer.js';
@@ -7,12 +11,12 @@ import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
-import { knotOf } from './find.js';
+import { knotOf, readFile } from './find.js';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
 import { RunLine, stopSession } from './RunLine.js';
-import { EDIT_MESSAGE } from './appEvents.js';
+import { EDIT_MESSAGE, say } from './appEvents.js';
 import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
 import { TextTab } from './TextTab.js';
 import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
@@ -29,10 +33,39 @@ export function pickedWords(m: Provider['models'][number] | undefined, used?: nu
   return used === undefined ? `${tokens(m.window)} context` : `${tokens(used)} / ${tokens(m.window)} context`;
 }
 
+/** One file of the chat's folder in the chat's place: its path with Copy path, Back to chat (and Esc), then its numbered lines. A refusal (400) is said and goes back to the chat; any other failure shows in the view. */
+function FileView({ sess, file, onBack }: { sess: Sess; file: string; onBack: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], dialog[open], .pane-drag')) return;
+      onBack();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onBack]);
+  const read = (id: string, f: string) => readFile(id, f).catch((e: unknown) => {
+    if (!(e instanceof ApiError) || e.status !== 400) throw e;
+    say(e.message);
+    onBack();
+    return new Promise<never>(() => {});   // the view is going: nothing to draw
+  });
+  return (
+    <main className="chat" aria-label="File">
+      <div className="fv-bar">
+        <button type="button" onClick={onBack} autoFocus>Back to chat</button>
+        <span className="fv-path mono" title={showText(file)}>{showText(file)}</span>
+        <CopyButton text={file} name="Copy path" />
+      </div>
+      <div className="fv-body"><FileViewer sess={sess} file={file} read={read} overWords="This file is larger than 2 MB, so Reins does not show it." /></div>
+    </main>
+  );
+}
+
 /** The Edit event: the text goes to the box of chat `id` only. */
 export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
 
-export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, focused = true, jump }: {
+export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, focused = true, jump }: {
   /** A search hit to show: the row `seq` comes into view and takes the focus; `n` changes on every ask, so the same row shows again. */
   jump?: { seq: number; n: number };
   /** Only the focused pane's chat stops on Esc and takes the focus. */
@@ -47,6 +80,8 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   start?: (o: { pick(t: { id: string; label: string }): void }) => ReactNode;
   /** The `c=` part of the address: a point id or 'folder' shows Changes in the chat; null: none. And its writer. */
   changes?: string | null; onChanges?: (c: string | null) => void;
+  /** The `f=` part of the address: a path in the chat's folder shows that file in the chat's place; null: none. And its writer. */
+  file?: string | null; onFile?: (f: string | null) => void;
 }) {
   const base = `/api/sessions/${sess.id}`;
   const log = useRef<HTMLDivElement>(null);
@@ -157,7 +192,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   // Esc stops a busy chat. Capture phase and a target check, because the other Escape handlers (rename box, pickers, popups) do not call preventDefault;
   // and React closes a popup in a microtask, so a check after the fact would miss it.
   useEffect(() => {
-    if (!busy || tab !== 'chat' || !focused) return;
+    if (!busy || tab !== 'chat' || !focused || shownFile != null) return;   // with a file in view Esc closes the file, never the chat's run
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
       const t = e.target as Element | null;
@@ -169,7 +204,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
-  }, [busy, tab, sess, focused]);
+  }, [busy, tab, sess, focused, shownFile]);
 
   // Blocks ↗ on a knot: the Blocks tab shows that step of that run (TextTab checks the run is still the newest and the file still matches)
   const toBlock = (runId: string, step: string) => {
@@ -251,6 +286,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   }, [tab, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
 
   if (changes != null && tab === 'chat') return <ChangesView sess={sess} jobs={jobs} pick={changes} onPick={(c) => onChanges?.(c)} onBack={() => onChanges?.(null)} />;
+  if (shownFile != null && tab === 'chat') return <FileView sess={sess} file={shownFile} onBack={() => onFile?.(null)} />;
   return (
     <main className="chat">
       <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}

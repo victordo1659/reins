@@ -5,7 +5,9 @@ import { cursorsOf, editResults, type Cursor } from './cursors.js';
 import type { Sess } from './state.js';
 import './viewer.css';
 
-export type FileReply = { text: string } | { over: true; size: number } | { binary: true } | { gone: true };
+const OVER = 'This file is larger than 2 MB. Cursors show line numbers only.';
+
+export type FileReply = { text: string } | { over: true; size: number } | { binary: true } | { gone: true } | { error: string };
 
 /** One agent's cursor: a path filled with the agent's colour when solid, outlined when hollow. */
 function Mark({ c, at }: { c: Cursor; at?: boolean }) {
@@ -24,16 +26,17 @@ function Mark({ c, at }: { c: Cursor; at?: boolean }) {
   );
 }
 
-const words = (r: FileReply) =>
-  'over' in r ? 'This file is larger than 2 MB. Cursors show line numbers only.' : 'binary' in r ? 'Binary file: there is no text to show.' : 'gone' in r ? 'File no longer on disk.' : undefined;
+const words = (r: FileReply, over: string) =>
+  'over' in r ? over : 'binary' in r ? 'Binary file: there is no text to show.' : 'gone' in r ? 'File no longer on disk.' : undefined;
 
 /** The file's numbered lines with the cursors at their lines; a cursor with no place in the text, or no text at all (no git), sits in the list. */
-export function FileBody({ reply, cursors }: { reply?: FileReply | undefined; cursors: Cursor[] }) {
+export function FileBody({ reply, cursors, overWords = OVER }: { reply?: FileReply | undefined; cursors: Cursor[]; overWords?: string }) {
   const lines = reply && 'text' in reply ? reply.text.replace(/\n$/, '').split('\n') : undefined;
   const placed = (c: Cursor) => lines !== undefined && c.line !== undefined && c.line >= 1 && c.line <= lines.length;
   return (
     <div className="cv-viewer">
-      {reply && words(reply) && <p className="hint">{words(reply)}</p>}
+      {reply && 'error' in reply && <p className="bad" role="alert">Could not read the file: {reply.error}</p>}
+      {reply && words(reply, overWords) && <p className="hint">{words(reply, overWords)}</p>}
       {lines && (
         <pre className="cv-text">
           {lines.map((l, i) => (
@@ -51,7 +54,7 @@ export function FileBody({ reply, cursors }: { reply?: FileReply | undefined; cu
 }
 
 /** A changed file with the cursors of the agents editing it. One read per file at a time, again after a confirmed edit of that file. */
-export function FileViewer({ sess, file }: { sess: Sess; file: string }) {
+export function FileViewer({ sess, file, read = readFileText, overWords }: { sess: Sess; file: string; read?: (id: string, file: string) => Promise<FileReply>; overWords?: string }) {
   const [reply, setReply] = useState<FileReply>();
   const cursors = useMemo(() => cursorsOf(sess.rows, file), [sess.rows, file]);
   const confirmed = useMemo(() => {
@@ -61,8 +64,8 @@ export function FileViewer({ sess, file }: { sess: Sess; file: string }) {
   useEffect(() => {
     let on = true;
     setReply(undefined);
-    readFileText(sess.id, file).then((r) => on && setReply(r)).catch(() => on && setReply(undefined));
+    read(sess.id, file).then((r) => on && setReply(r)).catch((e: unknown) => on && setReply({ error: e instanceof Error ? e.message : String(e) }));
     return () => { on = false; };
   }, [sess.id, file, confirmed]);
-  return <FileBody reply={reply} cursors={cursors} />;
+  return <FileBody reply={reply} cursors={cursors} {...(overWords ? { overWords } : {})} />;
 }

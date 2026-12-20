@@ -1,4 +1,5 @@
 import { get } from './api.js';
+import type { FileReply } from './FileViewer.js';
 import type { Cmd } from './commandBar.js';
 import type { Feed, Knot } from './feed.js';
 
@@ -20,3 +21,13 @@ export function knotOf(f: Feed, seq: number): Knot | undefined {
   }
   return undefined;
 }
+
+/** One line of GET /api/files/list. `secret`: the server will not open it; `link`: a symbolic link. */
+export interface Entry { name: string; type: 'dir' | 'file' | 'link'; secret?: true }
+export interface Listing { entries: Entry[]; more?: number }
+
+/** The folder `dir` of a chat's folder ('' is the folder itself), 500 entries at most. */
+export const listFiles = (session: string, dir: string) => get<Listing>(`/api/files/list?session=${encodeURIComponent(session)}&dir=${encodeURIComponent(dir || '.')}`);
+
+/** One file of a chat's folder. A refusal or a failure rejects with the server's words. */
+export const readFile = (session: string, path: string) => get<FileReply>(`/api/files/read?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);

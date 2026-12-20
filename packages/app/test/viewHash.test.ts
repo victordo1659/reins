@@ -3,23 +3,37 @@ import { newEntry, readView, withoutSet, writeView } from '../src/viewHash.js';
 
 describe('the address holds the session and the side', () => {
   it('reads the session and the side; a side the app does not have is no side', () => {
-    expect(readView('#s=abc&v=memory')).toEqual({ s: 'abc', v: 'memory', c: null, t: null, start: false, set: null });
-    expect(readView('#v=playbooks')).toEqual({ s: null, v: 'playbooks', c: null, t: null, start: false, set: null });
-    expect(readView('#s=abc')).toEqual({ s: 'abc', v: null, c: null, t: null, start: false, set: null });
-    expect(readView('#v=nowhere')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null });
-    expect(readView('')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null });
+    expect(readView('#s=abc&v=memory')).toEqual({ s: 'abc', v: 'memory', c: null, t: null, start: false, set: null, f: null });
+    expect(readView('#v=playbooks')).toEqual({ s: null, v: 'playbooks', c: null, t: null, start: false, set: null, f: null });
+    expect(readView('#s=abc')).toEqual({ s: 'abc', v: null, c: null, t: null, start: false, set: null, f: null });
+    expect(readView('#v=nowhere')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null, f: null });
+    expect(readView('')).toEqual({ s: null, v: null, c: null, t: null, start: false, set: null, f: null });
   });
 
   it('reads the change view (c), the playbook tab (t) and the front door (v=start)', () => {
-    expect(readView('#s=a&v=sessions&c=r_0123abcd&t=blocks')).toEqual({ s: 'a', v: 'sessions', c: 'r_0123abcd', t: 'blocks', start: false, set: null });
-    expect(readView('#v=start')).toEqual({ s: null, v: null, c: null, t: null, start: true, set: null });
-    expect(readView('#s=a&t=other')).toEqual({ s: 'a', v: null, c: null, t: null, start: false, set: null });
+    expect(readView('#s=a&v=sessions&c=r_0123abcd&t=blocks')).toEqual({ s: 'a', v: 'sessions', c: 'r_0123abcd', t: 'blocks', start: false, set: null, f: null });
+    expect(readView('#v=start')).toEqual({ s: null, v: null, c: null, t: null, start: true, set: null, f: null });
+    expect(readView('#s=a&t=other')).toEqual({ s: 'a', v: null, c: null, t: null, start: false, set: null, f: null });
   });
 
   it('reads the open Settings section (set); an empty one is closed', () => {
     expect(readView('#v=agents&set=memory').set).toBe('memory');
     expect(readView('#v=agents&set=').set).toBeNull();
     expect(readView('#v=agents').set).toBeNull();
+  });
+
+  it('reads the open file (f) and the Files side; f keeps its slashes and c keeps working', () => {
+    expect(readView('#s=a&v=files&f=src%2Fa.ts')).toMatchObject({ v: 'files', f: 'src/a.ts', c: null });
+    expect(readView('#s=a&v=sessions&c=folder').f).toBeNull();
+    expect(readView('#s=a&v=sessions&c=folder&f=x.ts')).toMatchObject({ c: 'folder', f: 'x.ts' });
+    expect(readView('#v=files&f=').f).toBeNull();
+  });
+
+  it('writes f after c and t, and drops an old f unless given', () => {
+    expect(writeView('', 'a', 'files', { f: 'src/a.ts' })).toBe('s=a&v=files&f=src%2Fa.ts');
+    expect(writeView('#token=t0k', 'a', 'sessions', { c: 'folder', f: 'x.ts' })).toBe('s=a&v=sessions&c=folder&f=x.ts&token=t0k');
+    expect(writeView('#s=a&v=files&f=x.ts&token=t0k', null, 'files')).toBe('s=a&v=files&token=t0k');
+    expect(writeView('#s=a&v=files&c=folder', null, 'files', { c: 'folder' })).toBe('s=a&v=files&c=folder');
   });
 
   it('writes the session first and the side second, and keeps every other part (the token) as it was', () => {
@@ -72,5 +86,10 @@ describe('a new history entry', () => {
     expect(newEntry(at('#v=sessions&t=blocks'), at('#v=sessions'))).toBe(true);
     expect(newEntry(at('#v=start'), at('#v=agents'))).toBe(true);
     expect(newEntry(at('#v=agents'), at('#v=agents'))).toBe(false);
+  });
+  it('opening or closing a file pushes, so Back closes it', () => {
+    expect(newEntry(at('#s=a&v=files'), at('#s=a&v=files&f=x.ts'))).toBe(true);
+    expect(newEntry(at('#s=a&v=files&f=x.ts'), at('#s=a&v=files'))).toBe(true);
+    expect(newEntry(at('#s=a&v=files&f=x.ts'), at('#s=a&v=files&f=x.ts'))).toBe(false);
   });
 });
