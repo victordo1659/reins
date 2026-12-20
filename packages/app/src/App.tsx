@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
+import { linkNext, type Link } from './link.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
 import { JobPrompt } from './JobPrompt.js';
@@ -69,6 +70,13 @@ export function App() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  // W49 T9: the time of the last word from the server (a row or the stream's beat), and the bar made from it.
+  const lastWord = useRef(Date.now());
+  const [link, setLink] = useState<Link>({ gone: false });
+  useEffect(() => {
+    const t = setInterval(() => setLink((p) => linkNext(p, Date.now(), lastWord.current)), 1000);
+    return () => clearInterval(t);
+  }, []);
   const [selected, setSelected] = useState<string | null>(fromHash);
   // The panes and the open chats in each (reins-layout). Changed through setLayout, which keeps layoutRef current at once, so a handler never reads a stale layout.
   const [layout, setLayoutState] = useState(() => readLayout(localStorage));
@@ -168,7 +176,8 @@ export function App() {
       void refreshParallel();
       flush();
       es = stream(afterOf(stRef.current));
-      es.onopen = () => setReconnecting(false);
+      es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
+      es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
         clearTimeout(timer);
         flush();
@@ -176,6 +185,7 @@ export function App() {
       });
       es.onmessage = (m) => {
         const row: LogRow = JSON.parse(m.data);
+        lastWord.current = Date.now();
         buffer.push(row);
         if (isLoginRow(row)) window.dispatchEvent(new Event(LOGIN_EVENT));
         // A timer, not requestAnimationFrame: rAF never fires in a background tab, so a waiting badge would never show.
@@ -635,6 +645,7 @@ export function App() {
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
+      {link.text && <div className={link.gone ? 'toast linkbar' : 'toast linkbar calm'} role="status">{link.text}</div>}
       <Activity side={settings ? undefined : side} settings={settings !== null} theme={theme}
         needs={Object.values(st.sessions).some((s) => stateOf(s) === 'need')}
         onSide={goSide}

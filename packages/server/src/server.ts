@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { BEAT_MS, hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -53,6 +53,7 @@ import { createSampler, realCpus } from './job-machine.js';
 import { listRunning } from './job-apps.js';
 import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
+import { requestTrail, watchLoop } from './stall.js';
 import { rollUp } from './running.js';import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
 import { projectRules } from './mods/job-rules/project.js';
@@ -151,7 +152,7 @@ export function wakeText(items: BgItem[], tail: (i: BgItem) => string, whole: (i
   const one = (i: BgItem, batch: boolean) => {
     const secs = Math.round(((i.endedAt ?? i.startedAt) - i.startedAt) / 1000);
     const how = i.exit !== undefined ? `exit ${i.exit}` : i.why ?? 'ended';
-    const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ended after ${spanOf(secs)}.${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
+    const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ${i.failed ? 'failed' : 'ended'} after ${spanOf(secs)}.${i.failed && i.why ? ` ${i.why}.` : ''}${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
     const body = i.kind === 'helpers' ? whole(i) : tail(i);
     return `${head}${body ? `\n${body}` : ''}${i.kind === 'helpers' ? '' : `\nFull output: ${i.log}`}`;
   };
@@ -451,7 +452,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); }, get silenceShowSecs() { return readSetting(o.store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(o.store, 'silence.stopSecs') as number; } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -2110,7 +2111,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     res.write('event: replay_done\ndata: {}\n\n');
     subs.add(write);
     watchers++;
-    const beat = setInterval(() => res.write(': heartbeat\n\n'), o.heartbeatMs ?? 15_000);
+    // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
+    const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
     req.on('close', () => { clearInterval(beat); subs.delete(write); watchers--; });
   }
 
@@ -2407,7 +2409,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
 
-  const server = http.createServer((req, res) => { void handle(req, res); });
+  const trail = requestTrail();
+  const server = http.createServer((req, res) => {
+    // W49 T9: the trail a stall report reads (the long-lived stream is not a request that blocks anything).
+    const route = (req.url ?? '').split('?')[0]!;
+    if (route !== '/api/stream') res.once('close', trail.start(`${req.method} ${route}`));
+    void handle(req, res);
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(o.port ?? 0, '127.0.0.1', resolve);
@@ -2427,6 +2435,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
     pruneOutput(o.dir, Date.now());
   };
+  // W49 T9: a freeze of the event loop over 1 s leaves a line in stderr and in <home>/stalls.log, with the requests that ran in it.
+  const stopLoopWatch = watchLoop({ onStall: (ms, endedAt) => {
+    const line = `[reins] the event loop was blocked for ${ms} ms, ending ${new Date(endedAt).toISOString()}. Requests in that time: ${trail.during(ms, endedAt).join(', ') || 'none'}.\n`;
+    process.stderr.write(line);
+    try { fs.appendFileSync(path.join(o.dir, 'stalls.log'), line); } catch { /* the trace is best effort */ }
+  } });
   const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
   bootPrune.unref();
   const pruneTimer = setInterval(sweep, 24 * 60 * 60 * 1000);
@@ -2435,6 +2449,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
+    stopLoopWatch();
     clearTimeout(bootPrune);
     scheduler?.stop();
     await Promise.all([...channels.keys()].map(stopChannel));

@@ -84,6 +84,8 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .statusbar button.it:hover { background: var(--hover); }
 .statusbar button.it.warn { color: var(--need); }
 .banner { padding: 6px var(--s4); font-weight: 500; }
+/* W49 T9: the bar for a server that is not answering; the toast's look, at the top */
+.toast.linkbar { top: var(--s3); bottom: auto; }
 .banner.warn { background: color-mix(in srgb, var(--need) 16%, var(--main)); color: var(--need); }
 .banner.bad { background: color-mix(in srgb, var(--bad) 16%, var(--main)); color: var(--bad); }
 .hint { color: var(--t3); font-size: var(--fs-sm); line-height: var(--lh-sm); }

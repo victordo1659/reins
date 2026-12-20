@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import {
-  Run, handbackText, parseWorkflow, receipt, showText, validate,
+  Run, handbackText, parseWorkflow, receipt, showText, validate, watchRow, WATCH,
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
-  type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
+  type Receipt, type WatchRow, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
@@ -76,7 +76,9 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean; silenceShowSecs?: number; silenceStopSecs?: number };
+  /** W49 T9: the rows of a silence or a death of this chat's calls (`EngineHost.watch`). */
+  watch?: (w: WatchRow) => void;
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
@@ -152,7 +154,7 @@ export interface SessionDeps {
     on(): boolean;
   };
   /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's); `end` closes a helpers item (the server's registry has it). None: no background work. */
-  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }): void };
+  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean; failed?: boolean }): void };
   /** W33: what chats hold now by name (`computer`). None: `ctx.hold` only checks nothing and keeps nothing. */
   holds?: Holds;
   /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
@@ -573,6 +575,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
+      watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
     }));
@@ -2738,7 +2741,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
   const callMcp = (name: string, args: unknown): Promise<{ text: string; media: Media[]; show: true }> =>
-    stoppable(async (signal) => ({ ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const }));
+    stoppable(async (signal) => {
+      try {
+        return { ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const };
+      } catch (e) {
+        // W49 T9: a server that died under the call is told to both: a row in the chat, and the same words as the result.
+        const died = (e as { died?: { what: string; last?: string } }).died;
+        if (!died) throw e;
+        const w = watchRow('died', `mcp:${name}`, died.what, e instanceof Error ? e.message : String(e), died.last ? { last: died.last } : {});
+        log('watch', w as unknown as Record<string, unknown>, runId);
+        return { text: w.words, media: [], show: true as const };
+      }
+    });
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
   async function callMemory(args: unknown, lesson?: Lesson): Promise<string> {
@@ -2829,6 +2843,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Background: no debit, no helpersCost, no run id on the notes; the set's cost goes on its item and `bg_ended`.
     const kids = new Set<SubagentOpened>();
     let stopped = false;
+    const failed: string[] = [];   // W49 T9: the helpers that ended in an error, as "name: why"
     let spent = 0;
     let spentUnknown = false;
     const rid = background ? undefined : runId;
@@ -2862,6 +2877,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         paid = r;
       } catch (e) {
         text = `Not finished: ${redactText(msg(e))}`;
+        failed.push(`${redactText(t.name)}: ${redactText(msg(e))}`);
         paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
       } finally {
         if (child) kids.delete(child);
@@ -2899,7 +2915,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
     }).finally(() => {
       bgFiles.delete(item.id);
-      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : {}) });
+      // W49 T9: a helper that failed is told to both: a row in the chat now, and the failure in the item's end (the wake message reads it).
+      const broke = !stopped && failed.length > 0;
+      if (broke) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, failed[0]), { last: failed[0]! }) as unknown as Record<string, unknown>);
+      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : broke ? { why: `a helper failed: ${failed[0]}`, failed: true } : {}) });
     });
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }

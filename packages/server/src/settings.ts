@@ -190,6 +190,9 @@ export const SETTINGS = {
   'fetch.digest': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // W33 background work: a finished item wakes its chat; 0 minutes = no limit on a background command.
   'bg.wake': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W49 T9: a model or tool call with no output shows "No output for N s" after showSecs; after stopSecs it is stopped and the agent is told. 0 = never stop. No limit on total time.
+  'silence.showSecs': { default: 40, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  'silence.stopSecs': { default: 600, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   'bg.maxMinutes': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   // W33 browser: '' = Reins starts its own; show = a visible window; idleMinutes: the browser closes after that long unused.
   'browser.cdpUrl': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 && noControl(v) },
