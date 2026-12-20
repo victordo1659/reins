@@ -9,7 +9,7 @@ import { upgradeManifest } from './aliases.js';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
 import { Registry } from './registry.js';
 import { retiredKinds } from './retired.js';
-import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredRoute, RegisteredTool, RouteFactory, Runner, SchedulerFactory, ToolDef } from './types.js';
+import type { Carried, ChannelFactory, DeliveryFn, LoadedMod, LoadOptions, HookEventOfMod, HookFactory, MemoryFactory, ModApi, ModHost, Mods, ModSource, Problem, Protocol, Provides, RegisteredRoute, RegisteredTool, RouteFactory, Runner, SchedulerFactory, ToolDef } from './types.js';
 
 for (const [k, w] of Object.entries(retiredKinds)) RETIRED_KINDS.set(k, w);
 
@@ -468,7 +468,8 @@ const DOORS: { [M in 'registerBlock' | 'registerCondition' | 'registerCard']: Do
  */
 function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.ProcessEnv, registry: Registry, tx: Tx, may: May): { api: ModApi; close(): void } {
   let open = true;
-  const provides = (typeof raw.provides === 'object' && raw.provides !== null ? raw.provides : {}) as Provides;
+  let hookN = 0;
+  const provides =(typeof raw.provides === 'object' && raw.provides !== null ? raw.provides : {}) as Provides;
   const order = typeof raw.order === 'number' ? raw.order : NaN;
   const has = (key: keyof Provides, name: unknown, what: string) => {
     if (typeof name !== 'string' || !provides[key]?.includes(name)) throw new Error(`\`provides.${key}\` does not list ${what} ${show(name)}.`);
@@ -540,6 +541,16 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       const held = registry.get<RegisteredRoute>('route-impl', name);
       if (held && !may('route-impl', name)) throw new Error(`\`${id}\` cannot add the route \`/api/${name}\`: the mod \`${held.mod}\` already has it.`);
       return registry.register('route-impl', name, Object.freeze({ mod: id, factory: f }));
+    }),
+    // W47: only these two events, so no rule can stop a message, a Stop or a tool's result. Each call is a new entry; the server reads them in mod `order`.
+    registerHook: live((h: { event: HookEventOfMod; check: HookFactory }) => {
+      if (kindId !== 'tool') throw new Error(`\`registerHook\` is for tool mods; this is a ${kindId} mod.`);
+      if (typeof h !== 'object' || h === null) throw new Error('registerHook needs an object with an `event` and a `check`.');
+      if (h.event !== 'PreToolUse' && h.event !== 'SessionStart' && h.event !== 'UserPromptSubmit') throw new Error(`\`registerHook\` can hook PreToolUse, SessionStart or UserPromptSubmit, not ${show(h.event)}.`);
+      has('hooks', h.event, 'the hook event');
+      if (typeof h.check !== 'function') throw new Error('registerHook needs a `check` function.');
+      const id = String(raw.id);
+      return registry.register('hook-impl', `${id}:${h.event}:${hookN++}`, Object.freeze({ mod: id, label: typeof raw.label === 'string' ? raw.label : id, order: Number.isFinite(order) ? order : 100, event: h.event, factory: h.check }));
     }),
     ...doors,
     core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),

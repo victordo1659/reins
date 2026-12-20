@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "rules",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Rules",
+  "description": "Rules you write: their words go in the prompt, and a rule with a check blocks or asks before a tool runs",
+  "main": "index.js",
+  "order": 125,
+  "required": true,
+  "provides": { "routes": ["rules"], "hooks": ["PreToolUse", "SessionStart", "UserPromptSubmit"] }
+}

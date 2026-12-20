@@ -85,6 +85,50 @@ describe('PreToolUse (engine.preTool)', () => {
   });
 });
 
+describe('PreToolUse ask ({ ask }: a rule puts the call to a person)', () => {
+  const shell = process.platform === 'win32' ? 'PowerShell' : 'Bash';
+  const ask = async () => ({ ask: 'Rule: x' });
+
+  it('a Read gets a card with the rule words and human; yes runs it', async () => {
+    const cwd = loopTmp('reins-lh-');
+    fs.writeFileSync(path.join(cwd, 'a.txt'), 'AAA\n');
+    const onApprove = vi.fn(async (_q: ToolRequest): Promise<Decision> => ({ behavior: 'allow' }));
+    const r = await make({ preTool: ask });
+    r.push({ toolCalls: [callOf('1', 'Read', { file_path: 'a.txt' })] }, { text: 'done' });
+    await (await r.open({ cwd, policy, onApprove })).turn('go');
+    expect(onApprove).toHaveBeenCalledTimes(1);
+    expect(onApprove.mock.calls[0]![0]).toMatchObject({ tool: 'Read', input: { file_path: 'a.txt' }, reason: 'Rule: x', human: true });
+    expect(resultsOf(r, 1)[0]!.content).toContain('AAA');
+  });
+
+  it('a shell call: the card says Rule: x and human; no settles the user\'s no, with no refusal event', async () => {
+    const onApprove = vi.fn(async (_q: ToolRequest): Promise<Decision> => ({ behavior: 'deny', message: 'The user said no.' }));
+    const r = await make({ preTool: ask });
+    r.push({ toolCalls: [callOf('1', shell, { command: 'echo hi' })] }, { text: 'done' });
+    const res = await (await r.open({ cwd: loopTmp('reins-lh-'), policy, onApprove })).turn('go');
+    expect(onApprove.mock.calls[0]![0]).toMatchObject({ tool: shell, reason: 'Rule: x', human: true });
+    expect(resultsOf(r, 1)).toEqual([{ id: '1', content: 'The user said no.' }]);
+    expect((res.events ?? []).filter((e) => e.type === 'refusal')).toHaveLength(0);
+  });
+
+  it('in the parallel read batch: the ask call is asked in model order before the batch runs; the others still run', async () => {
+    const cwd = loopTmp('reins-lh-');
+    fs.writeFileSync(path.join(cwd, 'a.txt'), 'AAA\n');
+    fs.writeFileSync(path.join(cwd, 'b.txt'), 'BBB\n');
+    const order: string[] = [];
+    const onApprove = vi.fn(async (q: ToolRequest): Promise<Decision> => { order.push(`ask:${q.input.file_path}`); return { behavior: 'deny', message: 'The user said no.' }; });
+    const r = await make({ preTool: async (_t, input) => { order.push(`pre:${(input as { file_path: string }).file_path}`); return (input as { file_path: string }).file_path === 'a.txt' ? { ask: 'Rule: x' } : undefined; } });
+    r.push({ toolCalls: [callOf('1', 'Read', { file_path: 'a.txt' }), callOf('2', 'Read', { file_path: 'b.txt' })] }, { text: 'done' });
+    const res = await (await r.open({ cwd, policy, onApprove })).turn('go');
+    const got = resultsOf(r, 1);
+    expect(got.map((x) => x.id)).toEqual(['1', '2']);
+    expect(got[0]!.content).toBe('The user said no.');
+    expect(got[1]!.content).toContain('BBB');
+    expect(order).toEqual(['pre:a.txt', 'ask:a.txt', 'pre:b.txt']);
+    expect((res.events ?? []).filter((e) => e.type === 'refusal')).toHaveLength(0);
+  });
+});
+
 describe('PostToolUse (engine.postTool)', () => {
   it('its words are added to the result, with a hook event; the hook got the output', async () => {
     const post = vi.fn(async (_t: string, _i: unknown, _o: string, _s: AbortSignal) => '[hook x] check this');

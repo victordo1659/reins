@@ -129,17 +129,25 @@ export const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, 
 
 /** Every first segment of /api that core serves (server.ts). A mod route never covers one; mod-routes.test.ts keeps the list exact. */
 export const CORE_ROUTES = ['background', 'check', 'cron', 'drafts', 'editor-state', 'holds', 'jobs', 'kinds', 'learned', 'media', 'memory', 'mods', 'palette', 'parallel', 'pick-folder', 'providers', 'restore', 'running', 'sessions', 'state', 'stream', 'templates', 'workflows'];
+/** The events a tool mod's code may hook (W47, F1). The other two (a Stop, a tool's result) stay with command hooks that a person installs. */
+export const HOOK_EVENTS_OF_MODS = ['PreToolUse', 'SessionStart', 'UserPromptSubmit'];
 /** What the URL of a mod route can hold (the server reads `/api/<name>` with this pattern). */
 export const ROUTE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** The `provides.tools` names and `triggers` of a tool, scheduler or channel mod. Only a tool mod passes `routes` in `keys`; it may list routes and no tools. */
-export function toolProblems(raw: Record<string, unknown>, id: string, keys: Array<'tools' | 'routes'> = ['tools']): Problem[] {
+export function toolProblems(raw: Record<string, unknown>, id: string, keys: Array<'tools' | 'routes' | 'hooks'> = ['tools']): Problem[] {
   const given = isObj(raw.provides) ? raw.provides : {};
-  const out = providesProblems(raw, id, keys, keys.includes('routes') && !(Array.isArray(given.tools) && given.tools.length) && Array.isArray(given.routes) && given.routes.length ? 'routes' : 'tools');
+  const listed = (k: string) => Array.isArray(given[k]) && given[k].length > 0;
+  const need = listed('tools') ? 'tools' : keys.includes('routes') && listed('routes') ? 'routes' : keys.includes('hooks') && listed('hooks') ? 'hooks' : 'tools';
+  const out = providesProblems(raw, id, keys, need);
   const routes = isObj(raw.provides) && Array.isArray(raw.provides.routes) ? (raw.provides.routes as unknown[]) : [];
   for (const n of routes) {
     if (typeof n === 'string' && CORE_ROUTES.includes(n)) out.push(`\`${id}\`: \`provides.routes\` lists \`${n}\`, a path Reins already has. Choose another.`);
     else if (typeof n === 'string' && !ROUTE_NAME.test(n)) out.push(`\`${id}\`: \`provides.routes\` lists \`${plain(n)}\`, which the address cannot hold. Use small letters, digits and dashes, starting with a letter.`);
+  }
+  // W47: a hook mod's code can stop a tool call or add words at the start of a chat, never anything else.
+  for (const n of isObj(raw.provides) && Array.isArray(raw.provides.hooks) ? (raw.provides.hooks as unknown[]) : []) {
+    if (typeof n === 'string' && !HOOK_EVENTS_OF_MODS.includes(n)) out.push(`\`${id}\`: \`provides.hooks\` lists \`${plain(n)}\`. A mod can hook only ${HOOK_EVENTS_OF_MODS.join(' and ')}.`);
   }
   if (out.length) return out.slice(0, MAX_PROBLEMS);
   const names = (raw.provides as Provides).tools ?? [];

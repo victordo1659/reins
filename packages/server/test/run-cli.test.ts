@@ -442,4 +442,50 @@ describe('reins run with branches', () => {
     const r = await d.finish();
     expect(r.exitCode).toBe(0);
   });
+
+  // W47: a rule's ask is a human question: `--yes` never answers it; with no terminal it is a no.
+  describe('a rule that asks (human)', () => {
+    const run = (o: { yes: boolean; closed: boolean }) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-t3-'));
+      const file = path.join(dir, 'w.reins.md');
+      fs.writeFileSync(file, `${FRONT}## phase main\n> go\n\n## end\n\n`);
+      const input = new PassThrough();
+      const output = new PassThrough();
+      let out = '';
+      output.setEncoding('utf8');
+      output.on('data', (d: string) => { out += d; });
+      const answers: Decision[] = [];
+      const make = (cb: { onApprove: (r: ToolRequest) => Promise<Decision> }): Engine => ({
+        ...engine,
+        open: async () => ({
+          sessionId: 'sess',
+          turn: async () => { answers.push(await cb.onApprove({ tool: 'Bash', input: { command: 'ls' }, reason: 'Rule: x', human: true })); return { text: 'ok\nREINS: done', events: [], cost: 0.01 }; },
+          interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
+        }),
+      });
+      if (o.closed) input.end();
+      const h = startRunCli({ file, cwd: dir, input, output, store: openStore(':memory:'), yes: o.yes, makeEngine: make });
+      const d = { h, text: () => out, type: (l: string) => input.write(l + '\n'), answers, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+      started.push(d);
+      return d;
+    };
+
+    it('--yes does not answer it: the question is put on the terminal and waits for the person', async () => {
+      const d = run({ yes: true, closed: false });
+      await until(() => /\? Allow Bash \(Rule: x\)/.test(d.text()), 30_000);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(d.answers).toEqual([]);
+      d.type('y');
+      await d.h.done;
+      expect(d.answers).toEqual([{ behavior: 'allow' }]);
+    });
+
+    it('with no terminal it is a no', async () => {
+      const d = run({ yes: true, closed: true });
+      await d.h.done;
+      expect(d.text()).toMatch(/\? Allow Bash \(Rule: x\)/);
+      expect(d.answers).toHaveLength(1);
+      expect(d.answers[0]!.behavior).toBe('deny');
+    });
+  });
 });

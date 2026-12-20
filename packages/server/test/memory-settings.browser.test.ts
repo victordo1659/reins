@@ -70,7 +70,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await openSettings();
     const mem = page.getByRole('region', { name: 'Memory' });
     await mem.waitFor();
-    expect(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Memory', 'Mods']);
+    expect(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
     // the token and hour numbers are in a closed More group
     const adv = mem.locator('details.smore');
     expect(await adv.getAttribute('open')).toBeNull();

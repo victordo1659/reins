@@ -39,9 +39,9 @@ describe('W40 learn settings', () => {
   it('validates the four keys', () => {
     const cases = [
       ['learn.on', true, [true, false], [1, 'true', null]],
-      ['learn.dayMax', 5, [1, 50], [0, 51, 1.5, '5']],
-      ['learn.dayPasses', 20, [1, 100], [0, 101, 2.5]],
-      ['learn.dayUsd', 0.5, [0, 10, 0.25], [-0.1, 10.01, Number.NaN, '1']],
+      ['learn.dayMax', 0, [0, 1, 500], [-1, 1.5, '5']],
+      ['learn.dayPasses', 0, [0, 1, 500], [-1, 2.5]],
+      ['learn.dayUsd', 0, [0, 10, 0.25, 50], [-0.1, Number.NaN, '1']],
     ] as const;
     for (const [key, def, good, bad] of cases) {
       expect(SETTINGS[key].default, key).toBe(def);

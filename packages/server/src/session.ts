@@ -415,7 +415,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const hookRun = (event: HookCall['event'], o: Pick<HookCall, 'tool' | 'input' | 'output' | 'prompt' | 'source'> = {}, signal?: AbortSignal): Promise<HookAnswer & { stopped: boolean }> | undefined => {
     const list = deps.hooks?.().filter((h) => matches(h, event, o.tool));
     if (!list?.length) return undefined;
-    jobDirty = true;
+    if (list.some((h) => h.command)) jobDirty = true;   // an in-process hook changes nothing on disk
     const ac = signal ? undefined : new AbortController();
     if (ac) memTurns.add(ac);
     const used = signal ?? ac!.signal;
@@ -428,7 +428,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A tool called through reins_call is the inner tool to a hook (the one unwrap), so a matcher like `mcp__x__.*` still fires.
     preTool: async (outer, args, _id, signal) => {
       const { name: tool, input } = innerOf(outer, args);
-      return (await hookRun('PreToolUse', { tool, input }, signal))?.block;
+      const a = await hookRun('PreToolUse', { tool, input }, signal);
+      return a?.ask ? { ask: a.ask } : a?.block;
     },
     postTool: async (outer, args, output, signal) => {
       const { name: tool, input } = innerOf(outer, args);
@@ -492,11 +493,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
     const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
     log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
-    if (auto !== undefined) {
+    if (auto !== undefined && !q.human) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
     }
-    if (q.kind === 'tool' && autoOn()) {
+    if (q.kind === 'tool' && autoOn() && !q.human) {
       log('answer', { questionId: q.id, answer: 'y' }, rid);
       return Promise.resolve('y');
     }
@@ -564,7 +565,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       provider: cur.engine,
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
-      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
+      // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
+      onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
@@ -1136,15 +1138,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
       // A track's own requests are asked like the main run's.
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
-      onApprove: (x) => (kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
+      onApprove: (x) => (x.human ? askTool(io, x, o.asks ?? title, undefined, o.step) : kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => {
         if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
         if (ev.type === 'tool_call') deps.memory?.noteTool({ tool: ev.tool, ...(started !== undefined ? { agent: started } : {}), step: o.step, log: memLog });
       },
       beforeTool: (tool, input, call) => onBeforeTool(o.step, tool, input, call, o.asks !== undefined, started),
-      // A review has its own allow list instead of the user's hooks.
-      ...(kit ? { preTool: kit.preTool } : hookMembers()),
+      // The rules and hooks first (a block there wins), then a kit's own allow list.
+      ...(kit ? { preTool: async (...a: Parameters<typeof kit.preTool>) => {
+        const first = await hookMembers().preTool?.(...a);
+        return typeof first === 'string' ? first : (await kit.preTool(...a)) ?? first;
+      } } : hookMembers()),
       // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with memory on gets the memory tools).
       ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
     });
@@ -1316,7 +1321,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
     // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
-    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake();
+    if (!run && pointTake && deps.hooks?.().some((h) => h.command && matches(h, 'UserPromptSubmit'))) await pointTake();
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;
@@ -2129,7 +2134,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if ('error' in r) throw new Error(r.error);
     await allowProvider(r.provider);
     const effort = 'effort' in r ? r.effort : undefined;
-    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });
     const opts: OpenOptions & { native?: 'search' | 'image' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}), ...(o.instructions === false ? { instructions: false as const } : {}) };
     const s = await e.open(opts);
     const stop = () => { void s.interrupt().catch(() => {}); };
@@ -2395,7 +2400,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function learnQuiet(prompt: string, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string> {
     quietCapCheck();
     await allowProvider(on.provider);
-    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });
+    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });
     const s = await e.open({ cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), instructions: false, ...(on.capped ? { maxUsd } : {}) });
     const stop = () => { void s.interrupt().catch(() => {}); };
     learnAbort.signal.addEventListener('abort', stop, { once: true });
@@ -2737,7 +2742,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const what = c.op === 'add' ? ruleAdded(c.target, c.text!) : c.op === 'replace' ? ruleChanged(c.target, c.old!, c.text!) : `a removed rule in ${c.target === 'user' ? 'About you' : 'This project'}: "${c.old}"`;
       // A change that holds a key is not kept in the log, so it cannot be put back from there.
       const clean = c.text === r.changes[i]!.text && c.old === r.changes[i]!.old;
-      if (lesson) log('note', { text: learnedWords(what, ids[i]!), learn: ids[i] });   // before the line: the line's seq is the chat row with Undo
+      if (lesson) log('note', { text: learnedWords(what, ids[i]!), learn: ids[i], ...(c.op !== 'remove' ? { rule: c.text, scope: c.target } : {}) });   // before the line: the line's seq is the chat row with Undo
       learnLine({ id: ids[i]!, kind: 'memory', by, what, undo: clean ? c : null, ...(c.target === 'project' ? { cwd } : {}), ...(lesson ? { why: lesson.why } : {}) });
     });
     lesson?.saved();

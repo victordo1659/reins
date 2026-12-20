@@ -23,6 +23,8 @@ export interface ToolRequest {
   reason?: string;
   /** The bare name of a Reins agent tool, set by the protocol's engine. */
   agent?: string;
+  /** A rule asks: only a person answers (no auto-approve, fence or `--yes`). */
+  human?: true;
 }
 
 export interface Decision {

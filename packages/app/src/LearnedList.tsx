@@ -46,9 +46,9 @@ export function LearnedList() {
 interface Learn { 'learn.on': boolean; 'learn.dayMax': number; 'learn.dayPasses': number; 'learn.dayUsd': number }
 const SETTINGS_ROUTE = '/api/restore/settings';
 const NUMBERS = [
-  ['learn.dayMax', 'Most lessons a day', 1, 50],
-  ['learn.dayPasses', 'Most lesson checks a day', 1, 100],
-  ['learn.dayUsd', 'Most spend a day ($)', 0, 10],
+  ['learn.dayMax', 'Most lessons a day (0 is no limit)', 0, 1000],
+  ['learn.dayPasses', 'Most lesson checks a day (0 is no limit)', 0, 1000],
+  ['learn.dayUsd', 'Most spend a day in $ (0 is no limit)', 0, 1000],
 ] as const;
 
 /** The "Learning" group: the four `learn.*` settings. The words of a refusal come from the server. */

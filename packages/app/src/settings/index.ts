@@ -6,6 +6,7 @@ import { MemoryBody } from './memory.js';
 import { ModsBody } from './mods.js';
 import { ProvidersBody } from './providers.js';
 import { RolesBody } from './roles.js';
+import { RulesBody } from './rules.js';
 import { SafetyBody } from './safety.js';
 
 export interface ModsData { rows: KindRow[]; kinds: ServedKind[]; secretsPath: string; chooser: ChooserEntry[]; served: Record<string, Served>; defaultProvider: string; loaded: boolean; reload: () => Promise<void> }
@@ -17,6 +18,7 @@ export const SECTIONS: SettingsSection[] = [
   { id: 'providers', label: 'Providers', Body: ProvidersBody },
   { id: 'roles', label: 'Roles', Body: RolesBody },
   { id: 'safety', label: 'Safety', Body: SafetyBody },
+  { id: 'rules', label: 'Rules', Body: RulesBody },
   { id: 'memory', label: 'Memory', Body: MemoryBody },
   { id: 'mods', label: 'Mods', Body: ModsBody },
 ];

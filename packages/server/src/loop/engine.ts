@@ -974,7 +974,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
          * Only called when the host has the member, so with no hook this path is as it was. `undefined` = pass; `stopped` = the turn was stopped.
          */
         const stopped = Symbol('stopped');
-        const hookWait = async (ask: () => Promise<string | undefined>): Promise<string | undefined | typeof stopped> => {
+        const hookWait = async <T extends string | { ask: string } | undefined>(ask: () => Promise<T>): Promise<T | typeof stopped | string> => {
           try {
             const answer = Promise.resolve().then(ask);
             answer.catch(() => {});
@@ -1006,16 +1006,24 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           // Only reads inside the folder: all at once, the results in the model's order. A call that was cut short by an interrupt does not count.
           // A PreToolUse hook is asked first, one call at a time in the model's order; a blocked call is not run.
           const why: Array<string | undefined> = [];
+          const userNo = new Set<Call>();
           if (h.preTool) for (const c of asked) {
-            const w = await preHook(c);
+            let w = await preHook(c);
             if (w === stopped) break;
+            if (w && typeof w === 'object') {
+              // A rule asks: a person answers, in the model's order, before the batch runs; the others still run.
+              const d = await askUser(c, { tool: c.name, input: parsed.get(c)!.input, id: c.id, reason: w.ask, human: true });
+              if (!d) break;
+              if (d.behavior === 'allow') w = undefined;
+              else { userNo.add(c); w = d.message || DENIED; }
+            }
             why.push(w);
           }
           if (!h.preTool || why.length === asked.length) {
             const outs = await Promise.all(ready.map((r, i) => (why[i] === undefined ? runIt(r as { run: () => Promise<ToolOut> }) : undefined)));
             for (let i = 0; i < asked.length; i++) {
               const c = asked[i]!;
-              if (why[i] !== undefined) { settle(c, why[i]!, true, true); continue; }
+              if (why[i] !== undefined) { settle(c, why[i]!, true, !userNo.has(c)); continue; }
               const out = outs[i];
               if (!out) continue;
               const text = h.postTool ? await postHook(c, out) : out.text;
@@ -1029,22 +1037,28 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             if (signal.aborted) break;
             let r = i === 0 ? ready[0]! : prepare(asked[i]!, parsed.get(asked[i]!)!, ctx);
             if ('run' in r) {
+              let rule: string | undefined;
               if (h.preTool) {
                 const why = await preHook(asked[i]!);
                 if (why === stopped) break;
-                if (why !== undefined) {
+                if (typeof why === 'object') rule = why.ask;
+                else if (why !== undefined) {
                   settle(asked[i]!, why, true, true);
                   continue;
                 }
               }
-              if (r.ask) {
-                const d = await askUser(asked[i]!, r.ask);
+              // A rule that asks always shows a card, for any tool (a read too), and a person answers it.
+              const req: ToolRequest | undefined = rule !== undefined ? { ...(r.ask ?? { tool: asked[i]!.name, input: parsed.get(asked[i]!)!.input, id: asked[i]!.id }), reason: rule, human: true } : r.ask;
+              if (req) {
+                const d = await askUser(asked[i]!, req);
                 if (!d) break;
                 // A user's no is not a guard refusal: no `refusal` event, so the receipt does not count it.
                 if (d.behavior !== 'allow') {
                   settle(asked[i]!, d.message || DENIED, true);
                   continue;
                 }
+              }
+              if (r.ask) {
                 // The user answered about the call as it was. Time has passed: judge it again from the start (the path, the policy, the word scan)
                 // and run only a call that is the same question. Reins, not the user, refuses a call that is not.
                 const fresh = prepare(asked[i]!, parsed.get(asked[i]!)!, ctx);

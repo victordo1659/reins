@@ -1,5 +1,6 @@
 import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
 import type { Readable } from 'node:stream';
+import type { Hook } from '../hooks.js';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { Command, Item } from '../palette.js';
 import type { KeyStatus } from '../secrets.js';
@@ -62,10 +63,10 @@ export interface EngineHost {
   /** What the memory backend adds for this session (the tools the loop offers, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
   /**
-   * W24 hooks. Asked for each call that passed `prepare`, before the card; a reason blocks the call (the agent reads it as the result).
+   * W24 hooks. Asked for each call that passed `prepare`, before the card; a reason blocks the call (the agent reads it as the result); `{ ask }` puts the call to a person (a card no auto-approve answers).
    * None: no hook, no cost. Never throws into the engine; `signal` ends the wait on Stop.
    */
-  preTool?: (tool: string, input: unknown, id: string | undefined, signal: AbortSignal) => Promise<string | undefined>;
+  preTool?: (tool: string, input: unknown, id: string | undefined, signal: AbortSignal) => Promise<string | { ask: string } | undefined>;
   /** W24 hooks. Asked after a call's result, before it is settled; a reason is added to the result. */
   postTool?: (tool: string, input: unknown, output: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
@@ -374,6 +375,11 @@ export interface RouteHost {
 export type RouteFactory = (host: RouteHost) => (r: RouteReq) => Promise<RouteReply> | RouteReply;
 /** What the server keeps for a route: the factory and the mod that holds it. */
 export interface RegisteredRoute { mod: string; factory: RouteFactory }
+/** W47: what a tool mod hands `registerHook`: the event (a rule can stop a tool call or add words at the start of a chat, nothing else), and the check's factory. */
+export type HookEventOfMod = 'PreToolUse' | 'SessionStart' | 'UserPromptSubmit';
+export type HookFactory = (host: RouteHost) => NonNullable<Hook['check']>;
+/** What the server keeps for an in-process hook: its mod's name and order (the hook list is in mod `order`), the event and the factory. */
+export interface RegisteredHook { mod: string; label: string; order: number; event: HookEventOfMod; factory: HookFactory }
 
 export type ChannelStatus = 'idle' | 'running' | 'waiting' | 'closed';
 /** One chat as a channel mod sees it. */
@@ -457,6 +463,8 @@ export interface ModApi {
   registerTool(t: ToolDef): () => void;
   /** Tool mods: answers /api/<name>/... for a name in `provides.routes`. Core's own paths win; the token, Host and Origin checks run first. */
   registerRoute(name: string, f: RouteFactory): () => void;
+  /** Tool mods: code that checks tool calls before they run (`PreToolUse`) or adds words at the start of a chat (`SessionStart`); the event is in `provides.hooks`. Never another event. */
+  registerHook(h: { event: HookEventOfMod; check: HookFactory }): () => void;
   /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
   registerDelivery(f: DeliveryFn): () => void;
   /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
@@ -485,6 +493,8 @@ export interface Provides {
   tools?: string[];
   /** Tool mods: the first part of the /api paths the mod answers (`search` for /api/search/...). Never a path core has. */
   routes?: string[];
+  /** Tool mods: the events its code hooks (`PreToolUse`, `SessionStart` only). */
+  hooks?: string[];
 }
 
 /** What a kind's `activate` is given. */

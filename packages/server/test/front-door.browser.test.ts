@@ -167,7 +167,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
     const list = page.getByRole('navigation', { name: 'Settings sections' });
-    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Memory', 'Mods']);
+    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
     await list.getByRole('button', { name: 'Memory', exact: true }).click();
     await main.getByRole('region', { name: 'Memory' }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });

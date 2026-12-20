@@ -166,10 +166,10 @@ function worldApi(srv: Server, store: Store, cwd: string, engine: string) {
     post: (id: string, action: string, body: unknown = {}) => api('POST', `/api/sessions/${id}/${action}`, { body }),
     rows: (id: string, type?: string) => rowsOf(store, id, type),
     // `n` turns have ended and the session is back to idle: the last row is `status idle`, which is logged after `turn_ended`.
-    settled: (id: string, n: number) => until(() => {
+    settled: (id: string, n: number, ms?: number) => until(() => {
       const last = store.readLog(id).at(-1);
       return rowsOf(store, id, 'turn_ended').length >= n && last?.type === 'status' && (last.data as { status?: string }).status === 'idle';
-    }),
+    }, ms),
   };
 }
 
