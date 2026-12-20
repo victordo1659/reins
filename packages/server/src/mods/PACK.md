@@ -17,7 +17,7 @@ Reins core registers no step, no test and no card. Everything you see in the pal
 They live in `packages/server/src/mods/<id>/` and ship in the `reins-ai` package as `mods/<id>/`. They are ordinary mods: a `mod.json`, and an `index.js` that calls `activate(api)`. The only difference is two words that a built-in `mod.json` may say and yours may not (Reins refuses a user mod that says either):
 
 - `"pack": "default"` says the mod is part of the pack. Only a pack mod can be customized (below).
-- `"required": true` says the mod cannot be removed. Two mods have it: `phase` and `end`.
+- `"required": true` says the mod cannot be removed. Four mods have it: `phase`, `end`, `subagent` and `rules`.
 
 ### Remove, add back
 

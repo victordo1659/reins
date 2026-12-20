@@ -8,5 +8,5 @@
   "main": "index.js",
   "order": 125,
   "required": true,
-  "provides": { "routes": ["rules"], "hooks": ["PreToolUse", "SessionStart"] }
+  "provides": { "routes": ["rules"], "hooks": ["PreToolUse", "SessionStart", "UserPromptSubmit"] }
 }

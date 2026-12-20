@@ -1,19 +1,19 @@
-// The rules mod (W47): the owner's rules in <home>/rules.json. Their words go in the prompt (SessionStart); a rule with a check blocks or asks before a
+// The rules mod (W47): the owner's rules in <home>/rules.json. Their words go in the prompt (SessionStart, and again with the next message when they changed: UserPromptSubmit); a rule with a check blocks or asks before a
 // tool runs (PreToolUse); the Rules page reads and writes them through /api/rules. The page is not a tool call, so a rule never stops it.
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { ModApi, RouteHost, RouteReply } from '../types.js';
-import { checkRules, promptBlock, readRules, suggestCheck, validate, writeRules, type Rule, type RuleHelpers, type Verdict } from './rules.js';
+import { checkRules, MAX_RULES, promptBlock, readRules, suggestCheck, validate, writeRules, type Rule, type RuleHelpers, type Verdict } from './rules.js';
 
 // Fixed, not in rules.json and not switchable: a command that changes the mods, or reaches the rules or mods routes, needs a person (even with
 // auto-approve on), or the agent could remove this mod and every rule with it.
 const GUARD = /\breins(\.cmd|\.exe)?\s+mods\b|\/api\/(rules|mods)/i;
 const GUARD_WORDS = 'Rule: this command changes Reins mods, so a person must say yes.';
 
-const MAX_RULES = 100;
 const bad = (error: string, status = 400): RouteReply => ({ status, body: { error } });
 const NOT_FOUND = bad('Not found.', 404);
 const why = (error: string) => error.replace(/^rules\.json: /, '');
-const broken = (error: string) => `rules.json cannot be read: ${why(error)} Fix it on the Rules page.`;
+const broken = (error: string, home: string) => `rules.json cannot be read: ${why(error)} Fix the file by hand: ${path.join(home, 'rules.json')}.`;
 
 export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 'registerRoute'>): void {
   const { globMatcher, isValidGlob, relPath } = api.core;
@@ -23,7 +23,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
     event: 'PreToolUse',
     check: (host) => (o): Verdict => {
       const { rules, error } = readRules(host.dir); // fresh at each call: a turn-off on the page holds at the next call
-      if (error) return { block: broken(error) };
+      if (error) return { block: broken(error, host.dir) };
       const input = (o.input && typeof o.input === 'object' ? o.input : {}) as Record<string, unknown>;
       const v = checkRules(rules, { tool: o.tool ?? '', input, cwd: o.cwd }, helpers());
       if (v && 'block' in v) return { block: host.redact(v.block) };
@@ -32,12 +32,27 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
     },
   });
 
+  // The words each chat last got (at an engine open, or with a message). The next message carries the current words only when they differ: never on every message.
+  const given = new Map<string, string>();
   api.registerHook({
     event: 'SessionStart',
     check: (host) => (o) => {
       const { rules, error } = readRules(host.dir);
       const context = error ? '' : promptBlock(rules, o.cwd);
+      given.set(o.sessionId, context);
       return context ? { context: host.redact(context) } : undefined;
+    },
+  });
+  api.registerHook({
+    event: 'UserPromptSubmit',
+    check: (host) => (o) => {
+      const { rules, error } = readRules(host.dir);
+      if (error) return undefined; // the tool check blocks every call until the file is fixed
+      const now = promptBlock(rules, o.cwd);
+      const before = given.get(o.sessionId);
+      given.set(o.sessionId, now);
+      if (before === undefined || before === now) return undefined; // no engine open yet (it will say them), or nothing changed
+      return { context: host.redact(now ? `The owner changed the rules. These are the rules now:\n${now}` : 'The owner changed the rules: none are in force now.') };
     },
   });
 
@@ -68,7 +83,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
         const p = str(r.body.path);
         if ((command ?? p) === undefined) return reply(400, { error: 'Give a command or a path to try.' });
         if ([command, p].some((t) => t !== undefined && host.has(t))) return reply(400, { error: 'That text holds a saved key. Take it out.' });
-        if (read.error) return reply(409, { error: broken(read.error) });
+        if (read.error) return reply(409, { error: broken(read.error, host.dir) });
         const tool = command !== undefined ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : 'Read';
         const input = command !== undefined ? { command } : { file_path: p };
         const v = checkRules(read.rules, { tool, input, cwd: str(r.body.cwd) ?? process.cwd() }, h);
@@ -76,7 +91,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
         return 'block' in v ? reply(200, { rule: v.block.replace(/^Blocked by rule: /, ''), do: 'block' }) : reply(200, { rule: v.ask, do: 'ask' });
       }
       if (r.sub === '' && r.method === 'POST') {
-        if (read.error) return reply(409, { error: broken(read.error) });
+        if (read.error) return reply(409, { error: broken(read.error, host.dir) });
         if (read.rules.length >= MAX_RULES) return reply(400, { error: `You have ${MAX_RULES} rules. Delete one first.` });
         const b = r.body;
         const rule = { id: randomUUID().slice(0, 8), words: b.words, on: b.on !== false, do: b.do, ...(str(b.folder) ? { folder: str(b.folder) } : {}), ...(b.check && typeof b.check === 'object' ? { check: b.check } : {}) } as Rule;
@@ -84,7 +99,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
       }
       const at = read.rules.findIndex((x) => x.id === r.sub);
       if (r.sub === '' || (r.method !== 'PUT' && r.method !== 'DELETE')) return NOT_FOUND;
-      if (read.error) return reply(409, { error: broken(read.error) });
+      if (read.error) return reply(409, { error: broken(read.error, host.dir) });
       if (at < 0) return NOT_FOUND;
       if (r.method === 'DELETE') {
         try { writeRules(host.dir, read.rules.filter((_, i) => i !== at)); } catch { return reply(500, { error: 'The rule could not be saved.' }); }

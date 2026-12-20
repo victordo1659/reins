@@ -1321,7 +1321,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // UserPromptSubmit hooks (W24), a plain turn only (a run's step has its own prompt): a block or a Stop sends nothing; their text goes before the message, below.
     let hookText: string | undefined;
     // A matching hook may change the folder: on a plain message it waits for the restore point first (hookRun starts the hook, so ask before calling it).
-    if (!run && pointTake && deps.hooks?.().some((h) => matches(h, 'UserPromptSubmit'))) await pointTake();
+    if (!run && pointTake && deps.hooks?.().some((h) => h.command && matches(h, 'UserPromptSubmit'))) await pointTake();
     const submitted = run ? undefined : hookRun('UserPromptSubmit', { prompt: text });
     if (submitted) {
       const h = await submitted;

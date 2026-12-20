@@ -98,7 +98,7 @@ export function RulesBody({ mods, folders }: SectionProps) {
             <span className="rules-words">{r.words}</span>
             <span className="hint">{r.folder ?? 'All folders'}</span>
             {checkWords(r.check).map((w) => <span key={w} className="hint">{w}</span>)}
-            <span className="hint">{r.do === 'ask' ? 'Ask' : 'Block'}</span>
+            <span className="hint">{!r.check ? 'Prompt only' : r.do === 'ask' ? 'Ask' : 'Block'}</span>
             <button aria-label={`Edit ${r.words}`} onClick={() => edit(r)}>Edit</button>
             <button aria-label={`Delete ${r.words}`} onClick={() => void remove(r)}>Delete</button>
           </li>
@@ -129,6 +129,7 @@ export function RulesBody({ mods, folders }: SectionProps) {
         <div className="btns"><button disabled={!tryText.trim()} onClick={() => void tryIt()}>Try it</button></div>
         {result && <p role="status">{result}</p>}
         {result && tryPath && <p className="hint">A path rule does not read paths inside a shell command.</p>}
+        {result && tryPath && <p className="hint">A path rule does not see files under a folder that Glob or Grep is given.</p>}
       </div>
     </Section>
   );

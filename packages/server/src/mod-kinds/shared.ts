@@ -129,8 +129,8 @@ export const recordWith = (what: 'cond-view' | 'card-view') => (mod: LoadedMod, 
 
 /** Every first segment of /api that core serves (server.ts). A mod route never covers one; mod-routes.test.ts keeps the list exact. */
 export const CORE_ROUTES = ['background', 'check', 'cron', 'drafts', 'editor-state', 'holds', 'jobs', 'kinds', 'learned', 'media', 'memory', 'mods', 'palette', 'parallel', 'pick-folder', 'providers', 'restore', 'running', 'sessions', 'state', 'stream', 'templates', 'workflows'];
-/** The events a tool mod's code may hook (W47). The other three can stop a message, a Stop or a result: they stay with command hooks that a person installs. */
-export const HOOK_EVENTS_OF_MODS = ['PreToolUse', 'SessionStart'];
+/** The events a tool mod's code may hook (W47, F1). The other two (a Stop, a tool's result) stay with command hooks that a person installs. */
+export const HOOK_EVENTS_OF_MODS = ['PreToolUse', 'SessionStart', 'UserPromptSubmit'];
 /** What the URL of a mod route can hold (the server reads `/api/<name>` with this pattern). */
 export const ROUTE_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 

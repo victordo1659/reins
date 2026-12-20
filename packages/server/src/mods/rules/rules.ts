@@ -18,13 +18,17 @@ export type Verdict = { block: string } | { ask: string } | undefined;
 
 const MAX_WORDS = 200;
 const MAX_PATTERN = 300;
-const MAX_RULES = 100;
+export const MAX_RULES = 100;
 const MAX_COMMAND = 10_000;
 const MAX_PROMPT = 4_000;
 const MORE = '- (more rules on the Rules page)';
-// ponytail: each pattern gets a 50 ms vm timer and a call gets 300 ms in all (a sync regex cannot be raced with Stop); a worker thread would lift both limits.
+// ponytail: each pattern gets a 50 ms vm timer, then one more try with 4 times that (a busy machine is slow, a bad pattern stays slow); a call gets 2 s in all
+// (a sync regex cannot be raced with Stop). A worker thread would lift the limits. A save runs the pattern on hard texts (SAVE_MS) and refuses one that is slow.
 const PATTERN_MS = 50;
-const TOTAL_MS = 300;
+const RETRY_MS = 200;
+const TOTAL_MS = 2_000;
+const SAVE_MS = 250;
+const SLOW = 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.';
 
 const file = (home: string) => path.join(home, 'rules.json');
 
@@ -73,20 +77,42 @@ function inScope(r: Rule, cwd: string): boolean {
   return b === a || b.startsWith(a + '/');
 }
 
-/** One regex test, built inside the vm from its source text. Throws on a bad pattern or a timeout. */
-function test(src: string, s: string): boolean {
-  return vm.runInNewContext('new RegExp(src).test(s)', { src, s }, { timeout: PATTERN_MS }) as boolean;
+const isTimeout = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';
+
+/** One vm context for a whole check; a regex is built inside it from its source text. Throws on a bad pattern or a timeout. */
+function tester(): (src: string, s: string, ms?: number) => boolean {
+  const ctx = vm.createContext({ src: '', s: '' }) as { src: string; s: string };
+  return (src, s, ms = PATTERN_MS) => {
+    ctx.src = src;
+    ctx.s = s;
+    return vm.runInContext('new RegExp(src).test(s)', ctx, { timeout: ms }) as boolean;
+  };
 }
 
-/** A path as the glob sees it: resolved from the folder, relative when inside, forward slashes, no case on win32. */
-function relOf(p: string, cwd: string, h: RuleHelpers): string {
-  const rel = slash(h.relPath(path.resolve(cwd, p), cwd));
-  return process.platform === 'win32' ? rel.toLowerCase() : rel;
+/** Texts that make a backtracking pattern show itself: a long run of one thing that ends in something else. */
+const HARD = ['a'.repeat(40) + '!', ' '.repeat(40) + 'x', 'ab'.repeat(25) + '!', '0'.repeat(40) + '/'];
+
+const lower = (rel: string) => (process.platform === 'win32' ? rel.toLowerCase() : rel);
+const real = (p: string): string => {
+  try { return fs.realpathSync(p); } catch { /* not there yet: try its folder */ }
+  try { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } catch { return p; }
+};
+
+/** A path as the glob sees it, as written and as the tool opens it (links followed): resolved from the folder, relative when inside, forward slashes, no case on win32. */
+function relsOf(p: string, cwd: string, h: RuleHelpers): string[] {
+  const abs = path.resolve(cwd, p);
+  const out = [lower(slash(h.relPath(abs, cwd)))];
+  try {
+    const r = lower(slash(h.relPath(real(abs), real(cwd))));
+    if (!out.includes(r)) out.push(r);
+  } catch { /* the as-written path stands alone */ }
+  return out;
 }
 
-/** What the rules say about one tool call. A block beats an ask. A rule that cannot be checked in time blocks. */
-export function checkRules(rules: Rule[], call: { tool: string; input: Record<string, unknown>; cwd: string }, h: RuleHelpers): Verdict {
-  const end = Date.now() + TOTAL_MS;
+/** What the rules say about one tool call. A block beats an ask. A rule that cannot be checked in time blocks. `clock` is the time source (a test's). */
+export function checkRules(rules: Rule[], call: { tool: string; input: Record<string, unknown>; cwd: string }, h: RuleHelpers, clock: () => number = Date.now): Verdict {
+  const end = clock() + TOTAL_MS;
+  const test = tester();
   let ask: string | undefined;
   const cmd = typeof call.input.command === 'string' ? call.input.command.slice(0, MAX_COMMAND) : undefined;
   const p = call.input.file_path ?? call.input.path;
@@ -94,17 +120,22 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
     const c = r.check;
     if (!r.on || !c || (!c.tool && !c.command && !c.path) || !inScope(r, call.cwd)) continue;
     let hit: boolean;
+    // One more try with a longer limit when the first times out: a busy machine passes, a catastrophic pattern still fails.
+    const t = (src: string, s: string) => {
+      try { return test(src, s); } catch (e) { if (!isTimeout(e)) throw e; return test(src, s, RETRY_MS); }
+    };
     try {
-      if (Date.now() > end) throw new Error('budget');
+      if (clock() > end) throw Object.assign(new Error('budget'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' });
       hit = true;
-      if (c.tool) hit = test(`^(?:${c.tool})$`, call.tool);
-      if (hit && c.command) hit = cmd !== undefined && test(c.command, cmd);
+      if (c.tool) hit = t(`^(?:${c.tool})$`, call.tool);
+      if (hit && c.command) hit = cmd !== undefined && t(c.command, cmd);
       if (hit && c.path) {
         const g = process.platform === 'win32' ? c.path.toLowerCase() : c.path;
-        hit = typeof p === 'string' && h.globMatcher(g)(relOf(p, call.cwd, h));
+        const match = h.globMatcher(g);
+        hit = typeof p === 'string' && relsOf(p, call.cwd, h).some((rel) => match(rel));
       }
-    } catch {
-      return { block: `Reins could not check the rule "${r.words}" in time, so the call was blocked. Fix its pattern on the Rules page.` };
+    } catch (e) {
+      return { block: isTimeout(e) ? SLOW : 'A rule could not be checked, so the call was blocked. Fix its pattern on the Rules page.' };
     }
     if (!hit) continue;
     if (r.do === 'block') return { block: `Blocked by rule: ${r.words}` };
@@ -119,6 +150,11 @@ export function validate(r: Rule, h: RuleHelpers): { error?: string; warning?: s
   if (r.words.length > MAX_WORDS) return { error: `Keep the rule to ${MAX_WORDS} characters.` };
   if (/[\r\n]/.test(r.words)) return { error: 'Write the rule in one line.' };
   if (r.do !== 'block' && r.do !== 'ask') return { error: 'Choose Block or Ask.' };
+  // Everything readRules checks, so a save can never write a file that readRules then refuses.
+  if (typeof r.id !== 'string' || !r.id) return { error: 'The rule has no id.' };
+  if (typeof r.on !== 'boolean') return { error: 'On must be true or false.' };
+  if (r.folder !== undefined && typeof r.folder !== 'string') return { error: 'The folder must be text.' };
+  if (r.check !== undefined && (!r.check || typeof r.check !== 'object' || Array.isArray(r.check))) return { error: 'The check is not valid.' };
   const c = r.check;
   const texts = [r.words, r.folder, c?.tool, c?.command, c?.path];
   if (h.has && texts.some((t) => typeof t === 'string' && h.has!(t))) return { error: 'That rule holds a saved key. Take it out.' };
@@ -132,6 +168,11 @@ export function validate(r: Rule, h: RuleHelpers): { error?: string; warning?: s
       if (!h.isValidGlob(v)) return { error: 'The path pattern is not a valid path pattern.' };
     } else {
       try { new RegExp(k === 'tool' ? `^(?:${v})$` : v); } catch { return { error: `The ${k} pattern is not valid.` }; }
+      // A pattern that backtracks without end is refused here, where a person can fix it, not met later as a block.
+      const test = tester();
+      for (const s of HARD) {
+        try { test(k === 'tool' ? `^(?:${v})$` : v, s, SAVE_MS); } catch (e) { if (isTimeout(e)) return { error: `The ${k} pattern is too slow. Make it simpler.` }; }
+      }
     }
   }
   return c.tool === '.*' ? { warning: 'This rule stops every tool.' } : {};

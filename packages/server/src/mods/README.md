@@ -535,7 +535,7 @@ export default function activate(api) {
 
 ### Hooks in code (`provides.hooks`)
 
-A tool mod may check tool calls with its own code. `provides.hooks` lists the events (`PreToolUse` and `SessionStart` only) and `activate(api)` calls `api.registerHook({ event, check })` for each. A mod may list hooks and no tools. The trust prompt says `It checks tool calls before they run.`
+A tool mod may check tool calls with its own code. `provides.hooks` lists the events (`PreToolUse`, `SessionStart` and `UserPromptSubmit` only) and `activate(api)` calls `api.registerHook({ event, check })` for each. A mod may list hooks and no tools. The trust prompt says `It checks tool calls before they run.`
 
 ```js
 export default function activate(api) {
@@ -543,11 +543,11 @@ export default function activate(api) {
 }
 ```
 
-- `check(host)` is called once and gives `(o) => verdict`. `host` is the same as for a route. `o` is `{ event, sessionId, cwd, tool, input, ... }` with the input as the model wrote it. The verdict is `{ block, ask, context }` or nothing. `block` stops the call and its words are the result the model sees. `ask` (PreToolUse) needs a person's yes; a block beats it. `context` adds words at the start of a chat (SessionStart).
+- `check(host)` is called once and gives `(o) => verdict`. `host` is the same as for a route. `o` is `{ event, sessionId, cwd, tool, input, ... }` with the input as the model wrote it. The verdict is `{ block, ask, context }` or nothing. `block` stops the call and its words are the result the model sees. `ask` (PreToolUse) needs a person's yes; a block beats it. `context` adds words at the start of a chat (SessionStart) or before a message (UserPromptSubmit; `o.sessionId` says which chat, and a check should add words only when they changed).
 - Fail closed. A check that throws or rejects blocks the call with `The rule check failed: <words>`. On SessionStart it is a note. Every text goes through the key hider. A Stop ends a check that is still waiting.
 - These hooks run first, in mod `order`, in the same list as command hooks (which run after them). A block in one ends the list.
-- `UserPromptSubmit`, `Stop` and `PostToolUse` cannot be hooked from code: a mod that lists or registers one is refused. Only a tool mod can register a hook.
-- `reins run` now runs PreToolUse hooks too (it ran none before), command hooks included. In `reins run` a verdict of `ask` blocks, because it cannot ask yet.
+- `Stop` and `PostToolUse` cannot be hooked from code: a mod that lists or registers one is refused. Only a tool mod can register a hook.
+- `reins run` now runs PreToolUse hooks too (it ran none before), command hooks included. In `reins run` a verdict of `ask` is asked on the terminal.
 
 ### What a tool run gets (`ToolRunCtx`)
 
@@ -567,11 +567,13 @@ Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:
 
 ### Rules (the bundled `rules` mod)
 
-The owner's rules live in `rules.json` in the Reins home and are edited on Settings > Rules (`/api/rules`). A rule has words, On or Off, Block or Ask, an optional folder, and an optional check (a tool name, a command pattern, a path pattern). The words of every rule that is on go into the prompt at the start of a chat. A rule with a check is tested before each tool runs, in a chat, a subagent and `reins run`: Block stops the call and the model reads `Blocked by rule: <words>`; Ask needs a person's yes, even with auto-approve on.
+The owner's rules live in `rules.json` in the Reins home and are edited on Settings > Rules (`/api/rules`). A rule has words, On or Off, Block or Ask, an optional folder, and an optional check (a tool name, a command pattern, a path pattern). The words of every rule that is on go into the prompt at the start of a chat, and again with the next message when `rules.json` has changed since this chat last got them (never on every message). A rule with a check is tested before each tool runs, in a chat, a subagent and `reins run`: Block stops the call and the model reads `Blocked by rule: <words>`; Ask needs a person's yes, even with auto-approve on.
 
-- A file that cannot be read blocks every tool call until it is fixed.
-- A command that runs `reins mods ...` or names `/api/rules` or `/api/mods` always asks a person. This is fixed: it is not in the file and cannot be turned off, so the agent cannot remove the mod.
-- The mod is required: it cannot be removed or turned off.
+- A file that cannot be read blocks every tool call until it is fixed by hand (the words name the file). A save from the page can no longer write such a file.
+- A rule check has a time limit per pattern and a larger one for the call. A pattern that would take too long is refused when the rule is saved. If a check still runs out of time, the call is blocked with "a rule check took too long".
+- A command that runs `reins mods ...` or names `/api/rules` or `/api/mods` always asks a person. This is fixed: it is not in the file and cannot be turned off. It is a plain word match, so it is a guard rail, not a lock.
+- The mod is required: it cannot be removed or turned off. That is what keeps the agent from removing it.
+- Playbook command steps and conditions are not tool calls, so no rule checks them. `reins run` gets no rule words in its prompt.
 - A path rule does not read paths inside a shell command, and does not see files under a folder that Glob or Grep is given.
 
 ## Search mods

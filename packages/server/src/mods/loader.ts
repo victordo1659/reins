@@ -546,7 +546,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
     registerHook: live((h: { event: HookEventOfMod; check: HookFactory }) => {
       if (kindId !== 'tool') throw new Error(`\`registerHook\` is for tool mods; this is a ${kindId} mod.`);
       if (typeof h !== 'object' || h === null) throw new Error('registerHook needs an object with an `event` and a `check`.');
-      if (h.event !== 'PreToolUse' && h.event !== 'SessionStart') throw new Error(`\`registerHook\` can hook PreToolUse or SessionStart, not ${show(h.event)}.`);
+      if (h.event !== 'PreToolUse' && h.event !== 'SessionStart' && h.event !== 'UserPromptSubmit') throw new Error(`\`registerHook\` can hook PreToolUse, SessionStart or UserPromptSubmit, not ${show(h.event)}.`);
       has('hooks', h.event, 'the hook event');
       if (typeof h.check !== 'function') throw new Error('registerHook needs a `check` function.');
       const id = String(raw.id);

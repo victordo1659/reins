@@ -1656,7 +1656,7 @@
       ],
       "packages/server/src/learn-pass.ts": [
         "export function passRoom(home: string, settings: { dayPasses: number; dayUsd: number }, now = Date.now()): { stop: string } | { maxUsd1: number; maxUsd2: number } {",
-        "if (dayPasses(home, now) >= settings.dayPasses || spent >= settings.dayUsd) return { stop: DAY_LIMIT };"
+        "if ((settings.dayPasses > 0 && dayPasses(home, now) >= settings.dayPasses) || (settings.dayUsd > 0 && spent >= settings.dayUsd)) return { stop: DAY_LIMIT };"
       ],
       "packages/server/src/learn-signals.ts": [
         "export interface Signal { n: number; signal: 'stop' | 'rule' }",

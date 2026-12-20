@@ -105,7 +105,25 @@ describe('/api/rules', () => {
     await w.say(id, 'go');
     await w.settled(id, 1);
     const results = toolResults(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body);
-    expect(results[0]!.content).toBe('rules.json cannot be read: the file is not valid JSON. Fix it on the Rules page.');
+    const words = `rules.json cannot be read: the file is not valid JSON. Fix the file by hand: ${path.join(dir, 'rules.json')}.`;
+    expect(results[0]!.content).toBe(words);
+    expect((await call(w, 'POST', '/api/rules', RULE)).json.error).toBe(words);
+  });
+
+  it('a PUT that would write a file readRules refuses is refused, and tools still run', async () => {
+    const w = await bootLoop([{ tools: [{ name: 'Read', input: { file_path: 'reins-no-such-file.txt' } }], text: 'done' }]);
+    const id = (await call(w, 'POST', '/api/rules', RULE)).json.id as string;
+    const before = fs.readFileSync(file(w), 'utf8');
+    for (const bad of [{ on: 'yes' }, { folder: 5 }, { check: 'x' }]) {
+      const r = await call(w, 'PUT', `/api/rules/${id}`, bad);
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(fs.readFileSync(file(w), 'utf8')).toBe(before);
+    const s = await w.session();
+    await w.say(s, 'go');
+    await w.settled(s, 1);
+    const results = toolResults(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages')).at(-1)!.body);
+    expect(results[0]!.content).not.toContain('cannot be read');
   });
 
   it('the mod is required: it cannot be removed through /api/mods', async () => {

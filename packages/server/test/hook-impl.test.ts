@@ -77,8 +77,15 @@ describe('registerHook in the loader', () => {
     expect(m.registry.entries('hook-impl')).toHaveLength(0);
   });
 
-  it('UserPromptSubmit, Stop and PostToolUse are refused, in the manifest and in the code', async () => {
-    for (const ev of ['UserPromptSubmit', 'Stop', 'PostToolUse']) {
+  it('UserPromptSubmit is allowed too (F1: the rules mod says changed rules with the next message)', async () => {
+    const h = homeWith({ talker: hookMod('talker', 'UserPromptSubmit', 'return undefined;', { provides: { hooks: ['UserPromptSubmit'] } }) });
+    const m = await load(h);
+    expect(problemsOf(m, 'talker')).toBe('');
+    expect(m.registry.entries('hook-impl')).toHaveLength(1);
+  });
+
+  it('Stop and PostToolUse are refused, in the manifest and in the code', async () => {
+    for (const ev of ['Stop', 'PostToolUse']) {
       const listed = homeWith({ x: hookMod('x', ev, 'return undefined;', { provides: { hooks: [ev] } }) });
       const m = await load(listed);
       expect(problemsOf(m, 'x'), ev).toContain(ev);

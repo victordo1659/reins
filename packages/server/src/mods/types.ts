@@ -376,7 +376,7 @@ export type RouteFactory = (host: RouteHost) => (r: RouteReq) => Promise<RouteRe
 /** What the server keeps for a route: the factory and the mod that holds it. */
 export interface RegisteredRoute { mod: string; factory: RouteFactory }
 /** W47: what a tool mod hands `registerHook`: the event (a rule can stop a tool call or add words at the start of a chat, nothing else), and the check's factory. */
-export type HookEventOfMod = 'PreToolUse' | 'SessionStart';
+export type HookEventOfMod = 'PreToolUse' | 'SessionStart' | 'UserPromptSubmit';
 export type HookFactory = (host: RouteHost) => NonNullable<Hook['check']>;
 /** What the server keeps for an in-process hook: its mod's name and order (the hook list is in mod `order`), the event and the factory. */
 export interface RegisteredHook { mod: string; label: string; order: number; event: HookEventOfMod; factory: HookFactory }

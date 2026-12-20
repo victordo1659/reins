@@ -85,7 +85,27 @@ describe('checkRules', () => {
     const t = Date.now();
     const v = call([bad], 'Bash', { command: 'a'.repeat(40) + 'b' });
     expect(Date.now() - t).toBeLessThan(1000);
-    expect(v).toEqual({ block: 'Reins could not check the rule "Slow one" in time, so the call was blocked. Fix its pattern on the Rules page.' });
+    expect(v).toEqual({ block: 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.' });
+  });
+  it('a clock past the total budget blocks with "a rule check took too long", not the next rule', () => {
+    const quiet = (n: number): Rule => ({ id: 'q' + n, words: 'Rule number ' + n, on: true, do: 'block', check: { command: 'zzz' + n } });
+    let t = 0;
+    const v = checkRules([quiet(1), quiet(2), quiet(3)], { tool: 'Bash', input: { command: 'ls' }, cwd }, h, () => (t += 1500));
+    expect(v).toEqual({ block: 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.' });
+    expect(JSON.stringify(v)).not.toContain('Rule number');
+  });
+  it('a slow machine does not block 100 fine rules (10 ms per rule on the clock)', () => {
+    const fine = Array.from({ length: 100 }, (_, i): Rule => ({ id: 'f' + i, words: 'Fine ' + i, on: true, do: 'block', check: { command: 'zzz' + i } }));
+    let t = 0;
+    expect(checkRules(fine, { tool: 'Bash', input: { command: 'ls' }, cwd }, h, () => (t += 10))).toBeUndefined();
+  });
+  it('a path rule follows a link: a junction into secret/ is caught', () => {
+    const r: Rule = { id: 'r', words: 'Keep out of secret', on: true, do: 'block', check: { path: 'secret/**' } };
+    fs.mkdirSync(path.join(cwd, 'secret'), { recursive: true });
+    const link = path.join(cwd, 'innocent-link');
+    fs.symlinkSync(path.join(cwd, 'secret'), link, 'junction');
+    expect(call([r], 'Read', { file_path: 'innocent-link/x.txt' })).toEqual({ block: 'Blocked by rule: Keep out of secret' });
+    expect(call([r], 'Read', { file_path: 'public/x.txt' })).toBeUndefined();
   });
   it('100 bad rules end within the total budget', () => {
     const bad = Array.from({ length: 100 }, (_, i): Rule => ({ id: 'r' + i, words: 'Slow ' + i, on: true, do: 'ask', check: { command: '(a+)+$' } }));
@@ -112,6 +132,18 @@ describe('validate', () => {
     expect(ok({ command: 'a'.repeat(301) }).error).toBeTruthy();
     expect(ok(undefined, 'use sk-secret here').error).toBeTruthy();
     expect(ok({ command: 'ok' }).error).toBeUndefined();
+  });
+  it('refuses a pattern that backtracks without end, where it is saved', () => {
+    expect(ok({ command: '(a+)+$' }).error).toBe('The command pattern is too slow. Make it simpler.');
+    expect(ok({ tool: '(a+)+$' }).error).toBe('The tool pattern is too slow. Make it simpler.');
+  });
+  it('refuses a field that readRules would refuse', () => {
+    const base = { id: 'r', words: 'A rule', on: true, do: 'block' } as const;
+    expect(validate({ ...base, on: 'yes' as never }, h).error).toBe('On must be true or false.');
+    expect(validate({ ...base, folder: 5 as never }, h).error).toBe('The folder must be text.');
+    expect(validate({ ...base, check: 'x' as never }, h).error).toBe('The check is not valid.');
+    expect(validate({ ...base, id: '' }, h).error).toBe('The rule has no id.');
+    expect(validate({ ...base }, h).error).toBeUndefined();
   });
   it('tool .* saves with a warning', () => {
     expect(ok({ tool: '.*' })).toEqual({ warning: 'This rule stops every tool.' });

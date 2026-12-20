@@ -113,13 +113,12 @@ describe('a rule in a real chat', () => {
 });
 
 describe('the fixed check on the mods and rules routes', () => {
-  // The card needs the engine to take an `ask` from a hook as a question a person answers (W47 T3). Until that lands in this branch the case is skipped.
-  const engine = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'loop', 'engine.ts'), 'utf8');
-  it.skipIf(!engine.includes('human: true'))('with auto-approve on, `reins mods remove rules` gets a card and the mod stays on', async () => {
+  it('with auto-approve on, `reins mods remove rules` gets a card and the mod stays on', async () => {
     const w = await boot([{ tools: [shell('reins mods remove rules')], text: 'done' }]);
     const id = await w.session();
     await w.say(id, 'remove it');
     const q = await askedQuestion(w.store, id, 'tool');
+    expect(q.human).toBe(true);
     expect(q.prompt + (q.detail ?? '')).toContain('Rule: ');
     expect((await post(w, `/api/sessions/${id}/answer`, { questionId: q.id, answer: 'n' })).status).toBe(200);
     await w.settled(id, 1, 30_000);
