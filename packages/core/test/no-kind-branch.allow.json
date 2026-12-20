@@ -696,7 +696,7 @@
         "const fellFrom = was ?? { provider: row.engine, model: row.model ?? '', ...(row.effort ? { effort: row.effort } : {}) };",
         "tried.push(`${modelName({ provider: cur.provider, model: cur.modelId })} (${why})`);",
         "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine, model: cur.model ?? undefined, effort: undefined }, { step: 'ask', model: want, ...(effort0 ? { reasoning: effort0 } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };",
-        "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
+        "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });",
         "const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };",
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
         "...(t.model ? { model: t.model } : {}),",
@@ -706,7 +706,7 @@
         "function learnModel(): { provider: string; model?: string; effort?: string; capped: boolean } | { skip: string } {",
         "const want = 'role' in picked ? onRole(picked.role) : 'small' in picked ? `${cur.engine}:${picked.small}` : 'model' in picked ? `${cur.engine}:${picked.model}` : undefined;",
         "const r = want ? resolveSubagent(checkEnv(), { provider: cur.engine }, { step: 'learn', model: want, ...(effort ? { reasoning: effort } : {}) }) : { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}) };",
-        "const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {} });",
+        "const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });",
         "const why: Lesson = { why: { signal: from.signal ?? 'model', quote: from.owner.slice(0, 200) }, saved: () => { saved = true; } };",
         "function settings(p: { autoApprove?: boolean; title?: string; model?: string; provider?: string; estimate?: number | undefined; label?: string; source?: 'table' | 'catalog'; effort?: string; effortLabel?: string; capUsd?: number; approve?: 'fence'; chatAuto?: boolean | null }): Ack {"
       ],

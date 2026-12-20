@@ -215,7 +215,7 @@ export async function askTool(io: DriveIo, req: ToolRequest, title?: string, ful
   const more = chars.length > PROMPT_CHARS ? ` (${i.command !== undefined ? 'command' : 'text'} continues, ${chars.length - PROMPT_CHARS} more characters, all shown below)` : '';
   const w = io.words?.(req.tool, req.input ?? {});
   const plain = w && hide(w.text) + (w.more > 0 ? ` (${w.more} more characters, see Details)` : long ? ' (see Details)' : '');
-  const a = await io.ask({ id: questionId(), kind: 'tool', ...(plain !== undefined ? { plain } : {}), prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
+  const a = await io.ask({ id: questionId(), kind: 'tool', ...(plain !== undefined ? { plain } : {}), prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(req.human ? { human: true as const } : {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
   if (a !== null && /^(y|yes)$/i.test(a)) return { behavior: 'allow' };
   const reason = a?.replace(/^(n|no)\b\s*/i, '').trim();
   return { behavior: 'deny', message: reason ? `The user said no: ${reason}` : 'The user said no.' };

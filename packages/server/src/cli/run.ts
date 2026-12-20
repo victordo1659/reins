@@ -64,12 +64,12 @@ export const command: CliCommand = {
     // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
     const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
     const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(store, 'shellWriteGuard'); } };
-    // W47: the hooks of the mods that are on, as a chat has them (PreToolUse only; `reins run` had none, and command hooks now run here too). A rule that asks is a block here until `reins run` can ask.
+    // W47: the hooks of the mods that are on, as a chat has them (PreToolUse only; `reins run` had none, and command hooks now run here too). A rule that asks is put to the terminal as a question.
     const preTool: NonNullable<Parameters<typeof engineOf>[0]['preTool']> = async (tool, input, _id, signal) => {
       const list = hookListOf(mods, dir, { dir, chat: () => undefined, findText: () => [], redact: (s) => redactor.redact(s), has: (s) => redactor.has(s) }).filter((x) => matches(x, 'PreToolUse', tool));
       if (!list.length) return undefined;
       const a = await runHooks(list, { event: 'PreToolUse', sessionId: 'run', cwd: c.cwd, env: c.children, redactAll: (s) => redactor.redact(s), signal, tool, input });
-      return a.block ?? (a.ask ? `A person must say yes to this, and reins run cannot ask: ${a.ask}` : undefined);
+      return a.block ?? (a.ask ? { ask: a.ask } : undefined);   // a person answers on the terminal; `--yes` never does, and no terminal is a no
     };
     const h = startRunCli({
       kinds: kindVersions(mods),

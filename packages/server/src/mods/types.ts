@@ -63,10 +63,10 @@ export interface EngineHost {
   /** What the memory backend adds for this session (the tools the loop offers, 7.2). None: nothing. */
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
   /**
-   * W24 hooks. Asked for each call that passed `prepare`, before the card; a reason blocks the call (the agent reads it as the result).
+   * W24 hooks. Asked for each call that passed `prepare`, before the card; a reason blocks the call (the agent reads it as the result); `{ ask }` puts the call to a person (a card no auto-approve answers).
    * None: no hook, no cost. Never throws into the engine; `signal` ends the wait on Stop.
    */
-  preTool?: (tool: string, input: unknown, id: string | undefined, signal: AbortSignal) => Promise<string | undefined>;
+  preTool?: (tool: string, input: unknown, id: string | undefined, signal: AbortSignal) => Promise<string | { ask: string } | undefined>;
   /** W24 hooks. Asked after a call's result, before it is settled; a reason is added to the result. */
   postTool?: (tool: string, input: unknown, output: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Says one thing to the user in the chat (a login refreshed but not saved). None: nothing is said. */
