@@ -399,7 +399,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
-  const catalogOf = (p: ProviderView): CatalogModel[] => (p.catalog ? catalog?.models(p.catalog) ?? [] : []);
+  const NO_SECRETS: ReturnType<typeof readSecrets> = new Map();
+  const NO_CATALOG: CatalogModel[] = [];
+  const catalogOf = (p: ProviderView): CatalogModel[] => (p.catalog ? catalog?.models(p.catalog) ?? NO_CATALOG : NO_CATALOG);
   // The live lists (spec 7.2) go through the host's `send` only, and a keyed provider's only once its consent is recorded.
   // Consent is the store's: (provider id, origin of its base address), kept like folder trust. A test may inject a seam instead.
   const consentStore: ConsentStore = { has: (id, origin) => o.store.hasConsent(id, origin), grant: (id, origin) => o.store.grantConsent(id, origin), revoke: (id) => o.store.revokeConsent(id) };
@@ -410,7 +412,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     consented: (provider) => asks(provider) === undefined,
     holdsSecret: (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
   });
-  const list = (p: ProviderView) => listModels(p, catalogOf(p), readSetting(o.store, 'pickerLimit'), live.ids(p.id));
+  // The model list of a provider, kept until one of what it is made of changes: the provider as installed (a new view after a mod change), the catalog, the live ids or the limit.
+  const listed = new WeakMap<ProviderView, { cat: CatalogModel[]; ids: string; limit: unknown; out: PickerModel[] }>();
+  const list = (p: ProviderView): PickerModel[] => {
+    const cat = catalogOf(p), limit = readSetting(o.store, 'pickerLimit'), ids = live.ids(p.id).join('\n');
+    const had = listed.get(p);
+    if (had && had.cat === cat && had.ids === ids && had.limit === limit) return had.out;
+    const out = listModels(p, cat, limit, live.ids(p.id));
+    listed.set(p, { cat, ids, limit, out });
+    return out;
+  };
   const token = randomBytes(32).toString('hex');
   const sessions = new Map<string, Session>();
   // One warm process: the chat warmed last. Warming another chat drops this one's engine if no turn has used it.
@@ -852,7 +863,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return key === 'missing' ? 'needs-key' : key === 'none' ? 'keyless' : 'installed';
   };
   const groups = (): ProviderGroup[] => providers.filter((p) => deps.providers!.installed(p.id)).map((p) => {
-    const consent = providerStatus(modEnv(), p.id)?.consent;
+    const consent = providerStatus(modEnv(), p.id, NO_SECRETS)?.consent; // only the consent is used here, not the key
     return { id: p.id, label: p.label, status: statusOf(p.id), ...(consent ? { consent } : {}), models: list(p) };
   });
 

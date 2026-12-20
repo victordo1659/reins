@@ -132,6 +132,10 @@ export function homeSkillDir(home: string, name: string): string | undefined {
 
 /** The skill folders below `root` to DEPTH: a folder with SKILL.md is a skill and is not entered. Dot entries are skipped; only a top-level entry may be a link, and only when `links` (the user's own folder). */
 function scan(root: string, links: boolean): string[] {
+  const key = `${links}|${root}`;
+  const hit = SCANS.get(key);
+  if (hit && [...hit.seen].every(([d, m]) => mtimeOf(d) === m)) return hit.out;
+  const seen = new Map<string, number>([[root, mtimeOf(root)]]);
   const out: string[] = [];
   const go = (dir: string, level: number) => {
     let names: string[];
@@ -142,13 +146,21 @@ function scan(root: string, links: boolean): string[] {
       try {
         if (!(level === 1 && links ? fs.statSync(p) : fs.lstatSync(p)).isDirectory()) continue;
       } catch { continue; }
+      seen.set(p, mtimeOf(p));
       if (isFile(path.join(p, 'SKILL.md'))) out.push(p);
       else if (level < DEPTH) go(p, level + 1);
     }
   };
   go(root, 1);
+  // A folder changed in the last second is not trusted yet: a coarse clock could hide the next change in the same tick.
+  if ([...seen.values()].every((m) => m < Date.now() - 1000)) SCANS.set(key, { seen, out });
+  else SCANS.delete(key);
   return out;
 }
+
+/** The folder lists `scan` found, valid while every folder it looked at keeps its modified time (a skill added or removed changes its parent's). SKILL.md files are still read on every call. */
+const SCANS = new Map<string, { seen: Map<string, number>; out: string[] }>();
+const mtimeOf = (d: string): number => { try { return fs.statSync(d).mtimeMs; } catch { return -1; } };
 
 /**
  * Every skill: `<home>/skills` first, then the sources the agent reads (project folders), then the Browse sources, each in order.
