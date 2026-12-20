@@ -8,6 +8,7 @@ import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
 import { PHASE, thinkingWords, type RunView } from './runState.js';
+import type { Pending } from './sending.js';
 import { isFresh, type Sess } from './state.js';
 import { useTick } from './timeChips.js';
 
@@ -142,7 +143,8 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, pending = [], open, onToggle, onBlock, logRef, onScroll }: {
+  pending?: Pending[]; // messages sent that no server row shows yet: drawn dimmed as the person's own message
   sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
   onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
@@ -172,9 +174,10 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, open,
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span>{f.now && !runLine && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
-      {f.pieces.length === 0 && sentAt === undefined && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
+      {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
         {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
+        {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}
         {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
       </ol>
     </div>
