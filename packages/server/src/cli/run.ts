@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { CliCommand } from '../cli-command.js';
 import { checkEnvFrom, defaultProviderOf, makeEngineFrom, providerViews } from '../engines.js';
 import { sharedFallback } from '../fallback.js';
+import { hookListOf, matches, runHooks } from '../hooks.js';
 import { parseModel } from '../models.js';
 import { roleModel, rolesOf } from '../roles.js';
 import { missingProviderWords, resolveSubagent, runChecks } from '../run-checks.js';
@@ -63,6 +64,13 @@ export const command: CliCommand = {
     // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
     const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
     const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(store, 'shellWriteGuard'); } };
+    // W47: the hooks of the mods that are on, as a chat has them (PreToolUse only; `reins run` had none, and command hooks now run here too). A rule that asks is a block here until `reins run` can ask.
+    const preTool: NonNullable<Parameters<typeof engineOf>[0]['preTool']> = async (tool, input, _id, signal) => {
+      const list = hookListOf(mods, dir, { dir, chat: () => undefined, findText: () => [], redact: (s) => redactor.redact(s), has: (s) => redactor.has(s) }).filter((x) => matches(x, 'PreToolUse', tool));
+      if (!list.length) return undefined;
+      const a = await runHooks(list, { event: 'PreToolUse', sessionId: 'run', cwd: c.cwd, env: c.children, redactAll: (s) => redactor.redact(s), signal, tool, input });
+      return a.block ?? (a.ask ? `A person must say yes to this, and reins run cannot ask: ${a.ask}` : undefined);
+    };
     const h = startRunCli({
       kinds: kindVersions(mods),
       skills: () => findSkills({ home: dir, cwd: c.cwd, sources: skillSourcesOf(mods), env: io.env }),
@@ -77,7 +85,7 @@ export const command: CliCommand = {
       yes: flags.yes === true,
       fullDetail: true,
       refuse: (w, resolveBlock) => runChecks(env, { provider, model }, w, resolveBlock),
-      makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, ...cb }),
+      makeEngine: (cb) => engineOf({ provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}), settings, preTool, ...cb }),
       subagentEngine: (s, cb) => {
         // W34 (D8): the step's own `model`, else its `role` (or its kind's default role) when the map has a model for it now, else the CLI's model.
         const kindRole = s.kind ? (mods.registry.list('step') as Array<{ manifest?: { provides?: { steps?: string[] }; defaultRole?: string } }>).find((m) => m.manifest?.provides?.steps?.includes(s.kind!))?.manifest?.defaultRole : undefined;
@@ -91,7 +99,7 @@ export const command: CliCommand = {
         const on = byRole && !('words' in byRole) ? byRole : undefined;
         const r = resolveSubagent(env, { provider, model, effort }, on ? { ...s, model: `${on.provider}:${on.model}`, ...(s.reasoning === undefined && on.effort ? { reasoning: on.effort } : {}) } : s);
         if ('error' in r) return r;
-        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };
+        return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, preTool, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };
       },
     });
     const onSigint = () => h.sigint();

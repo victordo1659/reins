@@ -533,6 +533,22 @@ export default function activate(api) {
 - A route gets nothing the token does not already guard. The Host, Origin and token checks run before it, as for every `/api` path. The reply goes through the key hider. A throw answers 500 "Internal error." with no words from the error.
 - A step, scheduler or channel mod cannot list routes.
 
+### Hooks in code (`provides.hooks`)
+
+A tool mod may check tool calls with its own code. `provides.hooks` lists the events (`PreToolUse` and `SessionStart` only) and `activate(api)` calls `api.registerHook({ event, check })` for each. A mod may list hooks and no tools. The trust prompt says `It checks tool calls before they run.`
+
+```js
+export default function activate(api) {
+  api.registerHook({ event: 'PreToolUse', check: (host) => (o) => (o.tool === 'Write' ? { block: 'Not here.' } : undefined) });
+}
+```
+
+- `check(host)` is called once and gives `(o) => verdict`. `host` is the same as for a route. `o` is `{ event, sessionId, cwd, tool, input, ... }` with the input as the model wrote it. The verdict is `{ block, ask, context }` or nothing. `block` stops the call and its words are the result the model sees. `ask` (PreToolUse) needs a person's yes; a block beats it. `context` adds words at the start of a chat (SessionStart).
+- Fail closed. A check that throws or rejects blocks the call with `The rule check failed: <words>`. On SessionStart it is a note. Every text goes through the key hider. A Stop ends a check that is still waiting.
+- These hooks run first, in mod `order`, in the same list as command hooks (which run after them). A block in one ends the list.
+- `UserPromptSubmit`, `Stop` and `PostToolUse` cannot be hooked from code: a mod that lists or registers one is refused. Only a tool mod can register a hook.
+- `reins run` now runs PreToolUse hooks too (it ran none before), command hooks included. In `reins run` a verdict of `ask` blocks, because it cannot ask yet.
+
 ### What a tool run gets (`ToolRunCtx`)
 
 Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:

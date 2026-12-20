@@ -738,7 +738,7 @@
       ],
       "packages/server/src/cli/run.ts": [
         "const r = resolveSubagent(env, { provider, model, effort }, on ? { ...s, model: `${on.provider}:${on.model}`, ...(s.reasoning === undefined && on.effort ? { reasoning: on.effort } : {}) } : s);",
-        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };"
+        "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, preTool, ...cb }), ...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };"
       ],
       "packages/server/src/parallel-plain.ts": [
         "tasks: Array<{ name: string; prompt: string; files: []; model?: string; effort?: string; role?: string; why?: string }>;",
@@ -1331,7 +1331,8 @@
         "const failedOf = (run?: ParallelView) => new Set(run?.job?.notMerged.filter((n) => n.why.startsWith('failed')).map((n) => n.name));"
       ],
       "packages/server/src/cli/run.ts": [
-        "name: 'run',"
+        "name: 'run',",
+        "const a = await runHooks(list, { event: 'PreToolUse', sessionId: 'run', cwd: c.cwd, env: c.children, redactAll: (s) => redactor.redact(s), signal, tool, input });"
       ],
       "packages/server/src/session.ts": [
         "log('note', { text: `Started ${tasks.length} tasks in parallel: ${redactText(tasks.map((x) => x.name).join(', '))}.`, run: sb.id });",

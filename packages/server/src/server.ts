@@ -19,7 +19,7 @@ import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { findByCode, listChanges, matchCode, NO_CHANGE, undoChange } from './learn-log.js';
 import { learnedList, unknownCode, TWO_CODES } from './learn-words.js';
 import { readSecrets, type Redactor } from './secrets.js';
-import type { Hook } from './hooks.js';
+import { hookListOf, type Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
 import { sharedFallback } from './fallback.js';
@@ -514,16 +514,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       await Promise.all([...mcpFolders].filter((f) => !open.has(norm(f))).map((f) => { mcpFolders.delete(f); return mcpPool.release(f); }));
     },
   };
-  // W24 hooks: every hook of the mods that are on and trusted, in mod `order` then list order, read at each use so a reload counts. `{dir}` is the published copy.
-  const hookOrder = (m: LoadedMod) => { const n = (m.manifest as { order?: unknown }).order; return typeof n === 'number' ? n : 100; };
-  const hookList = (): Hook[] => mods.registry.ids('hook').map((id) => mods.registry.get<LoadedMod>('hook', id)!).filter((m) => isObject(m.manifest) && Array.isArray(m.manifest.hooks))
-    .sort((a, b) => hookOrder(a) - hookOrder(b))
-    .flatMap((m) => (m.manifest as { hooks: Array<Record<string, unknown>> }).hooks.filter(isObject).map((h) => ({
-      event: h.event, label: labelOf(m, m.manifest as Record<string, unknown>), command: h.command,
-      ...(typeof h.matcher === 'string' ? { matcher: h.matcher } : {}),
-      ...(typeof h.timeout === 'number' ? { timeout: h.timeout } : {}),
-      ...(m.hash ? { dir: path.join(o.dir, 'mod-cache', m.hash) } : {}),
-    }) as unknown as Hook));
+  // W24 hooks, W47: every hook of the mods that are on and trusted (hooks.ts: in-process first, then command hooks), read at each use so a reload counts.
+  const hookList = (): Hook[] => hookListOf(mods, o.dir, routeHost);
   const restore = createRestore({ home: o.dir, env: children, settings: () => readRestore(o.store) });
   // The project's confirmed check lives in a setting keyed by the folder (a hash, as the memory folder answer is).
   const checkKey = (cwd: string) => `check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`;

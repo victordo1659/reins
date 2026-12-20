@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matches, runHooks, tag, type Hook, type HookCall, type HookEvent } from '../src/hooks.js';
 
 const KEY = 'sk-test-SECRET-1234567890';
@@ -191,5 +191,71 @@ describe('several hooks, {dir}, Stop', () => {
     ac.abort();
     await run([hook(`require('fs').writeFileSync(${JSON.stringify(trail)}, 'x');`)], 'PreToolUse', { tool: 'Bash', signal: ac.signal });
     expect(fs.existsSync(trail)).toBe(false);
+  });
+});
+
+// W47 T1: a hook whose code is in the process (`check`) goes through the same loop as a command hook.
+describe('a check hook (in-process)', () => {
+  const chk = (check: NonNullable<Hook['check']>, o: Partial<Hook> = {}): Hook => ({ event: 'PreToolUse', label: 'rules', check, ...o });
+  it('block: the words are the reason, by the hook', async () => {
+    expect(await run([chk(() => ({ block: 'No vitest run.' }))], 'PreToolUse', { tool: 'Bash' })).toMatchObject({ block: 'No vitest run.', by: 'rules' });
+  });
+  it('ask: lands in `ask` for PreToolUse; a block beats an ask, even from a later hook', async () => {
+    expect(await run([chk(() => ({ ask: 'Run it?' }))], 'PreToolUse', { tool: 'Bash' })).toMatchObject({ ask: 'Run it?' });
+    const a = await run([chk(() => ({ ask: 'Run it?' })), chk(() => ({ block: 'Never.' }))], 'PreToolUse', { tool: 'Bash' });
+    expect(a.block).toBe('Never.');
+    expect(a.ask).toBeUndefined();
+  });
+  it('ask means nothing on the other events', async () => {
+    const a = await run([chk(() => ({ ask: 'x' }), { event: 'SessionStart' })], 'SessionStart', { source: 'startup' });
+    expect(a.ask).toBeUndefined();
+  });
+  it('context: added for SessionStart', async () => {
+    expect((await run([chk(() => ({ context: 'Rules: be kind.' }), { event: 'SessionStart' })], 'SessionStart', { source: 'startup' })).context).toBe('Rules: be kind.');
+  });
+  it('the check gets the call (tool and input, as given)', async () => {
+    const seen = vi.fn(() => undefined);
+    await run([chk(seen)], 'PreToolUse', { tool: 'Bash', input: { command: 'ls' } });
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({ tool: 'Bash', input: { command: 'ls' } }));
+  });
+  it('a check that throws blocks PreToolUse, and is a note on SessionStart', async () => {
+    const boom = () => { throw new Error('bad file'); };
+    expect((await run([chk(boom)], 'PreToolUse', { tool: 'Bash' })).block).toBe('The rule check failed: bad file');
+    const a = await run([chk(boom, { event: 'SessionStart' })], 'SessionStart', { source: 'startup' });
+    expect(a.block).toBeUndefined();
+    expect(a.notes).toEqual(['The rule check failed: bad file']);
+  });
+  it('a check that rejects blocks too', async () => {
+    expect((await run([chk(async () => { throw new Error('late'); })], 'PreToolUse', { tool: 'Bash' })).block).toBe('The rule check failed: late');
+  });
+  it('block text and failure text are redacted', async () => {
+    expect((await run([chk(() => ({ block: `leak ${KEY}` }))], 'PreToolUse', { tool: 'Bash' })).block).toBe('leak [hidden]');
+    expect((await run([chk(() => { throw new Error(`see ${KEY}`); })], 'PreToolUse', { tool: 'Bash' })).block).toBe('The rule check failed: see [hidden]');
+    expect((await run([chk(() => ({ context: `c ${KEY}` }), { event: 'SessionStart' })], 'SessionStart', { source: 'startup' })).context).toBe('c [hidden]');
+  });
+  it('a block in hook 1 stops hook 2', async () => {
+    const two = vi.fn(() => undefined);
+    await run([chk(() => ({ block: 'one' })), chk(two)], 'PreToolUse', { tool: 'Bash' });
+    expect(two).not.toHaveBeenCalled();
+  });
+  it('a command hook after a check that passes still runs', async () => {
+    const trail = path.join(dir, 'trail.txt');
+    const cmd = hook(`require('fs').writeFileSync(${JSON.stringify(trail)}, 'ran'); console.error('cmd says no'); process.exit(2);`, { label: 'cmd' });
+    const a = await run([chk(() => undefined), cmd], 'PreToolUse', { tool: 'Bash' });
+    expect(fs.readFileSync(trail, 'utf8')).toBe('ran');
+    expect(a).toMatchObject({ block: 'cmd says no', by: 'cmd' });
+  });
+  it('the matcher still picks the tool', async () => {
+    const seen = vi.fn(() => undefined);
+    await run([chk(seen, { matcher: 'Write' })], 'PreToolUse', { tool: 'Bash' });
+    expect(seen).not.toHaveBeenCalled();
+  });
+  it('Stop: a check that never answers returns at once with nothing', async () => {
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    const at = Date.now();
+    const a = await run([chk(() => new Promise<never>(() => {}))], 'PreToolUse', { tool: 'Bash', signal: ac.signal });
+    expect(Date.now() - at).toBeLessThan(2000);
+    expect(a).toEqual({ notes: [] });
   });
 });
