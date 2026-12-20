@@ -22,3 +22,8 @@ main.providers > * { max-width: 880px; }
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
 .sgroup > .plist { margin-top: 4px; }
+/* Rules page: a plain list, one rule a line that wraps; the forms are a column. */
+.rules-list { list-style: none; margin: 0; padding: 0; }
+.rules-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.rules-words { flex: 1 1 100%; color: var(--t1); }
+.rules-form { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); }

@@ -81,7 +81,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 export const engineEvents = new Map<EngineEvent['type'], Render>([
   ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <><Speaker id={ctx.sess.id} text={e.text} /><CopyButton text={e.text} name="Copy reply" /></>}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
-  ['refusal', (e) => <div className="row bad">refused: {e.reason}</div>],
+  ['refusal', (e) => <div className="row bad">{typeof e.reason === 'string' && e.reason.startsWith('Blocked by') ? e.reason : `refused: ${e.reason}`}</div>],
   ['card_delivered', (e) => chip(e)],
   ['error', (e) => <div className="row bad">{e.message}</div>],
   // the provider's two figures do not measure the same thing (before has the system prompt, after has not), so the row never pairs them
