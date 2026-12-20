@@ -14,7 +14,7 @@ import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, li
 import { migrateMods } from './mods/migrate.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
-import { findSkills, type Skill } from './skills.js';
+import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { findByCode, listChanges, matchCode, NO_CHANGE, undoChange } from './learn-log.js';
 import { learnedList, unknownCode, TWO_CODES } from './learn-words.js';
@@ -750,6 +750,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   // ponytail: the rule format is the job-rules mod's (as drive.ts:281); a second format would make this a mod hook.
   deps.projectRules = (cwd, worker) => { const r = projectRules(cwd, worker); return { ...r, text: redact(r.text) }; };
+  const skillAsk = (cwd: string) => ({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env });
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
@@ -783,7 +784,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
-    skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
+    skills: (cwd) => findSkills({ ...skillAsk(cwd), ttl: 1000 }),
+    ready: (cwd) => Promise.race([warmSkills(skillAsk(cwd)), new Promise<void>((r) => setTimeout(r, 1500).unref())]),
     workflows: (cwd) => {
       const list = plainWorkflows(cwd);
       const mine = list.map((w) => {
@@ -807,6 +809,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
   };
+  // The skill index of the home folder and the other apps' folders is built now, in the background with async fs; a chat's own project folders are built when it opens (`ready`).
+  void warmSkills(skillAsk(o.dir));
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -1314,7 +1318,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   /** The skills the agent reads in this folder, as the chat's counts line and `reins_find` see them (a Browse one and a shadowed one are not). */
-  const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
+  const skillsFor = (cwd: string) => findSkills({ ...skillAsk(cwd), ttl: 1000 }).filter((s) => s.read && !s.shadowedBy && !s.problem);
   const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
   /**
    * The skills whose folder holds a `playbook.reins.md`, as playbooks. A name a workflow of either folder or a template already has is left out (the chat merges both lists, and a
@@ -1954,6 +1958,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const newer = log.some((x) => x.seq > seq && x.type === 'note' && (x.data as { skill?: unknown } | null)?.skill === d.skill && !log.some((y) => y.type === 'note' && (y.data as { undid?: unknown } | null)?.undid === x.seq));
         if (newer) return fail(409, 'The skill was saved again after this. Undo the newest save first.');
         const u = undoSkill(o.dir, pointer);
+        forgetSkills();
         if ('refused' in u) return fail(409, u.refused);
         const made = o.store.appendLog(s.id, { type: 'note', data: { text: u.undone, undid: seq } });
         deps.onRow?.(made);

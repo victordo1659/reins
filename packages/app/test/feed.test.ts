@@ -39,6 +39,19 @@ describe('feed: plain thread', () => {
     expect(t.knot.beads.map((r) => r.type)).toEqual(['engine']);
   });
 
+  it('a turn takes its time from the person\'s message, not from the first engine row (chat 64dbd558fd61: message 21.03 s, reply text 30.66 s)', () => {
+    reset();
+    const at = (ts: number, r: LogRow): LogRow => ({ ...r, ts });
+    const f = run([
+      at(21_030, plain('message', { role: 'user', text: 'hi' })),
+      at(30_660, eng({ type: 'text', text: 'yo' })),
+      at(30_700, plain('turn_ended', { cost: 0.01 })),
+    ]);
+    const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
+    expect(k.start).toBe(21_030);
+    expect(knotLine(k)).toBe('Reply 1 · done · 10 s · $0.0100');
+  });
+
   it('counts turns, and an engine row with no message before it opens one', () => {
     reset();
     const f = run([eng({ type: 'text', text: 'a' }), plain('turn_ended', {}), plain('message', { text: 'again' }), eng({ type: 'text', text: 'b' }), plain('turn_ended', {})]);
@@ -52,7 +65,7 @@ describe('feed: plain thread', () => {
     const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
     expect(k).toMatchObject({ state: 'failed', why: 'x' });
     expect(k.beads.map((r) => r.type)).toEqual(['engine']);
-    expect(knotLine(k)).toBe('Reply 1 · failed (x) · 1 s');
+    expect(knotLine(k)).toBe('Reply 1 · failed (x) · 2 s');   // from the message (1 s) to the failure (3 s)
   });
 
   it('a question never opens a turn: loose with no open turn, a bead of the open turn otherwise', () => {

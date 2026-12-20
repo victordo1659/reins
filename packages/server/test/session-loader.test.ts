@@ -55,6 +55,7 @@ const ONE: Server[] = [{ id: 'fake', label: 'Fake' }];
 
 async function setup(o: Opts = {}) {
   const store = openStore(':memory:');
+  store.putSetting('suggest.onMessage', true);   // W49 F1: the keyword hint and the playbook match are off by default; these tests are about them
   const cwd = tmp();
   const home = o.home ?? tmp();
   const servers = o.servers ?? ONE;

@@ -269,6 +269,7 @@ describe('3. redact and redactJson', () => {
       const r = noEnv(t.home);
       expect(r.redact(KEY)).toBe(KEY);
       setKey(t.home, 'p', KEY);
+      for (const end = Date.now() + 300; Date.now() < end;);        // the file is looked at 4 times a second at most
       expect(r.redact(KEY)).toBe('[key Reins]');                    // seen through the file's stat
       clearKey(t.home, 'p');
       r.refresh();

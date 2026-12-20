@@ -174,29 +174,30 @@ describe('turns', () => {
     expect((recall.args[1] as { text: string }).text).toContain(MARK);
   });
 
-  it('9a: the first message of a chat waits for a cold start of 3 s and still gets its card', async () => {
+  it('9a: the first message of a chat does not wait for a cold start (10 s): it goes out within 200 ms without the card, and `late` asks the next one to carry it', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.items = [item('k_1', 'cold note')];
-    a.fake.slow.set('start', 3000);
+    a.fake.slow.set('start', 10_000);
     const late = vi.fn();
-    const p = a.mem.beforeTurn(turn({ late }));
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await p).toContain('cold note');
-    expect(late).not.toHaveBeenCalled();
+    let done = false;
+    const p = a.mem.beforeTurn(turn({ late })).then((r) => { done = true; return r; });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(done).toBe(true);
+    expect(await p).toBe(TEXT);
+    expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
-  it('9a2: a memory that never starts holds the first message for 15 s at most, then it goes out unchanged', async () => {
+  it('9a2: a memory that never starts does not hold the first message at all', async () => {
     vi.useFakeTimers();
     const a = make();
     a.fake.hang.add('start');
     const late = vi.fn();
     let done = false;
     const p = a.mem.beforeTurn(turn({ late })).then((r) => { done = true; return r; });
-    await vi.advanceTimersByTimeAsync(14_900);
-    expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
+    expect(done).toBe(true);
     expect(await p).toBe(TEXT);
     expect(late).toHaveBeenCalledTimes(1);
     vi.useRealTimers();

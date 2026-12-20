@@ -62,7 +62,7 @@ describe('palette', () => {
     expect(reads(spy, root)).toBe(0);
   });
 
-  it('a skill added between two calls is seen', async () => {
+  it('a skill added between two calls is seen (a root is looked at again after a second)', async () => {
     const w = await bootLoop();
     skills(w.dir, 3);
     const url = `/api/palette?cwd=${encodeURIComponent(w.cwd)}`;
@@ -71,6 +71,7 @@ describe('palette', () => {
     const d = path.join(w.dir, 'skills', 's7');
     fs.mkdirSync(d);
     fs.writeFileSync(path.join(d, 'SKILL.md'), '---\nname: s7\ndescription: new one\n---\nbody\n');
+    await new Promise((r) => setTimeout(r, 1100));   // W49 F1: a skills root is not looked at more than once a second
     expect(await names()).toContain('"s7"');
   });
 });

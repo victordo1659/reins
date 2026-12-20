@@ -180,6 +180,9 @@ const latest = (s: Strand, step: unknown) => s.knots.filter((k) => k.step === st
 
 function openPlain(w: Walk, row: LogRow): Knot {
   const k = blank(`turn:${row.seq}`, 'turn', `Reply ${++w.plains}`, row);
+  // The turn began when the person sent the message, not at its first engine row (the model's first words come seconds later).
+  const sent = w.pieces.at(-1);
+  if (sent?.type === 'note' && sent.row.type === 'message' && (data(sent.row).role ?? 'user') === 'user' && sent.row.ts <= row.ts) k.start = sent.row.ts;
   w.plain = k;
   w.pieces.push({ type: 'turn', knot: k });
   return k;

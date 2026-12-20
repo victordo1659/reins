@@ -22,6 +22,7 @@ describe('mod triggers reach the agent', () => {
     const dir = tmpDir();
     install(dir);
     const w = await bootLoop([{ text: 'ONE' }, { text: 'TWO' }], { dir });
+    w.store.putSetting('suggest.onMessage', true);   // W49 F1: the keyword hint is off by default
     const id = await w.session();
     // The server starts when the chat opens; a suggestion only names tools of a server that is up.
     const up = async () => ((await w.api('GET', '/api/mods')).json.mods as Array<{ id: string; status?: { text?: string } }>).find((m) => m.id === 'zmcp')?.status?.text?.startsWith('Running');

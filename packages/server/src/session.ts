@@ -32,7 +32,7 @@ import {
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
-import { homeSkillDir, readSkill, type Skill } from './skills.js';
+import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
 import { shaOf, type SkillRow } from './skill-undo.js';
 import { appendLine, codeOf, dayCount, listChanges, newId, undoneQuotes, type LearnLine } from './learn-log.js';
@@ -180,6 +180,8 @@ export interface SessionDeps {
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
     /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
+    /** W49 F1: resolves when the skill index of this folder is built (async fs, off the loop), or after a short bound; the open and the loader call it before they read skills. */
+    ready?(cwd: string): Promise<void>;
     /** W26: the labels of the MCP servers that are on. The counts line names servers, not tools: the tools are known only when the servers are up. */
     mcpLabels(): string[];
     /** W26: the enabled block mods, for the loader (what a playbook can use). */
@@ -949,6 +951,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // W32: the tool mods' tools are loadable too, with their trigger words for the finder; a pin puts one in the tool list.
     loadable = [...specs.filter((t) => !FIXED_TOOLS.has(t.name)), ...(tools ? (deps.agentTools?.tools?.() ?? []).map((t) => ({ ...t.spec, ...(t.triggers ? { triggers: [...t.triggers] } : {}) })) : [])];
     offered = new Set(agentSpecs.map((t) => t.name));
+    await tools?.ready?.(cwd);   // the skill index is built off this path; the counts line below reads it
     const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
@@ -1353,7 +1356,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
-    const fit = plainTools ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
+    const hints = plainTools && readSetting(store, 'suggest.onMessage');
+    const fit = hints ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
     if (fit) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
@@ -1361,7 +1365,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
     // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
-    if (plainTools && !reinsWrote) {
+    if (hints && !reinsWrote) {
       const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
       const hits = suggest(text, items(findCtx()), skip);
       if (hits.length) {
@@ -2666,6 +2670,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function callLoader(name: string, args: unknown, signal: AbortSignal, ctx = findCtx(signal)): Promise<string> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
+    await deps.agentTools?.ready?.(cwd);
     return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
@@ -2688,6 +2693,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (like !== undefined) return `A skill like this exists: ${like}. Patch it instead.`;
     }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
+    forgetSkills();
     if ('refused' in r) return r.refused;
     const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
     try { row.sha = shaOf(fs.readFileSync(path.join(homeSkillDir(dir, r.name)!, ...file.split('/')))); } catch { /* no hash: the line shows no Undo */ }
