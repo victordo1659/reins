@@ -114,7 +114,7 @@ describe('REINS_TRACE', () => {
     x.s.message('yo');
     await x.s.idle();
     const phases = lines.filter((l) => l.startsWith('trace ')).map((l) => /^trace (.+) \+\d+ms$/.exec(l.trim())?.[1]);
-    expect(phases.slice(0, 3)).toEqual(['message', 'engine open', 'memory']);
+    expect(phases.slice(0, 5)).toEqual(['message', 'skills wait', 'skills ready', 'engine open', 'memory']);
     expect(phases).toContain('prep');
     expect(phases.indexOf('prep')).toBeGreaterThan(phases.indexOf('memory'));
   });
