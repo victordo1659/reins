@@ -108,7 +108,7 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     for (const t of c.tools!) {
       const live = TOOLS.find((x) => x.name === t.name) as unknown as { description: string; inputSchema: unknown };
       // knowl_store alone gets Reins' note (mod.json agentNote): one place, and update an item that exists instead of storing a second.
-      expect(t.description).toBe(note[t.name] ? `${live.description}\n\n${note[t.name]}` : live.description);
+      expect(t.description).toBe(note[t.name] ? `${live.description.slice(0, 400)}\n\n${note[t.name]}` : live.description.slice(0, 400));
       if (t.name === 'knowl_query') expect(t.description).toMatch(/past decisions.*facts about this project.*prefers/s);
       expect(t.schema).toEqual(live.inputSchema);
     }

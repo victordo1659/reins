@@ -13,7 +13,7 @@ import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { spentOf } from './parallel.js';
 import { pathOf, put as putMedia } from './media.js';
-import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
+import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, WEB_PINS, type SwitchCheck } from './settings.js';
 import { lookOf, slugOf, type AgentStyleData } from './agents.js';
 import { editOf } from './edits.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
@@ -959,6 +959,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (tools) {
       const ctx = findCtx();
       for (const pid of readSetting(store, 'loader.pinned')) {
+        if ((WEB_PINS as readonly string[]).includes(pid)) continue;   // W49: the web tools load on first use (reins_find finds them), so a plain reply does not carry their schemas
         const r = resolve(ctx, pid);
         try {
           if ('error' in r) throw new Refuse('');
