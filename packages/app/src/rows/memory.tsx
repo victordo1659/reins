@@ -59,10 +59,11 @@ export const render = (row: LogRow, ctx: Ctx) => {
   const prefs = d.prefItems ?? [];
   return (
     <div className="row mem-row">
-      {memoryText(d)}
+      {notes.length === 0 && prefs.length === 0 && memoryText(d)}
       {(notes.length > 0 || prefs.length > 0) && (
         <details>
-          <summary>{prefs.length === 0 ? 'Notes' : notes.length === 0 ? 'Preferences' : 'Notes and preferences'}</summary>
+          <summary>{d.op === 'recall' && notes.length > 0 && d.error === undefined && d.skipped === undefined ? `Memory: ${notes.length} note${notes.length === 1 ? '' : 's'}` : memoryText(d)}</summary>
+          <div>{memoryText(d)}</div>
           {prefs.length > 0 && <ul className="mem-list">{prefs.map((p) => <li key={p.id}>{p.title}</li>)}</ul>}
           {notes.length > 0 && (
             <ul className="mem-list">

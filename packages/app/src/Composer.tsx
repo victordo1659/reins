@@ -56,7 +56,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   /** The focused pane's box takes the focus on mount and owns id="chat-input". */
   focused?: boolean;
   /** Called just before a message is posted (not a template, a card or a command). */
-  onSend?: () => void; id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
+  onSend?: (body: string, media: Array<{ sha: string; name: string }>) => ((ok: boolean) => void) | void; id: string; cwd: string; busy: boolean; locked?: boolean; takeRefill: (input: string) => string; bar?: ReactNode; runLine?: boolean;
   /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
   goal?: string;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
@@ -223,8 +223,9 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         await post(`/api/sessions/${id}/template`, { template: template!.id, task: body });
         onTemplate?.(undefined);
       } else {
-        onSend?.();
-        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) });
+        const end = onSend?.(body, media.map((m) => ({ sha: m.sha, name: m.name })));
+        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) })
+          .then(() => end?.(true), (e: unknown) => { end?.(false); throw e; });
       }
       sent(body);
       setChips([]);
