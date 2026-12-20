@@ -170,6 +170,13 @@
   "done": {
     "reason": "a status word: run, step or receipt state 'done', a `done?:` flag, an API stop reason. Not the done condition. Also the parallel task state 'done' in the rail.",
     "files": {
+      "packages/server/src/recover.ts": [
+        "for (const p of parallel) if (p.phase !== \u0027done\u0027 \u0026\u0026 p.phase !== \u0027failed\u0027 \u0026\u0026 p.phase !== \u0027interrupted\u0027) for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
+      ],
+      "packages/server/src/park/note.ts": [
+        "export interface ParkNote { doing: string; done: string; next: string; running: string }",
+        "return { doing: cap(m \u003e= 0 ? (data(rows[m]!).text as string ?? \u0027\u0027).split(\u0027\\n\u0027)[0]! : \u0027\u0027), done: cap(done), next: cap(lastLine || stepNext), running: cap(running) };"
+      ],
       "packages/app/src/ContextMenu.tsx": [
         "export function archiveWithUndo(id: string, done?: () => void) {"
       ],
@@ -1222,6 +1229,9 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
+      "packages/server/src/recover.ts": [
+        "mine.push({ key: `run:${s.id}:${rid}`, sessionId: s.id, what: \u0027run\u0027, runId: rid });"
+      ],
       "packages/server/src/running.ts": [
         "...(run ? { task: { run: run.id, name: run.tasks.find((t) => t.sessionId === c.id)!.name } } : {}),"
       ],
@@ -1402,6 +1412,9 @@
       ],
       "packages/app/src/appEvents.ts": [
         "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
+      ],
+      "packages/server/src/park/cuts.ts": [
+        "what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled';"
       ]
     }
   },
@@ -1471,6 +1484,9 @@
   "stop": {
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
+      "packages/server/src/recover.ts": [
+        "if (tail.type === \u0027run_paused\u0027 \u0026\u0026 data(tail).reason === \u0027stop\u0027 \u0026\u0026 data(tail).text !== PARK_STOP_TEXT) continue;"
+      ],
       "packages/app/src/AgentBoard.tsx": [
         "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
