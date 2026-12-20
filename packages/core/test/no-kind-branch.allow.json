@@ -116,6 +116,12 @@
       ],
       "packages/server/src/proc.ts": [
         "export function spawnHeld(cmd: string | { file: string; args: string[] }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+      ],
+      "packages/server/src/mods/park/login.ts": [
+        "export type Cmd = { cmd: string; args: string[] };",
+        "run(cmd: string, args: string[]): { status: number | null; error?: string };",
+        "on: [{ cmd: 'reg', args: ['add', RUN_KEY, '/v', 'Reins', '/t', 'REG_SZ', '/d', `wscript.exe \"${vbs}\"`, '/f'] }],",
+        "off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },"
       ]
     }
   },
@@ -1222,6 +1228,11 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
+      "packages/server/src/mods/park/login.ts": [
+        "export type Plan = { files: { path: string; text: string }[]; on: Cmd[]; off: { run: Cmd[]; remove: string[] } };",
+        "off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },",
+        "return { files: [{ path: plist, text }], on: [], off: { run: [], remove: [plist] } };"
+      ],
       "packages/server/src/running.ts": [
         "...(run ? { task: { run: run.id, name: run.tasks.find((t) => t.sessionId === c.id)!.name } } : {}),"
       ],
