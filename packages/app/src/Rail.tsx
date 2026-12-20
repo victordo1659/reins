@@ -22,11 +22,11 @@ function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) =>
   );
 }
 
-function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu }: { s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
+function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu, onDrag }: { onDrag?: (id: string, e: PointerEvent) => void; s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
   return (
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
-        <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onDoubleClick={() => onRenaming(true)}>
+        <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
           <span className={`dot ${s.status}`} title={s.status} role="img" aria-label={s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
@@ -38,7 +38,9 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
   );
 }
 
-export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [] }: {
+export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [], onDrag }: {
+  /** Called on a left-button press on a chat; the caller tracks the drag into a pane. */
+  onDrag?: (id: string, e: PointerEvent) => void;
   state: State; selected: string | null; onSelect: (id: string) => void; onNew: () => void; onPlus: (cwd: string) => void; onSearch?: () => void;
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[]; recent?: Recent[];
@@ -51,7 +53,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
     const after = () => { const rows = [...nav.querySelectorAll<HTMLElement>('.item')].filter((b) => b.offsetParent), i = rows.findIndex((b) => b === mine); return rows[i + 1] ?? rows[i - 1] ?? nav.querySelector<HTMLElement>('button[aria-label="New chat"]'); };
     menu.open(e, chatItems(s, [{ label: 'Rename', go: () => onRenaming(s.id) }], after));
   };
-  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} />;
+  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} {...(onDrag ? { onDrag } : {})} />;
   return (
     <nav className="rail" aria-label="Chats">
       {menu.node}

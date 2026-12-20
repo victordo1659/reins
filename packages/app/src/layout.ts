@@ -80,13 +80,16 @@ const grow = (n: Node, target: string, make: (leaf: Node) => Node): Node =>
 
 const newPaneId = (l: Layout): string => { let i = 1; while (l.panes[`p${i}`]) i++; return `p${i}`; };
 
-/** Puts `id` in a new pane on `side` of `target`. Refused at four panes, for the centre, and for a pane's only tab. */
+/** Puts `id` in a new pane on `side` of `target`. Refused at four panes, for the centre, and for a pane's only tab. A chat in no pane (from the side list) just opens there. */
 export const split = (l: Layout, target: string, side: Side, id: string): Layout => {
   const from = paneOf(l, id);
-  if (!from || !l.panes[target] || side === 'center' || order(l).length >= MAX_PANES) return l;
+  if (!l.panes[target] || side === 'center' || order(l).length >= MAX_PANES) return l;
   if (from === target && l.panes[target]!.tabs.length < 2) return l;
-  let n = takeOut(l, from, id);
-  if (!n.panes[from]!.tabs.length) n = removePane(n, from);
+  let n = l;
+  if (from) {
+    n = takeOut(l, from, id);
+    if (!n.panes[from]!.tabs.length) n = removePane(n, from);
+  }
   const p = newPaneId(n);
   const dir = side === 'left' || side === 'right' ? 'row' : 'col';
   const fresh: Node = { pane: p };
@@ -94,12 +97,15 @@ export const split = (l: Layout, target: string, side: Side, id: string): Layout
   return { ...n, root, panes: { ...n.panes, [p]: { tabs: [id], active: id } }, focus: p };
 };
 
-/** Moves `id` to the end of pane `to`, active and focused. */
+/** Moves `id` to the end of pane `to`, active and focused. A chat in no pane is added. */
 export const move = (l: Layout, id: string, to: string): Layout => {
   const from = paneOf(l, id);
-  if (!from || !l.panes[to]) return l;
-  let n = takeOut(l, from, id);
-  if (!n.panes[from]!.tabs.length && from !== to) n = removePane(n, from);
+  if (!l.panes[to]) return l;
+  let n = l;
+  if (from) {
+    n = takeOut(l, from, id);
+    if (!n.panes[from]!.tabs.length && from !== to) n = removePane(n, from);
+  }
   const t = n.panes[to]!;
   return { ...withPane(n, to, { tabs: [...t.tabs, id], active: id }), focus: to };
 };
