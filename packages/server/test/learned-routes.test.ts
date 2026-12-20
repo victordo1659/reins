@@ -201,8 +201,8 @@ describe('the Learning settings', () => {
     const w = await bootLoop();
     const put = (key: string, value: unknown) => w.api('PUT', '/api/restore/settings', { body: { key, value } });
     const get = async () => (await w.api('GET', '/api/restore/settings')).json;
-    expect(await get()).toMatchObject({ 'learn.on': true, 'learn.dayMax': 5, 'learn.dayPasses': 20, 'learn.dayUsd': 0.5 });
-    for (const [key, bad] of [['learn.on', 'yes'], ['learn.dayMax', 0], ['learn.dayPasses', 101], ['learn.dayUsd', 11]] as const) expect((await put(key, bad)).status, key).toBe(400);
+    expect(await get()).toMatchObject({ 'learn.on': true, 'learn.dayMax': 0, 'learn.dayPasses': 0, 'learn.dayUsd': 0 });
+    for (const [key, bad] of [['learn.on', 'yes'], ['learn.dayMax', -1], ['learn.dayPasses', 2.5], ['learn.dayUsd', -1]] as const) expect((await put(key, bad)).status, key).toBe(400);
     for (const [key, good] of [['learn.on', false], ['learn.dayMax', 50], ['learn.dayPasses', 1], ['learn.dayUsd', 0]] as const) expect((await put(key, good)).status, key).toBe(200);
     expect(await get()).toMatchObject({ 'learn.on': false, 'learn.dayMax': 50, 'learn.dayPasses': 1, 'learn.dayUsd': 0 });
   });

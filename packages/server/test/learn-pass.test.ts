@@ -195,6 +195,10 @@ describe('passRoom', () => {
     expect(passRoom(home, { dayPasses: 2, dayUsd: 5 }, now)).toEqual({ stop: DAY_LIMIT });
     expect(passRoom(home, { dayPasses: 20, dayUsd: 0.5 }, now)).toEqual({ stop: DAY_LIMIT });
   });
+  it('0 is no limit: many passes and dollars spent, still room, full per-call caps', () => {
+    for (let i = 0; i < 50; i++) pass(1);
+    expect(passRoom(home, { dayPasses: 0, dayUsd: 0 }, now)).toEqual({ maxUsd1: 0.02, maxUsd2: 0.05 });
+  });
   it('does not count yesterday', () => {
     pass(1, now - 86_400_000);
     expect(passRoom(home, { dayPasses: 1, dayUsd: 0.5 }, now)).toHaveProperty('maxUsd1');

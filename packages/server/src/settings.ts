@@ -51,9 +51,10 @@ export const SETTINGS = {
   reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
   // W40: learning from the owner's corrections. A day is since local midnight: lessons saved, passes started, known spend (USD).
   'learn.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  'learn.dayMax': { default: 5, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 50 },
-  'learn.dayPasses': { default: 20, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100 },
-  'learn.dayUsd': { default: 0.5, valid: (v: unknown) => isMoney(v) && (v as number) <= 10 },
+  // 0 is no limit (the owner's rule: no caps unless the user sets one).
+  'learn.dayMax': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  'learn.dayPasses': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
+  'learn.dayUsd': { default: 0, valid: isMoney },
   // Job queue limits (spec 4.2): each is clamp(pct of the machine, min, max). Cores for the CPU and slot limits, GB for ramFree.
   'jobs.ceiling': { default: { pct: 50, min: 2, max: 16 }, valid: isSlots },
   'jobs.cpuFree': { default: { pct: 10, min: 1, max: 4 }, valid: isLimit },

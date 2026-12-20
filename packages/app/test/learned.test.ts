@@ -118,7 +118,7 @@ describe('the Learning group', () => {
     const t = draw();
     expect(get).toHaveBeenCalledWith('/api/restore/settings');
     const out = words(t);
-    for (const w of ['Learning', 'Learn from my corrections', 'After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.', 'Most lessons a day', 'Most lesson checks a day', 'Most spend a day ($)']) expect(out).toContain(w);
+    for (const w of ['Learning', 'Learn from my corrections', 'After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.', 'Most lessons a day (0 is no limit)', 'Most lesson checks a day (0 is no limit)', 'Most spend a day in $ (0 is no limit)']) expect(out).toContain(w);
     const inputs = flat(t).filter((e) => e.type === 'input');
     expect(inputs.map((e) => e.props.checked ?? e.props.value)).toEqual([true, '5', '20', '0.5']);
     inputs[0]!.props.onChange({ target: { checked: false } });

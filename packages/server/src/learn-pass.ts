@@ -102,7 +102,7 @@ export function checkLearnSave(a: LearnAction, ctx: CheckCtx): { refused: string
     const like = ctx.similar(a.name, a.description);
     if (like !== undefined) return { refused: `A skill like this exists: ${like}. Patch it instead.` };
   }
-  return ctx.dayCount >= ctx.dayMax ? { refused: dayCapLine(ctx.dayCount), cap: true } : undefined;
+  return ctx.dayMax > 0 && ctx.dayCount >= ctx.dayMax ? { refused: dayCapLine(ctx.dayCount), cap: true } : undefined;
 }
 
 /** The input of the writer that saves this action (`reins_memory` or `reins_skill`). */
@@ -201,6 +201,7 @@ export function pickModel<R>(o: { roleModel?: R | undefined; small?: string | un
 /** May a pass start, and the most each of its two calls may spend. */
 export function passRoom(home: string, settings: { dayPasses: number; dayUsd: number }, now = Date.now()): { stop: string } | { maxUsd1: number; maxUsd2: number } {
   const spent = daySpend(home, now);
-  if (dayPasses(home, now) >= settings.dayPasses || spent >= settings.dayUsd) return { stop: DAY_LIMIT };
-  return { maxUsd1: CALL1_USD, maxUsd2: Math.min(CALL2_USD, settings.dayUsd - spent) };
+  // 0 is no limit.
+  if ((settings.dayPasses > 0 && dayPasses(home, now) >= settings.dayPasses) || (settings.dayUsd > 0 && spent >= settings.dayUsd)) return { stop: DAY_LIMIT };
+  return { maxUsd1: CALL1_USD, maxUsd2: settings.dayUsd > 0 ? Math.min(CALL2_USD, settings.dayUsd - spent) : CALL2_USD };
 }
