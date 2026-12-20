@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect } from '../cli-host.js';
-import { watch } from '../cli-terminal.js';
+import { steerFrom, watch } from '../cli-terminal.js';
 import { resolveSlash, type Palette } from '../palette.js';
 import { followRun } from './parallel.js';
 
@@ -166,6 +166,13 @@ export const command: CliCommand = {
         c.err(sent.json?.error ?? 'Reins could not send that.');
         return 1;
       }
+      // A line typed while the AI works is a steer, the same card the app sends. Ctrl-C (above) stops it.
+      const stopSteer = steerFrom(c, (text) => {
+        if (phase !== 'job' || stopAsked) return;
+        void host.call<{ error?: string }>('POST', `/api/sessions/${sid}/card`, { kind: 'steer', text })
+          .then((r) => c.out(r.status === 200 ? 'Sent.' : r.json?.error ?? 'Reins could not send that.'), () => undefined);
+      });
+      ended.signal.addEventListener('abort', stopSteer, { once: true });
       const result = await Promise.race([watching, gone]);
       if (typeof result === 'number') return result;
       code = stopAsked ? 130 : result.last === 'turn_ended' ? 0 : 1;
