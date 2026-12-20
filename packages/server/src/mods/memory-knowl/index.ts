@@ -45,6 +45,8 @@ const ACTIONS: MemoryAction[] = [
   { id: 'license', label: 'Show the license' },
 ];
 
+/** W49: Knowl's own description of a tool goes to the agent cut to this many characters (every message carries it); Reins' note follows whole. */
+const AGENT_DESC_MAX = 400;
 interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 /** The one `knowl serve` every project shares; each call names its project (`__projectRoot`). */
@@ -624,7 +626,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         }
         touch(slot);
         const note = modJson().knowl.agentNote ?? {};
-        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [t.description ?? '', note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
+        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [(t.description ?? '').slice(0, AGENT_DESC_MAX), note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
         const cfg = { tools, guidance: dataFile('guidance.md').trim() };
         lastHost.set(key!, cfg);
         return cfg;
