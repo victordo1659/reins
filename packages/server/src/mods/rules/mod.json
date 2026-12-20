@@ -7,5 +7,6 @@
   "description": "Rules you write: their words go in the prompt, and a rule with a check blocks or asks before a tool runs",
   "main": "index.js",
   "order": 125,
-  "provides": { "routes": ["rules"] }
+  "required": true,
+  "provides": { "routes": ["rules"], "hooks": ["PreToolUse", "SessionStart"] }
 }
