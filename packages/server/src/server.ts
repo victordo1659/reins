@@ -59,6 +59,7 @@ import { projectRules } from './mods/job-rules/project.js';
 import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
+import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
@@ -88,6 +89,9 @@ export interface ServerOptions {
   heartbeatMs?: number;
   appDir?: string;
   pickFolder?: (signal: AbortSignal) => Promise<string | null>;
+  /** Start the folder window's helper ahead of the first click (once the server is up), and end it when the server stops. */
+  warmPicker?: () => void;
+  stopPicker?: () => void;
   catalog?: Catalog;
   /** The loaded mods. None: the bundled ones are loaded here (tests that build a server by hand). */
   mods?: Mods;
@@ -1712,6 +1716,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok();
     }
     if (req.method === 'POST' && p === '/api/pick-folder') return pick(res);
+    if (req.method === 'GET' && p === '/api/folders') {
+      try { return ok({ folders: await listFolders(url.searchParams.get('path') ?? '') }); } catch (e) { return fail(400, (e as Error).message); }
+    }
     if (req.method === 'GET' && p === '/api/learned') {
       const n = Math.floor(Number(url.searchParams.get('limit') ?? 50));
       return ok(hide({ changes: listChanges(o.dir).slice(0, n >= 1 ? n : 50) }));
@@ -2445,6 +2452,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
     await Promise.allSettled(lanes.map((l) => l.settle()));
     await memory?.stopAll();
+    o.stopPicker?.();
     if (reloadMods) mods.reload = reloadMods;
     await mcpPool.stopAll();
     ownMods?.dispose();
@@ -2471,6 +2479,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await close();
     throw e;
   }
+  o.warmPicker?.();
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
   // W32: one scheduler per server, the mod in force. It starts after boot, so the sessions it reads are open.
   const sched = activeScheduler(mods);

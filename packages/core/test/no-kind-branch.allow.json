@@ -1615,7 +1615,7 @@
         "if (p?.t === 'stop') return step(t.name, async () => { answers.delete(sid); failTask(id, t.name, 'failed: stopped by you', d); });"
       ],
       "packages/server/src/cli/serve.ts": [
-        "export function serveOptions(c: CliCtx): Omit<ServeOptions, 'stop' | 'open' | 'port'> {",
+        "export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop' | 'open' | 'port'> {",
         "stop: io.stop ?? new Promise<void>((resolve) => {"
       ],
       "packages/server/src/cli-command.ts": [

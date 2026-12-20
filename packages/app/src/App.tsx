@@ -441,6 +441,14 @@ export function App() {
   // The folder chooser is a window of the computer, outside the page: while the request waits, the page says so (the button, the + and Ctrl+O all come here).
   // The line stays only on the side it was opened from: moving to another side takes it away.
   const [choosing, setChoosing] = useState<Side | null>(null);
+  // After 5 s with no answer the window may be lost behind others: the line turns into a hint to type the path instead.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (choosing === null) return;
+    const t = setTimeout(() => setLate(true), 5000);
+    return () => clearTimeout(t);
+  }, [choosing]);
   const newSession = async () => {
     setChoosing(side);
     try {
@@ -654,7 +662,8 @@ export function App() {
       )}
       {settings ? <Settings open={settings} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
-          onOpen={() => void newSession()} onStart={(c) => start(c, true)}
+          onOpen={() => void newSession()} onStart={(c) => start(c, true)} focusBox={late && choosing !== null}
+          suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
           onSettings={() => openSettings()}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
       ) : side === 'agents' ? (
@@ -707,7 +716,7 @@ export function App() {
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
-      {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
+      {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       <MarketplaceDialog onChanged={marketChanged} />
       {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}

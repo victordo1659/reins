@@ -5,21 +5,25 @@ import { fileURLToPath } from 'node:url';
 import type { CliCommand, CliCtx } from '../cli-command.js';
 import { makeEngineFrom, probeFrom } from '../engines.js';
 import { openUrl } from '../opener.js';
-import { pickFolder } from '../picker.js';
+import { createPicker, pickFolder } from '../picker.js';
 import { runServe, type ServeOptions } from '../serve.js';
 
 /** What `startServer` needs from the CLI: one place builds it, so every command that hosts a server serves the same one. */
-export function serveOptions(c: CliCtx): Omit<ServeOptions, 'stop' | 'open' | 'port'> {
+/** warm: start the folder window's helper at once (only the command that serves the UI wants it). */
+export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop' | 'open' | 'port'> {
   const { io, mods, redactor } = c;
   // the published package carries the UI in app/; the repo builds it into packages/app/dist
   const appDir = ['../../app/', '../../../app/dist/'].map((u) => fileURLToPath(new URL(u, import.meta.url)))
     .find((d) => fs.existsSync(path.join(d, 'index.html')));
   if (!appDir) c.err('The UI is not built (run npm run build); serving the API only.');
   const host = { env: io.env, home: c.dir };
+  // Windows: one PowerShell kept waiting for the folder window (the DLL it loads is cached under the home's .reins).
+  const win = process.platform === 'win32' ? createPicker({ cacheDir: path.join(c.home, '.reins', 'picker'), env: c.children() }) : undefined;
   return {
     home: c.home, mods, redactor,
     ...(appDir ? { appDir } : {}),
-    pickFolder: (signal) => pickFolder(signal, { env: c.children() }),
+    pickFolder: win ? (signal) => win.pick(signal) : (signal) => pickFolder(signal, { env: c.children() }),
+    ...(win ? { ...(warm ? { warmPicker: win.warm } : {}), stopPicker: win.stop } : {}),
     ...(io.fetch ? { fetch: io.fetch } : {}),
     env: io.env,
     makeEngine: (consent) => makeEngineFrom(mods, host, consent, redactor),
@@ -44,7 +48,7 @@ export async function serveCommand(c: CliCtx, bare: boolean): Promise<number> {
     }
   });
   return await runServe({
-    ...serveOptions(c),
+    ...serveOptions(c, true),
     ...(raw !== undefined ? { port: Number(raw) } : {}),
     ...(bare ? { open } : {}),
     stop: io.stop ?? new Promise<void>((resolve) => {
