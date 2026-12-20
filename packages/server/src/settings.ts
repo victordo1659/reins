@@ -106,7 +106,7 @@ export const SETTINGS = {
   'memory.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.scope': { default: 'project' as const, valid: (v: unknown) => v === 'project' },
   'memory.alwaysTokens': { default: 1000, valid: Number.isInteger },
-  'memory.turnTokens': { default: 2000, valid: Number.isInteger },
+  'memory.turnTokens': { default: 0, valid: Number.isInteger },
   'memory.recallItems': { default: 5, valid: Number.isInteger },
   'memory.timeoutMs': { default: 10_000, valid: Number.isInteger },   // memory recall takes 0.5 to 2 s on Windows even when empty
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },

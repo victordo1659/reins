@@ -397,7 +397,10 @@ export function createMemory(o: {
     async beforeTurn(t) {
       const c = readMemory(store);
       if (!c.on || t.signal.aborted) return t.text;
-      if (!backend || c.turnTokens === 0) return t.text;
+      if (!backend) return t.text;
+      // turnTokens 0 (the default): no lookup before a message, the agent asks its memory tool when it decides to; the standing tier still goes with a fresh chat.
+      const lookup = c.turnTokens > 0;
+      if (!lookup && !(t.fresh && c.alwaysTokens > 0)) return t.text;
       const began = clock();
       // The first message of a chat may wait longer for a memory that is still starting (`reins ask` has one message and starts cold); recall itself keeps the short limit, counted from when memory is ready.
       let mark = began;
@@ -439,7 +442,7 @@ export function createMemory(o: {
         if (t.fresh && c.alwaysTokens > 0 && can.has('pack')) {
           tried = true;
           const p = await within((s) => backend.pack(scope, { tokens: c.alwaysTokens }, s), left(), t.signal);
-          const room = Math.min(c.alwaysTokens, budget) * 4;
+          const room = (lookup ? Math.min(c.alwaysTokens, budget) : c.alwaysTokens) * 4;
           const titles = p.titles.map(safe);
           let used = 0;
           for (const line of cut(p.text, MAX_REPLY).split('\n').map(safe).filter(Boolean)) {
@@ -455,7 +458,7 @@ export function createMemory(o: {
         }
         const l1: string[] = [];
         const l1Items: NonNullable<MemoryRow['items']> = [];
-        if (can.has('recall') && c.recallItems > 0) {
+        if (lookup && can.has('recall') && c.recallItems > 0) {
           query = queryOf(red(t.text));   // redact first, then cut to 500
           if (query) {
             tried = true;

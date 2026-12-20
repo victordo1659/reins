@@ -49,6 +49,7 @@ import type { Holds } from './holds.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
+import { mark } from './trace.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
 import { sharedFallback, type Fallback } from './fallback.js';
@@ -691,7 +692,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     store.updateSession(id, { model: to || null, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: null } : {}) });
     log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}), ...(fell !== undefined ? { fellFrom: fell } : {}) });
     const where = moving ? ` on ${deps.providers?.facts(target)?.label ?? target}` : '';
-    log('note', { text: o.words ?? `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
+    // Before the first message (or run) there is no conversation to carry over: the settings row is enough, no note (a fallback still says its words).
+    const talked = o.words !== undefined || !!cur.engineSessionId || store.readLog(id).some((r) => r.type === 'message' && (r.data as { role?: string } | null)?.role === 'user');
+    if (talked) log('note', { text: o.words ?? `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
     if (o.pending !== false) {
       const was = pendingSwitch ? pendingSwitch.from : from;
       const wasEngine = pendingSwitch ? pendingSwitch.fromEngine : cur.engine;
@@ -699,6 +702,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       pendingSwitch = (to || undefined) === was && target === wasEngine ? undefined : { from: was, to, fromEngine: wasEngine, fromEffort: wasEffort };
     }
     dropEngine();
+    warm();   // the next message finds an engine open; warm() skips a busy or fenced chat and a provider that needs consent
   }
 
   /** The model the chat had before its first fallback (D2), from the newest `settings` row that says; it survives a restart. */
@@ -1289,6 +1293,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const held = capCheck();
     if (held) await held;   // awaited only when it asked: `await undefined` would give a Stop a turn to land before the engine's opening is marked
     const s = await ensureEngine(); // the check needs s.compact
+    mark('engine open');
     if (!s) { notSent = true; return { text: '', events: [] }; } // a Stop landed while the engine opened
     let pre: TurnResult | undefined;
     let engines = opened; // the engine the compaction ran on
@@ -1344,6 +1349,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
       }
       sent = m;
+      mark('memory');
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
@@ -1379,6 +1385,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     const tried: string[] = [];
     let first: unknown;
+    mark('prep');
     for (;;) {
     try {
       res = await call((x) => (media?.length && sent !== CONTINUE ? x.turn(sent, media) : x.turn(sent)));
@@ -1897,6 +1904,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     reinsWrote = by === 'reins';
     if (!by) goalEnded = false;   // the user says go on: the goal is judged again
     begin();
+    mark('message');
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}) });
     start(async () => {
       await plainLoop(text, false, false, media);

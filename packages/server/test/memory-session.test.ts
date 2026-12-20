@@ -26,6 +26,7 @@ const NOTE = { id: 'n_9', kind: 'alpha', title: 'Earlier note', text: 'It was de
 
 function setup(script: TestTurn[] = [], o: { memory?: boolean; fake?: Partial<Omit<FakeMemory, 'factory' | 'calls'>> } = {}) {
   const store = openStore(':memory:');
+  store.putSetting('memory.turnTokens', 2000);   // per-message recall is off by default (W49): these tests are about it
   const t = testEngine(script);
   const fake = fakeMemory(o.fake);
   const cwd = tmp();

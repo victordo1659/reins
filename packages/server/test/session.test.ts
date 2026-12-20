@@ -791,12 +791,12 @@ describe('model switch (A)', () => {
   const notes = (x: ReturnType<typeof setup>) => x.data('note').map((n) => n.text as string);
   const conflict = (error: string | RegExp) => ({ ok: false, code: 409, error: typeof error === 'string' ? error : expect.stringMatching(error) });
 
-  it('a fresh session: ok, stored, logged with its note, and the next engine is made with that model', async () => {
+  it('a fresh session: ok, stored, logged with no note (nothing was said yet), and the next engine is made with that model', async () => {
     const x = setup([{}]);
     expect(sw(x, 'model-b')).toEqual({ ok: true });
     expect(x.store.getSession('s1')!.model).toBe('model-b');
     expect(settingsRows(x)).toEqual([{ model: 'model-b' }]);
-    expect(notes(x)).toEqual(['Model set to Test model from the next reply. The whole conversation goes to it as input.']);
+    expect(notes(x)).toEqual([]);
     x.s.message('hi');
     await x.s.idle();
     expect(x.models).toEqual(['model-b']);
@@ -950,12 +950,12 @@ describe('model switch (A)', () => {
     expect(sw(x, 'model-c')).toMatchObject(conflict('A run is left paused in this session. Resume or stop it before switching the model.'));
   });
 
-  it('Default stores no model, says so, and the next engine has none', async () => {
+  it('Default stores no model, says nothing before the first message, and the next engine has none', async () => {
     const x = setup([{}]);
     sw(x, 'model-b');
     expect(sw(x, '')).toEqual({ ok: true });
     expect(x.store.getSession('s1')).not.toHaveProperty('model');
-    expect(notes(x).at(-1)).toBe('Model set to the default from the next reply. The whole conversation goes to it as input.');
+    expect(notes(x)).toEqual([]);
     x.s.message('hi');
     await x.s.idle();
     expect(x.models).toEqual([undefined]);
@@ -968,7 +968,7 @@ describe('model switch (A)', () => {
     expect(x.s.settings({ title: 'x' })).toEqual({ ok: true });
     expect(sw(x, 'model-b')).toEqual({ ok: true });
     expect(x.log().slice(before).map((r) => r.type)).toEqual(['settings']);
-    expect(x.data('note')).toHaveLength(1);
+    expect(x.data('note')).toHaveLength(0);
   });
 });
 
