@@ -2742,7 +2742,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const what = c.op === 'add' ? ruleAdded(c.target, c.text!) : c.op === 'replace' ? ruleChanged(c.target, c.old!, c.text!) : `a removed rule in ${c.target === 'user' ? 'About you' : 'This project'}: "${c.old}"`;
       // A change that holds a key is not kept in the log, so it cannot be put back from there.
       const clean = c.text === r.changes[i]!.text && c.old === r.changes[i]!.old;
-      if (lesson) log('note', { text: learnedWords(what, ids[i]!), learn: ids[i] });   // before the line: the line's seq is the chat row with Undo
+      if (lesson) log('note', { text: learnedWords(what, ids[i]!), learn: ids[i], ...(c.op !== 'remove' ? { rule: c.text, scope: c.target } : {}) });   // before the line: the line's seq is the chat row with Undo
       learnLine({ id: ids[i]!, kind: 'memory', by, what, undo: clean ? c : null, ...(c.target === 'project' ? { cwd } : {}), ...(lesson ? { why: lesson.why } : {}) });
     });
     lesson?.saved();
