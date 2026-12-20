@@ -8,6 +8,7 @@ import type { MakeEngine } from './session.js';
 import type { Redactor } from './secrets.js';
 import type { ConsentCheck } from './engines.js';
 import { openStore, redactingStore } from './store.js';
+import { readLast } from './park-address.js';
 
 export interface ServeOptions {
   home: string;
@@ -31,27 +32,32 @@ export interface ServeOptions {
   redactor: Redactor;
 }
 
-export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active }
+export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean }
 
 /** The one way to start the server: opens the store, takes the lock, serves. `close()` stops it and closes the store (twice is fine). A `running` throw (another process holds the lock) leaves nothing open. */
 export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {
   const dir = path.join(o.home, '.reins');
   const { redactor } = o;
   const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
+  // An explicit port is that port or nothing. Otherwise: the last start's port and token, moving only if the port is taken.
+  const last = o.port === undefined ? readLast(dir) : undefined;
   try {
     const server = await startServer({
       store, dir, mods: o.mods, env: o.env ?? process.env, redactor, memory: 'mods', makeEngine: o.makeEngine((id, origin) => store.hasConsent(id, origin)), probe: o.probe, lockFile: path.join(dir, 'serve.lock'),
       catalog: createCatalog({ file: path.join(dir, 'models-dev-cache.json'), ...(o.fetch ? { fetch: o.fetch } : {}) }),
-      ...(o.port !== undefined ? { port: o.port } : {}),
+      ...(o.port !== undefined ? { port: o.port } : { fallback: true, ...(last ? { port: last.port, token: last.token } : {}) }),
       ...(o.appDir ? { appDir: o.appDir } : {}), ...(o.pickFolder ? { pickFolder: o.pickFolder } : {}),
     });
     let closing: Promise<void> | undefined;
     return {
-      url: server.url, port: server.port, token: server.token, active: server.active,
+      url: server.url, port: server.port, token: server.token, active: server.active, sudden: server.sudden,
+      ...(server.moved ? { moved: server.moved } : {}),
       close: () => (closing ??= server.close().finally(() => store.close())),
     };
   } catch (e) {
     store.close();
+    const code = (e as NodeJS.ErrnoException).code;
+    if (o.port && (code === 'EADDRINUSE' || code === 'EACCES')) throw new Error(`Port ${o.port} is taken. Pick another with --port, or leave --port out.`);
     throw e;
   }
 }
@@ -74,6 +80,7 @@ export async function runServe(o: ServeOptions): Promise<number> {
     return 1;
   }
   try {
+    if (host.moved) o.out(`Port ${host.moved.from} is taken, so Reins is on ${host.moved.to} now.`);
     o.out(host.url);
     if (o.open) {
       o.open(host.url);

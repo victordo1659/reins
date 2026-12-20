@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
-import { releaseLock, runningLock, takeLock } from './lock.js';
+import { bootTime, releaseLock, runningLock, staleLock, takeLock } from './lock.js';
+import { saveLast } from './park-address.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
@@ -84,6 +85,10 @@ export interface ServerOptions {
   /** Probes one installed provider, by id. */
   probe: (provider: string) => Promise<EngineProbe>;
   port?: number;
+  /** The token to use. None: a new random one. */
+  token?: string;
+  /** Move to a free port when `port` is taken, and save the address (`serve.last`) once the lock is ours. None: no move, nothing saved. */
+  fallback?: boolean;
   lockFile?: string;
   heartbeatMs?: number;
   appDir?: string;
@@ -121,7 +126,8 @@ export interface Active { busy: Array<{ id: string; title: string; status: 'runn
 /** The run still open on `repo` (any phase but done, failed or interrupted), else undefined. */
 export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>
   runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));
-export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active }
+/** `moved`: the wanted port was taken (`fallback`). `sudden`: the lock held by the last server was left by a process that is gone, so it did not shut down cleanly. */
+export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean }
 
 /** A provider's models in the picker, with what it needs: `installed` (a key is set), `needs-key`, or `keyless`. `consent`: a yes is recorded for its current address (only for a provider Reins sends to). */
 export interface ProviderGroup { id: string; label: string; status: 'installed' | 'needs-key' | 'keyless'; consent?: 'granted' | 'needed'; models: PickerModel[] }
@@ -136,7 +142,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'start.atLogin'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -411,7 +417,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     holdsSecret: (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
   });
   const list = (p: ProviderView) => listModels(p, catalogOf(p), readSetting(o.store, 'pickerLimit'), live.ids(p.id));
-  const token = randomBytes(32).toString('hex');
+  const token = o.token ?? randomBytes(32).toString('hex');
   const sessions = new Map<string, Session>();
   // One warm process: the chat warmed last. Warming another chat drops this one's engine if no turn has used it.
   let warmed: string | undefined;
@@ -491,7 +497,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
-    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
+    if (s.state === 'running') return { text: `Running Â· ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
@@ -2381,14 +2387,25 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
+  // The old lock is read first: `takeLock` below replaces a stale one, and a stale one means the last server did not shut down cleanly.
+  const sudden = o.lockFile ? staleLock(o.lockFile) : false;
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
 
   const server = http.createServer((req, res) => { void handle(req, res); });
-  await new Promise<void>((resolve, reject) => {
+  const listen = (p: number) => new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(o.port ?? 0, '127.0.0.1', resolve);
+    server.listen(p, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
+  let moved: { from: number; to: number } | undefined;
+  try {
+    await listen(o.port ?? 0);
+  } catch (e) {
+    // EACCES too: Windows keeps ranges for Hyper-V and WSL, and a port in one fails that way
+    if (!o.fallback || o.port === undefined || !['EADDRINUSE', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+    await listen(0);
+    moved = { from: o.port, to: (server.address() as AddressInfo).port };
+  }
   const port = (server.address() as AddressInfo).port;
   host = `127.0.0.1:${port}`;
   origin = `http://${host}`;
@@ -2436,12 +2453,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   })());
 
   if (o.lockFile) {
-    const got = takeLock(o.lockFile, { pid: process.pid, port, token });
+    const got = takeLock(o.lockFile, { pid: process.pid, port, token, boot: bootTime() });
     if (!got.ok) {
       await close();
       throw Object.assign(new Error(`Reins is already serving on port ${got.running.port}.`), { running: got.running });
     }
     locked = true;
+    if (o.fallback) saveLast(o.dir, { port, token });
   }
   try {
     const past: BgItem[] = [];
@@ -2486,5 +2504,5 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ],
     watchers,
   });
-  return { port, token, url: `${origin}/#token=${token}`, close, active };
+  return { port, token, url: `${origin}/#token=${token}`, close, active, sudden, ...(moved ? { moved } : {}) };
 }

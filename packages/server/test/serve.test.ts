@@ -37,7 +37,7 @@ describe('reins serve', () => {
     await until(() => ADDRESS.test(s.out()));
     const [, port, token] = ADDRESS.exec(s.out())!;
     const lockFile = path.join(home, '.reins', 'serve.lock');
-    expect(JSON.parse(fs.readFileSync(lockFile, 'utf8'))).toEqual({ pid: process.pid, port: Number(port), token });
+    expect(JSON.parse(fs.readFileSync(lockFile, 'utf8'))).toMatchObject({ pid: process.pid, port: Number(port), token, boot: expect.any(Number) });
     const me = { port: Number(port), token: token! };
     const state = await request(me, 'GET', '/api/state');
     expect(state.status).toBe(200);
