@@ -30,7 +30,8 @@ import { CommandBox } from './CommandBox.js';
 import { MarketplaceDialog, openMarketplace } from './ModStore.js';
 import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
-import { appCommands } from './commandBar.js';
+import { appCommands, type Cmd } from './commandBar.js';
+import { hitCmds, searchChats } from './find.js';
 import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
@@ -310,12 +311,21 @@ export function App() {
     if (r.forgotten) commit(dropSessions(stRef.current, (parallel.find((p) => p.id === id)?.tasks ?? []).filter((t) => r.removed.includes(t.name)).map((t) => t.sessionId)));
     if (r.kept.length) say(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
   });
+  const [jump, setJump] = useState<{ id: string; seq: number; n: number }>();   // a search hit the focused chat shows
+  const jumpN = useRef(0);
+  const openAt = (id: string, seq: number) => { if (select(id)) setJump({ id, seq, n: ++jumpN.current }); };
+  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt), (e: Error) => {
+    if (e instanceof ApiError && e.status === 404) return 'Search inside chats is off.';
+    say(`Could not search the chats: ${e.message}`);
+    return '';
+  });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
   // Shows chat `id` in its pane (the focused one, or the one that already holds it), once the caller has asked leave().
   const show = (id: string) => {
     setSettings(null);
     setDoor(false);
     setChanged(null);
+    setJump(undefined);
     setSide('sessions');
     if (!stRef.current.sessions[id]?.archived) setLayout((l) => openIn(l, id, view.current.selected)); // an archived chat opened from its fold gets no tab
     setSelected(id);
@@ -675,7 +685,7 @@ export function App() {
                     start={(o) => <StartPanel cwd={cur.cwd} sessionId={cur.id} pick={o.pick} />}
                     restore={on ? editor[cur.cwd] : undefined} onState={(patch) => { if (on) onState(cur.cwd, patch); }}
                     onDirty={(d) => { if (on) dirty.current = d; }} onError={say}
-                    onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})}
+                    onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})} {...(on && jump?.id === cur.id ? { jump } : {})}
                     takeRefill={(input) => {
                       const r = takeRefill(stRef.current, cur.id, input);
                       if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
@@ -690,7 +700,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
-      {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}

@@ -1250,6 +1250,10 @@
         "run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,",
         "f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;"
       ],
+      "packages/app/src/find.ts": [
+        "hits.map((h) => ({ id: `h:${h.sessionId}:${h.seq}`, group: 'In chats', label: h.snippet, hint: `${h.title} . ${h.who === 'you' ? 'you' : 'AI'}`, run: () => openAt(h.sessionId, h.seq) }));",
+        "else if (p.type === 'run') for (const i of p.items) if ('knot' in i && has(i.knot)) return i.knot;"
+      ],
       "packages/app/src/parallel.ts": [
         "export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>",
         "export const canClean = (run: ParallelView): boolean => !!run.job && (run.phase === 'done' || run.phase === 'failed' || run.phase === 'interrupted');",

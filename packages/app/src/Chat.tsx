@@ -7,6 +7,7 @@ import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
 import { Feed } from './FeedView.js';
 import { feed } from './feed.js';
+import { knotOf } from './find.js';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
@@ -31,7 +32,9 @@ export function pickedWords(m: Provider['models'][number] | undefined, used?: nu
 /** The Edit event: the text goes to the box of chat `id` only. */
 export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
 
-export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, focused = true }: {
+export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, focused = true, jump }: {
+  /** A search hit to show: the row `seq` comes into view and takes the focus; `n` changes on every ask, so the same row shows again. */
+  jump?: { seq: number; n: number };
   /** Only the focused pane's chat stops on Esc and takes the focus. */
   focused?: boolean;
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
@@ -203,6 +206,25 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     el?.focus({ preventScroll: true });
     setAsked(0);
   }, [asked, tab]);
+
+  // A search hit: its knot opens, then on the next frame the row comes to the middle, takes the focus and shows the outline for 2 s.
+  useEffect(() => {
+    if (!jump || tab !== 'chat') return;
+    const k = knotOf(f, jump.seq);
+    if (k) setOpen((o) => ({ ...o, [k.key]: true }));
+    let off: ReturnType<typeof setTimeout> | undefined;
+    let el: HTMLElement | null | undefined;
+    const frame = requestAnimationFrame(() => {
+      el = log.current?.querySelector<HTMLElement>(`[data-seq="${jump.seq}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      el.classList.add('sx-hit');
+      off = setTimeout(() => el?.classList.remove('sx-hit'), 2000);
+    });
+    return () => { cancelAnimationFrame(frame); clearTimeout(off); };
+  }, [jump?.n, tab]);
 
   const lastTop = useRef(0);
   useLayoutEffect(() => {
