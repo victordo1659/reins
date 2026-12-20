@@ -337,6 +337,13 @@
         "if (j === undefined || (obj(j) && j.v === 2)) return { v: 3, done: [] };",
         "return { v: 3, done: newest(j.done as string[]), ...(j.commands === undefined ? {} : { commands: j.commands }) };",
         "write(path.join(folder, 'state.json'), { ...state, done: newest(state.done) }, stateWords(folder, 'could not be written. Check the Reins folder, then restart.'));"
+      ],
+      "packages/server/src/park/note.ts": [
+        "export interface ParkNote { doing: string; done: string; next: string; running: string }",
+        "return { doing: cap(m >= 0 ? (data(rows[m]!).text as string ?? '').split('\\n')[0]! : ''), done: cap(done), next: cap(lastLine || stepNext), running: cap(running) };"
+      ],
+      "packages/server/src/recover.ts": [
+        "for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
       ]
     }
   },
@@ -1414,6 +1421,12 @@
       ],
       "packages/app/src/appEvents.ts": [
         "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
+      ],
+      "packages/server/src/recover.ts": [
+        "mine.push({ key: `run:${s.id}:${rid}`, sessionId: s.id, what: 'run', runId: rid });"
+      ],
+      "packages/server/src/park/cuts.ts": [
+        "what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled';"
       ]
     }
   },
@@ -1695,6 +1708,9 @@
       "packages/app/src/RunningPage.tsx": [
         "stop: () => act(r.kind === 'background' ? stopBackground(r.id!) : sendCard(r.chat!, 'stop')),",
         ": { label: LABEL[a], ...(a === 'stop' ? { danger: true } : {}), go: go[a] };"
+      ],
+      "packages/server/src/recover.ts": [
+        "if (tail.type === 'run_paused' && data(tail).reason === 'stop' && data(tail).text !== PARK_STOP_TEXT) continue;"
       ]
     }
   },
