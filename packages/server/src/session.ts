@@ -13,7 +13,7 @@ import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { spentOf } from './parallel.js';
 import { pathOf, put as putMedia } from './media.js';
-import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, WEB_PINS, type SwitchCheck } from './settings.js';
+import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
 import { lookOf, slugOf, type AgentStyleData } from './agents.js';
 import { editOf } from './edits.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Store } from './store.js';
@@ -582,11 +582,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
+  let toldPending = false;
   /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
     try { cfg = await deps.memory!.hostConfig(host, cwd); } catch { /* the memory side is down: the chat goes on without its tools */ }
     hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
+    if (cfg?.pending && !toldPending) { toldPending = true; log('note', { text: cfg.pending }); }
     return cfg;
   }
 
@@ -954,7 +956,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // W32: the tool mods' tools are loadable too, with their trigger words for the finder; a pin puts one in the tool list.
     loadable = [...specs.filter((t) => !FIXED_TOOLS.has(t.name)), ...(tools ? (deps.agentTools?.tools?.() ?? []).map((t) => ({ ...t.spec, ...(t.triggers ? { triggers: [...t.triggers] } : {}) })) : [])];
     offered = new Set(agentSpecs.map((t) => t.name));
-    await tools?.ready?.(cwd);   // the skill index is built off this path; the counts line below reads it
+    mark('skills wait');
+    await tools?.ready?.(cwd);   // the skill index is built off this path (and at chat open); the counts line below reads it
+    mark('skills ready');
     const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
@@ -962,7 +966,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (tools) {
       const ctx = findCtx();
       for (const pid of readSetting(store, 'loader.pinned')) {
-        if ((WEB_PINS as readonly string[]).includes(pid)) continue;   // W49: the web tools load on first use (reins_find finds them), so a plain reply does not carry their schemas
         const r = resolve(ctx, pid);
         try {
           if ('error' in r) throw new Refuse('');

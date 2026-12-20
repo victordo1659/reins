@@ -64,7 +64,7 @@ import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -141,7 +141,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -400,7 +400,7 @@ function sendJson(res: http.ServerResponse, r: Reply) {
 export async function startServer(o: ServerOptions): Promise<Server> {
   const ownMods = o.mods ? undefined : await startMods({ dir: o.dir, env: {} });
   const mods = (o.mods ?? ownMods)!;
-  mergeWebPins(o.store);
+  dropWebPins(o.store);
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
@@ -924,6 +924,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
     const s = openSession(deps, o.store.getSession(row.id)!, true);
+    void warmSkills(skillAsk(row.cwd));   // the chat's skill index is built while the person types, so the first reply rarely waits for it
     if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
     if (chosen && 'words' in chosen) noteOnce(row.id, chosen.words);
@@ -2487,6 +2488,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     background.seed(recover(o.store, past));
     background.restore(past);
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
+    // ponytail: the first 8 known folders only; a later one is built when its chat opens (the wait there is bounded at 1.5 s).
+    for (const cwd of [...new Set(o.store.listSessions().map((r) => r.cwd))].slice(0, 8)) void warmSkills(skillAsk(cwd));
     dropGone();
     for (const r of o.store.listParallel()) if (r.job?.runBranch) wave.kick(r.id); // a task that ended before the kill has no other trigger
     engines = await probeNow();

@@ -119,19 +119,34 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     expect(agent).toEqual(AGENT);
     for (const n of agent) expect(NAMES).toContain(n);
   });
-  it('a turn never waits on a starting Knowl: it answers at once with no tools, the start goes on, the next turn has them (W49)', async () => {
+  it('a cold first turn waits up to 1.5 s for Knowl: one that is ready in 0.5 s gives the tools on that turn (W49 F2)', async () => {
+    const cwd = project();
+    const w = world(TOOLS, { warmDelayMs: 500 });
+    const t0 = Date.now();
+    const c = await w.backend.hostConfig!('reins', { cwd });
+    expect(c!.tools).toHaveLength(3);
+    expect(c!.pending).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(1500);
+  }, 20_000);
+  it('one that takes 10 s: the turn goes on within 1.7 s with the "still starting" note and no tools, the start goes on, and a turn with a last list never waits (W49 F2)', async () => {
+    const cwd = project();
+    const w = world(TOOLS, { warmDelayMs: 10_000 });
+    const t0 = Date.now();
+    const c = await w.backend.hostConfig!('reins', { cwd });
+    expect(Date.now() - t0).toBeLessThan(1700);
+    expect(c).toEqual({ pending: 'Memory is still starting. Its tools come with your next message.' });
+    expect(serves(w.spawns)).toBe(1);
+  }, 20_000);
+  it('a turn after a ready one still gets the last list at once while the slot restarts (W49)', async () => {
     const cwd = project();
     const w = world();
-    const t0 = Date.now();
-    expect(await w.backend.hostConfig!('reins', { cwd })).toBeUndefined();
-    expect(Date.now() - t0).toBeLessThan(100);
     await started(w, cwd);
     expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
-    w.backend.configure({ program: w.entry, embeddings: true }, LIMITS);   // the slot restarts: a turn in between still gets the last list
+    w.backend.configure({ program: w.entry, embeddings: true }, LIMITS);
+    const t0 = Date.now();
     expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
-    expect(serves(w.spawns)).toBeGreaterThanOrEqual(1);
-  });
-  it('starts the one pooled client when needed: no second process', async () => {
+    expect(Date.now() - t0).toBeLessThan(500);
+  });  it('starts the one pooled client when needed: no second process', async () => {
     const cwd = project();
     const w = world();
     await w.backend.hostConfig!('reins', { cwd });
@@ -212,7 +227,7 @@ describe('the settings line', () => {
 describe('guidance.md', () => {
   it('is the exact words of the spec, names the three tools, and has no em dash', () => {
     const t = fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim();
-    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Save each thing in ONE place. Facts about the project (where it deploys, versions, servers, names), decisions and their reasons (\"we decided X because Y\"), findings and history go to knowl_store, also when the user says \"note\" or \"remember\" and also when it is said in passing; do NOT write them with reins_memory. reins_memory is only for a few short always-on rules about how you should work (style, commands to run, do and don't). The notes recalled in the message (with their ids) show what memory already holds; call knowl_query only when they do not answer the question. Before you read files for project-specific work, and before you choose how to build something, call knowl_query once. While you work, and before your final answer, store what you verified yourself too: findings, goals, and diagnoses that will come back (an environment quirk, a config trap, a command that needs a flag). The test: could a fresh session get this back from memory alone? If yes, store it. Never store transcripts, secrets or noise. If memory already has an item on the subject you are saving, or the user changes something it holds, change that item with knowl_update (id, and the new title and content) instead of storing a new one; the old one must not stay active. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
+    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Save each thing in ONE place. Facts about the project (where it deploys, versions, servers, names), decisions and their reasons (\"we decided X because Y\"), findings and history go to knowl_store, also when the user says \"note\" or \"remember\" and also when it is said in passing; do NOT write them with reins_memory. reins_memory is only for a few short always-on rules about how you should work (style, commands to run, do and don't). When the task touches past work, people, preferences or decisions, call knowl_query to see what memory already holds (each note has an id); skip it for small talk. While you work, and before your final answer, store what you verified yourself too: findings, goals, and diagnoses that will come back (an environment quirk, a config trap, a command that needs a flag). The test: could a fresh session get this back from memory alone? If yes, store it. Never store transcripts, secrets or noise. If memory already has an item on the subject you are saving, or the user changes something it holds, change that item with knowl_update (id, and the new title and content) instead of storing a new one; the old one must not stay active. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
     expect(t).not.toContain('—');
   });
 });

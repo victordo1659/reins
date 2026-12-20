@@ -1,5 +1,5 @@
 // W49 T7: how big the first request of a chat is for a plain "yo", part by part, and that every tool taken out of the fixed list is still found and loaded.
-// A real session on the real loop engine and a fake provider: 168 skills, the web tools pinned (`loader.webPinned`), an AGENTS.md of 8 KB, a USER.md of 3.6 KB, Knowl's tools.
+// A real session on the real loop engine and a fake provider: 168 skills, no pins, an AGENTS.md of 8 KB, a USER.md of 3.6 KB, Knowl's tools.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import { openSession, type SessionDeps } from '../src/session.js';
 import { findSkills } from '../src/skills.js';
 import { guidanceOf } from '../src/templates.js';
 import { loopEngine } from '../src/loop/engine.js';
-import { WEB_PINS } from '../src/settings.js';
+import { dropWebPins, WEB_PINS } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import type { RegisteredTool } from '../src/mods/types.js';
 
@@ -36,8 +36,6 @@ async function world() {
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, 'SKILL.md'), `---\nname: gen-skill-${i}\ndescription: Generated skill number ${i} about topic${i}\n---\nBody.\n`);
   }
-  store.putSetting('loader.pinned', [...WEB_PINS]);
-  store.putSetting('loader.webPinned', true);
   const user = `## About the user\n${'Prefers short answers and plain words.\n'.repeat(90)}`.slice(0, 3600);
   const deps: SessionDeps = {
     store, dir: home, env: () => ({}),
@@ -80,6 +78,22 @@ describe('the first request of a plain "yo"', () => {
     expect(total).toBeLessThanOrEqual(BUDGET);
   }, 60_000);
 
+  it('nothing is pinned by default, so the web tools are not sent; a web pin the person adds after the one-time drop is sent', async () => {
+    const a = await world();
+    dropWebPins(a.store);
+    a.r.push({ text: 'hi' });
+    a.s.message('yo');
+    await a.s.idle();
+    const names = (q: { body: { tools: Array<{ function: { name: string } }> } }) => q.body.tools.map((x) => x.function.name);
+    expect(names(a.r.fake.requests[0]!)).not.toContain('web_search');
+    const b = await world();
+    dropWebPins(b.store);
+    b.store.putSetting('loader.pinned', ['tool:web_search']);
+    b.r.push({ text: 'hi' });
+    b.s.message('yo');
+    await b.s.idle();
+    expect(names(b.r.fake.requests[0]!)).toContain('web_search');
+  }, 60_000);
   it('every tool that is not fixed is still found by reins_find and loads with reins_load', async () => {
     const { r, s } = await world();
     r.push({ text: 'hi' });

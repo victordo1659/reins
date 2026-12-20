@@ -198,6 +198,8 @@ export interface HostConfig {
   tools?: Array<{ name: string; description: string; schema: Record<string, unknown> }>;
   /** Words for the agent's instructions about the tools this config gives. */
   guidance?: string;
+  /** Set when the tools are not ready yet and the chat has none to use: the words for a note in the chat (the tools come with the next message). */
+  pending?: string;
 }
 export interface MemoryBackend {
   id: string;

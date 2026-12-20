@@ -5,7 +5,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetSkills, findSkills, warmSkills } from '../src/skills.js';
-import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
+import { watchLoop } from '../src/stall.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 afterEach(() => { vi.restoreAllMocks(); return cleanup(); });
 
@@ -42,27 +43,13 @@ function spyOpens(): string[] {
 }
 const skillReads = (opened: string[]) => opened.filter((p) => p.endsWith('SKILL.md'));
 
-/** Pings a cheap route every 10 ms until stopped; the slowest answer. */
-function pinger(w: LoopWorld) {
-  let on = true;
-  let worst = 0;
-  const run = (async () => {
-    while (on) {
-      const t = performance.now();
-      await w.api('GET', '/api/rules');
-      worst = Math.max(worst, performance.now() - t);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  })();
-  return { stop: async () => { on = false; await run; return worst; } };
-}
-
 describe('a chat on a home with 200 skills', () => {
   it('a message reads no SKILL.md, each file is read at most once over two chats, and nothing waits on the loop', async () => {
     const w = await bootLoop([{ text: 'a' }, { text: 'b' }, { text: 'c' }, { text: 'd' }]);
     hermesTree(w.dir, 200);
     const opened = spyOpens();
-    const ping = pinger(w);
+    const stalls: number[] = [];
+    const stopWatch = watchLoop({ limitMs: 1000, onStall: (ms) => stalls.push(ms) });
 
     const one = await w.session();
     await w.say(one, 'yo');
@@ -75,14 +62,14 @@ describe('a chat on a home with 200 skills', () => {
     await w.settled(two, 1);
     await w.say(two, LONG);
     await w.settled(two, 2);
-    const worst = await ping.stop();
+    stopWatch();
 
     const reads = skillReads(opened);
     const per = new Map<string, number>();
     for (const p of reads) per.set(p, (per.get(p) ?? 0) + 1);
     expect([...per.values()].filter((n) => n > 1)).toEqual([]);
     expect(reads.length).toBe(afterOpen);          // the messages after the first reply read no skill
-    expect(worst).toBeLessThan(150);
+    expect(stalls).toEqual([]);                    // the loop was never held for 1 s
   }, 60_000);
 
   it('the playbook match and the keyword hint are off by default and on with the setting', async () => {

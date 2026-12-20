@@ -439,6 +439,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   }
   /** The last tool list `hostConfig` gave per folder, for a turn that starts while Knowl is still starting. */
   const lastHost = new Map<string, HostConfig>();
+  /** How long a first turn with no last list waits for Knowl (the same bound as the skill index), and what the chat is told if it is still not ready. */
+  const HOST_WAIT_MS = 1500;
+  const PENDING_NOTE = 'Memory is still starting. Its tools come with your next message.';
   /** A ready client for a call, starting the child when needed. */
   async function ready(scope: MemoryScope, signal?: AbortSignal): Promise<{ s: Slot; c: Client }> {
     const h = await start(scope, signal ?? new AbortController().signal);
@@ -616,13 +619,18 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (h === 'reins') {
         // An engine with no MCP client gets the agent tools through Reins' own client (no second process); `callTool` runs them.
         if ((o?.tools ?? values.tools) === 'off') return undefined;
-        // A turn never waits on a starting Knowl: it gets the last list given for this folder, or none, and the start goes on in the background.
+        // A turn does not wait long on a starting Knowl: with a last list for this folder it gets that and the start goes on in the background; with none it waits up to 1.5 s, then says so.
         const r = resolve(scope.cwd);
         const key = 'key' in r ? r.key : undefined;
-        const slot = key ? pool.get(key) : undefined;
+        let slot = key ? pool.get(key) : undefined;
         if (slot?.state !== 'ready' || !slot.client) {
-          void start(scope, new AbortController().signal).catch(() => undefined);
-          return key ? lastHost.get(key) : undefined;
+          const last = key ? lastHost.get(key) : undefined;
+          const stop = new AbortController();
+          const timer = setTimeout(() => stop.abort(), last ? 0 : HOST_WAIT_MS);
+          await start(scope, stop.signal).catch(() => undefined);
+          clearTimeout(timer);
+          slot = key ? pool.get(key) : undefined;
+          if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: PENDING_NOTE } : undefined);
         }
         touch(slot);
         const note = modJson().knowl.agentNote ?? {};
