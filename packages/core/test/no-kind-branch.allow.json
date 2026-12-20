@@ -1112,7 +1112,9 @@
         "const whole = row.action === 'create' || row.action === 'playbook';"
       ],
       "packages/server/src/skills.ts": [
-        "playbook?: string;"
+        "playbook?: string;",
+        "interface Found { dir: string; playbook?: string }",
+        "const found = (dir: string, hasPlaybook: boolean): Found => (hasPlaybook ? { dir, playbook: path.join(dir, PLAYBOOK) } : { dir });"
       ],
       "packages/server/src/store.ts": [
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }"
