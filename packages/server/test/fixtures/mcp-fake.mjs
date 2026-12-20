@@ -14,6 +14,7 @@ else process.stdin.resume();
 
 const tool = (name, props = {}, type = 'object') => ({ name, description: `The ${name} tool.`, inputSchema: { type, properties: props } });
 const TOOLS = [tool('echo', { text: { type: 'string' } }), tool('slow'), tool('spawn'), tool('fail'), tool('big'), tool('data')];
+if (flags.has('--die')) TOOLS.push(tool('die'));
 if (flags.has('--shot')) TOOLS.push(tool('shot'));
 if (flags.has('--odd')) TOOLS.push(tool('odd', {}, 'string'));
 const argOf = (f) => Number(process.argv[process.argv.indexOf(f) + 1]);
@@ -41,6 +42,7 @@ const reply = (id, result) => {
 function call(id, name, args) {
   if (name === 'echo') return reply(id, text(`echo ${JSON.stringify(args ?? {})} key=${process.env.MCP_FAKE_KEY ?? ''}`));
   if (name === 'slow') { slow.set(id, true); return; }
+  if (name === 'die') { process.stderr.write('fake server died mid-call\n', () => process.exit(3)); return; }
   if (name === 'spawn') {
     const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     return reply(id, text(String(g.pid)));

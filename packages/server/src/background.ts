@@ -24,6 +24,8 @@ export interface BgItem {
   why?: string;
   cost?: number;
   unknown?: boolean;
+  /** W49 T9: a helpers set in which a helper failed (why says which and why). */
+  failed?: boolean;
   lastLine: string;
   log: string;
   stoppedBy?: 'agent' | 'person' | 'close';
@@ -57,7 +59,7 @@ interface Live {
   held?: HeldShell | HeldHelpers;
   timers: Array<ReturnType<typeof setTimeout>>;
   kill?: () => void;
-  finish(by: { exit?: number; why?: string; cost?: number; unknown?: boolean; stoppedBy?: BgItem['stoppedBy'] }): void;
+  finish(by: { exit?: number; why?: string; cost?: number; unknown?: boolean; failed?: boolean; stoppedBy?: BgItem['stoppedBy'] }): void;
 }
 
 const lastLineOf = (buf: string) => (buf.slice(-2000).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '').slice(0, 200);
@@ -99,8 +101,9 @@ export function createBackground(o: BackgroundOptions) {
       if (by.why !== undefined) item.why = by.why;
       if (by.cost !== undefined) item.cost = by.cost;
       if (by.unknown) item.unknown = true;
+      if (by.failed) item.failed = true;
       if (by.stoppedBy) item.stoppedBy = by.stoppedBy;
-      o.log(sessionId, 'bg_ended', { bg: id, ...(item.exit !== undefined ? { exit: item.exit } : {}), secs: Math.round((item.endedAt - item.startedAt) / 1000), ...(item.why ? { why: item.why } : {}), ...(item.cost !== undefined ? { cost: item.cost } : {}), ...(item.unknown ? { unknown: true } : {}) });
+      o.log(sessionId, 'bg_ended', { bg: id, ...(item.exit !== undefined ? { exit: item.exit } : {}), secs: Math.round((item.endedAt - item.startedAt) / 1000), ...(item.why ? { why: item.why } : {}), ...(item.cost !== undefined ? { cost: item.cost } : {}), ...(item.unknown ? { unknown: true } : {}), ...(item.failed ? { failed: true } : {}) });
       try { o.onEnd?.({ ...item }); } catch { /* a hook must not stop the others */ }
     };
 
@@ -176,7 +179,7 @@ export function createBackground(o: BackgroundOptions) {
     /** Items running now. */
     count: (sessionId?: string) => [...items.values()].filter((l) => l.item.endedAt === undefined && (sessionId === undefined || l.item.sessionId === sessionId)).length,
     /** Ends an item that has no process of its own (a helpers set). */
-    end(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }) { items.get(id)?.finish(by); },
+    end(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean; failed?: boolean }) { items.get(id)?.finish(by); },
     /** Ids go on from `last` (the highest `bg` number the log already holds), so a restart never reuses an id or its log file. */
     seed(last: number) { n = Math.max(n, last); },
     /** The last `max` characters of an item's output (the wake message). */

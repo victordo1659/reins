@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mark as trace } from '../trace.js';
 import { Readable } from 'node:stream';
-import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
+import { checkTool, silenceWatch, USD_UNKNOWN, type WatchRow, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
@@ -352,6 +352,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       timer = setTimeout(() => { stalled = true; ac.abort(); }, STALL_MS);
     };
     arm();
+    // W49 T9: no byte for a while shows "No output for N s" on the chat (the stall rule below still ends the call). The wire's chunks, and the answer's headers, are bytes.
+    const sil = silenceOf();
+    const sw = sil ? silenceWatch({ key: `model:${++modelCalls}`, what: `The model call (${p.label})`, showMs: sil.showMs, row: tell }) : undefined;
     const clock = setTimeout(() => cutOff(REPLY_TOO_SLOW), deps.limits?.callMs ?? MAX_CALL_MS);
     const maxBytes = deps.limits?.replyBytes ?? MAX_REPLY;
     let bytes = 0;
@@ -361,14 +364,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     };
     const notice = (): Reply => ({ blocks: [{ type: 'text', text: cut! }], usage: NO_USAGE, unknownUsage: true, cutOff: cut! });
     const send = h.send;
-    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { trace('request sent'); const res = await send(...a); seen.started = true; trace('first byte'); return res; }) as SendWithKey } : {};
+    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { trace('request sent'); const res = await send(...a); seen.started = true; sw?.touch(); trace('first byte'); return res; }) as SendWithKey } : {};
     try {
       const blocks: Block[] = [];
       let usage: Usage | undefined;
       let unknownUsage = false;
       let extraUsd: number | undefined;
       let done: Extract<WireEvent, { type: 'done' }> | undefined;
-      for await (const ev of wire.call(req, p, { ...h, ...watched, heartbeat: () => { h.heartbeat?.(); arm(); } }, ac.signal)) {
+      for await (const ev of wire.call(req, p, { ...h, ...watched, heartbeat: () => { h.heartbeat?.(); arm(); sw?.touch(); } }, ac.signal)) {
         if (cut) break;
         if (ev.type === 'text' || ev.type === 'thinking') count(ev.text);
         else if (ev.type === 'tool_call') count(ev.args);
@@ -405,6 +408,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     } finally {
       clearTimeout(timer);
       clearTimeout(clock);
+      sw?.end();
       outer.removeEventListener('abort', stop);
     }
   }
@@ -546,6 +550,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       return out;
     }
   }
+
+  /** W49 T9: the silence limits, when the host listens: the live line after `showMs` with no output, the stop after `stopMs` (0: never). */
+  const silenceOf = (): { showMs: number; stopMs: number } | undefined => {
+    const s = h.settings;
+    return h.watch && s?.silenceShowSecs ? { showMs: s.silenceShowSecs * 1000, stopMs: (s.silenceStopSecs ?? 0) * 1000 } : undefined;
+  };
+  const tell = (w: WatchRow) => { try { h.watch?.(w); } catch { /* the host's own problem */ } };
+  let modelCalls = 0;
 
   /** A call to a Reins agent tool: always asked (the session's onApprove decides, no card for most), never in the parallel batch, run through onAgentTool. */
   function hostPrep(c: Call, input: unknown): Prep {
@@ -910,6 +922,29 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           if (signal.aborted) ok('aborted');
           else signal.addEventListener('abort', () => ok('aborted'), { once: true });
         });
+        // W49 T9: each call has its own stop (so a silent call can be ended alone) and its own silence watch; `alive` is what its output touches.
+        const perCall = new Map<string, { ac: AbortController; touch?: () => void }>();
+        const ctxFor = (c: Call): ToolCtx => {
+          if (!silenceOf()) return ctx;
+          const e = perCall.get(c.id) ?? { ac: new AbortController() };
+          perCall.set(c.id, e);
+          return { ...ctx, signal: AbortSignal.any([signal, e.ac.signal]), alive: () => e.touch?.() };
+        };
+        // The call that was asked for runs inside its silence watch: a quiet call shows the live line, and a long silence ends this call alone (the agent reads why as its result).
+        const guarded = (c: Call, r: Prep): Prep => {
+          const sil = silenceOf();
+          const e = perCall.get(c.id);
+          if (!('parallel' in r) || !sil || !e) return r;
+          const inner = r.run;
+          r.run = async () => {
+            let tripped: (o: ToolOut) => void = () => {};
+            const silent = new Promise<ToolOut>((ok) => { tripped = ok; });   // settles only when the call is stopped for silence
+            const sw = silenceWatch({ key: c.id, what: `The ${c.name} call`, showMs: sil.showMs, stopMs: sil.stopMs, row: tell, onStop: (w) => { tripped({ text: w.words, isError: true }); e.ac.abort(new Error(w.words)); } });
+            e.touch = sw.touch;
+            try { return await Promise.race([inner(), silent]); } finally { sw.end(); perCall.delete(c.id); }
+          };
+          return r;
+        };
         const runIt = async (r: { run: () => Promise<ToolOut> }): Promise<ToolOut | undefined> => {
           // Nothing starts once the turn is aborted (a synchronous Write would be done before the race could look at the signal).
           if (signal.aborted) return undefined;
@@ -1004,7 +1039,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             return finish('');
           }
         }
-        const ready = asked.map((c) => prepare(c, parsed.get(c)!, ctx));
+        const ready = asked.map((c) => guarded(c, prepare(c, parsed.get(c)!, ctxFor(c))));
         if (ready.every((r) => 'run' in r && r.parallel)) {
           // Only reads inside the folder: all at once, the results in the model's order. A call that was cut short by an interrupt does not count.
           // A PreToolUse hook is asked first, one call at a time in the model's order; a blocked call is not run.
@@ -1038,7 +1073,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           // Anything else, one by one in the model's order; each call is judged just before it runs, not at the start of the batch.
           for (let i = 0; i < asked.length; i++) {
             if (signal.aborted) break;
-            let r = i === 0 ? ready[0]! : prepare(asked[i]!, parsed.get(asked[i]!)!, ctx);
+            let r = i === 0 ? ready[0]! : guarded(asked[i]!, prepare(asked[i]!, parsed.get(asked[i]!)!, ctxFor(asked[i]!)));
             if ('run' in r) {
               let rule: string | undefined;
               if (h.preTool) {
@@ -1064,7 +1099,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (r.ask) {
                 // The user answered about the call as it was. Time has passed: judge it again from the start (the path, the policy, the word scan)
                 // and run only a call that is the same question. Reins, not the user, refuses a call that is not.
-                const fresh = prepare(asked[i]!, parsed.get(asked[i]!)!, ctx);
+                const fresh = guarded(asked[i]!, prepare(asked[i]!, parsed.get(asked[i]!)!, ctxFor(asked[i]!)));
                 if (!('run' in fresh)) {
                   settle(asked[i]!, fresh.text, true, true);
                   continue;

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { checkTool, type EngineSession } from '@reins/core';
 import { createBackground } from '../src/background.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
+import { wakeText } from '../src/server.js';
 import { openStore } from '../src/store.js';
 
 const tmps: string[] = [];
@@ -27,6 +28,7 @@ async function setup() {
   const opens: Array<{ policy(): import('@reins/core').Policy; onAgentTool?: (n: string, i: unknown) => Promise<string | { text: string }> }> = [];
   const gates: Array<() => void> = [];
   const closed: number[] = [];
+  const knobs = { crash: false, ended: [] as import('../src/background.js').BgItem[] };
   const makeEngine: MakeEngine = (e) => {
     const k = made.push(e) - 1;
     return {
@@ -43,6 +45,7 @@ async function setup() {
           turn: async () => {
             if (k === 0) { await inTurn.shift()?.(); return { text: 'ok', events: [], cost: 0.01 }; }
             await gate;
+            if (knobs.crash) throw new Error('the model said no (boom)');
             return { text: `done ${k}`, events: [], cost: 0.02 };
           },
         };
@@ -51,7 +54,7 @@ async function setup() {
     };
   };
   const inTurn: Array<() => Promise<void>> = [];
-  const background = createBackground({ log: (sid, type, data) => { store.appendLog(sid, { type, data }); } });
+  const background = createBackground({ log: (sid, type, data) => { store.appendLog(sid, { type, data }); }, onEnd: (item) => { knobs.ended.push(item); } });
   const deps: SessionDeps = {
     store, makeEngine, dir: home, env: () => ({ ...process.env }), priced: () => true, background,
     agentTools: {
@@ -69,7 +72,7 @@ async function setup() {
   };
   const turnEnded = () => store.readLog('s1').filter((r) => r.type === 'turn_ended').map((r) => (r.data as { cost?: number }).cost);
   const ended = () => vi.waitFor(() => expect(background.list('s1').every((i) => i.endedAt !== undefined)).toBe(true));
-  return { s, store, cwd, made, opens, gates, closed, message, helpers, turnEnded, background, ended };
+  return { s, store, cwd, made, opens, gates, closed, message, helpers, turnEnded, background, ended, knobs };
 }
 
 describe('reins_helpers in the background', () => {
@@ -93,6 +96,25 @@ describe('reins_helpers in the background', () => {
     expect(w.turnEnded()).toEqual([0.01]);   // nothing was logged for the helpers outside a turn
     await w.message();
     expect(w.turnEnded()).toEqual([0.01, 0.01]);   // and the next turn did not fold their cost in
+  });
+
+  // W49 T9: a helper that crashes after the turn ended is told: the item ends as failed with the error, the chat gets a row, and the wake message says it.
+  it('a helper that crashes after the turn ended: the item says why, the chat has a row, and the wake carries the error', async () => {
+    const w = await setup();
+    w.knobs.crash = true;
+    await w.message(async () => { await w.helpers({ tasks: TASKS, background: true }); });
+    expect(w.turnEnded()).toEqual([0.01]);
+    w.gates.forEach((g) => g());
+    await w.ended();
+    const item = w.knobs.ended[0]!;
+    expect(item.why).toMatch(/helper failed.*boom/);
+    const rows = w.store.readLog('s1').filter((r) => r.type === 'watch').map((r) => r.data as { kind: string; what: string; last?: string });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'died', what: 'Background helpers b1' });
+    expect(rows[0]!.last).toContain('boom');
+    const wake = wakeText([item], () => '', (i) => fs.readFileSync(i.log, 'utf8'));
+    expect(wake).toMatch(/^\[Reins: background helpers b1 failed/);
+    expect(wake).toContain('boom');
   });
 
   it('refuses the parent\'s Edit of a helper\'s file while the set runs, and allows it after', async () => {
