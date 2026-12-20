@@ -61,6 +61,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       t.at = now;
       clock.set(sid, t);
       if (st.status === 'idle') {
+        if (st.cut) { end(job, run, { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd }); clock.delete(sid); continue; }
         end(job, run, st.failed ? { status: 'failed', why: 'The model stopped with an error.', costUsd: st.costUsd } : { status: 'done', costUsd: st.costUsd });
         clock.delete(sid);
         continue;
@@ -83,14 +84,14 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   }
 
   // The run row goes to the file before the chat starts: a crash during a fire never fires it twice.
-  async function launch(job: Job, move: Partial<Job>): Promise<{ sessionId: string } | { error: string }> {
+  async function launch(job: Job, move: Partial<Job>, caughtUp?: boolean): Promise<{ sessionId: string } | { error: string }> {
     const now = host.now();
     if (!fs.statSync(job.cwd, { throwIfNoEntry: false })?.isDirectory()) {
       const why = 'The folder is gone.';
       book1(job, move, { at: now, endedAt: now, status: 'failed', why });
       return { error: why };
     }
-    const row: Run = { at: now, status: 'running' };
+    const row: Run = { at: now, status: 'running', ...(caughtUp ? { caughtUp: true } : {}) };
     const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
     if (!saved) return { error: 'No such job.' };
     let made: { sessionId: string } | { error: string };
@@ -119,7 +120,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       }
       const most = limit('cron.maxRunning');
       if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace
-      await launch(job, move);
+      await launch(job, move, d.caughtUp);
     }
   }
 

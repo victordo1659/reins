@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, approvalWords, autoLine, createJob, lastWords, modeLine, optionFields, RunsFold, ScheduleForm, scheduleWords, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
+import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, RunsFold, ScheduleForm, scheduleWords, setCatchUp, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
 import { isScheduled, Rail } from '../src/Rail.js';
 import type { Sess, State } from '../src/state.js';
 
@@ -91,6 +91,25 @@ describe('the runs fold', () => {
   });
   it('has no em dash and no "session"', () => {
     expect(html).not.toMatch(/—|session/i);
+  });
+});
+
+describe('the missed choice', () => {
+  it('the row offers Run once now and Skip, on the current value', () => {
+    const h = renderToStaticMarkup(createElement(MissedChoice, { j: job(), onPick: () => {} }));
+    expect(h).toContain('If missed while Reins is off');
+    expect(h).toContain('Run once now');
+    expect(h).toContain('data-value="run"');
+    expect(renderToStaticMarkup(createElement(MissedChoice, { j: job({ catchUp: false }), onPick: () => {} }))).toContain('<span class="dd-text">Skip</span>');
+    expect(h).not.toMatch(/—/);
+  });
+  it('saving Skip puts catchUp false, and the words of a refusal come back', async () => {
+    reply = () => ({ job: {} });
+    expect(await setCatchUp('j1', false)).toBeUndefined();
+    expect(calls).toEqual([['PUT', '/api/cron/j1']]);
+    const { ApiError } = await import('../src/api.js');
+    reply = () => new ApiError(400, 'Not saved: no', {});
+    expect(await setCatchUp('j1', true)).toBe('Not saved: no');
   });
 });
 
