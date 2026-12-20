@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { applyTheme, readTheme } from './theme.js';
 import './tokens.css';
+import './scroll.css';
 import './app.css';
 import './chat.css';
 import './playbook.css';
