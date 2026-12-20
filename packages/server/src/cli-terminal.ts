@@ -10,6 +10,30 @@ import type { LogRow } from './store.js';
 
 /** Lines a person typed ahead: one read takes one line, the rest wait for the next question. */
 const spare = new WeakMap<Readable, string[]>();
+/** Streams that `steerFrom` reads, and how many questions are waiting on each: a line typed during a question is its answer, not a steer. */
+const steering = new WeakSet<Readable>();
+const waiting = new WeakMap<Readable, number>();
+const wait = (s: Readable, by: 1 | -1) => waiting.set(s, (waiting.get(s) ?? 0) + by);
+
+/**
+ * With a terminal: every line typed while no question is open goes to `send` (a steer). No terminal: stdin is never read. Returns the stop.
+ * Lines typed ahead during a question are kept for the next question (`askLine`), not sent.
+ */
+export function steerFrom(c: CliCtx, send: (line: string) => void): () => void {
+  if (!c.io.tty) return () => {};
+  const s = c.io.stdin;
+  steering.add(s);
+  const born = Date.now();
+  const rl = readline.createInterface({ input: s, terminal: false });
+  rl.on('line', (line) => {
+    const text = line.trim();
+    if (!text || waiting.get(s)) return;
+    // Text already waiting when the job starts (a pipe, or answers typed ahead) is for the questions, not a steer.
+    if (Date.now() - born < 100) { (spare.get(s) ?? spare.set(s, []).get(s)!).push(text); return; }
+    send(text);
+  });
+  return () => { steering.delete(s); rl.close(); };
+}
 
 /**
  * Prints `prompt`, then one line from stdin. Only with a terminal: with none it returns null and stdin is never read (a pipe or CI has no one to ask).
@@ -24,6 +48,7 @@ export function askLine(c: CliCtx, prompt: string, signal?: AbortSignal): Promis
   if (first !== undefined) return Promise.resolve(first);
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: c.io.stdin, terminal: false });
+    wait(c.io.stdin, 1);
     let got = false;
     const cancel = () => rl.close();
     signal?.addEventListener('abort', cancel, { once: true });
@@ -35,6 +60,8 @@ export function askLine(c: CliCtx, prompt: string, signal?: AbortSignal): Promis
     });
     rl.on('close', () => {
       signal?.removeEventListener('abort', cancel);
+      wait(c.io.stdin, -1);
+      if (steering.has(c.io.stdin)) c.io.stdin.resume();   // closing the reader paused the stream; the steer reader still needs it
       if (!got) resolve(null);
     });
   });
