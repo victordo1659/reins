@@ -321,7 +321,7 @@ export interface SchedulerHost {
   /** The chat's state now: undefined when it is gone. `question` is the open question's kind and first line. */
   /** Is the chat still there? Cheap: reads no log. */
   hasChat?(id: string): boolean;
-  chatState(id: string): { status: 'running' | 'idle' | 'waiting'; question?: { kind: string; line: string }; text?: string; costUsd?: number; failed?: boolean } | undefined;
+  chatState(id: string): { status: 'running' | 'idle' | 'waiting'; question?: { kind: string; line: string }; text?: string; costUsd?: number; failed?: boolean; cut?: boolean } | undefined;
   stop(id: string): void;
   /** A run ended: the chat's own approval rule (the job's `autoApprove`) ends with it. */
   release?(id: string): void;

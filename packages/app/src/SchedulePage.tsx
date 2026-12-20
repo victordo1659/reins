@@ -75,7 +75,19 @@ export async function createJob(body: FormBody): Promise<string | undefined> {
 export async function updateJob(id: string, body: FormBody): Promise<string | undefined> {
   try { await put(`/api/cron/${encodeURIComponent(id)}`, body); return undefined; } catch (e) { return say(e); }
 }
+/** Saves what a job does when its time passed while Reins was off; the words of a refusal, nothing when it saved. */
+export async function setCatchUp(id: string, catchUp: boolean): Promise<string | undefined> {
+  try { await put(`/api/cron/${encodeURIComponent(id)}`, { catchUp }); return undefined; } catch (e) { return say(e); }
+}
 
+/** "If missed while Reins is off": Run once now (the default) or Skip. */
+export function MissedChoice({ j, onPick }: { j: { catchUp?: boolean }; onPick: (catchUp: boolean) => void }) {
+  return (
+    <div className="schp-field">If missed while Reins is off
+      <Dropdown label="If missed while Reins is off" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />
+    </div>
+  );
+}
 
 /** The past runs, newest first. A run that goes can be watched; a finished one opens; a deleted chat says so. */
 export function RunsFold({ runs, onOpen }: { runs: CronRun[]; onOpen: (id: string) => void }) {
@@ -100,7 +112,7 @@ export function RunsFold({ runs, onOpen }: { runs: CronRun[]; onOpen: (id: strin
   );
 }
 
-function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; started?: string; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
+function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu, onMissed }: { j: CronJob; started?: string; onMissed: (catchUp: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {
   const state = j.ended ? 'ended' : j.paused ? 'paused' : undefined;
   const rule = approvalWords(j);
   return (
@@ -115,6 +127,7 @@ function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu }: { j: Cr
       </div>
       {j.last?.why && <p className="schp-why">{j.last.why}</p>}
       {started && <p className="schp-why" role="status">Started. <button type="button" className="link" onClick={() => onOpen(started)}>Open the chat</button></p>}
+      <MissedChoice j={j} onPick={onMissed} />
       <RunsFold runs={j.runs} onOpen={onOpen} />
       <div className="schp-btns">
         <button type="button" onClick={() => onAct('run')}>Run now</button>
@@ -239,7 +252,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
       {saved && <p className="hint" role="status">Saved.</p>}
       {list.jobs.length === 0 ? <p className="hint">No scheduled jobs yet.</p> : (
         <ul className="schp-jobs">
-          {list.jobs.map((j) => <JobRow key={j.id} j={j} started={started[j.id]} onOpen={onOpen} onAct={(w) => doAct(j.id, w)} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} onMenu={(e) => menu.open(e, items(j))} />)}
+          {list.jobs.map((j) => <JobRow key={j.id} j={j} started={started[j.id]} onOpen={onOpen} onAct={(w) => doAct(j.id, w)} onMissed={(c) => void setCatchUp(j.id, c).then((words) => { if (words) { setSaved(false); setNote(words); } else { setNote(''); setSaved(true); void reload(); } })} onEdit={() => edit(j)} onRemove={() => { if (confirm(`Remove ${j.name}? Its past chats stay.`)) void run(remove(j.id)); }} onMenu={(e) => menu.open(e, items(j))} />)}
         </ul>
       )}
       <h3>{editing ? `Edit ${editing.name}` : 'New job'}</h3>
