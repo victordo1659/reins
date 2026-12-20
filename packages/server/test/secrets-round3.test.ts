@@ -211,6 +211,7 @@ describe('6. the change stamp of secrets.json', () => {
       const now = fs.statSync(file);
       expect(now.size).toBe(st.size);
       expect(now.mtimeMs).toBe(st.mtimeMs);                      // size and mtime alone cannot tell the two files apart
+      for (const end = Date.now() + 300; Date.now() < end;);     // the file is looked at 4 times a second at most
       expect(r.redact(KEY_B)).toBe('[key Reins]');               // no refresh() call
     } finally {
       t.cleanup();

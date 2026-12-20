@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 // The Explorer-style dialog (IFileDialog): it has an address bar and a Folder: box you can paste a path into, unlike FolderBrowserDialog.
-const WINDOWS_SCRIPT = `try {
-  Add-Type -AssemblyName System.Windows.Forms
-  Add-Type -TypeDefinition @"
-using System;
+const CSHARP = `using System;
 using System.Runtime.InteropServices;
 public static class ReinsPick {
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -47,6 +48,7 @@ public static class ReinsPick {
     uint o; d.GetOptions(out o);
     d.SetOptions(o | 0x20 | 0x40); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
     d.SetTitle("Choose a project folder");
+    Console.Out.WriteLine("shown"); Console.Out.Flush(); // the line the dialog is timed by
     int hr = d.Show(owner);
     if (hr == unchecked((int)0x800704C7)) return 1; // ERROR_CANCELLED
     if (hr != 0) return 2;
@@ -54,26 +56,99 @@ public static class ReinsPick {
     item.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
     return 0;
   }
-}
+}`;
+
+/** The compiled helper lives in the cache folder, named by a hash of its source, so a changed source never loads an old DLL. */
+export const pickerDll = (cacheDir: string): string => path.join(cacheDir, `reins-pick-${createHash('sha256').update(CSHARP).digest('hex').slice(0, 12)}.dll`);
+
+const psq = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+/** The warm process: loads (or, once, compiles) the helper, then shows one dialog per `pick` line on stdin. Output lines: `ready`, `shown`, then `path:<p>`, `cancel` or `fail:<words>`. */
+function warmScript(cacheDir: string): string {
+  const dll = pickerDll(cacheDir);
+  const load = fs.existsSync(dll)
+    ? `Add-Type -Path ${psq(dll)}`
+    : `New-Item -ItemType Directory -Force -Path ${psq(cacheDir)} | Out-Null
+  $src = @"
+${CSHARP}
 "@
+  Add-Type -TypeDefinition $src -OutputAssembly ${psq(dll)} -OutputType Library
+  Add-Type -Path ${psq(dll)}`;
+  return `try {
+  Add-Type -AssemblyName System.Windows.Forms
+  ${load}
   [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
-  $owner = New-Object System.Windows.Forms.Form
-  $owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0
-  $owner.Show(); [ReinsPick]::Front($owner.Handle)
-  $path = $null
-  $code = [ReinsPick]::Run($owner.Handle, [ref]$path)
-  if ($code -eq 0) { [Console]::Out.Write($path) }
-  exit $code
-} catch { [Console]::Error.Write($_.Exception.Message); exit 2 }
+  [Console]::Out.WriteLine('ready')
+  while ($null -ne ($line = [Console]::In.ReadLine())) {
+    if ($line -ne 'pick') { continue }
+    $owner = New-Object System.Windows.Forms.Form
+    $owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0
+    $owner.Show(); [ReinsPick]::Front($owner.Handle)
+    $path = $null
+    $code = [ReinsPick]::Run($owner.Handle, [ref]$path)
+    $owner.Close(); $owner.Dispose()
+    if ($code -eq 0) { [Console]::Out.WriteLine('path:' + $path) } elseif ($code -eq 1) { [Console]::Out.WriteLine('cancel') } else { [Console]::Out.WriteLine('fail:The dialog could not open') }
+  }
+} catch { [Console]::Out.WriteLine('fail:' + $_.Exception.Message); exit 2 }
 `;
+}
+
+interface Warm { child: ReturnType<typeof spawn>; dead: boolean; onLine?: (line: string) => void; onDeath?: () => void }
+
+/**
+ * Windows: one PowerShell kept waiting, so a click costs the dialog and not a start plus a compile. `pick` sends it one line;
+ * an abort kills it (the dialog goes with it) and the next pick starts another. `warm` starts it ahead of the click; `stop` ends it with the server.
+ * ponytail: one dialog at a time (the server replaces an open one by aborting it); two cold-cache compiles at once are not guarded.
+ */
+export function createPicker(o: { cacheDir: string; env?: NodeJS.ProcessEnv; spawn?: typeof spawn }) {
+  const sp = o.spawn ?? spawn;
+  let proc: Warm | undefined;
+  const start = (): Warm => {
+    if (proc && !proc.dead) return proc;
+    // No windowsHide: it could hide the dialog itself.
+    const child = sp('powershell', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(warmScript(o.cacheDir), 'utf16le').toString('base64')], { shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...(o.env ? { env: o.env } : {}) });
+    const w: Warm = (proc = { child, dead: false });
+    const dec = new StringDecoder('utf8');
+    let buf = '';
+    child.stdout?.on('data', (c: Buffer | string) => {
+      buf += dec.write(c as Buffer);
+      for (let n = buf.indexOf('\n'); n >= 0; n = buf.indexOf('\n')) { const line = buf.slice(0, n).replace(/\r$/, ''); buf = buf.slice(n + 1); w.onLine?.(line); }
+    });
+    child.stderr?.on('data', () => {});
+    child.stdin?.on?.('error', () => {});
+    const gone = () => { if (w.dead) return; w.dead = true; w.onDeath?.(); };
+    child.once('error', gone);
+    child.once('close', gone);
+    return w;
+  };
+  const end = (w: Warm) => { w.dead = true; w.child.kill(); };
+  return {
+    warm(): void { start(); },
+    stop(): void { if (proc && !proc.dead) end(proc); proc = undefined; },
+    pick(signal: AbortSignal): Promise<string | null> {
+      if (signal.aborted) return Promise.resolve(null);
+      const w = start();
+      return new Promise((resolve, reject) => {
+        const finish = () => { signal.removeEventListener('abort', abort); w.onLine = w.onDeath = undefined; };
+        const abort = () => { finish(); end(w); resolve(null); };
+        signal.addEventListener('abort', abort, { once: true });
+        w.onLine = (line) => {
+          if (line === 'cancel') { finish(); resolve(null); }
+          else if (line.startsWith('path:')) { finish(); resolve(parsePickerOutput(line.slice(5))); }
+          else if (line.startsWith('fail:')) { finish(); end(w); reject(new Error(`The folder picker failed: ${line.slice(5, 305)}.`)); }
+        };
+        w.onDeath = () => { finish(); reject(new Error('The folder picker failed.')); };
+        w.child.stdin?.write('pick\n');
+      });
+    },
+  };
+}
 
 type Candidate = [command: string, args: string[]];
 const CANDIDATES: Record<string, Candidate[]> = {
-  win32: [['powershell', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(WINDOWS_SCRIPT, 'utf16le').toString('base64')]]],
   darwin: [['osascript', ['-e', 'POSIX path of (choose folder)']]],
   linux: [['zenity', ['--file-selection', '--directory']], ['kdialog', ['--getexistingdirectory']]],
 };
-
 export function parsePickerOutput(stdout: string): string | null {
   const s = stdout.replace(/^\uFEFF/, '').trim();
   return s === '' ? null : path.resolve(s);
@@ -110,6 +185,7 @@ function run([command, args]: Candidate, signal: AbortSignal, env?: NodeJS.Proce
   });
 }
 
+let winDefault: ReturnType<typeof createPicker> | undefined;
 export async function pickFolder(
   signal: AbortSignal,
   /** `env`: the dialog's environment (`childEnv(...)`); none = this process's. */
@@ -118,6 +194,7 @@ export async function pickFolder(
   const platform = o.platform ?? process.platform;
   const env = o.env ?? process.env;
   const candidates = CANDIDATES[platform];
+  if (platform === 'win32') return (winDefault ??= createPicker({ cacheDir: path.join(os.tmpdir(), 'reins-picker'), ...(o.env ? { env: o.env } : {}) })).pick(signal);
   if (!candidates) throw new Error('This platform has no folder picker.');
   if (platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) throw new Error('No display: cannot show a folder dialog.');
   for (const candidate of candidates) {

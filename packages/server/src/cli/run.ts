@@ -63,7 +63,7 @@ export const command: CliCommand = {
     const effort = typeof flags.effort === 'string' ? flags.effort : undefined;
     // `reins run` asks no consent question: a provider answers only where the app already recorded the user's yes for its address.
     const engineOf = makeEngineFrom(mods, { env: io.env, home: dir }, (id, origin) => store.hasConsent(id, origin), redactor);
-    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(store, 'shellWriteGuard'); } };
+    const settings = { get maxCallsPerTurn() { return readSetting(store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(store, 'shellWriteGuard'); }, get silenceShowSecs() { return readSetting(store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(store, 'silence.stopSecs') as number; } };
     // W47: the hooks of the mods that are on, as a chat has them (PreToolUse only; `reins run` had none, and command hooks now run here too). A rule that asks is put to the terminal as a question.
     const preTool: NonNullable<Parameters<typeof engineOf>[0]['preTool']> = async (tool, input, _id, signal) => {
       const list = hookListOf(mods, dir, { dir, chat: () => undefined, findText: () => [], redact: (s) => redactor.redact(s), has: (s) => redactor.has(s) }).filter((x) => matches(x, 'PreToolUse', tool));

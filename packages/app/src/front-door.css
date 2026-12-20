@@ -19,3 +19,5 @@
 .fdoor .fd-recent b { font-weight: 500; white-space: nowrap; }
 .fdoor .fd-recent span { font-weight: 400; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fdoor .fd-recent span:last-child { font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t3); }
+.fdoor .fd-suggest { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); max-width: 100%; }
+.fdoor .fd-suggest button { width: 100%; min-height: var(--row); text-align: left; background: transparent; border-color: var(--line); font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

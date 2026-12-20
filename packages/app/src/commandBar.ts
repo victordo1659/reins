@@ -5,8 +5,8 @@ import type { Side } from './Activity.js';
 import { say } from './appEvents.js';
 import { hintOf } from './shortcuts.js';
 
-/** One line of the command bar. `run` does it; the bar closes first. */
-export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }
+/** One line of the command bar. `run` does it; the bar closes first. `chat`: the chat the line opens, so the line can be dragged into a pane. */
+export interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void; chat?: string }
 
 /** The open Playbook's "add a step", set by the code view while it is mounted; the bar offers steps only while it is set. */
 export const stepHook: { add?: (kind: StepKind) => void } = {};

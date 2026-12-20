@@ -45,6 +45,8 @@ const ACTIONS: MemoryAction[] = [
   { id: 'license', label: 'Show the license' },
 ];
 
+/** W49: Knowl's own description of a tool goes to the agent cut to this many characters (every message carries it); Reins' note follows whole. */
+const AGENT_DESC_MAX = 400;
 interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 /** The one `knowl serve` every project shares; each call names its project (`__projectRoot`). */
@@ -435,6 +437,11 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return bare('error', said(e));
     }
   }
+  /** The last tool list `hostConfig` gave per folder, for a turn that starts while Knowl is still starting. */
+  const lastHost = new Map<string, HostConfig>();
+  /** How long a first turn with no last list waits for Knowl (the same bound as the skill index), and what the chat is told if it is still not ready. */
+  const HOST_WAIT_MS = 1500;
+  const PENDING_NOTE = 'Memory is still starting. Its tools come with your next message.';
   /** A ready client for a call, starting the child when needed. */
   async function ready(scope: MemoryScope, signal?: AbortSignal): Promise<{ s: Slot; c: Client }> {
     const h = await start(scope, signal ?? new AbortController().signal);
@@ -612,10 +619,25 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (h === 'reins') {
         // An engine with no MCP client gets the agent tools through Reins' own client (no second process); `callTool` runs them.
         if ((o?.tools ?? values.tools) === 'off') return undefined;
-        const { c } = await ready(scope);
+        // A turn does not wait long on a starting Knowl: with a last list for this folder it gets that and the start goes on in the background; with none it waits up to 1.5 s, then says so.
+        const r = resolve(scope.cwd);
+        const key = 'key' in r ? r.key : undefined;
+        let slot = key ? pool.get(key) : undefined;
+        if (slot?.state !== 'ready' || !slot.client) {
+          const last = key ? lastHost.get(key) : undefined;
+          const stop = new AbortController();
+          const timer = setTimeout(() => stop.abort(), last ? 0 : HOST_WAIT_MS);
+          await start(scope, stop.signal).catch(() => undefined);
+          clearTimeout(timer);
+          slot = key ? pool.get(key) : undefined;
+          if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: PENDING_NOTE } : undefined);
+        }
+        touch(slot);
         const note = modJson().knowl.agentNote ?? {};
-        const tools = modJson().knowl.agent.flatMap((n) => c.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [t.description ?? '', note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
-        return { tools, guidance: dataFile('guidance.md').trim() };
+        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [(t.description ?? '').slice(0, AGENT_DESC_MAX), note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
+        const cfg = { tools, guidance: dataFile('guidance.md').trim() };
+        lastHost.set(key!, cfg);
+        return cfg;
       }
       return undefined;
     },

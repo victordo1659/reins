@@ -10,7 +10,7 @@ export const searchChats = (q: string) => get<Hit[]>(`/api/search?q=${encodeURIC
 
 /** The "In chats" lines of the command bar. `openAt` opens the chat and shows the row. */
 export const hitCmds = (hits: Hit[], openAt: (id: string, seq: number) => void): Cmd[] =>
-  hits.map((h) => ({ id: `h:${h.sessionId}:${h.seq}`, group: 'In chats', label: h.snippet, hint: `${h.title} . ${h.who === 'you' ? 'you' : 'AI'}`, run: () => openAt(h.sessionId, h.seq) }));
+  hits.map((h) => ({ id: `h:${h.sessionId}:${h.seq}`, group: 'In chats', label: h.snippet, hint: `${h.title} . ${h.who === 'you' ? 'you' : 'AI'}`, run: () => openAt(h.sessionId, h.seq), chat: h.sessionId }));
 
 /** The knot whose beads hold row `seq`; undefined for a row that sits on the rein by itself. */
 export function knotOf(f: Feed, seq: number): Knot | undefined {

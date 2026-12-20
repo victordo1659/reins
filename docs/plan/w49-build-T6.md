@@ -1,0 +1,11 @@
+# W49 T6 build brief
+
+Do task T6 of docs/plan/w49-plan.md exactly, including the "Lead fixes after the review" section at the end, which wins over the task text where they differ. The plan review is docs/plan/w49-review.md (read its items for T6).
+
+Your worktree is E:/coding/reins-w49-T6 (branch w49/T6); node_modules is installed and built. Work only there. Never open, build in or write to any other folder under E:/coding. Touch only the files the plan gives T6 (plus the lead fixes). Do not commit, push, or run `npm ci`/`npm install`. If another file must change, change it only if no other task in your wave owns it, and say so in the report.
+
+The guard packages/core/test/no-kind-branch.test.ts uses an exact per-line allow list. When a line you changed for a real reason trips it, pipe the guard output into the helper: `CI=1 node node_modules/vitest/vitest.mjs run packages/core/test/no-kind-branch.test.ts --project core 2>&1 | python E:/bench/allow-sync.py E:/coding/reins-w49-T6`, then check the diff (it can miss a wrapped line; fix that entry by hand). Never rename code to dodge the guard.
+
+Runs, in the foreground, one file at a time: other tests `CI=1 node node_modules/vitest/vitest.mjs run <file> --pool=forks --maxWorkers=1`; browser tests after `npm run build`, with `--pool=threads`. Write the tests first and see them fail. Run your new tests, every test in your "Done when", the guard tests (packages/core/test/no-*.test.ts, packages/server/test/no-*.test.ts), packages/app/test/tokens.test.ts, and all app tests (packages/app/test) once at the end if you changed app code. A browser test that times out once: rerun it alone before calling it a failure. Headless only, never a headed browser or a real desktop window. Typecheck `node node_modules/typescript/bin/tsc --noEmit -p .` and `-p packages/app`; eslint on changed files.
+
+Plain short words on screen ("chat", never "session"; "Mods"), no em dashes, W41 tokens only (no raw sizes or colours), "Saved." on settings, errors shown with `say`. Keep each file's line endings. Never read a home folder, `.env`, auth files or tokens. Write docs/plan/w49-report-T6.md and end with: files changed, tests run with counts (which failed before your change), anything done differently and why.

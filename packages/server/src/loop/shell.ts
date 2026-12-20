@@ -17,6 +17,8 @@ export interface ShellCtx {
   redactStream?: (() => { push(text: string): string; end(): string }) | undefined;
   platform: NodeJS.Platform;
   signal: AbortSignal;
+  /** W49 T9: called for every chunk of output (the silence watch of the call). */
+  alive?: (() => void) | undefined;
   redact: (text: string, max?: number) => string;
   redactAll: (text: string) => string;
   /** Whether a file exists (tests pass a fake to say that no shell is installed). */
@@ -233,6 +235,7 @@ export function runShell(input: { command: string; timeout?: number; background?
       const pipe = { dec: new StringDecoder('utf8'), red: make() };
       pipes.push(pipe);
       stream?.on('data', (b: Buffer) => {
+        ctx.alive?.();
         if (!finished) out.add(pipe.red.push(pipe.dec.write(b)));
       });
       // A pipe that breaks ends the call with a plain result; what the command is still doing cannot be seen any more, so its tree is stopped.

@@ -164,6 +164,7 @@ export const MIN_SECRET = 8;
 
 /** Most RETIRED values a Redactor keeps for the life of the process (see `Redactor`): the oldest retired one is dropped first. */
 export const MAX_RETAINED = 1000;
+const STAT_EVERY = 250;
 
 /**
  * Most CURRENT values (file and env keys, keys learned since the last refresh, keys in use by a send) a Redactor holds. None of them is ever
@@ -336,9 +337,14 @@ export class Redactor {
     this.re = names.size ? new RegExp(this.variants.map(escapeRegExp).join('|'), 'g') : undefined;
   }
 
-  /** Looks at the secrets file once; the string walks below do it once per call, not once per string. ponytail: one stat per call (about 70 microseconds), not per operation. */
+  private checkedAt = -Infinity;
+  /** Looks at the secrets file, at most 4 times a second (W49 F1: a turn start calls this thousands of times, and the stats were 1.1 s of a frozen server on Windows). `refresh()` after a write of ours is at once. ponytail: a key another app rotates is masked within 250 ms; lower STAT_EVERY if that is too slow. */
   private fresh() {
-    if (this.stampNow() !== this.stamp) this.refresh();
+    const now = Date.now();
+    if (now - this.checkedAt >= STAT_EVERY) {
+      this.checkedAt = now;
+      if (this.stampNow() !== this.stamp) this.refresh();
+    }
     if (this.dirty) this.rebuild();
   }
 

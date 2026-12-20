@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import {
-  Run, handbackText, parseWorkflow, receipt, showText, validate,
+  Run, handbackText, parseWorkflow, receipt, showText, validate, watchRow, WATCH,
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
-  type Receipt, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
+  type Receipt, type WatchRow, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
@@ -32,7 +32,7 @@ import {
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
-import { homeSkillDir, readSkill, type Skill } from './skills.js';
+import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
 import { shaOf, type SkillRow } from './skill-undo.js';
 import { appendLine, codeOf, dayCount, listChanges, newId, undoneQuotes, type LearnLine } from './learn-log.js';
@@ -49,6 +49,7 @@ import type { Holds } from './holds.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
 import { fillTemplate } from './templates.js';
+import { mark } from './trace.js';
 import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } from './memory.js';
 import { parseModel } from './models.js';
 import { sharedFallback, type Fallback } from './fallback.js';
@@ -75,7 +76,9 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean; silenceShowSecs?: number; silenceStopSecs?: number };
+  /** W49 T9: the rows of a silence or a death of this chat's calls (`EngineHost.watch`). */
+  watch?: (w: WatchRow) => void;
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
   beforeTool?: (tool: string, input: unknown, id?: string) => void;
   hostConfig?: (host: string) => Promise<HostConfig | undefined>;
@@ -151,7 +154,7 @@ export interface SessionDeps {
     on(): boolean;
   };
   /** W33: the background registry; `forChat(id)` is that chat's view, given to its main engine only (never a subagent's); `end` closes a helpers item (the server's registry has it). None: no background work. */
-  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean }): void };
+  background?: { forChat(id: string): BgChat; end?(id: string, by: { exit?: number; why?: string; cost?: number; unknown?: boolean; failed?: boolean }): void };
   /** W33: what chats hold now by name (`computer`). None: `ctx.hold` only checks nothing and keeps nothing. */
   holds?: Holds;
   /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
@@ -179,6 +182,8 @@ export interface SessionDeps {
     writeWorkflow(cwd: string, file: string, text: string): { status: number; body: unknown };
     /** W23: every skill found for this folder (`findSkills`), read on each call. None: the chat has no skills for the loader to find. */
     skills?: AgentSkills;
+    /** W49 F1: resolves when the skill index of this folder is built (async fs, off the loop), or after a short bound; the open and the loader call it before they read skills. */
+    ready?(cwd: string): Promise<void>;
     /** W26: the labels of the MCP servers that are on. The counts line names servers, not tools: the tools are known only when the servers are up. */
     mcpLabels(): string[];
     /** W26: the enabled block mods, for the loader (what a playbook can use). */
@@ -570,17 +575,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
+      watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
+  let toldPending = false;
   /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
     try { cfg = await deps.memory!.hostConfig(host, cwd); } catch { /* the memory side is down: the chat goes on without its tools */ }
     hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
+    if (cfg?.pending && !toldPending) { toldPending = true; log('note', { text: cfg.pending }); }
     return cfg;
   }
 
@@ -691,7 +699,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     store.updateSession(id, { model: to || null, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: null } : {}) });
     log('settings', { model: to, ...(moving ? { engine: target } : {}), ...(dropLevel ? { effort: '' } : {}), ...(fell !== undefined ? { fellFrom: fell } : {}) });
     const where = moving ? ` on ${deps.providers?.facts(target)?.label ?? target}` : '';
-    log('note', { text: o.words ?? `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
+    // Before the first message (or run) there is no conversation to carry over: the settings row is enough, no note (a fallback still says its words).
+    const talked = o.words !== undefined || !!cur.engineSessionId || store.readLog(id).some((r) => r.type === 'message' && (r.data as { role?: string } | null)?.role === 'user');
+    if (talked) log('note', { text: o.words ?? `Model set to ${to ? label ?? to : 'the default'}${where} from the next reply. The whole conversation goes to it as input.` }, runId);
     if (o.pending !== false) {
       const was = pendingSwitch ? pendingSwitch.from : from;
       const wasEngine = pendingSwitch ? pendingSwitch.fromEngine : cur.engine;
@@ -699,6 +709,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       pendingSwitch = (to || undefined) === was && target === wasEngine ? undefined : { from: was, to, fromEngine: wasEngine, fromEffort: wasEffort };
     }
     dropEngine();
+    warm();   // the next message finds an engine open; warm() skips a busy or fenced chat and a provider that needs consent
   }
 
   /** The model the chat had before its first fallback (D2), from the newest `settings` row that says; it survives a restart. */
@@ -945,6 +956,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // W32: the tool mods' tools are loadable too, with their trigger words for the finder; a pin puts one in the tool list.
     loadable = [...specs.filter((t) => !FIXED_TOOLS.has(t.name)), ...(tools ? (deps.agentTools?.tools?.() ?? []).map((t) => ({ ...t.spec, ...(t.triggers ? { triggers: [...t.triggers] } : {}) })) : [])];
     offered = new Set(agentSpecs.map((t) => t.name));
+    mark('skills wait');
+    await tools?.ready?.(cwd);   // the skill index is built off this path (and at chat open); the counts line below reads it
+    mark('skills ready');
     const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
@@ -1289,6 +1303,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const held = capCheck();
     if (held) await held;   // awaited only when it asked: `await undefined` would give a Stop a turn to land before the engine's opening is marked
     const s = await ensureEngine(); // the check needs s.compact
+    mark('engine open');
     if (!s) { notSent = true; return { text: '', events: [] }; } // a Stop landed while the engine opened
     let pre: TurnResult | undefined;
     let engines = opened; // the engine the compaction ran on
@@ -1344,10 +1359,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         return pre ? handOver(s, pre, { text: '', events: [] }) : { text: '', events: [] };
       }
       sent = m;
+      mark('memory');
     }
     // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
-    const fit = plainTools ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
+    const hints = plainTools && readSetting(store, 'suggest.onMessage');
+    const fit = hints ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
     if (fit) {
       givenPlaybooks.add(fit.id);
       sent = `${fit.note}\n\n---\n\n${sent}`;
@@ -1355,7 +1372,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
     // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
-    if (plainTools && !reinsWrote) {
+    if (hints && !reinsWrote) {
       const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
       const hits = suggest(text, items(findCtx()), skip);
       if (hits.length) {
@@ -1379,6 +1396,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     const tried: string[] = [];
     let first: unknown;
+    mark('prep');
     for (;;) {
     try {
       res = await call((x) => (media?.length && sent !== CONTINUE ? x.turn(sent, media) : x.turn(sent)));
@@ -1897,6 +1915,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     reinsWrote = by === 'reins';
     if (!by) goalEnded = false;   // the user says go on: the goal is judged again
     begin();
+    mark('message');
     log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}) });
     start(async () => {
       await plainLoop(text, false, false, media);
@@ -2658,6 +2677,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function callLoader(name: string, args: unknown, signal: AbortSignal, ctx = findCtx(signal)): Promise<string> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const text = (k: string) => (typeof a[k] === 'string' ? a[k] as string : undefined);
+    await deps.agentTools?.ready?.(cwd);
     return name === 'reins_find' ? await find(ctx, text('query') ?? '', text('kind')) : (await loadItem(ctx, text('id') ?? '', text('file'))).text;
   }
 
@@ -2680,6 +2700,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (like !== undefined) return `A skill like this exists: ${like}. Patch it instead.`;
     }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
+    forgetSkills();
     if ('refused' in r) return r.refused;
     const row: Record<string, unknown> = { text: `Saved the skill ${r.name} (${r.action}).`, skill: r.name, action: r.action, file, dir: path.join(dir, 'skills', r.name), ...(by ? { by } : {}) };   // `by: 'review'`: the chat shows it inside the review's line
     try { row.sha = shaOf(fs.readFileSync(path.join(homeSkillDir(dir, r.name)!, ...file.split('/')))); } catch { /* no hash: the line shows no Undo */ }
@@ -2723,7 +2744,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** An MCP tool of `hostConfig`: through the pool's client. A Stop aborts the wait and the client tells the server to cancel; the process stays up for the other chats. A failure throws, and the engine reports it as the result. */
   const callMcp = (name: string, args: unknown): Promise<{ text: string; media: Media[]; show: true }> =>
-    stoppable(async (signal) => ({ ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const }));
+    stoppable(async (signal) => {
+      try {
+        return { ...(await deps.mcp!.call(cwd, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, signal)), show: true as const };
+      } catch (e) {
+        // W49 T9: a server that died under the call is told to both: a row in the chat, and the same words as the result.
+        const died = (e as { died?: { what: string; last?: string } }).died;
+        if (!died) throw e;
+        const w = watchRow('died', `mcp:${name}`, died.what, e instanceof Error ? e.message : String(e), died.last ? { last: died.last } : {});
+        log('watch', w as unknown as Record<string, unknown>, runId);
+        return { text: w.words, media: [], show: true as const };
+      }
+    });
 
   /** The memory tool: the whole input is checked in code (a field next to `ops` is a refusal too), then one batch, then one memory row of what changed. */
   async function callMemory(args: unknown, lesson?: Lesson): Promise<string> {
@@ -2814,6 +2846,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Background: no debit, no helpersCost, no run id on the notes; the set's cost goes on its item and `bg_ended`.
     const kids = new Set<SubagentOpened>();
     let stopped = false;
+    const failed: string[] = [];   // W49 T9: the helpers that ended in an error, as "name: why"
     let spent = 0;
     let spentUnknown = false;
     const rid = background ? undefined : runId;
@@ -2847,6 +2880,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         paid = r;
       } catch (e) {
         text = `Not finished: ${redactText(msg(e))}`;
+        failed.push(`${redactText(t.name)}: ${redactText(msg(e))}`);
         paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
       } finally {
         if (child) kids.delete(child);
@@ -2884,7 +2918,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
     }).finally(() => {
       bgFiles.delete(item.id);
-      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : {}) });
+      // W49 T9: a helper that failed is told to both: a row in the chat now, and the failure in the item's end (the wake message reads it).
+      const broke = !stopped && failed.length > 0;
+      if (broke) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, failed[0]), { last: failed[0]! }) as unknown as Record<string, unknown>);
+      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : broke ? { why: `a helper failed: ${failed[0]}`, failed: true } : {}) });
     });
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }

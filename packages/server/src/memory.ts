@@ -101,7 +101,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
-const FIRST_MS = 15_000;   // owner: wait for memory rather than reply without it; a cold memory start measured 5 to 6.5 s here
+const FIRST_MS = 100;   // W49 F1: the first message of a chat never waits on a memory that is still starting; the standing tier goes with the next message (`late`)
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
@@ -397,12 +397,15 @@ export function createMemory(o: {
     async beforeTurn(t) {
       const c = readMemory(store);
       if (!c.on || t.signal.aborted) return t.text;
-      if (!backend || c.turnTokens === 0) return t.text;
+      if (!backend) return t.text;
+      // turnTokens 0 (the default): no lookup before a message, the agent asks its memory tool when it decides to; the standing tier still goes with a fresh chat.
+      const lookup = c.turnTokens > 0;
+      if (!lookup && !(t.fresh && c.alwaysTokens > 0)) return t.text;
       const began = clock();
-      // The first message of a chat may wait longer for a memory that is still starting (`reins ask` has one message and starts cold); recall itself keeps the short limit, counted from when memory is ready.
+      // The first message of a chat does not wait for a memory that is still starting: it goes without, and `late` asks the next message to carry the standing tier. Recall keeps the short limit, counted from when memory is ready.
       let mark = began;
       const left = () => Math.max(1, c.timeoutMs - (clock() - mark));
-      const startLeft = () => Math.max(1, (t.owner === '' ? Math.max(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
+      const startLeft = () => Math.max(1, (t.fresh ? Math.min(c.timeoutMs, FIRST_MS) : c.timeoutMs) - (clock() - began));
       const scope = { cwd: t.cwd };
       let starting = true;
       let query = '';
@@ -439,7 +442,7 @@ export function createMemory(o: {
         if (t.fresh && c.alwaysTokens > 0 && can.has('pack')) {
           tried = true;
           const p = await within((s) => backend.pack(scope, { tokens: c.alwaysTokens }, s), left(), t.signal);
-          const room = Math.min(c.alwaysTokens, budget) * 4;
+          const room = (lookup ? Math.min(c.alwaysTokens, budget) : c.alwaysTokens) * 4;
           const titles = p.titles.map(safe);
           let used = 0;
           for (const line of cut(p.text, MAX_REPLY).split('\n').map(safe).filter(Boolean)) {
@@ -455,7 +458,7 @@ export function createMemory(o: {
         }
         const l1: string[] = [];
         const l1Items: NonNullable<MemoryRow['items']> = [];
-        if (can.has('recall') && c.recallItems > 0) {
+        if (lookup && can.has('recall') && c.recallItems > 0) {
           query = queryOf(red(t.text));   // redact first, then cut to 500
           if (query) {
             tried = true;

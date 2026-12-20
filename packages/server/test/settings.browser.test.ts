@@ -237,6 +237,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       ['Most files in a folder', 'restore.maxFiles', '5000', 5000],
       ['Most time for a copy (seconds)', 'restore.waitMs', '45', 45_000],
       ['Most time for the check (seconds)', 'check.timeoutMs', '700', 700_000],
+      ['Stop a tool that prints nothing for (seconds, 0 is never)', 'silence.stopSecs', '90', 90],
     ];
     for (const [label, key, typed, stored] of NUM) {
       const box = safety.getByRole('spinbutton', { name: label });

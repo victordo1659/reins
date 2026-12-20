@@ -11,6 +11,7 @@ export * from './fake-engine.js';
 export * from './run.js';
 export * from './drift.js';
 export * from './receipt.js';
+export * from './watch.js';
 export * from './cards/index.js';
 export * from './conds/index.js';
 export * from './display.js';

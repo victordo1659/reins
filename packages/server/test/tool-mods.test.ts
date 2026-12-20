@@ -127,6 +127,7 @@ async function setup(o: Opts = {}) {
   bundle('toy-tool', 'toy-tool-extra');
   const mods = await load();
   const store = openStore(':memory:');
+  store.putSetting('suggest.onMessage', true);   // W49 F1: the keyword hint is off by default
   const cwd = tmp();
   const home = tmp();
   const made: Array<Parameters<MakeEngine>[0]> = [];

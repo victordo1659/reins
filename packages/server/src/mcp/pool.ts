@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Media } from '@reins/core';
+import { lastLine, WATCH, type Media } from '@reins/core';
 import { killTree, spawnHeld } from '../proc.js';
-import { openClient, type Answer, type Block, type Client, type Tool } from './client.js';
+import { openClient, ToolError, type Answer, type Block, type Client, type Tool } from './client.js';
 import { httpPipes } from './http.js';
 
 // One process per MCP server per open folder (W24 2.3). The pool takes the enabled, trusted servers as input (`sync`) and reads no registry:
@@ -335,6 +335,14 @@ export function createMcpPool(deps: PoolDeps) {
       try {
         const { text, media } = await answerParts(await s.client!.call(tool.tool, input, ac.signal), deps.putMedia);
         return { text: redact(text), media };
+      } catch (e) {
+        // W49 T9: the server's process closed under this call (the client's stop error carries its stderr): say what died and its last line, once, for the row and the result.
+        if (e instanceof ToolError && 'stderrTail' in e) {
+          const what = `MCP server ${label}`;
+          const last = redact(lastLine((e as { stderrTail?: string }).stderrTail));
+          throw Object.assign(new Error(WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
+        }
+        throw e;
       } finally {
         clearTimeout(timer);
         signal.removeEventListener('abort', stop);

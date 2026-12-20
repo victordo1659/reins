@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ApiError, checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { showText } from '../../core/src/display.js';
 import { CopyButton } from './copy.js';
+import { settle, type Pending } from './sending.js';
 import { FileViewer } from './FileViewer.js';
 import './files.css';
 import { RestorePreview } from './RestorePreview.js';
@@ -144,7 +145,14 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     const t = setTimeout(() => setSent(undefined), 10_000);
     return () => clearTimeout(t);
   }, [sent]);
-  const sentAt = sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
+  // Send was pressed and no server row stands for it yet: it shows as the person's own message at once. It goes when its row comes, or the post fails, or the turn ends after an OK post (sending.ts).
+  const [pending, setPending] = useState<Pending[]>([]);
+  const sendId = useRef(0);
+  useEffect(() => { setPending((ps) => { const left = settle(ps, sess.rows, sess.lastSeq, !busy); return left.length === ps.length ? ps : left; }); }, [sess.rows, sess.lastSeq, busy, pending]);
+  // the Auto-approve switch shows the wanted value until the server says otherwise (any change of the server value, or a failed save, clears it)
+  const [want, setWant] = useState<boolean>();
+  useEffect(() => setWant(undefined), [autoApprove]);
+  const sentAt = pending.length && !run.live ? pending[0]!.at : sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
 
@@ -294,7 +302,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed runLine={run.live || run.open.length > 0} {...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed runLine={run.live || run.open.length > 0} pending={pending} {...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -307,10 +315,14 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
           {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
-          {untouched && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
+          {untouched && pending.length === 0 && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <Composer key={sess.id} id={sess.id} focused={focused} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
-            onSend={() => setSent({ seq: sess.lastSeq, at: Date.now() })}
+            onSend={(text, media) => {
+              const id = ++sendId.current;
+              setPending((ps) => [...ps, { id, text, media, after: sess.lastSeq, at: Date.now() }]);
+              return (ok) => setPending((ps) => ok ? ps.map((p) => (p.id === id ? { ...p, ok: true } : p)) : ps.filter((p) => p.id !== id));
+            }}
             {...(reviseOn ? { placeholder: 'What should change?' } : noMessage && !busy && !(run.live || run.open.length > 0) ? { placeholder: 'Describe the job, for example: the discount in cart.js is wrong, fix it so the tests pass.' } : {})}
             bar={<>
               <span className="cchip pick">
@@ -323,7 +335,11 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
                 <Icon name="down" />
               </span>
               <label className="cchip sw" title="Edits inside this folder are always allowed: you can put them back with Restore. Auto-approve answers the other questions.">
-                <input type="checkbox" role="switch" checked={autoApprove} onChange={(e) => post(`${base}/settings`, { autoApprove: e.target.checked }).catch((e) => onError(e.message))} />
+                <input type="checkbox" role="switch" checked={want ?? autoApprove} onChange={(e) => {
+                  const on = e.target.checked;
+                  setWant(on);
+                  post(`${base}/settings`, { autoApprove: on }).then(() => say('Saved.', { calm: true })).catch((err: Error) => { setWant(undefined); say(err.message); });
+                }} />
                 <span className="knob" aria-hidden="true" />
                 Auto-approve
               </label>

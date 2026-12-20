@@ -1,0 +1,8 @@
+/* Thin themed scroll bars. The tab strip keeps its own scrollbar-width: none (tabs.css), which beats this rule by specificity. */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+::-webkit-scrollbar { width: var(--s2); height: var(--s2); }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: var(--r-ctl); }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-hi); }
+.rail { scrollbar-gutter: stable; }

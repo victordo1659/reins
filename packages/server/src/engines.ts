@@ -269,13 +269,28 @@ export async function probeFrom(mods: Mods, provider: string, base: Pick<EngineH
  * ponytail: a model is priced when its table row or the provider's default price has an output price (what the loop bills with); the catalog is not read.
  */
 export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>): Pick<CheckEnv, 'installed' | 'facts'> => {
+  // One batch is one turn of the event loop: /api/state asks for every provider of every chat in one go, and the secrets file and the login
+  // files are read once for all of it. The next request (a key saved, a login made) reads them again.
+  let secrets: ReturnType<typeof readSecrets> | undefined;
+  const memo = new Map<string, ProviderFacts | undefined>();
+  const read = () => {
+    if (!secrets) { secrets = readSecrets(base.home); setImmediate(() => { secrets = undefined; memo.clear(); }); }
+    return secrets;
+  };
   const facts = (id: string): ProviderFacts | undefined => {
+    read();
+    if (memo.has(id)) return memo.get(id);
+    const one = factsOf(id);
+    memo.set(id, one);
+    return one;
+  };
+  const factsOf = (id: string): ProviderFacts | undefined => {
     const found = resolve(mods, id);
     if (!found) return undefined;
     const m = found.manifest;
     return {
       id: m.id, label: m.label,
-      key: keyStatus(m, readSecrets(base.home), base.env, process.platform, base.home).state,
+      key: keyStatus(m, read(), base.env, process.platform, base.home).state,
       login: canLogIn(m),
       keyEnv: m.auth?.keyEnv ?? [],
       defaultModel: m.defaultModel,

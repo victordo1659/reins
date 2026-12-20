@@ -19,6 +19,8 @@ export interface ToolCtx {
   home: string;
   policy: () => Policy;
   signal: AbortSignal;
+  /** W49 T9: a tool that streams output calls this on every chunk: the call is not silent. */
+  alive?: (() => void) | undefined;
   /** The host's sanitizer; with `max` the result is cut after redacting without ending on the start of a key. */
   redact: (text: string, max?: number) => string;
   /** Redacts a whole text: no trim of an ending that could be the start of a key. */

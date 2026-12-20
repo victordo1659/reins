@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HEAD, REIN } from './Horse.js';
 import { LogIn } from './LogIn.js';
 import { folderName } from './state.js';
@@ -54,13 +54,27 @@ export function aiLine(defaultProvider: string, providers: ProviderLabel[]): AiL
 }
 
 /** The first screen (spec 6.1). `onStart` answers the server's words when a folder is refused. */
-export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, onStart, onSettings, onUse }: {
+export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, suggest, onOpen, onStart, onSettings, onUse }: {
   recent: Recent[]; defaultProvider: string; providers: ProviderLabel[]; line?: ReactNode;
+  /** The folders that start with the typed path (the server lists them); none = no suggestions. */
+  suggest?: (typed: string) => Promise<string[]>;
+  /** The keyboard goes to the path box while this is true. */
+  focusBox?: boolean;
   onOpen(): void; onStart(cwd: string): Promise<string | undefined>; onSettings(): void; onUse(id: string): Promise<void>;
 }) {
   const [path, setPath] = useState('');
   const [problem, setProblem] = useState('');
   const [chose, setChose] = useState('');
+  const [seen, setSeen] = useState<string[]>([]);
+  const boxRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusBox) boxRef.current?.focus(); }, [focusBox]);
+  // The newest answer wins: a slow one for an older text is dropped. A refusal (not a folder yet) just shows nothing.
+  useEffect(() => {
+    let live = true;
+    if (!suggest || !path.trim()) { setSeen([]); return; }
+    suggest(path).then((r) => { if (live) setSeen(r); }, () => { if (live) setSeen([]); });
+    return () => { live = false; };
+  }, [path]);
   const ai = aiLine(defaultProvider, providers);
   const open = async (cwd: string) => {
     const refused = typedPathRefusal(cwd);
@@ -93,9 +107,10 @@ export function FrontDoor({ recent, defaultProvider, providers, line, onOpen, on
       <button className="primary fd-open" onClick={onOpen}>Open a project folder</button>
       {line}
       <form className="fd-path" onSubmit={(e) => { e.preventDefault(); void open(path.trim()); }}>
-        <label>or type a path <input aria-label="Folder path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="D:\work\shop" /></label>
+        <label>or type a path <input ref={boxRef} aria-label="Folder path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="D:\work\shop" /></label>
         <button type="submit" disabled={!path.trim()}>Open</button>
       </form>
+      {seen.length > 0 && <ul className="fd-suggest" aria-label="Folder suggestions">{seen.map((f) => <li key={f}><button type="button" onClick={() => { setPath(f + (f.includes('\\') ? '\\' : '/')); boxRef.current?.focus(); }}>{f}</button></li>)}</ul>}
       {problem && <p className="fd-bad" role="alert">{problem}</p>}
       {recent.length > 0 && (
         <section aria-label="Recent folders">

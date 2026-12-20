@@ -274,6 +274,19 @@ describe('the notes of a find', () => {
     expect(result).toMatch(/still starting/);
   });
 });
+describe('a server that exits mid-call (W49 T9)', () => {
+  it('the tool result and a chat row both say what died and its last line', async () => {
+    const w = await setup({ auto: true, flags: ['--die'] });
+    await first(w);
+    const r = await call(w, 'mcp__fake__die', {});
+    expect(r.text).toContain('MCP server Fake stopped');
+    expect(r.text).toContain('fake server died mid-call');
+    const rows = w.rows().filter((x) => x.type === 'watch').map((x) => x.data as { kind: string; what: string; last?: string; words: string });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'died', what: 'MCP server Fake', last: 'fake server died mid-call' });
+    expect(rows[0]!.words).toBe(r.text);
+  });
+});
 describe('Stop during a call', () => {
   it('returns at once and the server is told to cancel', async () => {
     let ended = 0;

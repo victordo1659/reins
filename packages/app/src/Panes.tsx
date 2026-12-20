@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Grip } from './Grip.js';
 import { dropSide, MAX_AT, MAX_PANES, MIN_AT, move, order, paneOf, rects, split, type Layout, type Node, type Rect, type Side } from './layout.js';
 import './panes.css';
@@ -20,8 +20,10 @@ type Over = { pane: string; side: Side };
  * The chat panes: every pane is one flat child keyed by its id and placed by percent, so a split or a close never remounts a pane that did not move.
  * `render` draws the inside of a pane (its tab strip and its chat); `drag` is the strip's way to start a drag of a tab.
  */
-export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render }: {
+export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render, dragRef }: {
   layout: Layout;
+  /** Set to `start` while mounted, so the side list and the search hits can start a drag too. */
+  dragRef?: MutableRefObject<((id: string, e: PointerEvent) => void) | null>;
   title: (pane: string) => string;
   nameOf: (id: string) => string;
   onResize: (path: string, at: number) => void;
@@ -100,6 +102,11 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
     stop.current = end;
   };
 
+  useEffect(() => {
+    if (!dragRef) return;
+    dragRef.current = start;
+    return () => { dragRef.current = null; };
+  });
   const r = rects(layout);
   const o = order(layout);
   const many = o.length > 1;

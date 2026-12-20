@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { BEAT_MS, hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { releaseLock, runningLock, takeLock } from './lock.js';
 import type { Catalog, CatalogModel } from './catalog.js';
@@ -14,7 +14,7 @@ import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, li
 import { migrateMods } from './mods/migrate.js';
 import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
-import { findSkills, type Skill } from './skills.js';
+import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { findByCode, listChanges, matchCode, NO_CHANGE, undoChange } from './learn-log.js';
 import { learnedList, unknownCode, TWO_CODES } from './learn-words.js';
@@ -53,16 +53,18 @@ import { createSampler, realCpus } from './job-machine.js';
 import { listRunning } from './job-apps.js';
 import type { MachineSample } from './job-limits.js';
 import { ENDED, recover } from './recover.js';
+import { requestTrail, watchLoop } from './stall.js';
 import { rollUp } from './running.js';import { loadWorkflow } from './run-cli.js';
 import { kindVersions } from './drive.js';
 import { projectRules } from './mods/job-rules/project.js';
 import { branchOf, changesOf, diffOf, MAX, newFileOf } from './git-changes.js';
 import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
+import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, mergeWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -88,6 +90,9 @@ export interface ServerOptions {
   heartbeatMs?: number;
   appDir?: string;
   pickFolder?: (signal: AbortSignal) => Promise<string | null>;
+  /** Start the folder window's helper ahead of the first click (once the server is up), and end it when the server stops. */
+  warmPicker?: () => void;
+  stopPicker?: () => void;
   catalog?: Catalog;
   /** The loaded mods. None: the bundled ones are loaded here (tests that build a server by hand). */
   mods?: Mods;
@@ -136,7 +141,7 @@ export interface SessionProviderState {
 const MAX_BODY = 1024 * 1024;
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -147,7 +152,7 @@ export function wakeText(items: BgItem[], tail: (i: BgItem) => string, whole: (i
   const one = (i: BgItem, batch: boolean) => {
     const secs = Math.round(((i.endedAt ?? i.startedAt) - i.startedAt) / 1000);
     const how = i.exit !== undefined ? `exit ${i.exit}` : i.why ?? 'ended';
-    const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ended after ${spanOf(secs)}.${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
+    const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ${i.failed ? 'failed' : 'ended'} after ${spanOf(secs)}.${i.failed && i.why ? ` ${i.why}.` : ''}${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
     const body = i.kind === 'helpers' ? whole(i) : tail(i);
     return `${head}${body ? `\n${body}` : ''}${i.kind === 'helpers' ? '' : `\nFull output: ${i.log}`}`;
   };
@@ -395,11 +400,13 @@ function sendJson(res: http.ServerResponse, r: Reply) {
 export async function startServer(o: ServerOptions): Promise<Server> {
   const ownMods = o.mods ? undefined : await startMods({ dir: o.dir, env: {} });
   const mods = (o.mods ?? ownMods)!;
-  mergeWebPins(o.store);
+  dropWebPins(o.store);
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
-  const catalogOf = (p: ProviderView): CatalogModel[] => (p.catalog ? catalog?.models(p.catalog) ?? [] : []);
+  const NO_SECRETS: ReturnType<typeof readSecrets> = new Map();
+  const NO_CATALOG: CatalogModel[] = [];
+  const catalogOf = (p: ProviderView): CatalogModel[] => (p.catalog ? catalog?.models(p.catalog) ?? NO_CATALOG : NO_CATALOG);
   // The live lists (spec 7.2) go through the host's `send` only, and a keyed provider's only once its consent is recorded.
   // Consent is the store's: (provider id, origin of its base address), kept like folder trust. A test may inject a seam instead.
   const consentStore: ConsentStore = { has: (id, origin) => o.store.hasConsent(id, origin), grant: (id, origin) => o.store.grantConsent(id, origin), revoke: (id) => o.store.revokeConsent(id) };
@@ -410,7 +417,16 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     consented: (provider) => asks(provider) === undefined,
     holdsSecret: (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
   });
-  const list = (p: ProviderView) => listModels(p, catalogOf(p), readSetting(o.store, 'pickerLimit'), live.ids(p.id));
+  // The model list of a provider, kept until one of what it is made of changes: the provider as installed (a new view after a mod change), the catalog, the live ids or the limit.
+  const listed = new WeakMap<ProviderView, { cat: CatalogModel[]; ids: string; limit: unknown; out: PickerModel[] }>();
+  const list = (p: ProviderView): PickerModel[] => {
+    const cat = catalogOf(p), limit = readSetting(o.store, 'pickerLimit'), ids = live.ids(p.id).join('\n');
+    const had = listed.get(p);
+    if (had && had.cat === cat && had.ids === ids && had.limit === limit) return had.out;
+    const out = listModels(p, cat, limit, live.ids(p.id));
+    listed.set(p, { cat, ids, limit, out });
+    return out;
+  };
   const token = randomBytes(32).toString('hex');
   const sessions = new Map<string, Session>();
   // One warm process: the chat warmed last. Warming another chat drops this one's engine if no turn has used it.
@@ -436,7 +452,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); }, get silenceShowSecs() { return readSetting(o.store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(o.store, 'silence.stopSecs') as number; } };
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -739,6 +755,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   // ponytail: the rule format is the job-rules mod's (as drive.ts:281); a second format would make this a mod hook.
   deps.projectRules = (cwd, worker) => { const r = projectRules(cwd, worker); return { ...r, text: redact(r.text) }; };
+  const skillAsk = (cwd: string) => ({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env });
   deps.agentTools = {
     repoOf: async (cwd) => { const r = await repoFor(cwd); return 'repo' in r ? r.repo : undefined; },
     preview: (cwd, spec) => previewRun({ cwd, spec }),
@@ -772,7 +789,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
-    skills: (cwd) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }),
+    skills: (cwd) => findSkills({ ...skillAsk(cwd), ttl: 1000 }),
+    ready: (cwd) => Promise.race([warmSkills(skillAsk(cwd)), new Promise<void>((r) => setTimeout(r, 1500).unref())]),
     workflows: (cwd) => {
       const list = plainWorkflows(cwd);
       const mine = list.map((w) => {
@@ -796,6 +814,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     writeWorkflow: (cwd, file, text) => writeWorkflow(cwd, o.dir, file, text, true, o.redactor?.has),
   };
+  // The skill index of the home folder and the other apps' folders is built now, in the background with async fs; a chat's own project folders are built when it opens (`ready`).
+  void warmSkills(skillAsk(o.dir));
   // The lane runs when a task goes idle (the end row is logged before the idle row, so `endOf` already answers).
   subs.add((row) => {
     if (row.type !== 'status' || (row.data as { status?: string }).status !== 'idle') return;
@@ -852,7 +872,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return key === 'missing' ? 'needs-key' : key === 'none' ? 'keyless' : 'installed';
   };
   const groups = (): ProviderGroup[] => providers.filter((p) => deps.providers!.installed(p.id)).map((p) => {
-    const consent = providerStatus(modEnv(), p.id)?.consent;
+    const consent = providerStatus(modEnv(), p.id, NO_SECRETS)?.consent; // only the consent is used here, not the key
     return { id: p.id, label: p.label, status: statusOf(p.id), ...(consent ? { consent } : {}), models: list(p) };
   });
 
@@ -904,6 +924,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       effort: str(b.effort) ? b.effort : provider.defaultEffort, ...(str(b.title) ? { title: b.title } : {}),
     });
     const s = openSession(deps, o.store.getSession(row.id)!, true);
+    void warmSkills(skillAsk(row.cwd));   // the chat's skill index is built while the person types, so the first reply rarely waits for it
     if (b.autoApprove === true) s.settings({ autoApprove: true }); // writes the setting and logs the row the app listens for
     sessions.set(row.id, s);
     if (chosen && 'words' in chosen) noteOnce(row.id, chosen.words);
@@ -1303,7 +1324,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   /** The skills the agent reads in this folder, as the chat's counts line and `reins_find` see them (a Browse one and a shadowed one are not). */
-  const skillsFor = (cwd: string) => findSkills({ home: o.dir, cwd, sources: skillSourcesOf(mods), env: o.env ?? process.env }).filter((s) => s.read && !s.shadowedBy && !s.problem);
+  const skillsFor = (cwd: string) => findSkills({ ...skillAsk(cwd), ttl: 1000 }).filter((s) => s.read && !s.shadowedBy && !s.problem);
   const skillNames = (cwd: string) => new Set(skillsFor(cwd).map((s) => s.name));
   /**
    * The skills whose folder holds a `playbook.reins.md`, as playbooks. A name a workflow of either folder or a template already has is left out (the chat merges both lists, and a
@@ -1697,6 +1718,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       return ok();
     }
     if (req.method === 'POST' && p === '/api/pick-folder') return pick(res);
+    if (req.method === 'GET' && p === '/api/folders') {
+      try { return ok({ folders: await listFolders(url.searchParams.get('path') ?? '') }); } catch (e) { return fail(400, (e as Error).message); }
+    }
     if (req.method === 'GET' && p === '/api/learned') {
       const n = Math.floor(Number(url.searchParams.get('limit') ?? 50));
       return ok(hide({ changes: listChanges(o.dir).slice(0, n >= 1 ? n : 50) }));
@@ -1943,6 +1967,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const newer = log.some((x) => x.seq > seq && x.type === 'note' && (x.data as { skill?: unknown } | null)?.skill === d.skill && !log.some((y) => y.type === 'note' && (y.data as { undid?: unknown } | null)?.undid === x.seq));
         if (newer) return fail(409, 'The skill was saved again after this. Undo the newest save first.');
         const u = undoSkill(o.dir, pointer);
+        forgetSkills();
         if ('refused' in u) return fail(409, u.refused);
         const made = o.store.appendLog(s.id, { type: 'note', data: { text: u.undone, undid: seq } });
         deps.onRow?.(made);
@@ -2087,7 +2112,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     res.write('event: replay_done\ndata: {}\n\n');
     subs.add(write);
     watchers++;
-    const beat = setInterval(() => res.write(': heartbeat\n\n'), o.heartbeatMs ?? 15_000);
+    // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
+    const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
     req.on('close', () => { clearInterval(beat); subs.delete(write); watchers--; });
   }
 
@@ -2384,7 +2410,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const already = o.lockFile ? runningLock(o.lockFile) : undefined;
   if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
 
-  const server = http.createServer((req, res) => { void handle(req, res); });
+  const trail = requestTrail();
+  const server = http.createServer((req, res) => {
+    // W49 T9: the trail a stall report reads (the long-lived stream is not a request that blocks anything).
+    const route = (req.url ?? '').split('?')[0]!;
+    if (route !== '/api/stream') res.once('close', trail.start(`${req.method} ${route}`));
+    void handle(req, res);
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(o.port ?? 0, '127.0.0.1', resolve);
@@ -2404,6 +2436,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
     pruneOutput(o.dir, Date.now());
   };
+  // W49 T9: a freeze of the event loop over 1 s leaves a line in stderr and in <home>/stalls.log, with the requests that ran in it.
+  const stopLoopWatch = watchLoop({ onStall: (ms, endedAt) => {
+    const line = `[reins] the event loop was blocked for ${ms} ms, ending ${new Date(endedAt).toISOString()}. Requests in that time: ${trail.during(ms, endedAt).join(', ') || 'none'}.\n`;
+    process.stderr.write(line);
+    try { fs.appendFileSync(path.join(o.dir, 'stalls.log'), line); } catch { /* the trace is best effort */ }
+  } });
   const bootPrune = setTimeout(sweep, 10 * 60 * 1000);
   bootPrune.unref();
   const pruneTimer = setInterval(sweep, 24 * 60 * 60 * 1000);
@@ -2412,6 +2450,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= (async () => {
     clearInterval(pruneTimer);
+    stopLoopWatch();
     clearTimeout(bootPrune);
     scheduler?.stop();
     await Promise.all([...channels.keys()].map(stopChannel));
@@ -2429,6 +2468,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await Promise.all([...sessions.values()].map((s) => s.shutdown()));
     await Promise.allSettled(lanes.map((l) => l.settle()));
     await memory?.stopAll();
+    o.stopPicker?.();
     if (reloadMods) mods.reload = reloadMods;
     await mcpPool.stopAll();
     ownMods?.dispose();
@@ -2448,6 +2488,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     background.seed(recover(o.store, past));
     background.restore(past);
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
+    // ponytail: the first 8 known folders only; a later one is built when its chat opens (the wait there is bounded at 1.5 s).
+    for (const cwd of [...new Set(o.store.listSessions().map((r) => r.cwd))].slice(0, 8)) void warmSkills(skillAsk(cwd));
     dropGone();
     for (const r of o.store.listParallel()) if (r.job?.runBranch) wave.kick(r.id); // a task that ended before the kill has no other trigger
     engines = await probeNow();
@@ -2455,6 +2497,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await close();
     throw e;
   }
+  o.warmPicker?.();
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
   // W32: one scheduler per server, the mod in force. It starts after boot, so the sessions it reads are open.
   const sched = activeScheduler(mods);

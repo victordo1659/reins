@@ -64,6 +64,8 @@ export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () 
   let failedAt: number | undefined;
   let inflight: Promise<void> | undefined;
   const closing = new AbortController();
+  const memo = new Map<string, CatalogModel[]>();
+  let memoOf: unknown;
 
   function load(): Record<string, unknown> {
     if (data) return data;
@@ -107,10 +109,17 @@ export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () 
   }
 
   return {
+    /** The same array until the catalog is refreshed, so a caller can tell that nothing changed by identity. */
     models(key: string): CatalogModel[] {
-      const p = load()[key];
-      const models = isObject(p) && isObject(p.models) ? p.models : {};
-      return Object.entries(models).flatMap(([id, m]) => modelOf(id, m) ?? []);
+      const d = load();
+      if (memoOf !== d) { memo.clear(); memoOf = d; }
+      let out = memo.get(key);
+      if (!out) {
+        const p = d[key];
+        const models = isObject(p) && isObject(p.models) ? p.models : {};
+        memo.set(key, out = Object.entries(models).flatMap(([id, m]) => modelOf(id, m) ?? []));
+      }
+      return out;
     },
     refresh(): Promise<void> {
       return (inflight ??= run().finally(() => { inflight = undefined; }));
