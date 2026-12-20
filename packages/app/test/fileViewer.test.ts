@@ -59,6 +59,19 @@ describe('FileBody', () => {
     expect(html({ gone: true })).toContain('no longer');
   });
 
+  it('a failed read shows its words as an alert, and no lines', () => {
+    const h = html({ error: 'Reins cannot read this file (EACCES).' });
+    expect(h).toContain('role="alert"');
+    expect(h).toContain('Could not read the file: Reins cannot read this file (EACCES).');
+    expect(h).not.toContain('cv-ln');
+  });
+
+  it('overWords replaces the over line', () => {
+    const h = renderToStaticMarkup(createElement(FileBody, { reply: { over: true, size: 3145728 }, cursors: [], overWords: 'This file is larger than 2 MB, so Reins does not show it.' }));
+    expect(h).toContain('so Reins does not show it.');
+    expect(h).not.toContain('Cursors show line numbers only.');
+  });
+
   it('over the cap, the list says where each cursor is', () => {
     const h = html({ over: true, size: 3145728 });
     expect(h).toContain('Ann at line 2');

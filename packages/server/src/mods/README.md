@@ -516,6 +516,23 @@ export default function activate(api) {
 - `show: true` (optional, on the def): the chat shows this tool's media right after the tool bead, with Save and Attach, not inside its closed body. `make_image` and `speak` set it, and every MCP answer's media is shown too. A browser or computer screenshot stays inside.
 - `preview` (optional, `async (input, ctx) => { text?, media? }`) builds what the approval card shows before the call runs: the computer tool shows a screenshot with the click ringed. It runs when a card is about to open. A throw, or no answer in 5 seconds, gives a card with no preview.
 
+### Routes (`provides.routes`)
+
+A tool mod may also answer the app. `provides.routes` lists names, and `activate(api)` calls `api.registerRoute(name, factory)` once for each. `GET /api/<name>/...` (and POST, PUT, DELETE) then goes to the mod. A mod may list routes and no tools.
+
+```js
+export default function activate(api) {
+  api.registerRoute('toy', (host) => (r) => ({ status: 200, body: { sub: r.sub } }));
+}
+```
+
+- `factory(host)` is called once, on the first request. It gives `async (r) => { status, body }`. `r` is `{ method, sub, query, body }`: `sub` is what follows `/api/<name>/` ('' for none), `query` is a `URLSearchParams`, `body` is the parsed JSON of a POST or PUT (`{}` otherwise).
+- `host` is `{ dir, chat(id), findText(q, limit), redact(s), has(s) }`: the Reins home, a chat's folder and title by id, the chat lines that hold `q` (newest first, redacted), and the key tests.
+- Core wins. A mod route is tried only where Reins has no path of its own, so it can never cover one. A name Reins uses (`state`, `sessions`, `cron`, ...) is refused when the mod loads. A name must be small letters, digits and dashes, starting with a letter, as the address needs.
+- A name belongs to one mod: a second mod that lists it is refused, naming the first.
+- A route gets nothing the token does not already guard. The Host, Origin and token checks run before it, as for every `/api` path. The reply goes through the key hider. A throw answers 500 "Internal error." with no words from the error.
+- A step, scheduler or channel mod cannot list routes.
+
 ### What a tool run gets (`ToolRunCtx`)
 
 Besides `signal`, `putMedia`, `setting` and `has` the ctx now has:

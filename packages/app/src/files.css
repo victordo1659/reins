@@ -1,0 +1,15 @@
+.ftop { overflow-y: auto; min-height: 0; }
+.ftree { list-style: none; margin: 0; padding: 0; }
+.ftree .ftree { padding-left: var(--s3); }
+.fent { display: flex; align-items: center; gap: var(--s2); width: 100%; height: var(--ctl-sm); padding: 0 var(--s2); border: 0; background: none; color: var(--t1); font-size: var(--fs-sm); text-align: left; cursor: pointer; border-radius: var(--r-key); }
+.fent:hover { background: var(--sunk); }
+.fent:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.fent .ico { flex: none; width: 14px; height: 14px; }
+.fent .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fent.secret { color: var(--t3); }
+.fent[aria-expanded='true'] > .ico { color: var(--t1); }
+.fmark { flex: none; color: var(--t3); font-size: var(--fs-meta); }
+.fmore { padding: var(--s1) var(--s2); margin: 0; list-style: none; }
+.fv-bar { display: flex; align-items: center; gap: var(--s2); flex: none; min-height: var(--h-title); padding: 0 var(--s3); }
+.fv-bar .fv-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.fv-body { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--s3) var(--s3); }

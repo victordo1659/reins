@@ -112,6 +112,7 @@ button.chip, a.chip { height: auto; }
 .sx-rein { position: relative; --strap: var(--line2); --stitch: var(--t3); }
 .sx-rein > li { position: relative; margin-top: var(--s5); }
 .sx-rein > li:first-child { margin-top: 0; }
+.sx-hit { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sx-rein > .sx-note + li { margin-top: var(--s4); }
 
 /* a message you sent: a raised card across the column */

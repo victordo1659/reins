@@ -6,6 +6,12 @@ registerKind({
   id: 'tool', group: 'tools',
   label: 'Agent tools', glyph: 'M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z',
   activate: record,
-  trustLines: (m) => [`It adds the agent tools: ${((isObj(m.provides) && Array.isArray(m.provides.tools) ? m.provides.tools : []) as unknown[]).map(String).join(', ')}.`],
-  validate: (raw, { id }) => [...codeProblems(raw, id), ...toolProblems(raw, id)],
+  trustLines: (m) => {
+    const list = (k: 'tools' | 'routes') => ((isObj(m.provides) && Array.isArray(m.provides[k]) ? m.provides[k] : []) as unknown[]).map(String);
+    return [
+      ...(list('tools').length ? [`It adds the agent tools: ${list('tools').join(', ')}.`] : []),
+      ...(list('routes').length ? [`It answers the app at: ${list('routes').map((r) => `/api/${r}`).join(', ')}.`] : []),
+    ];
+  },
+  validate: (raw, { id }) => [...codeProblems(raw, id), ...toolProblems(raw, id, ['tools', 'routes'])],
 });

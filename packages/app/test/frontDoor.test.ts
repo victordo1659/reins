@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { FrontDoor, NETWORK_WORDS, aiLine, recentFolders, typedPathRefusal } from '../src/FrontDoor.js';
+import { FrontDoor, NETWORK_WORDS, aiLine, newestChatIn, recentFolders, typedPathRefusal } from '../src/FrontDoor.js';
 import { statusOf, type ModRow } from '../src/providersStatus.js';
 
 const NOON = new Date(2026, 10, 7, 12).getTime();
@@ -9,6 +9,21 @@ const DAY = 86_400_000;
 const at = (days: number) => NOON - days * DAY - 3 * 3_600_000;
 // What the server serves for each provider: ready, and the words in status. The app only shows them.
 const served = (id: string, label: string, words = 'ready') => ({ id, label, ready: words === 'ready', words });
+
+describe('newestChatIn', () => {
+  const s = (id: string, cwd: string, lastTs: number, extra: object = {}) => ({ id, cwd, lastTs, ...extra });
+  it('the newest live chat of the folder; an archived one only when no live one is left; none for an unknown folder', () => {
+    const list = [s('a', '/p', 1), s('b', '/p', 3), s('c', '/p', 9, { archived: true }), s('d', '/q', 5, { archived: true })];
+    expect(newestChatIn(list, '/p')?.id).toBe('b');
+    expect(newestChatIn(list, '/q')?.id).toBe('d');
+    expect(newestChatIn(list, '/zzz')).toBeUndefined();
+  });
+  it('liveOnly skips archived and closed chats', () => {
+    const list = [s('d', '/q', 5, { archived: true }), s('e', '/q', 6, { status: 'closed' }), s('f', '/q', 2, { status: 'idle' })];
+    expect(newestChatIn(list, '/q', true)?.id).toBe('f');
+    expect(newestChatIn(list.slice(0, 2), '/q', true)).toBeUndefined();
+  });
+});
 
 describe('recentFolders', () => {
   it('one row per folder, newest first, with the count and the age in words', () => {

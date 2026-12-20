@@ -1,14 +1,27 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { matchCommands, type Cmd } from './commandBar.js';
 import { Icon } from './icons.js';
 
 /** Ctrl+K: one box over the app. Arrows move, Enter does the line and closes, Escape closes and gives the focus back. */
-export function CommandBox({ items, onClose }: { items: Cmd[]; onClose: () => void }) {
+export function CommandBox({ items, onClose, find }: { items: Cmd[]; onClose: () => void; find?: (q: string) => Promise<Cmd[] | string> }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
+  const [hits, setHits] = useState<{ q: string; r: Cmd[] | string }>();   // the answer and the text it answers
   const from = useRef(document.activeElement);
   const list = useRef<HTMLUListElement>(null);
-  const found = matchCommands(q, items);
+  const word = q.trim();
+  const ask = find !== undefined && word.length >= 2;
+  const mine = ask && hits?.q === word ? hits.r : undefined;   // an answer for older text is not shown
+  const waiting = ask && mine === undefined;
+  // 250 ms after the last key; a newer text makes the older answer stale (the cleanup drops it)
+  useEffect(() => {
+    if (!ask) return;
+    let stale = false;
+    const t = setTimeout(() => { find!(word).then((r) => { if (!stale) setHits({ q: word, r }); }, () => { if (!stale) setHits({ q: word, r: '' }); }); }, 250);
+    return () => { stale = true; clearTimeout(t); };
+  }, [word, ask]);
+  const lines = Array.isArray(mine) ? mine : [];
+  const found = [...matchCommands(q, items), ...lines];
   const cur = Math.min(at, found.length - 1);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [cur, q]);
   const back = () => { onClose(); if (from.current instanceof HTMLElement) from.current.focus(); };
@@ -27,11 +40,17 @@ export function CommandBox({ items, onClose }: { items: Cmd[]; onClose: () => vo
         </div>
         <ul id="cbar-list" role="listbox" aria-label="Commands" ref={list}>
           {found.map((c, i) => (
-            <li key={c.id} id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onClick={() => { onClose(); c.run(); }}>
-              <span>{c.label}</span><small>{c.hint ?? c.group}</small>
-            </li>
+            <Fragment key={c.id}>
+              {c === lines[0] && <li className="none" role="presentation">In chats</li>}
+              <li id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onClick={() => { onClose(); c.run(); }}>
+                <span>{c.label}</span><small>{c.hint ?? c.group}</small>
+              </li>
+            </Fragment>
           ))}
-          {found.length === 0 && <li className="none" role="presentation">Nothing matches.</li>}
+          {found.length === 0 && !waiting && !Array.isArray(mine) && !mine &&<li className="none" role="presentation">Nothing matches.</li>}
+          {waiting && <li className="none" role="status">Searching the chats</li>}
+          {typeof mine === 'string' && mine !== '' && <li className="none" role="status">{mine}</li>}
+          {ask && Array.isArray(mine) && mine.length === 0 && <li className="none" role="status">No chat says that.</li>}
         </ul>
       </div>
     </div>

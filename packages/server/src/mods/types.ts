@@ -349,6 +349,32 @@ export interface Scheduler {
 }
 export type SchedulerFactory = (host: SchedulerHost) => Scheduler;
 
+/** One request to a mod route. */
+export interface RouteReq {
+  method: string;
+  /** After /api/<name>/; '' for none. */
+  sub: string;
+  query: URLSearchParams;
+  body: Record<string, unknown>;
+}
+export interface RouteReply { status: number; body: unknown }
+/** One line of a chat that says the searched words. */
+export interface TextHit { sessionId: string; seq: number; ts: number; who: 'you' | 'ai'; text: string }
+/** What the server gives a route mod. */
+export interface RouteHost {
+  /** The Reins home. */
+  dir: string;
+  chat(id: string): { cwd: string; title: string } | undefined;
+  /** Newest first, redacted. */
+  findText(q: string, limit: number): TextHit[];
+  redact(s: string): string;
+  /** Whether the text holds a saved key. */
+  has(s: string): boolean;
+}
+export type RouteFactory = (host: RouteHost) => (r: RouteReq) => Promise<RouteReply> | RouteReply;
+/** What the server keeps for a route: the factory and the mod that holds it. */
+export interface RegisteredRoute { mod: string; factory: RouteFactory }
+
 export type ChannelStatus = 'idle' | 'running' | 'waiting' | 'closed';
 /** One chat as a channel mod sees it. */
 export interface ChannelChat {
@@ -429,6 +455,8 @@ export interface ModApi {
   registerMemory(f: MemoryFactory): () => void;
   /** Tool, scheduler and channel mods: one agent tool, named in `provides.tools`. Kept under its name. */
   registerTool(t: ToolDef): () => void;
+  /** Tool mods: answers /api/<name>/... for a name in `provides.routes`. Core's own paths win; the token, Host and Origin checks run first. */
+  registerRoute(name: string, f: RouteFactory): () => void;
   /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
   registerDelivery(f: DeliveryFn): () => void;
   /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
@@ -455,6 +483,8 @@ export interface Provides {
   cards?: string[];
   /** Tool mods: the agent tool names. */
   tools?: string[];
+  /** Tool mods: the first part of the /api paths the mod answers (`search` for /api/search/...). Never a path core has. */
+  routes?: string[];
 }
 
 /** What a kind's `activate` is given. */

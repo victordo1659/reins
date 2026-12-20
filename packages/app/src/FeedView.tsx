@@ -135,7 +135,7 @@ function TurnPiece({ k, ctx }: { k: Knot; ctx: BeadCtx }) {
 interface PieceProps { ctx: BeadCtx; run: RunView; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void }
 // One renderer per piece type (feed.ts): a table, not a chain.
 const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceProps) => ReactNode } = {
-  note: (p, c) => <li className="sx-note" key={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
+  note: (p, c) => <li className="sx-note" key={p.row.seq} data-seq={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
   bead: (p, c) => <Bead row={p.row} ctx={c.ctx} key={p.row.seq} />,
   turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} />,
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,

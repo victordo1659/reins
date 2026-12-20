@@ -27,7 +27,7 @@ import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js'
 import { roleFor, roleModel, rolesOf, type RoleModel } from './roles.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
-import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredTool, Runner, SendWithKey } from './mods/types.js';
+import type { LoadedMod, MemoryFactory, Mods, Protocol, ProtocolManifest, ProviderManifest, RegisteredRoute, RegisteredTool, RouteHost, RouteReply, RouteReq, Runner, SendWithKey } from './mods/types.js';
 import { activeMemory, createMemory, memoryHost } from './memory.js';
 import { activeChannels, type Channel, type ChannelAck, type ChannelChat, type ChannelHost, type ChannelProject } from './channel-host.js';
 import type { Question } from './drive.js';
@@ -2033,7 +2033,33 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         return actions[m[2]!]!(s, r.b, ctxFor(closed.signal));
       }
     }
-    return fail(404, 'Not found.');
+    return modRoute(req, url);
+  }
+
+  /** What a route mod gets (W46). */
+  const routeHost: RouteHost = {
+    dir: o.dir,
+    chat: (id) => { const i = sessions.get(id)?.info(); return i ? { cwd: i.cwd, title: i.title ?? '' } : undefined; },
+    findText: (q, limit) => o.store.findText(q, limit),
+    redact,
+    has: (s) => !!o.redactor?.has(s),
+  };
+  const routeHandlers = new WeakMap<RegisteredRoute, (r: RouteReq) => Promise<RouteReply> | RouteReply>();
+  /** The last answer of `dispatch`: a route a tool mod added, only where core has none. The checks of `handle` have run already. */
+  async function modRoute(req: http.IncomingMessage, url: URL): Promise<Reply> {
+    const m = /^\/api\/([a-z][a-z0-9-]{0,39})(?:\/(.*))?$/.exec(url.pathname);
+    const held = m ? mods.registry.get<RegisteredRoute>('route-impl', m[1]!) : undefined;
+    if (!m || !held) return fail(404, 'Not found.');
+    let body: Record<string, unknown> = {};
+    if (req.method !== 'GET' && req.method !== 'DELETE') {
+      const r = await parse(req);
+      if ('fail' in r) return r.fail;
+      body = r.b as Record<string, unknown>;
+    }
+    let handler = routeHandlers.get(held);
+    if (!handler) routeHandlers.set(held, (handler = held.factory(routeHost)));
+    const r = await handler({ method: req.method ?? 'GET', sub: m[2] ?? '', query: url.searchParams, body });
+    return { status: r.status, body: hide(r.body) };
   }
 
   /** A person (the app or a channel) acting in a chat ends the scheduler's rule for it (W44): only the scheduler's own first message runs under a job's `autoApprove`. */

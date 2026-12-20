@@ -9,7 +9,7 @@ import { setCards, setKinds } from './canvasKinds.js';
 import { setConds } from './condKinds.js';
 import { setQuestions } from './questions.js';
 import { Chat, type Provider } from './Chat.js';
-import { FrontDoor, recentFolders } from './FrontDoor.js';
+import { FrontDoor, PickFolder, newestChatIn, recentFolders } from './FrontDoor.js';
 import { isLoginRow, LOGIN_EVENT } from './LogIn.js';
 import { StartPanel } from './StartPanel.js';
 import { loadEditorState, makeSaver, type EditorState, type Tab } from './editorState.js';
@@ -25,12 +25,14 @@ import { ParallelGroup } from './ParallelGroup.js';
 import { Pop } from './Pop.js';
 import { agentRows, stateOf, summary, type AgentFilter } from './agents.js';
 import { Activity, type Side } from './Activity.js';
+import { FilesSide } from './FilesSide.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
 import { MarketplaceDialog, openMarketplace } from './ModStore.js';
 import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
-import { appCommands } from './commandBar.js';
+import { appCommands, type Cmd } from './commandBar.js';
+import { hitCmds, searchChats } from './find.js';
 import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
@@ -55,7 +57,7 @@ const loadedAt = Date.now();
 
 const fromHash = () => readView(location.hash).s;
 /** The parts of the address beyond the side and the chat: the front door, the Changes view, the editor tab of a playbook (only with a chat), the open Settings section. */
-const moreOf = (v: { door: boolean; changed: string | null; tab: Tab; selected: string | null; settings: string | null }) => ({ ...(v.door ? { start: true as const } : {}), ...(v.changed ? { c: v.changed } : {}), ...(v.selected && v.tab !== 'chat' ? { t: v.tab } : {}), ...(v.settings !== null ? { set: v.settings } : {}) });
+const moreOf = (v: { door: boolean; changed: string | null; file: string | null; tab: Tab; selected: string | null; settings: string | null }) => ({ ...(v.door ? { start: true as const } : {}), ...(v.changed ? { c: v.changed } : {}), ...(v.file ? { f: v.file } : {}), ...(v.selected && v.tab !== 'chat' ? { t: v.tab } : {}), ...(v.settings !== null ? { set: v.settings } : {}) });
 const hashUrl = (s: string | null, v: Side, more: ReturnType<typeof moreOf>) => `${location.pathname}${location.search}#${writeView(location.hash, s, v, more)}`;
 
 export function App() {
@@ -89,6 +91,7 @@ export function App() {
   const dirty = useRef(false);
   const [door, setDoor] = useState(() => readView(location.hash).start); // the front door asked for (v=start); it also shows by itself while no chat is open
   const [changed, setChanged] = useState<string | null>(() => readView(location.hash).c); // the Changes view the address names (a point id, 'folder' or a board row key)
+  const [file, setFile] = useState<string | null>(() => readView(location.hash).f); // the file the address names (f=<path>), shown in the focused pane in place of its chat
 
   // The faces of the blocks (core's and the mods'), asked once. The workspace waits for the answer, so a saved block of a mod's kind is not read as unknown.
   // Asked again on leaving Settings (a block may have been imported, trusted, disabled or removed there); the bump draws the new lists.
@@ -310,12 +313,22 @@ export function App() {
     if (r.forgotten) commit(dropSessions(stRef.current, (parallel.find((p) => p.id === id)?.tasks ?? []).filter((t) => r.removed.includes(t.name)).map((t) => t.sessionId)));
     if (r.kept.length) say(`Kept: ${r.kept.map((k) => `${k.name} (${k.why})`).join(', ')}.`);
   });
+  const [jump, setJump] = useState<{ id: string; seq: number; n: number }>();   // a search hit the focused chat shows
+  const jumpN = useRef(0);
+  const openAt = (id: string, seq: number) => { if (select(id)) setJump({ id, seq, n: ++jumpN.current }); };
+  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt), (e: Error) => {
+    if (e instanceof ApiError && e.status === 404) return 'Search inside chats is off.';
+    say(`Could not search the chats: ${e.message}`);
+    return '';
+  });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
   // Shows chat `id` in its pane (the focused one, or the one that already holds it), once the caller has asked leave().
   const show = (id: string) => {
     setSettings(null);
     setDoor(false);
     setChanged(null);
+    setFile(null);
+    setJump(undefined);
     setSide('sessions');
     if (!stRef.current.sessions[id]?.archived) setLayout((l) => openIn(l, id, view.current.selected)); // an archived chat opened from its fold gets no tab
     setSelected(id);
@@ -348,7 +361,7 @@ export function App() {
     const first = !wrote.current;
     wrote.current = true;
     const at = readView(location.hash);
-    const next = writeView(location.hash, selected, side, moreOf({ door, changed, tab, selected, settings }));
+    const next = writeView(location.hash, selected, side, moreOf({ door, changed, file, tab, selected, settings }));
     if (next === location.hash.replace(/^#/, '')) return;
     const to = readView(`#${next}`);
     const url = `${location.pathname}${location.search}#${next}`;
@@ -357,20 +370,21 @@ export function App() {
       if (at.set !== null) history.replaceState(null, '', `${location.pathname}${location.search}#${withoutSet(location.hash)}`);
       history.pushState(null, '', url);
     }
-  }, [side, selected, door, changed, tab, settings]);
+  }, [side, selected, door, changed, file, tab, settings]);
   // Back and Forward: the side and the session come from the address again. Unsaved changes ask first, and a refusal puts the address back.
-  const here = useRef({ side, selected, door, changed, tab, settings });
-  here.current = { side, selected, door, changed, tab, settings };
+  const here = useRef({ side, selected, door, changed, file, tab, settings });
+  here.current = { side, selected, door, changed, file, tab, settings };
   useEffect(() => {
     const on = () => {
       const at = readView(location.hash);
       const h = here.current;
       const v = at.v ?? (at.start ? h.side : at.s ? 'sessions' : 'agents');
-      if (v === h.side && at.start === h.door && at.c === h.changed && (at.t ?? 'chat') === h.tab && at.set === h.settings && (at.s === null || at.s === h.selected)) return;
+      if (v === h.side && at.start === h.door && at.c === h.changed && at.f === h.file && (at.t ?? 'chat') === h.tab && at.set === h.settings && (at.s === null || at.s === h.selected)) return;
       if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
       setSettings(at.set);
       setDoor(at.start);
       setChanged(at.c);
+      setFile(at.f);
       setSide(v);
       setTab(at.t ?? 'chat');
       if (at.s && at.s !== h.selected) setSelected(at.s);
@@ -437,6 +451,13 @@ export function App() {
       if (e instanceof ApiError && e.status === 501) setPathBox(true);
       else say((e as Error).message);
     }
+  };
+  // A folder pick with no chat open: select the folder's newest chat, else start one. `after` runs once a chat is selected.
+  const recentList = recentFolders(Object.values(st.sessions), Date.now());
+  const pickFolder = async (cwd: string, liveOnly: boolean, after?: () => void) => {
+    const c = newestChatIn(Object.values(st.sessions), cwd, liveOnly);
+    if (c) select(c.id); else if (await start(cwd) !== undefined) return;
+    after?.();
   };
   // above the early returns: a token-less or loading page keeps the title of the last state, never a hook-order change
   const title = pageTitle(st);
@@ -587,7 +608,7 @@ export function App() {
   };
 
   const openSettings = (id?: string) => { if (leave()) setSettings((cur) => id ?? cur ?? SECTIONS[0]!.id); };
-  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (s === 'agents' || s === 'memory') { if (!leave()) return; dirty.current = false; } setSettings(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
   const commands = () => appCommands({
@@ -614,9 +635,9 @@ export function App() {
       <SideGrip />
       {lone ? null : settings ? <SettingsSide open={settings} onOpen={setSettings} onClose={() => setSettings(null)} /> : side === 'agents' ? <AgentsSide rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter}
         start={<Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>}
-      /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <p className="hint">Select a chat first.</p>}</aside> : (
+      /> : side === 'files' ? <FilesSide sess={sess} onOpen={setFile} /> : side === 'playbooks' ? <aside className="rail" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} />}</aside> : (
         <Rail
-          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar}
+          state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
           parallel={parallel}
@@ -644,7 +665,9 @@ export function App() {
       ) : side === 'running' ? (
         <RunningPage onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'memory' ? (
-        <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
+        openSessions.length === 0
+          ? <main className="chat" aria-label="Memory"><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></main>
+          : <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? (
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
@@ -662,11 +685,11 @@ export function App() {
                 {cur ? (
                   <Chat
                     key={cur.id} sess={cur} focused={on} autoApprove={st.autoApprove === true} providers={providers} tab={on ? tab : 'chat'} onRename={() => { setSide('sessions'); setRenaming(cur.id); }}
-                    onTab={toTab} slot={on ? slot : null} problems={on ? probSlot : null} changes={on ? changed : null} onChanges={setChanged}
+                    onTab={toTab} slot={on ? slot : null} problems={on ? probSlot : null} changes={on ? changed : null} onChanges={setChanged} file={on ? file : null} onFile={setFile}
                     start={(o) => <StartPanel cwd={cur.cwd} sessionId={cur.id} pick={o.pick} />}
                     restore={on ? editor[cur.cwd] : undefined} onState={(patch) => { if (on) onState(cur.cwd, patch); }}
                     onDirty={(d) => { if (on) dirty.current = d; }} onError={say}
-                    onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})}
+                    onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})} {...(on && jump?.id === cur.id ? { jump } : {})}
                     takeRefill={(input) => {
                       const r = takeRefill(stRef.current, cur.id, input);
                       if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
@@ -681,7 +704,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
-      {bar && <CommandBox items={commands()} onClose={() => setBar(null)} />}
+      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
