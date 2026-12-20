@@ -3,7 +3,7 @@ import { matchCommands, type Cmd } from './commandBar.js';
 import { Icon } from './icons.js';
 
 /** Ctrl+K: one box over the app. Arrows move, Enter does the line and closes, Escape closes and gives the focus back. */
-export function CommandBox({ items, onClose, find }: { items: Cmd[]; onClose: () => void; find?: (q: string) => Promise<Cmd[] | string> }) {
+export function CommandBox({ items, onClose, find, onDrag }: { items: Cmd[]; onClose: () => void; find?: (q: string) => Promise<Cmd[] | string>; onDrag?: (id: string, e: PointerEvent) => void }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const [hits, setHits] = useState<{ q: string; r: Cmd[] | string }>();   // the answer and the text it answers
@@ -25,6 +25,16 @@ export function CommandBox({ items, onClose, find }: { items: Cmd[]; onClose: ()
   const cur = Math.min(at, found.length - 1);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [cur, q]);
   const back = () => { onClose(); if (from.current instanceof HTMLElement) from.current.focus(); };
+  // A press on a line that names a chat starts a drag into a pane; once it moves 6 px the box closes, so the drop reaches the panes.
+  const press = (c: Cmd, e: PointerEvent) => {
+    if (!c.chat || !onDrag || e.button !== 0) return;
+    onDrag(c.chat, e);
+    const off = () => { window.removeEventListener('pointermove', pm); window.removeEventListener('pointerup', off); window.removeEventListener('pointercancel', off); };
+    const pm = (ev: PointerEvent) => { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 6) { off(); onClose(); } };
+    window.addEventListener('pointermove', pm);
+    window.addEventListener('pointerup', off);
+    window.addEventListener('pointercancel', off);
+  };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setAt((cur + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length); }
@@ -42,7 +52,7 @@ export function CommandBox({ items, onClose, find }: { items: Cmd[]; onClose: ()
           {found.map((c, i) => (
             <Fragment key={c.id}>
               {c === lines[0] && <li className="none" role="presentation">In chats</li>}
-              <li id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onClick={() => { onClose(); c.run(); }}>
+              <li id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onPointerDown={(e) => press(c, e.nativeEvent)} onClick={() => { onClose(); c.run(); }}>
                 <span>{c.label}</span><small>{c.hint ?? c.group}</small>
               </li>
             </Fragment>

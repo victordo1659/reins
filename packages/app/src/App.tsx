@@ -347,6 +347,7 @@ export function App() {
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
   const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
+  const dragRef = useRef<((id: string, e: PointerEvent) => void) | null>(null);   // Panes' way to start a drag, for the side list and the search hits
   const dropLayout = (n: Layout) => {
     const a = n.panes[n.focus]?.active;
     if (!a || !leave()) return;
@@ -640,7 +641,7 @@ export function App() {
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
-          parallel={parallel}
+          parallel={parallel} onDrag={(id, e) => dragRef.current?.(id, e)}
           pathBox={pathBox && (
             <form className="pathbox" onSubmit={(e) => { e.preventDefault(); void start(path.trim()).then(() => setPath('')); }}>
               <label>No folder picker here. Absolute folder path
@@ -671,7 +672,7 @@ export function App() {
       ) : sess ? (
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
-          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} dragRef={dragRef}
           render={(p, n, drag) => {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;
@@ -704,7 +705,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
-      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} />}
+      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}

@@ -73,6 +73,27 @@ describe('layout', () => {
     const e = move(m, 'c', 'p2');
     expect(order(e)).toEqual(['p2']);
   });
+  it('a chat in no pane (from the side list) splits into a new pane or moves in, and is in one pane only', () => {
+    const l = split(one(['a', 'b'], 'a'), 'p1', 'right', 'b'); // p1 [a], p2 [b]
+    const s = split(l, 'p1', 'bottom', 'z');
+    expect(order(s)).toHaveLength(3);
+    expect(s.panes.p3!.tabs).toEqual(['z']);
+    expect(s.focus).toBe('p3');
+    expect(Object.values(s.panes).flatMap((p) => p.tabs).filter((t) => t === 'z')).toHaveLength(1);
+    const m = move(l, 'z', 'p2');
+    expect(m.panes.p2!.tabs).toEqual(['b', 'z']);
+    expect(m.panes.p2!.active).toBe('z');
+    expect(m.focus).toBe('p2');
+    expect(order(m)).toEqual(order(l));
+    expect(split(l, 'nope', 'right', 'z')).toBe(l);
+    expect(move(l, 'z', 'nope')).toBe(l);
+  });
+  it('move of a chat open in pane A to pane B leaves it only in B', () => {
+    const l = split(one(['a', 'b', 'c'], 'a'), 'p1', 'right', 'b'); // p1 [a c], p2 [b]
+    const m = move(l, 'c', 'p2');
+    expect(paneOf(m, 'c')).toBe('p2');
+    expect(m.panes.p1!.tabs).toEqual(['a']);
+  });
   it('split uses tabs.close for the source pane\'s next tab', () => {
     const l = split(one(['a', 'b', 'c'], 'b'), 'p1', 'left', 'b');
     expect(l.panes.p1!.tabs).toEqual(['a', 'c']);
