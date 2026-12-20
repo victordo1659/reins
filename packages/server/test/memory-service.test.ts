@@ -34,6 +34,7 @@ afterEach(() => {
 const redactor = () => new Redactor({ home: dir, env: { X_API_KEY: KEY }, keyEnvNames: () => ['X_API_KEY'] });
 const host = () => memoryHost({ home: dir, helperEnv: () => ({}) });
 function make(fake: FakeMemory = fakeMemory()) {
+  store.putSetting('memory.turnTokens', 2000);   // per-message recall is off by default (W49): these tests are about it
   const mem = createMemory({ store, found: { id: 'fake-memory', factory: fake.factory }, host: host(), redactor: redactor(), openCwds: () => [cwd] });
   return { mem, fake };
 }
@@ -130,8 +131,14 @@ describe('turns', () => {
 
     store.putSetting('memory.turnTokens', 0);
     logged.length = 0;
-    expect(await mem.beforeTurn(turn({ owner: 'c' }))).toBe(TEXT);
+    // 0 (the default): no recall before a message; the standing tier still comes on a fresh turn, a later turn gets nothing.
+    expect(await mem.beforeTurn(turn({ owner: 'c', fresh: false }))).toBe(TEXT);
     expect(logged).toEqual([]);
+    const recalls = fake.calls.filter((c) => c.fn === 'recall').length;
+    const fresh = await mem.beforeTurn(turn({ owner: 'd' }));
+    expect(fresh).toContain('Standing:');
+    expect(fresh).not.toContain('Recalled:');
+    expect(fake.calls.filter((c) => c.fn === 'recall').length).toBe(recalls);
   });
 
   it('7: queryOf keeps the body of a step', () => {

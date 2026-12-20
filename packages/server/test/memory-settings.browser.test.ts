@@ -81,7 +81,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await sw.isChecked()).toBe(true);
     await mem.getByText('Fake memory . ready').waitFor();
     await mem.locator('summary.mset-bhead').click();   // W9: the program block is folded while it is ready
-    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('2000');
+    expect(await mem.getByRole('spinbutton', { name: 'Tokens per reply', exact: true }).inputValue()).toBe('0');
     expect(await mem.getByRole('spinbutton', { name: 'Notes per reply' }).inputValue()).toBe('5');
     expect(await mem.getByRole('spinbutton', { name: 'Standing tokens' }).inputValue()).toBe('1000');
     expect(await mem.getByRole('checkbox', { name: 'Write a note when a playbook finishes well' }).isChecked()).toBe(true);
@@ -116,8 +116,8 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await turn.fill('5000');
     await turn.blur();
     await mem.getByText('memory.turnTokens takes a whole number from 0 to 4000.').waitFor();
-    await vi.waitFor(async () => expect(await turn.inputValue()).toBe('2000'));
-    expect((await view()).core.turnTokens).toBe(2000);
+    await vi.waitFor(async () => expect(await turn.inputValue()).toBe('0'));
+    expect((await view()).core.turnTokens).toBe(0);
     await turn.fill('900');
     await turn.blur();
     await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(900));

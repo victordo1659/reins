@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { mark as trace } from '../trace.js';
 import { Readable } from 'node:stream';
 import { checkTool, USD_UNKNOWN, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
@@ -360,7 +361,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     };
     const notice = (): Reply => ({ blocks: [{ type: 'text', text: cut! }], usage: NO_USAGE, unknownUsage: true, cutOff: cut! });
     const send = h.send;
-    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { const res = await send(...a); seen.started = true; return res; }) as SendWithKey } : {};
+    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { trace('request sent'); const res = await send(...a); seen.started = true; trace('first byte'); return res; }) as SendWithKey } : {};
     try {
       const blocks: Block[] = [];
       let usage: Usage | undefined;
@@ -718,7 +719,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     if (toolsOn && opts.onAgentTool && h.hostConfig) {
       try {
         const taken = new Set([...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)]);
+        trace('host tools');
         const cfg = await h.hostConfig('reins');
+        trace('host tools done');
         backend = { tools: (cfg?.tools ?? []).filter((t) => !taken.has(t.name)), ...(cfg?.guidance ? { guidance: cfg.guidance } : {}) };
       } catch {
         // The backend is down: the turn goes on without its tools.

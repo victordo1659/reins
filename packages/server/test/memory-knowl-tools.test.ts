@@ -108,7 +108,8 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     for (const t of c.tools!) {
       const live = TOOLS.find((x) => x.name === t.name) as unknown as { description: string; inputSchema: unknown };
       // knowl_store alone gets Reins' note (mod.json agentNote): one place, and update an item that exists instead of storing a second.
-      expect(t.description).toBe(t.name === 'knowl_store' ? `${live.description}\n\n${note.knowl_store}` : live.description);
+      expect(t.description).toBe(note[t.name] ? `${live.description}\n\n${note[t.name]}` : live.description);
+      if (t.name === 'knowl_query') expect(t.description).toMatch(/past decisions.*facts about this project.*prefers/s);
       expect(t.schema).toEqual(live.inputSchema);
     }
     expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
@@ -118,10 +119,23 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     expect(agent).toEqual(AGENT);
     for (const n of agent) expect(NAMES).toContain(n);
   });
+  it('a turn never waits on a starting Knowl: it answers at once with no tools, the start goes on, the next turn has them (W49)', async () => {
+    const cwd = project();
+    const w = world();
+    const t0 = Date.now();
+    expect(await w.backend.hostConfig!('reins', { cwd })).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(100);
+    await started(w, cwd);
+    expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
+    w.backend.configure({ program: w.entry, embeddings: true }, LIMITS);   // the slot restarts: a turn in between still gets the last list
+    expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
+    expect(serves(w.spawns)).toBeGreaterThanOrEqual(1);
+  });
   it('starts the one pooled client when needed: no second process', async () => {
     const cwd = project();
     const w = world();
-    expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
+    await w.backend.hostConfig!('reins', { cwd });
+    await started(w, cwd);
     await w.backend.hostConfig!('reins', { cwd });
     expect(serves(w.spawns)).toBe(1);
     expect(w.spawns.find((a) => a[0] === 'serve')).toEqual(['serve', '--host', 'reins']);

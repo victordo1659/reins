@@ -435,6 +435,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return bare('error', said(e));
     }
   }
+  /** The last tool list `hostConfig` gave per folder, for a turn that starts while Knowl is still starting. */
+  const lastHost = new Map<string, HostConfig>();
   /** A ready client for a call, starting the child when needed. */
   async function ready(scope: MemoryScope, signal?: AbortSignal): Promise<{ s: Slot; c: Client }> {
     const h = await start(scope, signal ?? new AbortController().signal);
@@ -612,10 +614,20 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (h === 'reins') {
         // An engine with no MCP client gets the agent tools through Reins' own client (no second process); `callTool` runs them.
         if ((o?.tools ?? values.tools) === 'off') return undefined;
-        const { c } = await ready(scope);
+        // A turn never waits on a starting Knowl: it gets the last list given for this folder, or none, and the start goes on in the background.
+        const r = resolve(scope.cwd);
+        const key = 'key' in r ? r.key : undefined;
+        const slot = key ? pool.get(key) : undefined;
+        if (slot?.state !== 'ready' || !slot.client) {
+          void start(scope, new AbortController().signal).catch(() => undefined);
+          return key ? lastHost.get(key) : undefined;
+        }
+        touch(slot);
         const note = modJson().knowl.agentNote ?? {};
-        const tools = modJson().knowl.agent.flatMap((n) => c.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [t.description ?? '', note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
-        return { tools, guidance: dataFile('guidance.md').trim() };
+        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [t.description ?? '', note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
+        const cfg = { tools, guidance: dataFile('guidance.md').trim() };
+        lastHost.set(key!, cfg);
+        return cfg;
       }
       return undefined;
     },

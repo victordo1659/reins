@@ -1057,6 +1057,9 @@
       "packages/server/src/mods/openai-responses/index.ts": [
         "const phase = typeof m.extra?.phase === 'string' ? { phase: m.extra.phase } : {};",
         "} else if (item.type === 'message' && typeof item.phase === 'string' && item.phase !== '') setOwn(messageExtra, 'phase', item.phase);"
+      ],
+      "packages/server/src/trace.ts": [
+        "export function mark(phase: string): void {"
       ]
     }
   },
