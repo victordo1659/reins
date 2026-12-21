@@ -322,6 +322,70 @@ describe('W50 T1: what the feed sees', () => {
   });
 });
 
+describe('W52 T4: the review may start inside a long turn', () => {
+  const MID = 'You are a background reviewer. The chat below is still in a long turn';
+  const ended = (w: ReturnType<typeof setup>) => w.store.readLog('s1').filter((r) => r.type === 'turn_ended' && (r.data as { by?: string }).by === undefined).length;
+  const result = (w: ReturnType<typeof setup>) => w.made[0]!.onLive({ type: 'tool_result', tool: 'Read', output: 'x' });
+
+  it('3 calls with reviewEvery 2: the review request reaches the fake before the turn ends', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    let endedThen = -1;
+    let promptThen = '';
+    await w.say(async () => {
+      w.calls(3); result(w);
+      await until(() => w.review.prompts.length === 1);
+      endedThen = ended(w); promptThen = w.review.prompts[0]!;
+    });
+    await w.reviewed();
+    expect(endedThen).toBe(0);
+    expect(promptThen.startsWith(MID)).toBe(true);
+  });
+
+  it('inside a playbook run: no review before the run ends', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    const file = path.join(w.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> Go.\n');
+    let during = -1;
+    w.before.push(() => { w.calls(3); result(w); during = w.made.length; });
+    const open = () => w.store.readLog('s1').filter((r) => r.type === 'question').map((r) => r.data as { id: string; kind: string });
+    expect(w.s.runFile(file)).toEqual({ ok: true });
+    await until(() => open().some((q) => q.kind === 'trust'));
+    w.s.answer(open().find((q) => q.kind === 'trust')!.id, 'y');
+    await until(() => w.store.readLog('s1').some((r) => r.type === 'turn_ended'));
+    expect(during).toBe(1);
+    expect(w.review.prompts).toHaveLength(0);
+  });
+
+  it('the turn itself is the same with the review off, and the review adds nothing to its messages', async () => {
+    const turns = async (review: boolean) => {
+      const w = setup({ settings: { reviewEvery: 2, review } });
+      await w.say(async () => { w.calls(3); result(w); if (review) await until(() => w.review.prompts.length === 1); });
+      await w.reviewed();
+      return w.store.readLog('s1').filter((r) => r.type === 'message' || (r.type === 'turn_ended' && (r.data as { by?: string }).by === undefined)).map((r) => [r.type, (r.data as { text?: string }).text]);
+    };
+    expect(await turns(true)).toEqual(await turns(false));
+  });
+
+  it('reviewHold (the `reins ask` path): no review starts mid-turn', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    w.s.reviewHold();
+    await w.say(() => { w.calls(3); result(w); });
+    expect(w.made).toHaveLength(1);
+    expect(w.review.prompts).toHaveLength(0);
+  });
+
+  it('at the turn end right after a mid-turn review no second review starts, until reviewEvery more calls came', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    await w.say(async () => { w.calls(3); result(w); await until(() => w.review.prompts.length === 1); });
+    await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    await w.say(() => w.calls(1)); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    await w.say(() => w.calls(1)); await w.reviewed();
+    expect(w.made).toHaveLength(3);
+  });
+});
+
 describe('the review helpers', () => {
   const row = (type: string, data: unknown): LogRow => ({ sessionId: 's', seq: 1, ts: 0, type, data });
   it('dueOf: calls, turns and the hard flag', () => {

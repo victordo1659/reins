@@ -573,7 +573,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
       onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
+        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark, and once the turn loaded a playbook or skill, reviewDue's hardIn also lists playbook files; a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
+        if (e.type === 'tool_result' && !run && !reviewHold) reviewSoon(true); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
@@ -2312,12 +2314,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return dueOf(rows, { every: readSetting(store, 'reviewEvery'), memoryOn: hosted.size > 0, hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
   }
   /** Starts a review when one is due; true while one runs. */
-  function reviewSoon(): boolean {
+  function reviewSoon(mid = false): boolean {
     const due = reviewDue();
     if (due) {
       reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
-      inSlot(runReview(due).then(() => learnIfDue()));   // W40: the learn pass follows the review, in the same slot
-    } else if (!reviewing) {
+      inSlot(runReview(due, mid).then(() => (mid ? undefined : learnIfDue())));   // W40: the learn pass follows the review, in the same slot; W52: not after a mid-turn one
+    } else if (!reviewing && !mid) {
       const pass = learnIfDue();
       if (pass) inSlot(pass);
     }
@@ -2327,7 +2329,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function inSlot(work: Promise<unknown>): void {
     reviewing = work.then(() => {}).catch(() => {}).finally(() => { reviewing = undefined; reviewStop = undefined; });
   }
-  async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
+  async function runReview(due: { skill: boolean; memory: boolean }, mid = false): Promise<void> {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
     const canSave = ownFence || autoOn();   // as the agent's own saves: no card, because nobody is waiting
     const ac = new AbortController();
@@ -2364,7 +2366,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         },
       });
       if (ac.signal.aborted) return;
-      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, chat: transcript(store.readLog(id), redactText) }));
+      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, mid, chat: transcript(store.readLog(id), redactText) }));
       answer = r.text.trim();
       paid = r;
     } catch (e) {
