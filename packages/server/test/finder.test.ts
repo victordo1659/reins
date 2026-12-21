@@ -3,7 +3,7 @@ import type { AgentToolSpec } from '@reins/core';
 import type { Playbook } from '../src/agent-tools.js';
 import type { Offered } from '../src/mcp/pool.js';
 import type { Skill } from '../src/skills.js';
-import { SOURCES, countsLine, find, hintOf, items, loadItem, callOf, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from '../src/finder.js';
+import { SOURCES, countsLine, find, fits, hintOf, items, loadItem, callOf, namesBlock, pinOf, resolve, suggest, suggestNote, type FindCtx, type Item } from '../src/finder.js';
 
 const skill = (name: string, description: string, triggers?: string[]): Skill => ({ name, description, dir: `/s/${name}`, source: 'home', read: true, ...(triggers ? { triggers } : {}) });
 const tool = (server: string, name: string, description: string): Offered & { triggers?: string[] } => ({ name: `mcp__${server}__${name}`, server, tool: name, description, inputSchema: { type: 'object', properties: {} } });
@@ -481,5 +481,87 @@ describe('a skill folder that is also a playbook (W31)', () => {
   it('a skill with disable-model-invocation is neither item for the agent', async () => {
     const c = ctxOf({ skills: [{ ...folder('csv-report'), userOnly: true }], playbooks: [] });
     expect(countsLine(c)).toBe('');
+  });
+});
+
+describe('W52 fits, stem, names, other kinds, playbook skills', () => {
+  const filler = (n: number): Item[] => Array.from({ length: n }, (_, i) => ({ id: `skill:gen${i}`, kind: 'skill', name: `gen${i}`, line: `Item ${i}`, words: `gen${i} alpha${i} beta${i} gamma${i} file code` }));
+  const one = (id: string, words: string): Item => ({ id, kind: 'skill', name: id.split(':')[1]!, line: words, words: `${id.split(':')[1]} ${words}` });
+  const ids = (xs: Item[]) => xs.map((i) => i.id);
+  const WP = 'Use when you have a spec or requirements for a multi-step task, before touching code';
+  const TDD = 'TDD: enforce RED-GREEN-REFACTOR, tests before code.';
+  const world = () => ctxOf({
+    skills: [...Array.from({ length: 40 }, (_, i) => skill(`gen${i}`, `Item ${i} alpha${i} beta${i} file code`)), skill('writing-plans', WP), skill('test-driven-development', TDD)],
+    playbooks: [{ id: 'template-milestone', purpose: 'Plans a milestone, builds each task with tests first, merges and reviews.', skills: ['writing-plans', 'test-driven-development'] }],
+  });
+
+  it('fits: the playbook that fits comes back and its line names its skills', () => {
+    const hits = fits('plan and build feature X with tests', items(world()), new Set());
+    expect(ids(hits)).toContain('playbook:template-milestone');
+    expect(hintOf(hits, new Set(['writing-plans', 'test-driven-development']))).toContain('Uses skills: writing-plans, test-driven-development.');
+  });
+
+  it('hintOf: the Uses skills list comes after the 100 character cut and says what is not installed', () => {
+    const long: Item = { id: 'playbook:p', kind: 'playbook', name: 'p', line: 'x'.repeat(300), words: 'p', uses: ['a', 'b'] };
+    const out = hintOf([long], new Set(['a']));
+    expect(out).toContain(`- playbook:p: ${'x'.repeat(97)}... Uses skills: a, b (not installed here).`);
+  });
+
+  it('fits: "yo" and "thanks, looks good" give nothing', () => {
+    expect(fits('yo', filler(400), new Set())).toEqual([]);
+    expect(fits('thanks, looks good', filler(400), new Set())).toEqual([]);
+    expect(fits('thanks, looks good', [...filler(40), one('skill:ty', 'Write thank-you notes')], new Set())).toEqual([]);
+  });
+
+  it('fits: at most 6, never tool:reins_parallel, no path words, skips loaded ids', () => {
+    const many = Array.from({ length: 9 }, (_, i) => one(`skill:t${i}`, 'x', ));
+    const list = [...filler(20), ...many.map((m) => ({ ...m, triggers: ['zorblax'] })), { id: 'tool:reins_parallel', kind: 'tool', name: 'reins_parallel', line: 'Run pieces in parallel.', words: 'reins_parallel Run pieces in parallel', triggers: ['zorblax'] }];
+    const hits = fits('zorblax now', list, new Set());
+    expect(hits).toHaveLength(6);
+    expect(ids(hits)).not.toContain('tool:reins_parallel');
+    expect(ids(fits('zorblax now', list, new Set(['skill:t0']))).includes('skill:t0')).toBe(false);
+    const media = [...filler(40), one('mcp:mcp__dv__media', 'Clips in the media pool kept by the render server.')];
+    expect(fits('what does packages/server/src/mcp/pool.ts do?', media, new Set())).toEqual([]);
+    expect(ids(fits('which server holds the media pool?', media, new Set()))).toEqual(['mcp:mcp__dv__media']);
+  });
+
+  it('stem: plan finds writing-plans, tests finds a skill that says test', async () => {
+    expect(idsOf(await find(world(), 'plan'))).toContain('skill:writing-plans');
+    const c = ctxOf({ skills: [...Array.from({ length: 10 }, (_, i) => skill(`g${i}`, `Does thing${i}`)), skill('runner', 'Run one test at a time')] });
+    expect(idsOf(await find(c, 'tests'))).toContain('skill:runner');
+  });
+
+  it('a find with a kind adds the other kinds that match', async () => {
+    const out = await find(world(), 'plan feature tests', 'playbook');
+    expect(out.split('\n').at(-1)).toMatch(/^Other kinds that match: (skill:[a-z-]+(, )?)+\.$/);
+    expect(out).toContain('skill:writing-plans');
+    expect(out).toContain('skill:test-driven-development');
+    expect(await find(ctxOf({ playbooks: [{ id: 'solo', purpose: 'Only playbook here.' }] }), 'solo', 'playbook')).not.toContain('Other kinds');
+  });
+
+  it('namesBlock: the rule, then every name by row, sorted; empty for no items', () => {
+    const c = ctxOf({
+      skills: [skill('pdf', 'Read PDF files.'), skill('deploy', 'Ship it.'), skill('chart', 'Draw.')],
+      playbooks: [{ id: 'fix-tests', purpose: 'x' }],
+      specs: [spec('reins_parallel', 'x')],
+    });
+    const out = namesBlock(items(c));
+    expect(out).toContain('Before you reply, scan the installed names below.');
+    expect(out).toContain('<installed>\nSkills: chart, deploy, pdf\nPlaybooks: fix-tests\nReins tools: reins_parallel\n</installed>');
+    expect(out).not.toContain('Blocks:');
+    expect(out).not.toContain('MCP tools:');
+    expect(namesBlock([])).toBe('');
+  });
+
+  it('namesBlock: 400 skills, no cut', () => {
+    const c = ctxOf({ skills: Array.from({ length: 400 }, (_, i) => skill(`pinned-skill-${i}`, 'x')) });
+    const out = namesBlock(items(c));
+    for (let i = 0; i < 400; i++) expect(out).toContain(`pinned-skill-${i}`);
+  });
+
+  it('a playbook load names the skills its steps use, and which are not installed', async () => {
+    const c = ctxOf({ skills: [skill('writing-plans', 'x')], playbooks: [{ id: 'm', purpose: 'Plan.', steps: 'Do.', skills: ['writing-plans', 'nope'] }] });
+    const { text } = await loadItem(c, 'playbook:m');
+    expect(text).toContain('Skills its steps use: writing-plans, nope (not installed here). Load each with reins_load before its step.');
   });
 });
