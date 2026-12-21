@@ -32,6 +32,20 @@ export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop'
   };
 }
 
+/** The signals that park the server: Ctrl-C, a kill, and SIGHUP (the console window closed, a macOS log out). */
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/**
+ * Resolves on the first stop signal and says so. Each signal is taken once, so a second Ctrl-C finds no handler and
+ * Node's default stops the process at once.
+ */
+export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let said = false;
+    for (const sig of STOP_SIGNALS) proc.once(sig, () => { if (!said) { said = true; say('Parking. Press Ctrl-C again to stop now.'); } resolve(); });
+  });
+}
+
 /** `reins serve` and the bare `reins` (which also opens the browser). */
 export async function serveCommand(c: CliCtx, bare: boolean): Promise<number> {
   const { io } = c;
@@ -51,10 +65,8 @@ export async function serveCommand(c: CliCtx, bare: boolean): Promise<number> {
     ...serveOptions(c, true),
     ...(raw !== undefined ? { port: Number(raw) } : {}),
     ...(bare ? { open } : {}),
-    stop: io.stop ?? new Promise<void>((resolve) => {
-      process.once('SIGINT', () => resolve());
-      process.once('SIGTERM', () => resolve());
-    }),
+    ...(io.onPark ? { onPark: io.onPark } : {}),
+    stop: io.stop ?? signalStop(process, c.err),
   });
 }
 

@@ -31,8 +31,19 @@ export const cutKey = {
   run: (chat: string, rid: string, rows: Array<{ type: string; seq: number; runId?: string }>) =>
     `run:${chat}:${rid}:${rows.filter((r) => r.runId === rid && r.type === 'step_started').at(-1)?.seq ?? 0}`,
   bg: (chat: string, bg: unknown, startSeq: number) => `bg:${chat}:${String(bg)}:${startSeq}`,
-  parallel: (pid: string) => `parallel:${pid}`,
+  /** `round`: how many items of this run were already resumed or dismissed (`parallelRound`), so a re-cut is a new item (final review B3). */
+  parallel: (pid: string, round: number) => `parallel:${pid}:${round}`,
 };
+
+/**
+ * The round of a parallel run's next cut, read from the park items. It lives in park.json, not on the parallel record:
+ * a run made without a job has no `job`, and a `job` there would make it look like a job run.
+ */
+export const parallelRound = (items: Cut[], pid: string) => items.filter((c) => c.what === 'parallel' && c.parallelId === pid && c.state).length;
+
+/** Recover cannot see park.json: its parallel cuts are keyed again with the round the park state gives. */
+export const rekeyParallel = (items: Cut[], add: Cut[]): Cut[] =>
+  add.map((c) => (c.what === 'parallel' && c.parallelId ? { ...c, key: cutKey.parallel(c.parallelId, parallelRound(items, c.parallelId)) } : c));
 
 /** Old items win (they may carry a state); an added item with a new key is appended. */
 export function mergeCuts(old: Cut[], add: Cut[]): Cut[] {

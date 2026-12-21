@@ -72,6 +72,15 @@ describe('the Resume card', () => {
     all[0]!.props.onClick!();
     expect(calls).toEqual(['all']);
   });
+  it('F1 NB7: missed jobs can be dismissed: Dismiss all shows with one item and a missed job, or missed jobs alone', () => {
+    const m: ParkMissed = { job: 'j1', name: 'Nightly', at: AT, done: 'skipped' };
+    expect(named(ResumeCard(card(viewOf([item('a')], [m]))), 'Dismiss all')).toHaveLength(1);
+    const calls: string[] = [];
+    const all = named(ResumeCard(card(viewOf([], [m]), calls)), 'Dismiss all');
+    expect(all).toHaveLength(1);
+    all[0]!.props.onClick!();
+    expect(calls).toEqual(['all']);
+  });
   it('lists the scheduled jobs missed while Reins was off, even with no items', () => {
     const t = text(html(viewOf([], [{ job: 'j1', name: 'Nightly', at: AT, done: 'ran once now' }, { job: 'j2', name: 'Backup', at: AT, done: 'skipped' }])));
     expect(t).toContain('Scheduled jobs while Reins was off');

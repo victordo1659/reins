@@ -1,7 +1,7 @@
 // W48 T4: park and resume. Park stops new work, writes where each chat is, and pauses what runs at a safe point; Resume picks one item up on a click.
 // Pure of the server: server.ts fills `ParkHost`. Nothing here calls a model.
 import type { LogRow } from '../../store.js';
-import { PARK_STOP_TEXT, cutKey, mergeCuts, readPark, writePark, type Cut, type Park } from '../../park/cuts.js';
+import { PARK_STOP_TEXT, cutKey, mergeCuts, parallelRound, readPark, rekeyParallel, writePark, type Cut, type Park } from '../../park/cuts.js';
 import { noteOf, openCalls } from '../../park/note.js';
 
 export const PARKED_WORDS = 'Reins is parked. Resume an item or press Unpark.';
@@ -28,6 +28,8 @@ export interface ParkHost {
   scheduled(id: string): boolean;
   /** The parallel run this chat is a task of, while that run is open. */
   parallelOf(id: string): string | undefined;
+  /** The task chats of a parallel run. */
+  parallelChats(parallelId: string): string[];
   scheduler: { stop(): void; start(): void };
   message(id: string, text: string): ParkAck;
   resumeRun(id: string, runId: string): ParkAck;
@@ -39,6 +41,8 @@ export interface ParkHost {
   redact(s: string): string;
   /** The stream's `park` event. */
   changed(): void;
+  /** This chat's item was resumed or dismissed: what waited for it (a wake) may go now (final review B1). */
+  settled(id: string): void;
   /** How long a wait polls between looks (tests make it short). */
   pollMs?: number;
 }
@@ -70,7 +74,8 @@ function openBg(rows: LogRow[]): LogRow[] {
 }
 
 export function createPark(host: ParkHost) {
-  const bootAt = host.now();
+  /** The missed scheduled jobs shown are those from this time on: the start, then the last Dismiss all (final review non-blocking 7). */
+  let missedSince = host.now();
   let parked = false;
   let state: Park | undefined = readPark(host.dir);
   /** The chats a resumed turn runs in with auto-approve off. */
@@ -101,7 +106,7 @@ export function createPark(host: ParkHost) {
       out.push({ key: cutKey.bg(chat.id, d.bg, r.seq), sessionId: chat.id, what: 'background', bg: { command: host.redact(String(d.command ?? '')), cwd: String(d.cwd ?? ''), name: host.redact(String(d.name ?? '')) } });
     }
     const pid = host.parallelOf(chat.id);
-    return pid && out.length ? [{ key: cutKey.parallel(pid), sessionId: chat.id, what: 'parallel', parallelId: pid }] : out;
+    return pid && out.length ? [{ key: cutKey.parallel(pid, parallelRound(state?.items ?? [], pid)), sessionId: chat.id, what: 'parallel', parallelId: pid }] : out;
   }
 
   /** Steps 1 to 6 of the plan. `done` resolves when every busy run has paused and every busy turn has stopped. Twice is fine. */
@@ -189,33 +194,56 @@ export function createPark(host: ParkHost) {
   const bgResume = (c: Cut): ParkAck => (/\[key [^\]]+\]|\[hidden: /.test(c.bg?.command ?? '')
     ? { ok: false, status: 409, error: 'This command held a saved key, so Reins cannot start it again. Start it yourself in the chat.' }
     : turnResume(c));
+  /**
+   * A run cut by a sudden stop may repeat its cut step, so it runs with auto-approve off in each of `chats` until that
+   * chat is idle (final review non-blocking 6). A plain park paused it at a step, so it resumes as it was.
+   */
+  const guarded = (c: Cut, chats: string[], go: () => ParkAck): ParkAck => {
+    if ((c.how ?? state?.how) !== 'sudden') return go();
+    for (const id of chats) host.autoOff(id);
+    const a = go();
+    for (const id of chats) { if (a.ok) resuming.add(id); else host.autoBack(id); }
+    return a;
+  };
   /** Resume per kind (review non-blocking 8): one entry per `Cut['what']`. */
   const RESUME: Record<Cut['what'], (c: Cut) => ParkAck> = {
     turn: turnResume,
     scheduled: turnResume,
     background: bgResume,
-    run: (c) => host.resumeRun(c.sessionId, c.runId!),
-    parallel: (c) => host.resumeParallel(c.parallelId!),
+    run: (c) => guarded(c, [c.sessionId], () => host.resumeRun(c.sessionId, c.runId!)),
+    parallel: (c) => guarded(c, host.parallelChats(c.parallelId!), () => host.resumeParallel(c.parallelId!)),
   };
 
-  /** Resume or Dismiss one item. Resume clears parked first (review B3), so the work it starts is let through. */
+  /** Parked again after a Resume that failed (final review non-blocking 5): what unpark let go is held again. */
+  function repark(): void {
+    parked = true;
+    host.scheduler.stop();
+    host.changed();
+  }
+
+  /** Resume or Dismiss one item. Resume clears parked first (review B3), so the work it starts is let through; a failed Resume parks again. */
   function act(key: string, what: 'resume' | 'dismiss'): ParkAck & { state?: ParkState } {
     const item = state?.items.find((c) => c.key === key);
     if (!item) return { ok: false, status: 404, error: 'There is no such item.' };
     if (item.state) return { ok: false, status: 409, error: `This item was already ${item.state}.` };
     if (what === 'resume') {
+      const was = parked;
       unpark();
       const a = RESUME[item.what](item);
-      if (!a.ok) return a;
+      if (!a.ok) { if (was) repark(); return a; }
     }
     item.state = what === 'resume' ? 'resumed' : 'dismissed';
     save();
+    host.settled(item.sessionId);
     return { ok: true, state: view() };
   }
 
   function dismissAll(): ParkState {
+    const ids = new Set((state?.items ?? []).filter((c) => !c.state).map((c) => c.sessionId));
     for (const c of state?.items ?? []) c.state ??= 'dismissed';
-    if (state) save();
+    missedSince = host.now() + 1;
+    if (state) save(); else host.changed();
+    for (const id of ids) host.settled(id);
     return view();
   }
 
@@ -223,7 +251,7 @@ export function createPark(host: ParkHost) {
   function boot(sudden: boolean, found: Cut[]): void {
     const at = host.now();
     const how: Park['how'] = sudden ? 'sudden' : state?.how ?? 'parked';
-    const add = found.map((c) => ({ ...c, ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
+    const add = rekeyParallel(state?.items ?? [], found).map((c) => ({ ...c, ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
     if (!state && !add.length) return;
     state = { how, at: sudden || !state ? at : state.at, items: mergeCuts(state?.items ?? [], add) };
     writePark(host.dir, state);   // before the chats open: a crash in that gap must not lose them (review non-blocking 10)
@@ -237,7 +265,7 @@ export function createPark(host: ParkHost) {
   function view(): ParkState {
     const titles = new Map(host.sessions().map((c) => [c.id, c.title]));
     const items = (state?.items ?? []).filter((c) => !c.state).map((c) => ({ ...c, title: titles.get(c.sessionId) ?? '', how: c.how ?? state!.how, at: c.at ?? state!.at }));
-    return { parked, ...(state ? { how: state.how, at: state.at } : {}), items, missed: host.missed(bootAt) };
+    return { parked, ...(state ? { how: state.how, at: state.at } : {}), items, missed: host.missed(missedSince) };
   }
 
   return {

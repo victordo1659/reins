@@ -72,6 +72,24 @@ export function parkNow(url, auto, fetchFn) {
   } catch { /* ignored */ }
 }
 
+// The auto park of an OS event (shutdown, log off, sleep). `hook()` is the server's in-process park (main's io.onPark):
+// it writes park.json and parks before it returns, so it lands even when the OS ends the process right after the handler.
+// No hook (this window opened a server that was already running): the request is the only way.
+export function autoPark(hook, url, fetchFn) {
+  const park = hook();
+  if (park) { try { park(); } catch { /* the server is closing */ } return; }
+  parkNow(url, true, fetchFn);
+}
+
+// The tray's Park click: true when the server took it, so main can say when it did not.
+export async function parkByHand(url, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const r = await fetchFn(`${u.origin}/api/park`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' }, body: '{}', signal: globalThis.AbortSignal.timeout(5000) });
+    return r.ok === true;
+  } catch { return false; }
+}
+
 // The tray menu template: Open, how many run in the background, a stop for computer control, Park, Quit.
 export function trayMenu(count, holds, on) {
   const item = [{ label: 'Open', click: on.open }];

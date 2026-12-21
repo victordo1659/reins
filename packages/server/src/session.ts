@@ -578,7 +578,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
       onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { keepConversation(); if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
@@ -922,6 +922,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** Before a request of `provider` starts: its consent (the session's own provider and a subagent's alike). */
   const allowProvider = askConsent;
+
+  /**
+   * The conversation id is kept as soon as the engine saved a reply with a tool call in it, not only when the turn ends: a hard kill in the
+   * first turn then leaves a chat that reopens its conversation, so the cut call comes back answered as interrupted (W48 final review
+   * non-blocking 1, found by the park-kill test).
+   */
+  function keepConversation(): void {
+    if (live?.holdsSpend?.() && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: live.sessionId });
+  }
 
   async function openEngine(): Promise<EngineSession | undefined> {
     cancelOpen = false;
@@ -2968,8 +2977,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {
+    return cardIn(text, kind, command, by, true);
+  }
+
+  /**
+   * W48 park's stop card: this chat's own turn or run stops at a safe point. It never reaches the parallel run the chat's
+   * note names (that would stop the whole run and halt its job); park pauses each task chat itself (final review non-blocking 11).
+   */
+  function parkStop(text: string): Ack {
+    return cardIn(text, 'stop', undefined, undefined, false);
+  }
+
+  /** `reach`: a stop also stops the parallel run the chat's newest note names (the Stop button's reach). */
+  function cardIn(text: string, kind: 'steer' | 'now' | 'stop', command: string | undefined, by: 'tool' | undefined, reach: boolean): Ack {
     if (closingP) return closingAck();
-    const attached = kind === 'stop' ? attachedRun() : undefined;
+    const attached = kind === 'stop' && reach ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
       const gone = kind !== 'stop' ? parkedAck() ?? providerGone() : undefined;
@@ -2995,6 +3017,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   function answer(qid: string, a: string): Ack {
     if (!pending.has(qid)) return conflict(`Question ${qid} is not open.`);
+    // Parked: a run's resume question answered "resume" would start work; only the park item's Resume or Unpark does that (final review non-blocking 4).
+    if (pending.get(qid)!.q.kind === 'resume' && /^resume\b/i.test(a.trim())) { const no = parkedAck(); if (no) return no; }
     settle(qid, a);
     return OK;
   }
@@ -3142,7 +3166,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    runTool, message, setGoal, card, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
+    runTool, message, setGoal, card, parkStop, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

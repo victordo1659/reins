@@ -668,7 +668,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   /** Sends what ended in this chat, as one message the chat answers. Only when the chat is idle with no open question, never as a steer; else it waits for `onIdle`. */
   const flushWakes = (id: string) => {
     const list = pendingWakes.get(id);
-    if (!list?.length || closingNow || park.parked()) return;   // parked: the wake waits for Unpark
+    // Parked: the wake waits for Unpark. A chat with an open park item waits for that item's Resume or Dismiss (final review B1).
+    if (!list?.length || closingNow || park.parked() || park.cut(id)) return;
     const s = sessions.get(id);
     if (!s || s.status() === 'closed') { pendingWakes.delete(id); if (s) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. This chat is closed, so it was not woken.` }); return; }
     if (s.status() !== 'idle' || s.open().length) return;
@@ -680,7 +681,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const pendingCaps = new Map<string, string[]>();
   const flushCaps = (id: string) => {
     const list = pendingCaps.get(id);
-    if (!list?.length || closingNow || park.parked()) return;
+    if (!list?.length || closingNow || park.parked() || park.cut(id)) return;
     const s = sessions.get(id);
     if (!s || s.status() === 'closed') { pendingCaps.delete(id); return; }
     if (s.status() !== 'idle' || s.open().length) return;
@@ -714,11 +715,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     sessions: () => [...sessions.values()].map((s) => ({ id: s.id, title: s.info().title ?? '', cwd: s.info().cwd, status: s.status(), asks: s.open().map((q) => q.kind) })),
     rows: (id) => o.store.readLog(id),
     row: chatRow,
-    stopCard: (id) => { sessions.get(id)?.card(park.stopText, 'stop'); },
+    stopCard: (id) => { sessions.get(id)?.parkStop(park.stopText); },
     stopBackground: (why) => background.stopAll(why),
     // A scheduled run still going (the chat of an old run that the owner talks in now is a plain chat).
     scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id && (r.status === 'running' || r.status === 'needs-you'))),
     parallelOf: (id) => o.store.listParallel().find((r) => OPEN_PHASES(r.phase) && r.tasks.some((t) => t.sessionId === id))?.id,
+    parallelChats: (pid) => o.store.listParallel().find((r) => r.id === pid)?.tasks.map((t) => t.sessionId) ?? [],
     scheduler: {
       stop: () => scheduler?.stop(),
       // Unpark: the scheduler goes on, and the wakes that waited are sent.
@@ -729,26 +731,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const s = sessions.get(id);
       if (!s) return ackOf(undefined);
       const q = s.status() === 'waiting' ? openResume(o.store.readLog(id)) : undefined;
-      if (q) return ackOf(s.answer(q, 'resume'));
-      // A run detached by a restart comes back at its park pause and asks again: that question is answered as the click already said.
-      const take = (row: LogRow) => {
-        if (row.sessionId !== id) return;
-        if (row.type === 'run_finished' || row.type === 'run_stopped' || row.type === 'run_failed') { subs.delete(take); return; }
-        if (row.type !== 'question' || (row.data as { kind?: string }).kind !== 'resume') return;
-        subs.delete(take);
-        const qid = (row.data as { id: string }).id;
-        setImmediate(() => { void s.answer(qid, 'resume'); });
-      };
-      subs.add(take);
-      const a = s.resume(rid);
-      if (!a.ok) subs.delete(take);
-      return ackOf(a);
+      return ackOf(q ? s.answer(q, 'resume') : resumeAnswered(s, rid));
     },
     resumeParallel: (pid) => {
       const run = o.store.listParallel().find((r) => r.id === pid);
       if (!run) return { ok: false, status: 404, error: 'That parallel run is gone.' };
-      const r = resumeParallel(run);
-      return r.status === 200 ? { ok: true } : { ok: false, status: r.status, error: (r.body as { error?: string }).error ?? 'The run could not resume.' };
+      // A task's run detached by a restart asks again at its park pause: the click already said resume (final review B5).
+      const r = resumeParallel(run, resumeAnswered);
+      if (r.status !== 200) return { ok: false, status: r.status, error: (r.body as { error?: string }).error ?? 'The run could not resume.' };
+      // Final review B4: a Resume that resumed no task did nothing, so the item stays open.
+      const results = (r.body as { results: Array<{ result: string }> }).results;
+      return results.some((x) => x.result === 'resumed') ? { ok: true } : { ok: false, status: 409, error: 'Nothing in this parallel run could resume. Open it to merge or check it again.' };
     },
     autoOff: (id) => sessions.get(id)?.askAll(true),
     autoBack: (id) => sessions.get(id)?.askAll(false),
@@ -756,6 +749,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),
     redact,
     changed: () => { for (const f of parkSubs) f(); },
+    settled: (id) => { flushWakes(id); flushCaps(id); },
   });
   // The plain server's login item; the desktop app keeps its own (it calls login-plain to take this one away).
   const inDesktop = !o.login && !!process.versions.electron;
@@ -1140,7 +1134,24 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return a?.ok ? { sessionId } : { error: a?.error ?? 'The planner session is gone.' };
   }
 
-  function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {
+  /** Resumes a run detached by a restart. It comes back at its park pause and asks again: that question is answered resume, as the click already said. */
+  function resumeAnswered(s: Session, rid: string): Ack {
+    const take = (row: LogRow) => {
+      if (row.sessionId !== s.id) return;
+      if (row.type === 'run_finished' || row.type === 'run_stopped' || row.type === 'run_failed') { subs.delete(take); return; }
+      if (row.type !== 'question' || (row.data as { kind?: string }).kind !== 'resume') return;
+      subs.delete(take);
+      const qid = (row.data as { id: string }).id;
+      setImmediate(() => { void s.answer(qid, 'resume'); });
+    };
+    subs.add(take);
+    const a = s.resume(rid);
+    if (!a.ok) subs.delete(take);
+    return a;
+  }
+
+  /** `resume`: how a task's detached run comes back (park's Resume answers its re-ask). */
+  function resumeParallel(run: ReturnType<Store['listParallel']>[number], resume: (s: Session, rid: string) => Ack = (s, rid) => s.resume(rid)): Reply {
     if (!run.tasks.length) return ok({ results: [] });
     const words = capWords(o.store, run.tasks[0]!.sessionId);
     if (words) return fail(409, words);
@@ -1159,7 +1170,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const rid = s.status() === 'idle' ? detachedRuns(o.store.readLog(t.sessionId)).at(-1) : undefined;
       const p = rid ? undefined : unstarted(run, t);
       if (!rid && !p) return { name: t.name, result: 'nothing' };
-      const a = rid ? s.resume(rid) : p!.prompt !== undefined ? s.runPrompt(p!.prompt) : s.runFile(p!.playbook);
+      const a = rid ? resume(s, rid) : p!.prompt !== undefined ? s.runPrompt(p!.prompt) : s.runFile(p!.playbook);
       return a.ok ? { name: t.name, result: 'resumed' } : { name: t.name, result: 'refused', words: a.error };
     });
     if (run.job?.runBranch) { o.store.patchParallel(run.id, { job: { halted: false } }); wave.kick(run.id); }
@@ -1995,7 +2006,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (pm[2] === 'stop') return ok(stopRun(run));
         if (pm[2] === 'merge') return mergeRoute(run);
         if (pm[2] === 'clean') return cleanRoute(run);
-        if (pm[2] === 'resume') return resumeParallel(run);
+        if (pm[2] === 'resume') return park.parked() ? fail(409, PARKED_WORDS) : resumeParallel(run);   // final review non-blocking 4
         if (pm[2] === 'rerun') { const r = await parse(req); return 'fail' in r ? r.fail : rerunRoute(run, r.b); }
         if (pm[2] === 'forget') { o.store.deleteParallel(run.id); return ok(); }
         if (pm[2] === 'cap') {
@@ -2627,7 +2638,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     background.restore(past);
     park.boot(sudden, cut);   // park.json is written now, before the chats open (review non-blocking 10)
     // The plain login item is made again at each start while the setting is on (a moved install gets the new paths). Off writes nothing.
-    if (!inDesktop && readSetting(o.store, 'start.atLogin') === true) applyLogin(true, loginDeps());
+    if (!inDesktop && readSetting(o.store, 'start.atLogin') === true) {
+      const done = applyLogin(true, loginDeps());
+      if (!done.ok) process.stderr.write(`[reins] ${done.note}\n`);   // final review non-blocking 2: a failure is not silent
+    }
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
     // ponytail: the first 8 known folders only; a later one is built when its chat opens (the wait there is bounded at 1.5 s).
     for (const cwd of [...new Set(o.store.listSessions().map((r) => r.cwd))].slice(0, 8)) void warmSkills(skillAsk(cwd));

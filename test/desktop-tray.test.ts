@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { afterMain, loginItem, onBeforeQuit, onClose, parkNow, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
+import { afterMain, autoPark, loginItem, onBeforeQuit, onClose, parkByHand, parkNow, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const url = 'http://127.0.0.1:4310/#token=abc123';
@@ -90,6 +90,26 @@ describe('park', () => {
     expect(init.headers.authorization).toBe('Bearer abc123');
     expect(init.headers['content-type']).toBe('application/json');
     expect(JSON.parse(init.body)).toEqual({ auto: true });
+  });
+  it('F1 B6: autoPark calls the in-process park hook and sends no request when the hook is there', () => {
+    const hook = vi.fn();
+    const f = vi.fn(async () => ({ ok: true }));
+    autoPark(() => hook, url, f);
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(f).not.toHaveBeenCalled();
+  });
+  it('F1 B6: autoPark with no hook (the window opened a server that was already running) posts {auto:true}', () => {
+    const f = vi.fn(async () => ({ ok: true }));
+    autoPark(() => undefined, url, f);
+    const [asked, init] = f.mock.calls[0] as unknown as [string, { body: string }];
+    expect(asked).toBe('http://127.0.0.1:4310/api/park');
+    expect(JSON.parse(init.body)).toEqual({ auto: true });
+  });
+  it('F1 NB3: parkByHand says whether the server took the park, so a failed click can be shown', async () => {
+    expect(await parkByHand(url, vi.fn(async () => ({ ok: true })))).toBe(true);
+    expect(await parkByHand(url, vi.fn(async () => ({ ok: false })))).toBe(false);
+    expect(await parkByHand(url, vi.fn(() => Promise.reject(new Error('down'))))).toBe(false);
+    expect(await parkByHand('not a url', vi.fn(async () => ({ ok: true })))).toBe(false);
   });
   it('parkNow by hand posts an empty body', () => {
     const f = vi.fn(async () => ({ ok: true }));

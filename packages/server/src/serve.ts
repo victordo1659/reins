@@ -26,6 +26,8 @@ export interface ServeOptions {
   warmPicker?: () => void;
   stopPicker?: () => void;
   open?: (url: string) => void;
+  /** Gets the in-process auto park once the server serves (cli-command.ts `Io.onPark`). */
+  onPark?: (park: () => void) => void;
   /** The network fetch for the model catalog; none = the cached copy only, no network call. */
   fetch?: typeof fetch;
   /** The injected env (cli.ts `io.env`): the source of env keys to hide, and of what workflow commands get. None: this process's. */
@@ -37,7 +39,7 @@ export interface ServeOptions {
 export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean; park(o?: { auto?: boolean }): Promise<void> }
 
 /** The one way to start the server: opens the store, takes the lock, serves. `close()` stops it and closes the store (twice is fine). A `running` throw (another process holds the lock) leaves nothing open. */
-export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {
+export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark'>): Promise<Hosted> {
   const dir = path.join(o.home, '.reins');
   const { redactor } = o;
   const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
@@ -83,6 +85,8 @@ export async function runServe(o: ServeOptions): Promise<number> {
     return 1;
   }
   try {
+    // The sync part of park (notes, park.json, parked) runs before this call returns; the waits go on after.
+    o.onPark?.(() => { void host.park({ auto: true }); });
     if (host.moved) o.out(`Port ${host.moved.from} is taken, so Reins is on ${host.moved.to} now.`);
     o.out(host.url);
     if (o.open) {

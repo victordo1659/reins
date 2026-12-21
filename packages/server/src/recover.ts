@@ -95,13 +95,13 @@ export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
 
     // A cut in a parallel run's task chat is one item for the whole run, which resumes through the run.
     const pid = taskOf.get(s.id);
-    if (pid) { if (mine.length) cuts.push({ key: cutKey.parallel(pid), sessionId: s.id, what: 'parallel', parallelId: pid }); }
+    if (pid) { if (mine.length) cuts.push({ key: cutKey.parallel(pid, 0), sessionId: s.id, what: 'parallel', parallelId: pid }); }
     else cuts.push(...mine);
   }
 
   for (const r of parallel) {
     if (r.phase === 'setup' || r.phase === 'merging' || r.phase === 'gating') {
-      cuts.push({ key: cutKey.parallel(r.id), sessionId: r.tasks[0]?.sessionId ?? '', what: 'parallel', parallelId: r.id });
+      cuts.push({ key: cutKey.parallel(r.id, 0), sessionId: r.tasks[0]?.sessionId ?? '', what: 'parallel', parallelId: r.id });
       store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });
     }
   }

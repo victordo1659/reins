@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { recover } from '../src/recover.js';
 import { openStore } from '../src/store.js';
-import { mergeCuts, readPark, writePark, PARK_STOP_TEXT, type Cut } from '../src/park/cuts.js';
+import { mergeCuts, readPark, rekeyParallel, writePark, PARK_STOP_TEXT, type Cut } from '../src/park/cuts.js';
 
 const tmps: string[] = [];
 afterEach(() => { for (const d of tmps.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -77,6 +77,19 @@ describe('recover fills the cut list', () => {
     const cut: Cut[] = [];
     recover(store, undefined, cut);
     expect(cut.map((c) => [c.what, c.parallelId])).toEqual([['parallel', 'p2']]);
+  });
+});
+
+describe('parallel rounds (final review B3)', () => {
+  it('a parallel cut recover finds after a resumed one gets the next round, so it is a new item', () => {
+    const old: Cut[] = [{ key: 'parallel:p1:0', sessionId: 'a', what: 'parallel', parallelId: 'p1', state: 'resumed' }];
+    const found = rekeyParallel(old, [{ key: 'parallel:p1:0', sessionId: 'a', what: 'parallel', parallelId: 'p1' }]);
+    expect(found[0]!.key).toBe('parallel:p1:1');
+    expect(mergeCuts(old, found).map((c) => c.key)).toEqual(['parallel:p1:0', 'parallel:p1:1']);
+  });
+  it('an open item of the same round is the same item', () => {
+    const old: Cut[] = [{ key: 'parallel:p1:0', sessionId: 'a', what: 'parallel', parallelId: 'p1' }];
+    expect(mergeCuts(old, rekeyParallel(old, [{ key: 'parallel:p1:0', sessionId: 'a', what: 'parallel', parallelId: 'p1' }]))).toHaveLength(1);
   });
 });
 

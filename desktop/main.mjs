@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkNow, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkByHand, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -23,6 +23,7 @@ const stopped = new Promise((resolve) => { stop = resolve; });
 let toast; // held until clicked or closed: a collected toast loses its click handler on Windows
 let tray; // the tray icon, which stays for the whole run so a hidden window can always be opened again
 let address; // the server's address with its token, from the first open
+let parkHook; // the server's in-process auto park (main's io.onPark); none when the window opened a server already running
 let quitting = false;
 
 const show = () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
@@ -61,7 +62,16 @@ async function askQuit() {
 
 function paintTray() {
   tray.setToolTip(trayTip(bg.count, bg.holds));
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => parkNow(address, false, globalThis.fetch) })));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => void parkClick() })));
+}
+
+// A manual Park from the tray: a failure is shown, since nothing else would tell the person.
+async function parkClick() {
+  if (await parkByHand(address, globalThis.fetch)) return;
+  toast = new Notification({ title: 'Reins could not park', body: 'Open Reins and press Park there.' });
+  toast.on('click', () => { toast = undefined; show(); });
+  toast.on('close', () => { toast = undefined; });
+  toast.show();
 }
 
 async function setupTray() {
@@ -159,17 +169,18 @@ async function start() {
     });
   });
   win.on('closed', () => { win = undefined; stop(); });
-  // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park, without waiting and without holding the event up.
-  // Before the server has opened, address is undefined and parkNow does nothing.
+  // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park in-process, so park.json is written
+  // before the handler returns (final review B6). Before the server has opened there is neither a hook nor an address: nothing happens.
   if (!smoke) {
-    const autoPark = () => parkNow(address, true, globalThis.fetch);
-    win.on('session-end', autoPark);
-    powerMonitor.on('suspend', autoPark);
-    powerMonitor.on('shutdown', autoPark);
+    const onOsEvent = () => autoPark(() => parkHook, address, globalThis.fetch);
+    win.on('session-end', onOsEvent);
+    powerMonitor.on('suspend', onOsEvent);
+    powerMonitor.on('shutdown', onOsEvent);
   }
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
     open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
+    onPark: (park) => { parkHook = park; },
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
   if (afterMain(code) === 'exit') app.exit(code);

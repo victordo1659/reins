@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { INTERRUPTED } from '../src/loop/pairs.js';
 import { shellToolName } from '../src/loop/tools.js';
 import { setKey } from '../src/secrets.js';
 import { openStore } from '../src/store.js';
@@ -46,7 +47,13 @@ async function startChild(root: string, env: NodeJS.ProcessEnv): Promise<Child> 
 }
 
 describe('park after a hard kill (review B8)', () => {
-  it.skipIf(!fs.existsSync(DIST_CLI))('taskkill /F mid-turn, then a start on the same home: sudden, one turn item, not parked, nothing sent', async () => {
+  // Final review non-blocking 1: no build is a failure with words, not a green skip (CI builds before it tests).
+  it('needs the build', () => {
+    expect(fs.existsSync(DIST_CLI), `${DIST_CLI} is missing. Run npm run build first: this test kills the real built server.`).toBe(true);
+  });
+
+  it('taskkill /F mid-turn, then a start on the same home: sudden, one turn item, not parked, 5 s of quiet, and its Resume sends INTERRUPTED', async () => {
+    if (!fs.existsSync(DIST_CLI)) return;   // the test above says why
     const fake = await startFakeProvider();
     undo.push(() => fake.close());
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-pk-')));
@@ -98,11 +105,16 @@ describe('park after a hard kill (review B8)', () => {
     const turns = st.items.filter((i: { what: string; sessionId: string }) => i.what === 'turn' && i.sessionId === id);
     expect(turns).toHaveLength(1);
     expect(turns[0].calls?.[0]).toContain('setTimeout');
-    await new Promise((r) => setTimeout(r, 1000));
-    expect(fake.requests.length).toBe(sent);   // nothing resumes by itself
-    // New work is allowed: a fresh start is never parked.
-    fake.push({ text: 'ok' });
-    expect((await request(c2, 'POST', `/api/sessions/${id}/message`, { body: { text: 'hello again' } })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 5000));
+    expect(fake.requests.length).toBe(sent);   // nothing resumes by itself, for 5 s (review B8)
+    // Resume: the request holds INTERRUPTED for the cut call, with the resume words that name it.
+    fake.push({ text: 'checked', on: '[Reins resume]' });
+    const res = await request(c2, 'POST', `/api/park/items/${encodeURIComponent(turns[0].key)}`, { body: { act: 'resume' } });
+    expect(res.status).toBe(200);
     await until(() => fake.requests.length > sent, 20_000);
+    const body = JSON.stringify(fake.requests.at(-1)!.body);
+    expect(body).toContain('[Reins resume]');
+    expect(body).toContain('may or may not have run');
+    expect(body).toContain(INTERRUPTED);
   });
 });

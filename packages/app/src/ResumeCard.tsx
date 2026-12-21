@@ -23,7 +23,8 @@ export function ResumeCard({ view, onResume, onDismiss, onDismissAll }: { view: 
     <section aria-label="Resume work" className="resume-card">
       <div className="rc-head">
         <span className="rc-title">{at === undefined ? how : `${how} at ${clock(at)}`}</span>
-        {items.length >= 2 && <button className="rc-all" onClick={() => onDismissAll()}>Dismiss all</button>}
+        {/* Missed jobs have no Dismiss of their own: Dismiss all clears them (final review non-blocking 7). */}
+        {(items.length >= 2 || missed.length > 0) && <button className="rc-all" onClick={() => onDismissAll()}>Dismiss all</button>}
       </div>
       {items.length > 0 && (
         <ul className="rc-list">

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readPark } from '../src/park/cuts.js';
+import { PARK_STOP_TEXT, readPark } from '../src/park/cuts.js';
 import { PARKED_WORDS } from '../src/mods/park/park.js';
 import { shellToolName } from '../src/loop/tools.js';
 import { INTERRUPTED } from '../src/loop/pairs.js';
@@ -24,6 +24,23 @@ const parkOf = (w: LoopWorld) => w.api('GET', '/api/park').then((r) => r.json);
 const doPark = (w: LoopWorld, body: Record<string, unknown> = {}) => w.api('POST', '/api/park', { body });
 const act = (w: LoopWorld, key: string, what: 'resume' | 'dismiss') => w.api('POST', `/api/park/items/${encodeURIComponent(key)}`, { body: { act: what } });
 const bodies = (w: LoopWorld) => w.fake.requests.map((r) => JSON.stringify(r.body));
+const toolCalls = (w: LoopWorld, id: string) => w.rows(id, 'engine').filter((r) => (r.data as { type?: string }).type === 'tool_call').length;
+/** A parallel run with one task chat that runs a two-phase playbook; returns once its first tool call is in. */
+async function parallelTask(w: LoopWorld) {
+  const base = tmpDir();
+  const repo = path.join(base, 'repo');
+  const dir = path.join(base, 'a');
+  fs.mkdirSync(repo);
+  fs.mkdirSync(dir);
+  const made = await w.api('POST', '/api/parallel', { body: { title: 'Run', repo, tasks: [{ name: 'a', dir }] } });
+  expect(made.status).toBe(200);
+  const a = made.json.tasks[0].sessionId as string;
+  const wf = path.join(dir, 'a.reins.md');
+  fs.writeFileSync(wf, '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase one\n> do it\n\n## phase two\n> do more\n');
+  expect((await w.post(a, 'run', { path: wf })).status).toBe(200);
+  await until(() => hasCall(w, a), 20_000);
+  return { a, pid: made.json.id as string };
+}
 
 describe('park', () => {
   it('(a) an auto park during a hanging shell call: a park_note, a turn item in park.json, and new work answers 409', async () => {
@@ -104,7 +121,7 @@ describe('park', () => {
     expect(w.fake.requests.length).toBe(sent);
   });
 
-  it('B3: a wake that waits for the chat to go idle sends nothing while parked, and goes out on Unpark', async () => {
+  it('F1 B1: a wake in a cut chat waits past Unpark until that item is resumed or dismissed', async () => {
     const w = await bootLoop([]);
     const BG = { toolCalls: [{ id: 'toolu_b', name: SH, args: JSON.stringify({ command: 'node -e "setTimeout(()=>{},800)"', background: true }) }] };
     w.fake.push(BG, HANG_CALL);
@@ -119,7 +136,13 @@ describe('park', () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(w.fake.requests.length).toBe(sent);
     w.fake.push({ text: 'woke' });
+    // Unpark: the chat still has its open turn item, so the wake does not start a turn in it with no ask.
     await w.api('POST', '/api/park/unpark', { body: {} });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(w.fake.requests.length).toBe(sent);
+    // Dismiss that item: now the wake goes out.
+    const [item] = (await parkOf(w)).items;
+    expect((await act(w, item.key, 'dismiss')).status).toBe(200);
     await until(() => w.fake.requests.length > sent, 20_000);
     expect(bodies(w).at(-1)).toContain('b1');
   });
@@ -266,11 +289,109 @@ describe('park', () => {
     await until(() => hasCall(w, a), 20_000);
     await w.srv.park({ auto: true });
     const items = (await parkOf(w)).items;
-    expect(items).toEqual([expect.objectContaining({ what: 'parallel', parallelId: made.json.id, key: `parallel:${made.json.id}` })]);
+    expect(items).toEqual([expect.objectContaining({ what: 'parallel', parallelId: made.json.id, key: `parallel:${made.json.id}:0` })]);
     w.fake.push({ text: 'REINS: done' }, { text: 'REINS: done' });
     expect((await act(w, items[0].key, 'resume')).status).toBe(200);
     await until(() => w.rows(a, 'run_finished').length > 0, 20_000);
     expect(w.rows(a, 'run_stopped')).toEqual([]);
+  });
+
+  it('F1 B3: a parallel run resumed from an item and cut again comes back as a new item', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const { a } = await parallelTask(w);
+    await w.srv.park({ auto: true });
+    const [first] = (await parkOf(w)).items;
+    expect(first).toMatchObject({ what: 'parallel' });
+    const calls = toolCalls(w, a);
+    w.fake.push(HANG_CALL);
+    expect((await act(w, first.key, 'resume')).status).toBe(200);
+    await until(() => toolCalls(w, a) > calls, 20_000);
+    await w.srv.park({ auto: true });
+    const items = (await parkOf(w)).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ what: 'parallel', parallelId: first.parallelId });
+    expect(items[0].key).not.toBe(first.key);
+  });
+
+  it('F1 B4: a parallel Resume that resumes no task answers 409 and the item stays open', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const { a } = await parallelTask(w);
+    await w.srv.park({ auto: true });
+    const [item] = (await parkOf(w)).items;
+    // The owner stops the paused run in its chat: nothing in the run can resume now.
+    const q = await askedQuestion(w.store, a, 'resume', 20_000);
+    expect((await w.answer(a, q.id, 'stop')).status).toBe(200);
+    await until(() => w.rows(a, 'run_stopped').length > 0 && statusOf(w, a) === 'idle', 20_000);
+    const r = await act(w, item.key, 'resume');
+    expect(r.status).toBe(409);
+    expect(r.json.error).toContain('Nothing in this parallel run could resume');
+    expect((await parkOf(w)).items.map((i: { key: string }) => i.key)).toEqual([item.key]);
+  });
+
+  it('F1 B5: after a restart, a parallel Resume goes on in each task with no second resume click', async () => {
+    const fake = await startFakeProvider();
+    const store = openStore(':memory:');
+    const dir = tmpDir();
+    fake.push(HANG_CALL);
+    const w1 = await bootLoop([], { provider: fake, store, dir });
+    w1.store.putSetting('autoApprove', true);
+    const { a, pid } = await parallelTask(w1);
+    await w1.srv.park({ auto: true });
+    const [item] = (await parkOf(w1)).items;
+    await w1.srv.close();
+
+    fake.push({ text: 'REINS: done' }, { text: 'REINS: done' });
+    const w2 = await bootLoop([], { provider: fake, store, dir });
+    w2.store.putSetting('autoApprove', false);
+    const st = await parkOf(w2);
+    expect(st.items).toEqual([expect.objectContaining({ key: item.key, what: 'parallel', parallelId: pid })]);
+    expect((await act(w2, item.key, 'resume')).status).toBe(200);
+    await until(() => w2.rows(a, 'run_finished').length > 0, 30_000);
+    expect(w2.rows(a, 'run_stopped')).toEqual([]);
+  });
+
+  it('F1 NB11: parking the chat that started a parallel run pauses the run tasks, it does not stop the run', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const { a, pid } = await parallelTask(w);
+    w.store.patchParallel(pid, { phase: 'running' });
+    // The owner chat: its newest note names the run, which is what the chat's Stop reaches.
+    const owner = await w.session();
+    w.store.appendLog(owner, { type: 'note', data: { run: pid, text: 'Started a parallel run.' } });
+    w.fake.push(HANG_CALL);
+    expect((await w.say(owner, 'go')).status).toBe(200);
+    await until(() => hasCall(w, owner), 20_000);
+    await w.srv.park({ auto: true });
+    await until(() => w.rows(a, 'run_paused').length > 0 || w.rows(a, 'run_stopped').length > 0, 20_000);
+    expect(w.rows(a, 'run_stopped')).toEqual([]);
+    expect(w.rows(a, 'run_paused').length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 300));
+    // Only the park's own card reaches the task: no plain Stop of the whole run from the owner chat (whose job would be halted).
+    expect(w.rows(a, 'card_queued').map((r) => (r.data as { card: string }).card)).toEqual([PARK_STOP_TEXT]);
+  });
+
+  it('F1 NB4: while parked, a resume answer in the chat and the parallel resume route answer 409', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const { a, pid } = await parallelTask(w);
+    await w.srv.park({ auto: true });
+    expect((await parkOf(w)).parked).toBe(true);
+    const q = await askedQuestion(w.store, a, 'resume', 20_000);
+    const ans = await w.api('POST', `/api/sessions/${a}/answer`, { body: { questionId: q.id, answer: 'resume' } });
+    expect(ans.status).toBe(409);
+    expect(ans.json.error).toBe(PARKED_WORDS);
+    const route = await w.api('POST', `/api/parallel/${pid}/resume`, { body: {} });
+    expect(route.status).toBe(409);
+    expect(route.json.error).toBe(PARKED_WORDS);
+    // Unpark: the answer goes through.
+    await w.api('POST', '/api/park/unpark', { body: {} });
+    expect((await w.api('POST', `/api/sessions/${a}/answer`, { body: { questionId: q.id, answer: 'resume' } })).status).toBe(200);
   });
 
   it('the stream sends a park event when the state changes', async () => {
@@ -284,6 +405,17 @@ describe('park', () => {
     await until(() => seen.includes('event: park'));
     ctl.abort();
     await reader;
+  });
+
+  it('F1 NB2: a login item that fails at start prints its note', async () => {
+    const said = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const login = { platform: 'win32', fs: { mkdir: () => {}, write: () => {}, rm: () => {} }, run: () => ({ status: 1, error: 'access denied' }) };
+      const store = openStore(':memory:');
+      store.putSetting('start.atLogin', true);
+      await bootLoop([], { login, store });
+      expect(said.mock.calls.map((c) => String(c[0])).join('')).toContain('Reins could not set the login item: access denied');
+    } finally { said.mockRestore(); }
   });
 
   it('login-plain and the PUT of start.atLogin run the login plan through the fakes', async () => {
