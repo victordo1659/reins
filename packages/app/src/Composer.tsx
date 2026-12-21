@@ -9,6 +9,7 @@ import { EDIT_MESSAGE } from './appEvents.js';
 import { clearUnsent, flushUnsent, readUnsent, writeUnsent } from './unsent.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
+import { askPark } from './parkState.js';
 import { NEW_CHAT, chipsToSend, grouped, missingArg, openOf, paletteFor, pickText, pushRecent, readRecent, recentKey, rowsOf, walkable, writeRecent, type Chip, type Row } from './palette.js';
 
 /** Where Send goes: the template route while a template chip is set, else the message route. */
@@ -201,7 +202,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   // text typed since the send stays
   const sent = (body: string) => { setText((t) => (t.trim() === body ? '' : t)); };
   /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */
-  const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); } };
+  const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); }, park: askPark };
   async function send() {
     const body = text.trim();
     if (uploading) { setSendAfter(true); return; }

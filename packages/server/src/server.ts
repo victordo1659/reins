@@ -711,12 +711,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     dir: o.dir,
     now: Date.now,
     ...(o.parkPollMs ? { pollMs: o.parkPollMs } : {}),
-    sessions: () => [...sessions.values()].map((s) => ({ id: s.id, title: s.info().title ?? '', cwd: s.info().cwd, status: s.status() })),
+    sessions: () => [...sessions.values()].map((s) => ({ id: s.id, title: s.info().title ?? '', cwd: s.info().cwd, status: s.status(), asks: s.open().map((q) => q.kind) })),
     rows: (id) => o.store.readLog(id),
     row: chatRow,
     stopCard: (id) => { sessions.get(id)?.card(park.stopText, 'stop'); },
     stopBackground: (why) => background.stopAll(why),
-    scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id)),
+    // A scheduled run still going (the chat of an old run that the owner talks in now is a plain chat).
+    scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id && (r.status === 'running' || r.status === 'needs-you'))),
     parallelOf: (id) => o.store.listParallel().find((r) => OPEN_PHASES(r.phase) && r.tasks.some((t) => t.sessionId === id))?.id,
     scheduler: {
       stop: () => scheduler?.stop(),
@@ -2590,6 +2591,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     await Promise.all([...channels.keys()].map(stopChannel));
     subs.clear();
     closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
+    park.close();        // a park's waits stop reading the chats before the store closes
     background.stopAll('Reins closed');
     closeBrowser();
     catalog?.close();

@@ -1,6 +1,6 @@
 // Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
-import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, dropPlainLogin, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkNow, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -61,7 +61,7 @@ async function askQuit() {
 
 function paintTray() {
   tray.setToolTip(trayTip(bg.count, bg.holds));
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch) })));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => parkNow(address, false, globalThis.fetch) })));
 }
 
 async function setupTray() {
@@ -159,6 +159,14 @@ async function start() {
     });
   });
   win.on('closed', () => { win = undefined; stop(); });
+  // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park, without waiting and without holding the event up.
+  // Before the server has opened, address is undefined and parkNow does nothing.
+  if (!smoke) {
+    const autoPark = () => parkNow(address, true, globalThis.fetch);
+    win.on('session-end', autoPark);
+    powerMonitor.on('suspend', autoPark);
+    powerMonitor.on('shutdown', autoPark);
+  }
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
     open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,

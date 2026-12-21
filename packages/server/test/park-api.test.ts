@@ -104,6 +104,26 @@ describe('park', () => {
     expect(w.fake.requests.length).toBe(sent);
   });
 
+  it('B3: a wake that waits for the chat to go idle sends nothing while parked, and goes out on Unpark', async () => {
+    const w = await bootLoop([]);
+    const BG = { toolCalls: [{ id: 'toolu_b', name: SH, args: JSON.stringify({ command: 'node -e "setTimeout(()=>{},800)"', background: true }) }] };
+    w.fake.push(BG, HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const id = await w.session();
+    await w.say(id, 'start both');
+    // The background item ends while the turn still hangs, so its wake waits for the chat to be idle.
+    await until(() => w.rows(id, 'bg_ended').length > 0, 20_000);
+    await doPark(w, { auto: true });
+    await until(() => statusOf(w, id) === 'idle', 20_000);
+    const sent = w.fake.requests.length;
+    await new Promise((r) => setTimeout(r, 500));
+    expect(w.fake.requests.length).toBe(sent);
+    w.fake.push({ text: 'woke' });
+    await w.api('POST', '/api/park/unpark', { body: {} });
+    await until(() => w.fake.requests.length > sent, 20_000);
+    expect(bodies(w).at(-1)).toContain('b1');
+  });
+
   it('(b) + B2 + B4: an auto park during a playbook run pauses it (no run_stopped); after a restart Reins is not parked and Resume goes on from the next step', async () => {
     const fake = await startFakeProvider();
     const store = openStore(':memory:');
@@ -181,6 +201,89 @@ describe('park', () => {
     // A command that held a key cannot run again.
     const r = await act(w, bg.key, 'resume');
     expect(r.status).toBe(409);
+  });
+
+  it('a run waiting at its gate is not stopped by a park: no stop card, the park ends, and the run is an item that stays resumable', async () => {
+    const w = await bootLoop([{ text: 'did it' }]);
+    const id = await w.session();
+    expect((await w.say(id, 'fix it', [{ tag: 'gate' }])).status).toBe(200);
+    await askedQuestion(w.store, id, 'gate', 20_000);
+    await w.srv.park({ auto: true });
+    expect(w.rows(id, 'run_stopped')).toEqual([]);
+    expect((await parkOf(w)).items).toEqual([expect.objectContaining({ what: 'run', sessionId: id })]);
+    await w.srv.close();
+    expect(w.rows(id, 'run_stopped')).toEqual([]);
+  });
+
+  it('a manual park of a turn waiting on a tool question stops it at once (no wait on a call that never started)', async () => {
+    const w = await bootLoop([{ tools: [HANG] }]);
+    const id = await w.session();
+    await w.say(id, 'go');
+    await askedQuestion(w.store, id, 'tool', 20_000);
+    const r = await doPark(w);
+    expect(r.json.items).toEqual([expect.objectContaining({ what: 'turn', sessionId: id })]);
+    await until(() => statusOf(w, id) === 'idle', 10_000);
+  });
+
+  it('a run resumed from an item and cut again comes back as a new item (review non-blocking 3)', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const flow = path.join(w.cwd, 'two.reins.md');
+    fs.writeFileSync(flow, '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase one\n> do the first thing\n\n## phase two\n> do the second thing\n\n## phase three\n> do the third thing\n');
+    const id = await w.session();
+    expect((await w.post(id, 'run', { path: flow })).status).toBe(200);
+    await until(() => hasCall(w, id), 20_000);
+    await w.srv.park({ auto: true });
+    const [first] = (await parkOf(w)).items;
+    expect(first).toMatchObject({ what: 'run' });
+    const calls = w.rows(id, 'engine').filter((r) => (r.data as { type?: string }).type === 'tool_call').length;
+    w.fake.push(HANG_CALL);
+    expect((await act(w, first.key, 'resume')).status).toBe(200);
+    await until(() => w.rows(id, 'engine').filter((r) => (r.data as { type?: string }).type === 'tool_call').length > calls, 20_000);
+    await w.srv.park({ auto: true });
+    const items = (await parkOf(w)).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ what: 'run', sessionId: id });
+    expect(items[0].key).not.toBe(first.key);
+  });
+
+  it('B7: a cut in a parallel task chat is one parallel item, and its Resume goes through the parallel run', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const base = tmpDir();
+    const repo = path.join(base, 'repo');
+    const dir = path.join(base, 'a');
+    fs.mkdirSync(repo);
+    fs.mkdirSync(dir);
+    const made = await w.api('POST', '/api/parallel', { body: { title: 'Run', repo, tasks: [{ name: 'a', dir }] } });
+    expect(made.status).toBe(200);
+    const a = made.json.tasks[0].sessionId as string;
+    const wf = path.join(dir, 'a.reins.md');
+    fs.writeFileSync(wf, '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase one\n> do it\n\n## phase two\n> do more\n');
+    expect((await w.post(a, 'run', { path: wf })).status).toBe(200);
+    await until(() => hasCall(w, a), 20_000);
+    await w.srv.park({ auto: true });
+    const items = (await parkOf(w)).items;
+    expect(items).toEqual([expect.objectContaining({ what: 'parallel', parallelId: made.json.id, key: `parallel:${made.json.id}` })]);
+    w.fake.push({ text: 'REINS: done' }, { text: 'REINS: done' });
+    expect((await act(w, items[0].key, 'resume')).status).toBe(200);
+    await until(() => w.rows(a, 'run_finished').length > 0, 20_000);
+    expect(w.rows(a, 'run_stopped')).toEqual([]);
+  });
+
+  it('the stream sends a park event when the state changes', async () => {
+    const w = await bootLoop([]);
+    const ctl = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${w.srv.port}/api/stream`, { headers: { authorization: `Bearer ${w.srv.token}` }, signal: ctl.signal });
+    let seen = '';
+    const reader = (async () => { const dec = new TextDecoder(); try { for await (const c of res.body as unknown as AsyncIterable<Uint8Array>) seen += dec.decode(c); } catch { /* aborted */ } })();
+    await until(() => seen.includes('replay_done'));
+    await doPark(w);
+    await until(() => seen.includes('event: park'));
+    ctl.abort();
+    await reader;
   });
 
   it('login-plain and the PUT of start.atLogin run the login plan through the fakes', async () => {

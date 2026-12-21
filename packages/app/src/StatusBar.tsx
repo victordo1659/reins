@@ -15,9 +15,11 @@ const item = (i: StatusItem, pct?: number) => (
 );
 
 /** `bell`: the opt-in for notifications; absent where the browser has none. `offer`: the one-line ask at the first send, while nothing is decided. `totals`: the board's numbers, shown while no session is. `problems`: gets the place for the open playbook's problem count. */
-export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, problems }: {
+export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, problems, parked, onPark }: {
   sess: Sess | undefined; providers: Provider[]; reconnecting: boolean; bell?: { on: boolean; toggle: () => void }; offer?: { on(): void; no(): void };
   totals?: { need: number; running: number; spentToday: number }; problems?: (el: HTMLElement | null) => void;
+  /** W48: the Park button (Unpark while parked). */
+  parked?: boolean; onPark?: () => void;
 }) {
   const usage = useMemo(() => (sess ? usageOf(sess.rows) : undefined), [sess?.rows, sess?.lastSeq]);
   const shown = sess ? shownModel(sess, usage, providers) : undefined;
@@ -35,6 +37,7 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
       <span ref={problems} className="problems" />
       <span className="grow" />
       {offer && <span className="notify-offer" role="group" aria-label="Alerts">Get an alert when the AI needs you? <button onClick={offer.on}>Turn on</button><button onClick={offer.no}>No thanks</button></span>}
+      {onPark && <button className="park-btn" title={parked ? 'New work is held. Start it again.' : 'Stop work at a safe point and note where each chat is'} aria-pressed={!!parked} onClick={onPark}>{parked ? 'Unpark' : 'Park'}</button>}
       {bell && <button className="ibtn bell" aria-label="Notifications" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}><Icon name="bell" /></button>}
       {right.filter((i) => i.key !== 'model').map((i) => item(i))}
       <ProviderBanner providers={providers} engine={sess?.engine} />

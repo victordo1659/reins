@@ -62,11 +62,22 @@ export async function stopHold(url, name, fetchFn) {
   } catch { /* ignored */ }
 }
 
-// The tray menu template: Open, how many run in the background, a stop for computer control, Quit.
+// Ask the server to park: auto true when the OS is shutting down, logging off or going to sleep, false for the tray's Park item.
+// Fire and forget: it returns at once, so a shutdown is never held up, and every failure (a bad address, a fetch that throws or rejects) is swallowed.
+export function parkNow(url, auto, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    const body = JSON.stringify(auto ? { auto: true } : {});
+    void Promise.resolve(fetchFn(`${u.origin}/api/park`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' }, body, signal: globalThis.AbortSignal.timeout(5000) })).catch(() => { /* ignored */ });
+  } catch { /* ignored */ }
+}
+
+// The tray menu template: Open, how many run in the background, a stop for computer control, Park, Quit.
 export function trayMenu(count, holds, on) {
   const item = [{ label: 'Open', click: on.open }];
   if (count > 0) item.push({ label: `${count} in background`, enabled: false });
   if (holds.includes('computer')) item.push({ label: 'Stop computer control', click: on.stopComputer });
+  item.push({ label: 'Park', click: on.park });
   item.push({ label: 'Quit', click: on.quit });
   return item;
 }

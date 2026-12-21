@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
@@ -53,8 +53,13 @@ import { SideGrip } from './Grip.js';
 import { downloadChat } from './chat-export.js';
 import { stopSession } from './RunLine.js';
 import { compressBlock, compressBusy, hasReplied } from './usage.js';
+import { dismissAllPark, park as parkNow, parkItem, parkState, unpark, type ParkView } from './api.js';
+import { PARK_ASK, setPark, setResume, usePark } from './parkState.js';
+import { ResumeCard } from './ResumeCard.js';
 
 const loadedAt = Date.now();
+/** W48: reads the park state into parkState (at connect and on the stream's park event). */
+const readParkNow = () => { parkState().then(setPark, (e: Error) => say(`Could not read the park state: ${e.message}`)); };
 
 const fromHash = () => readView(location.hash).s;
 /** The parts of the address beyond the side and the chat: the front door, the Changes view, the editor tab of a playbook (only with a chat), the open Settings section. */
@@ -174,8 +179,10 @@ export function App() {
         return;
       }
       void refreshParallel();
+      readParkNow();
       flush();
       es = stream(afterOf(stRef.current));
+      es.addEventListener('park', readParkNow);   // W48: the park state changed
       es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
       es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
@@ -311,6 +318,28 @@ export function App() {
     }), 4);
     return () => { on = false; };
   }, [branchKey]);
+  // W48: park and resume. The card and the note rows read the state from parkState; a failed call only flashes.
+  const parked = usePark();
+  const parkCall = (p: Promise<ParkView>) => p.then(setPark, (e: Error) => say(e.message));
+  const askPark = () => {
+    if (parkedRef.current) { void parkCall(unpark()); return; }
+    if (!window.confirm('Park Reins? Running work stops at a safe point and each open chat gets a note of where it was.')) return;
+    const open = [...new Set(order(layoutRef.current).flatMap((p) => layoutRef.current.panes[p]!.tabs))];
+    void parkCall(parkNow(open));
+  };
+  const parkedRef = useRef(parked.parked);
+  parkedRef.current = parked.parked;
+  // Resume opens the item's chat in its pane (the layout stays), then asks the server.
+  const resumeItemNow = (key: string) => {
+    const item = parked.items.find((i) => i.key === key);
+    if (item && stRef.current.sessions[item.sessionId] && !select(item.sessionId)) return;
+    void parkCall(parkItem(key, 'resume'));
+  };
+  setResume(resumeItemNow);
+  useEffect(() => { window.addEventListener(PARK_ASK, askPark); return () => window.removeEventListener(PARK_ASK, askPark); }, []);
+  // The card sits above the panes; with no open item the main area is as it was (no wrapper in the shell grid).
+  const card = <ResumeCard view={parked} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
+  const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length ? <div className="parkwrap">{card}{main}</div> : main);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
     const r = await resumeAll(id);
@@ -689,7 +718,7 @@ export function App() {
         openSessions.length === 0
           ? <main className="chat" aria-label="Memory"><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></main>
           : <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
-      ) : sess ? (
+      ) : sess ? withCard(
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
           onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} dragRef={dragRef}
@@ -720,11 +749,11 @@ export function App() {
                 ) : <main className="chat empty"><p className="hint">Select a chat.</p></main>}
               </>
             );
-          }} />
-      ) : (
-        <main className="chat empty"><p className="hint">Select a chat.</p></main>
+          }} />,
+      ) : withCard(
+        <main className="chat empty"><p className="hint">Select a chat.</p></main>,
       )}
-      <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
+      <StatusBar parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}

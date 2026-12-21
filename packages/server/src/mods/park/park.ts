@@ -1,12 +1,13 @@
 // W48 T4: park and resume. Park stops new work, writes where each chat is, and pauses what runs at a safe point; Resume picks one item up on a click.
 // Pure of the server: server.ts fills `ParkHost`. Nothing here calls a model.
 import type { LogRow } from '../../store.js';
-import { PARK_STOP_TEXT, mergeCuts, readPark, writePark, type Cut, type Park } from '../../park/cuts.js';
+import { PARK_STOP_TEXT, cutKey, mergeCuts, readPark, writePark, type Cut, type Park } from '../../park/cuts.js';
 import { noteOf, openCalls } from '../../park/note.js';
 
 export const PARKED_WORDS = 'Reins is parked. Resume an item or press Unpark.';
 
-export interface ParkChat { id: string; title: string; cwd: string; status: string }
+/** `asks`: the kinds of the questions open in the chat now. */
+export interface ParkChat { id: string; title: string; cwd: string; status: string; asks: string[] }
 export interface ParkAck { ok: boolean; error?: string; status?: number }
 export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
 /** One item as `GET /api/park` gives it: the cut, its chat's title, and how it was cut. */
@@ -45,11 +46,17 @@ export interface ParkHost {
 const data = (r: LogRow) => (r.data ?? {}) as Record<string, any>;
 const ENDED = new Set(['run_finished', 'run_stopped']);
 const BUSY = new Set(['running', 'waiting']);
+/** The questions a server close detaches a run on (session.ts `shutdown`): a run waiting only on these is already at a safe point, and a stop card would answer it with stop. */
+const DETACHES = new Set(['gate', 'budget', 'resume', 'switch', 'usd']);
+const atSafePoint = (chat: ParkChat) => chat.status === 'waiting' && chat.asks.length > 0 && chat.asks.every((k) => DETACHES.has(k));
 
-/** The run this chat has open now (started, not ended), if any. */
+/** The run this chat has open now (started, not ended, not left detached by an older start), if any. */
 function openRun(rows: LogRow[]): string | undefined {
   const ids = [...new Set(rows.filter((r) => r.type === 'run_started').map((r) => r.runId!))];
-  return ids.filter((rid) => !rows.some((r) => r.runId === rid && ENDED.has(r.type))).at(-1);
+  return ids.filter((rid) => {
+    const own = rows.filter((r) => r.runId === rid);
+    return !own.some((r) => ENDED.has(r.type)) && own.at(-1)?.type !== 'run_detached';
+  }).at(-1);
 }
 
 /** The background items started and not ended, in log order. */
@@ -61,8 +68,6 @@ function openBg(rows: LogRow[]): LogRow[] {
   }
   return [...open.values()];
 }
-
-const lastStatusSeq = (rows: LogRow[]) => rows.filter((r) => r.type === 'status').at(-1)?.seq ?? 0;
 
 export function createPark(host: ParkHost) {
   const bootAt = host.now();
@@ -77,24 +82,26 @@ export function createPark(host: ParkHost) {
   const save = () => { if (state) writePark(host.dir, state); host.changed(); };
   const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
   /** Polls until `done`, or until an Unpark makes this park old. No timer of its own beyond the poll. */
-  const until = async (gen: number, done: () => boolean) => { while (gen === generation && !done()) await sleep(host.pollMs ?? 50); };
+  const until = async (gen: number, done: () => boolean) => { while (gen === generation && !closed && !done()) await sleep(host.pollMs ?? 50); };
+  /** Set by `close()`: the server is going, so no wait reads its chats again (the store may be closed). */
+  let closed = false;
 
   /** What this chat has that a park cuts. `turn` stands for the chat's turn, `scheduled` when the chat is a scheduled run. */
   function cutsOf(chat: ParkChat, rows: LogRow[]): Cut[] {
     const out: Cut[] = [];
     const busy = BUSY.has(chat.status);
     const rid = openRun(rows);
-    if (busy && rid) out.push({ key: `run:${chat.id}:${rid}`, sessionId: chat.id, what: 'run', runId: rid });
+    if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });
     else if (busy) {
       const calls = openCalls(rows).map(host.redact);
-      out.push({ key: `turn:${chat.id}:${lastStatusSeq(rows)}`, sessionId: chat.id, what: host.scheduled(chat.id) ? 'scheduled' : 'turn', ...(calls.length ? { calls } : {}) });
+      out.push({ key: cutKey.turn(chat.id, rows), sessionId: chat.id, what: host.scheduled(chat.id) ? 'scheduled' : 'turn', ...(calls.length ? { calls } : {}) });
     }
     for (const r of openBg(rows)) {
       const d = data(r);
-      out.push({ key: `bg:${chat.id}:${d.bg}`, sessionId: chat.id, what: 'background', bg: { command: host.redact(String(d.command ?? '')), cwd: String(d.cwd ?? ''), name: host.redact(String(d.name ?? '')) } });
+      out.push({ key: cutKey.bg(chat.id, d.bg, r.seq), sessionId: chat.id, what: 'background', bg: { command: host.redact(String(d.command ?? '')), cwd: String(d.cwd ?? ''), name: host.redact(String(d.name ?? '')) } });
     }
     const pid = host.parallelOf(chat.id);
-    return pid && out.length ? [{ key: `parallel:${pid}`, sessionId: chat.id, what: 'parallel', parallelId: pid }] : out;
+    return pid && out.length ? [{ key: cutKey.parallel(pid), sessionId: chat.id, what: 'parallel', parallelId: pid }] : out;
   }
 
   /** Steps 1 to 6 of the plan. `done` resolves when every busy run has paused and every busy turn has stopped. Twice is fine. */
@@ -121,22 +128,25 @@ export function createPark(host: ParkHost) {
       const tagged = cuts.map((c) => ({ ...c, how: 'parked' as const, at }));
       host.row(chat.id, 'park_note', { ...noteOf(rows, chat, host.redact), keys: tagged.map((c) => c.key) });
       add.push(...tagged);
-      if (busy) (openRun(rows) ? runs : turns).push(chat.id);
+      // A run waiting only on a gate, budget, resume, switch or usd question is at a safe point already: the close detaches it, and a stop card would stop it.
+      if (busy && openRun(rows)) { if (!atSafePoint(chat)) runs.push(chat.id); }
+      else if (busy) turns.push(chat.id);
     }
     state = { how: 'parked', at, items: mergeCuts(state?.items ?? [], add) };
     save();
     host.stopBackground('Reins parked');
-    const idle = (id: string) => !BUSY.has(host.sessions().find((c) => c.id === id)?.status ?? 'idle');
+    const statusOf = (id: string) => host.sessions().find((c) => c.id === id)?.status ?? 'idle';
+    const idle = (id: string) => !BUSY.has(statusOf(id));
     // A run pauses at its next step (a stop card is a pause, never `run.stop()`), which is a `run_paused` row after the park, or the chat ends.
     const runWaits = runs.map(async (id) => {
       const from = host.rows(id).at(-1)?.seq ?? 0;
       host.stopCard(id);
       await until(gen, () => idle(id) || host.rows(id).some((r) => r.seq > from && r.type === 'run_paused'));
     });
-    // A plain turn: an auto park stops it at once; a manual park lets the tool call in flight finish first.
+    // A plain turn: an auto park stops it at once; a manual park lets the tool call in flight finish first. A call waiting on its question has not started, so it is not waited on.
     const turnWaits = turns.map(async (id) => {
-      if (!o.auto) await until(gen, () => idle(id) || openCalls(host.rows(id)).length === 0);
-      if (gen !== generation || idle(id)) return;
+      if (!o.auto) await until(gen, () => statusOf(id) !== 'running' || openCalls(host.rows(id)).length === 0);
+      if (gen !== generation || closed || idle(id)) return;
       host.stopCard(id);
       await until(gen, () => idle(id));
     });
@@ -232,6 +242,8 @@ export function createPark(host: ParkHost) {
 
   return {
     park, unpark, act, dismissAll, boot, idle, view,
+    /** The server closes: every wait of a park ends now (park.json and the notes are already written). */
+    close: () => { closed = true; },
     parked: () => parked,
     /** A scheduled run's chat that is an open item: the scheduler ends it as stopped, not failed. */
     cut: (id: string) => (state?.items ?? []).some((c) => !c.state && c.sessionId === id),

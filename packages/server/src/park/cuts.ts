@@ -21,6 +21,19 @@ export interface Cut {
 
 export interface Park { how: 'parked' | 'sudden'; at: number; items: Cut[] }
 
+/**
+ * The keys park and recover both give a cut, so the same cut found twice (a park, then the start after it) is one item.
+ * Each holds the seq of the row that began the cut work (the turn's status row, the run's last step, the bg item's start), so work
+ * that was resumed and is cut again gets a new key and comes back as a new item (review non-blocking 3).
+ */
+export const cutKey = {
+  turn: (chat: string, rows: Array<{ type: string; seq: number }>) => `turn:${chat}:${rows.filter((r) => r.type === 'status').at(-1)?.seq ?? 0}`,
+  run: (chat: string, rid: string, rows: Array<{ type: string; seq: number; runId?: string }>) =>
+    `run:${chat}:${rid}:${rows.filter((r) => r.runId === rid && r.type === 'step_started').at(-1)?.seq ?? 0}`,
+  bg: (chat: string, bg: unknown, startSeq: number) => `bg:${chat}:${String(bg)}:${startSeq}`,
+  parallel: (pid: string) => `parallel:${pid}`,
+};
+
 /** Old items win (they may carry a state); an added item with a new key is appended. */
 export function mergeCuts(old: Cut[], add: Cut[]): Cut[] {
   const seen = new Set(old.map((c) => c.key));

@@ -1,6 +1,6 @@
 import type { LogRow, Store } from './store.js';
 import type { BgItem } from './background.js';
-import { PARK_STOP_TEXT, mergeCuts, type Cut } from './park/cuts.js';
+import { PARK_STOP_TEXT, cutKey, mergeCuts, type Cut } from './park/cuts.js';
 import { openCalls } from './park/note.js';
 
 export const ENDED = new Set(['run_finished', 'run_stopped']);
@@ -44,7 +44,7 @@ export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
       // A run the owner paused with Stop is not a cut; one park paused is.
       const tail = own.filter((r) => r.type !== 'question').at(-1)!;
       if (tail.type === 'run_paused' && data(tail).reason === 'stop' && data(tail).text !== PARK_STOP_TEXT) continue;
-      mine.push({ key: `run:${s.id}:${rid}`, sessionId: s.id, what: 'run', runId: rid });
+      mine.push({ key: cutKey.run(s.id, rid, rows), sessionId: s.id, what: 'run', runId: rid });
     }
 
     // W33 D3: a background item does not outlive the server; an open one is ended, so no chip stays stuck.
@@ -70,7 +70,7 @@ export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
     }
     for (const [bg, st] of open) {
       const sd = data(st);
-      mine.push({ key: `bg:${s.id}:${bg}`, sessionId: s.id, what: 'background', bg: { command: String(sd.command ?? ''), cwd: String(sd.cwd ?? ''), name: String(sd.name ?? '') } });
+      mine.push({ key: cutKey.bg(s.id, bg, st.seq), sessionId: s.id, what: 'background', bg: { command: String(sd.command ?? ''), cwd: String(sd.cwd ?? ''), name: String(sd.name ?? '') } });
       const d = { bg, why: 'Reins stopped' };
       pair(st, { ts: add('bg_ended', d).ts, d });
     }
@@ -89,19 +89,19 @@ export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
     const st = lastIndex((r) => r.type === 'status');
     const status = st >= 0 ? data(rows[st]!).status : 'idle';
     if (status !== 'idle' && status !== 'closed') {
-      if (!openRun) mine.push({ key: `turn:${s.id}:${rows[st]?.seq ?? 0}`, sessionId: s.id, what: 'turn', ...(openCalls(rows).length ? { calls: openCalls(rows) } : {}) });
+      if (!openRun) mine.push({ key: cutKey.turn(s.id, rows), sessionId: s.id, what: 'turn', ...(openCalls(rows).length ? { calls: openCalls(rows) } : {}) });
       add('status', { status: 'idle' });
     }
 
     // A cut in a parallel run's task chat is one item for the whole run, which resumes through the run.
     const pid = taskOf.get(s.id);
-    if (pid) { if (mine.length) cuts.push({ key: `parallel:${pid}`, sessionId: s.id, what: 'parallel', parallelId: pid }); }
+    if (pid) { if (mine.length) cuts.push({ key: cutKey.parallel(pid), sessionId: s.id, what: 'parallel', parallelId: pid }); }
     else cuts.push(...mine);
   }
 
   for (const r of parallel) {
     if (r.phase === 'setup' || r.phase === 'merging' || r.phase === 'gating') {
-      cuts.push({ key: `parallel:${r.id}`, sessionId: r.tasks[0]?.sessionId ?? '', what: 'parallel', parallelId: r.id });
+      cuts.push({ key: cutKey.parallel(r.id), sessionId: r.tasks[0]?.sessionId ?? '', what: 'parallel', parallelId: r.id });
       store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });
     }
   }
