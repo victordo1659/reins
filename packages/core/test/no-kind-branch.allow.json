@@ -122,6 +122,9 @@
         "run(cmd: string, args: string[]): { status: number | null; error?: string };",
         "on: [{ cmd: 'reg', args: ['add', RUN_KEY, '/v', 'Reins', '/t', 'REG_SZ', '/d', `wscript.exe \"${vbs}\"`, '/f'] }],",
         "off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },"
+      ],
+      "packages/server/src/server.ts": [
+        "run: (cmd: string, args: string[]) => { const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' }); return { status: r.status, ...(r.error ? { error: r.error.message } : r.status ? { error: (r.stderr || '').trim().slice(0, 200) } : {}) }; },"
       ]
     }
   },
@@ -289,7 +292,9 @@
         "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
         "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));",
         "if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');",
-        "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;"
+        "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;",
+        "missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),",
+        "const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');",
@@ -344,6 +349,20 @@
       ],
       "packages/server/src/recover.ts": [
         "for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "function park(o: { auto?: boolean; open?: string[] } = {}): { state: ParkState; done: Promise<void> } {",
+        "return { state: view(), done: waits };",
+        "export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }",
+        "const until = async (gen: number, done: () => boolean) => { while (gen === generation && !closed && !done()) await sleep(host.pollMs ?? 50); };",
+        "return { state: view(), done: waits };"
+      ],
+      "packages/app/src/rows/park_note.tsx": [
+        "const LINES: [keyof Omit<ParkNoteData, 'keys'>, string][] = [['doing', 'Doing: '], ['done', 'Done: '], ['next', 'Next: '], ['running', 'Running when parked: ']];",
+        "export interface ParkNoteData { doing: string; done: string; next: string; running: string; keys: string[] }"
+      ],
+      "packages/app/src/api.ts": [
+        "export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }"
       ]
     }
   },
@@ -506,6 +525,9 @@
       ],
       "packages/server/src/mods/discord/render.ts": [
         "const what = question.kind === 'usd' ? 'a spending limit' : question.kind === 'gate' && question.human === true ? 'a bound approval' : undefined;"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "const DETACHES = new Set(['gate', 'budget', 'resume', 'switch', 'usd']);"
       ]
     }
   },
@@ -940,6 +962,7 @@
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "now: o.schedulerClock?.now ?? Date.now,",
+        "now: Date.now,",
         "now: Date.now,"
       ],
       "packages/server/src/session.ts": [
@@ -1333,7 +1356,9 @@
         "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
         "function stopRun(run: Run): { stopped: string[]; idle: string[] } {",
         "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {",
-        "if (['message', 'answer', 'card', 'run', 'resume', 'template', 'goal'].includes(action)) s.settings({ chatAuto: null });"
+        "if (['message', 'answer', 'card', 'run', 'resume', 'template', 'goal'].includes(action)) s.settings({ chatAuto: null });",
+        "run: (cmd: string, args: string[]) => { const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' }); return { status: r.status, ...(r.error ? { error: r.error.message } : r.status ? { error: (r.stderr || '').trim().slice(0, 200) } : {}) }; },",
+        "login?: Pick<LoginDeps, 'platform' | 'fs' | 'run'>;"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1427,11 +1452,25 @@
       "packages/app/src/appEvents.ts": [
         "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
       ],
-      "packages/server/src/recover.ts": [
-        "mine.push({ key: `run:${s.id}:${rid}`, sessionId: s.id, what: 'run', runId: rid });"
-      ],
       "packages/server/src/park/cuts.ts": [
-        "what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled';"
+        "what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled';",
+        "run: (chat: string, rid: string, rows: Array<{ type: string; seq: number; runId?: string }>) =>"
+      ],
+      "packages/server/src/recover.ts": [
+        "mine.push({ key: cutKey.run(s.id, rid, rows), sessionId: s.id, what: 'run', runId: rid });"
+      ],
+      "packages/app/src/api.ts": [
+        "key: string; sessionId: string; what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled'; title: string; how: 'parked' | 'sudden'; at: number;"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "run: (c) => host.resumeRun(c.sessionId, c.runId!),",
+        "if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });"
+      ],
+      "packages/server/src/cli/park.ts": [
+        "run: (i) => `playbook run ${i.runId ?? ''}`.trim(),"
+      ],
+      "packages/app/src/ResumeCard.tsx": [
+        "run: () => 'A playbook run',"
       ]
     }
   },
@@ -1604,7 +1643,9 @@
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
         "if (pm[2] === 'stop') return ok(stopRun(run));",
-        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },"
+        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },",
+        "stop: () => scheduler?.stop(),",
+        "stopCard: (id) => { sessions.get(id)?.card(park.stopText, 'stop'); },"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -1616,7 +1657,6 @@
         "if (!plainActive) { if (kind !== 'stop') hold(); }",
         "else if (kind === 'stop') void applyStop();",
         "if (!ok || stopping || it?.kind === 'stop') {",
-        "const gone = kind !== 'stop' ? providerGone() : undefined;",
         "if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run",
         "if (kind === 'stop' && oldest) {",
         "settle(oldest.q.id, 'stop');",
@@ -1629,7 +1669,8 @@
         "if ('stop' in room) { noteOnce(room.stop, today(room.stop)); return; }",
         "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {",
         "if (kind !== 'stop') return startPlain(text, true, undefined, [], command);",
-        "if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);"
+        "if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);",
+        "const gone = kind !== 'stop' ? parkedAck() ?? providerGone() : undefined;"
       ],
       "packages/server/src/parallel-fix.ts": [
         "+ 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\\n'",
