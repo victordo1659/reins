@@ -246,6 +246,14 @@ describe('askTool and askJudge', () => {
     expect(await askTool(testIo(() => null).io, { tool: 'Edit', input: {} })).toEqual({ behavior: 'deny', message: 'The user said no.' });
   });
 
+  it('askTool names the call it asks about, so the answer lands on that call\'s row (W50 B2)', async () => {
+    const t = testIo(() => 'y');
+    await askTool(t.io, { tool: 'Edit', input: { file_path: 'a.ts' }, id: 'call_1' });
+    await askTool(t.io, { tool: 'Edit', input: { file_path: 'b.ts' }, id: 'call_2' });
+    await askTool(t.io, { tool: 'Edit', input: { file_path: 'c.ts' } });
+    expect(t.questions.map((q) => q.callId)).toEqual(['call_1', 'call_2', undefined]);
+  });
+
   it('askTool with a reason names it in the prompt; without one the words are today\'s', async () => {
     const t = testIo(() => 'y');
     await askTool(t.io, { tool: 'Read', input: { file_path: '/x' }, reason: 'outside the project' });
