@@ -525,6 +525,27 @@ describe('W52 fits, stem, names, other kinds, playbook skills', () => {
     expect(ids(fits('which server holds the media pool?', media, new Set()))).toEqual(['mcp:mcp__dv__media']);
   });
 
+  it('fits: the owner\'s "Copy chat id" message gets no noise, and bare kind words are not exact names', () => {
+    const msg = 'I want to add a Copy chat id item to the chat menu in the app. Do not edit any files. Tell me in 5 lines how you would go about it and which of my skills or playbooks you would use.';
+    const mk = (id: string, line: string, words = line): Item => ({ id, kind: id.split(':')[0]!, name: id.split(':')[1]!, line, words: `${id.split(':')[1]} ${words}` });
+    const list = [
+      ...filler(40),
+      mk('skill:skill', 'Manage local skills - list, add, remove, search, edit, setup wizard'),
+      mk('block:playbook', 'Runs another playbook as one step.'),
+      mk('skill:localsend-send', 'Use when sending files to William\'s PC (or any LocalSend receiver) over Tailscale. One script, no setup.'),
+      mk('playbook:template-explain', 'Reads the project and explains how it is built, how to run it and how to test it. Changes nothing.', 'Explain this project Reads the project and explains how it is built, how to run it and how to test it. Changes nothing.'),
+      mk('skill:copywriting', 'When the user wants to write, rewrite, or improve marketing copy for any page, including homepages.'),
+      mk('tool:reins_background', 'List or stop this chat\'s background jobs.'),
+      mk('playbook:template-add-feature', 'Writes one failing test at a time and the code that makes it pass, until every requirement has a test.', 'Add a feature Writes one failing test at a time and the code that makes it pass, until every requirement has a test.'),
+    ];
+    const hits = ids(fits(msg, list, new Set()));
+    for (const noise of ['skill:skill', 'block:playbook', 'skill:localsend-send', 'skill:copywriting']) expect(hits).not.toContain(noise);
+    // template-add-feature does not pass the floor: its name and line share only "add" with the message, and a word under 4 letters is not a telling word. Empty beats noise.
+    expect(hits).toEqual([]);
+    // A bare kind word in a message is not the exact name of the skill named "skill" (or of anything else).
+    expect(ids(fits('which skill fits here', list, new Set()))).toEqual([]);
+  });
+
   it('stem: plan finds writing-plans, tests finds a skill that says test', async () => {
     expect(idsOf(await find(world(), 'plan'))).toContain('skill:writing-plans');
     const c = ctxOf({ skills: [...Array.from({ length: 10 }, (_, i) => skill(`g${i}`, `Does thing${i}`)), skill('runner', 'Run one test at a time')] });
