@@ -37,7 +37,7 @@ describe('reins serve', () => {
     await until(() => ADDRESS.test(s.out()));
     const [, port, token] = ADDRESS.exec(s.out())!;
     const lockFile = path.join(home, '.reins', 'serve.lock');
-    expect(JSON.parse(fs.readFileSync(lockFile, 'utf8'))).toEqual({ pid: process.pid, port: Number(port), token });
+    expect(JSON.parse(fs.readFileSync(lockFile, 'utf8'))).toMatchObject({ pid: process.pid, port: Number(port), token, boot: expect.any(Number) });
     const me = { port: Number(port), token: token! };
     const state = await request(me, 'GET', '/api/state');
     expect(state.status).toBe(200);
@@ -81,6 +81,31 @@ describe('reins serve', () => {
     a.stop();
     expect(await a.done).toBe(0);
   });
+
+  it('F1 B6: io.onPark gets the in-process park, and calling it writes park.json and parks before it returns', async () => {
+    const { home, env } = await fakeHome();
+    let parkHook: (() => void) | undefined;
+    const stdout = new PassThrough();
+    let out = '';
+    stdout.on('data', (d) => (out += d));
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => { stop = resolve; });
+    const done = main(['serve', '--port', '0'], { stdout, stderr: new PassThrough(), stdin: new PassThrough(), stop: stopped, env, onPark: (p) => { parkHook = p; } });
+    await until(() => ADDRESS.test(out));
+    const [, port, token] = ADDRESS.exec(out)!;
+    const me = { port: Number(port), token: token! };
+    // A chat with an open question, so the park has a note to write.
+    const proj = path.join(tmpDir(), 'proj');
+    fs.mkdirSync(proj);
+    const made = await request(me, 'POST', '/api/sessions', { body: { cwd: proj, engine: 'fake' } });
+    expect(made.status).toBe(200);
+    expect(parkHook).toBeTypeOf('function');
+    parkHook!();   // no await: the OS may end the process right after the handler returns
+    expect(fs.existsSync(path.join(home, '.reins', 'park.json'))).toBe(true);
+    expect((await request(me, 'GET', '/api/park')).json.parked).toBe(true);
+    stop();
+    expect(await done).toBe(0);
+  }, 30_000);
 
   it('--port must be a whole number from 0 to 65535, and nothing starts otherwise', async () => {
     const home = tmpDir();

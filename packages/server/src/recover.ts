@@ -1,5 +1,7 @@
 import type { LogRow, Store } from './store.js';
 import type { BgItem } from './background.js';
+import { PARK_STOP_TEXT, cutKey, mergeCuts, type Cut } from './park/cuts.js';
+import { openCalls } from './park/note.js';
 
 export const ENDED = new Set(['run_finished', 'run_stopped']);
 const data = (r: LogRow) => (r.data ?? {}) as Record<string, any>;
@@ -12,10 +14,15 @@ const emptiesQueue = (r: LogRow) =>
   || (r.type === 'engine' && r.runId === undefined && data(r).type === 'card_delivered');
 
 /** The restart rules (plan 15d 3b.7 lines 1554-1564): what a crash or a stop left half-done, said in the log once. */
-export function recover(store: Store, past?: BgItem[]): number {
+export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
   let last = 0;   // the highest background number seen: the registry goes on from it
   const found: BgItem[] = [];   // every paired bg_started/bg_ended, for `past`
+  const parallel = store.listParallel();
+  const taskOf = new Map<string, string>();   // a parallel run's task chat -> its run id
+  for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);
+  const cuts: Cut[] = [];
   for (const s of store.listSessions()) {
+    const mine: Cut[] = [];
     const rows = store.readLog(s.id);
     const add = (type: string, payload: unknown, runId?: string): LogRow => store.appendLog(s.id, { type, data: payload, ...(runId ? { runId } : {}) });
     const lastIndex = (pred: (r: LogRow) => boolean) => {
@@ -28,10 +35,16 @@ export function recover(store: Store, past?: BgItem[]): number {
       if (r.type === 'question' && !settled.has(data(r).id)) add('question_closed', { questionId: data(r).id, why: 'the server restarted' }, r.runId);
     }
 
+    let openRun = false;
     for (const rid of new Set(rows.filter((r) => r.type === 'run_started').map((r) => r.runId!))) {
-      const mine = rows.filter((r) => r.runId === rid);
-      if (mine.some((r) => ENDED.has(r.type)) || mine.at(-1)!.type === 'run_detached') continue;
+      const own = rows.filter((r) => r.runId === rid);
+      if (own.some((r) => ENDED.has(r.type)) || own.at(-1)!.type === 'run_detached') continue;
       add('run_detached', {}, rid);
+      openRun = true;
+      // A run the owner paused with Stop is not a cut; one park paused is.
+      const tail = own.filter((r) => r.type !== 'question').at(-1)!;
+      if (tail.type === 'run_paused' && data(tail).reason === 'stop' && data(tail).text !== PARK_STOP_TEXT) continue;
+      mine.push({ key: cutKey.run(s.id, rid, rows), sessionId: s.id, what: 'run', runId: rid });
     }
 
     // W33 D3: a background item does not outlive the server; an open one is ended, so no chip stays stuck.
@@ -56,6 +69,8 @@ export function recover(store: Store, past?: BgItem[]): number {
       }
     }
     for (const [bg, st] of open) {
+      const sd = data(st);
+      mine.push({ key: cutKey.bg(s.id, bg, st.seq), sessionId: s.id, what: 'background', bg: { command: String(sd.command ?? ''), cwd: String(sd.cwd ?? ''), name: String(sd.name ?? '') } });
       const d = { bg, why: 'Reins stopped' };
       pair(st, { ts: add('bg_ended', d).ts, d });
     }
@@ -74,14 +89,24 @@ export function recover(store: Store, past?: BgItem[]): number {
 
     const st = lastIndex((r) => r.type === 'status');
     const status = st >= 0 ? data(rows[st]!).status : 'idle';
-    if (status !== 'idle' && status !== 'closed') add('status', { status: 'idle' });
+    if (status !== 'idle' && status !== 'closed') {
+      if (!openRun) mine.push({ key: cutKey.turn(s.id, rows), sessionId: s.id, what: 'turn', ...(openCalls(rows).length ? { calls: openCalls(rows) } : {}) });
+      add('status', { status: 'idle' });
+    }
+
+    // A cut in a parallel run's task chat is one item for the whole run, which resumes through the run.
+    const pid = taskOf.get(s.id);
+    if (pid) { if (mine.length) cuts.push({ key: cutKey.parallel(pid, 0), sessionId: s.id, what: 'parallel', parallelId: pid }); }
+    else cuts.push(...mine);
   }
 
-  for (const r of store.listParallel()) {
+  for (const r of parallel) {
     if (r.phase === 'setup' || r.phase === 'merging' || r.phase === 'gating') {
+      cuts.push({ key: cutKey.parallel(r.id, 0), sessionId: r.tasks[0]?.sessionId ?? '', what: 'parallel', parallelId: r.id });
       store.patchParallel(r.id, { phase: 'interrupted', job: { words: `The server stopped during ${r.phase}.` } });
     }
   }
+  if (cut) cut.push(...mergeCuts([], cuts));   // one item per key
   // The newest 50 ended items, oldest first.
   if (past) past.push(...found.sort((a, b) => a.endedAt! - b.endedAt!).slice(-50));
   if (past && past.length > 50) past.splice(0, past.length - 50);

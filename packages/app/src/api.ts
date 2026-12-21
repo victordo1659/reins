@@ -116,6 +116,19 @@ export const pointPatch = (id: string, point: string, file: string) => get<{ pat
 export const checkNow = (id: string, point: string) => post(`/api/sessions/${id}/check`, { point });
 export const saveChatDraft = (cwd: string, sessionId: string, upTo: number) => post<{ draft: { id: string } }>('/api/drafts', { cwd, sessionId, upTo });
 export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jobs/answer', { id, answer });
+/** W48: the park state. `items` are the open ones only (not resumed or dismissed). */
+export interface ParkItemView {
+  key: string; sessionId: string; what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled'; title: string; how: 'parked' | 'sudden'; at: number;
+  runId?: string; parallelId?: string; bg?: { command: string; cwd: string; name: string }; calls?: string[];
+}
+export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
+export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: number; items: ParkItemView[]; missed: ParkMissed[] }
+export const parkState = () => get<ParkView>('/api/park');
+/** `open`: the chats in the app's tabs, so each gets a note even when idle. */
+export const park = (open?: string[]) => post<ParkView>('/api/park', open ? { open } : {});
+export const unpark = () => post<ParkView>('/api/park/unpark');
+export const parkItem = (key: string, act: 'resume' | 'dismiss') => post<ParkView>(`/api/park/items/${encodeURIComponent(key)}`, { act });
+export const dismissAllPark = () => post<ParkView>('/api/park/dismiss-all');
 export const stopAll = (id: string) => post<{ stopped: string[]; idle: string[] }>(`/api/parallel/${id}/stop`);
 export const resumeAll = (id: string) => post<{ results: unknown }>(`/api/parallel/${id}/resume`);
 export const setCap = (id: string, usd: number | null) => post(`/api/parallel/${id}/cap`, { usd });

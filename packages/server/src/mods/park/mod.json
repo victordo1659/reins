@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "park",
+  "kind": "command",
+  "version": "1.0.0",
+  "label": "Park and resume",
+  "description": "Park the work before you go; pick it up again when Reins starts",
+  "order": 126,
+  "commands": [
+    { "name": "park", "line": "Park Reins: stop work and write where each chat is", "category": "App", "open": "park" }
+  ]
+}

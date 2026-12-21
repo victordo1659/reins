@@ -116,6 +116,15 @@
       ],
       "packages/server/src/proc.ts": [
         "export function spawnHeld(cmd: string | { file: string; args: string[] }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+      ],
+      "packages/server/src/mods/park/login.ts": [
+        "export type Cmd = { cmd: string; args: string[] };",
+        "run(cmd: string, args: string[]): { status: number | null; error?: string };",
+        "on: [{ cmd: 'reg', args: ['add', RUN_KEY, '/v', 'Reins', '/t', 'REG_SZ', '/d', `wscript.exe \"${vbs}\"`, '/f'] }],",
+        "off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },"
+      ],
+      "packages/server/src/server.ts": [
+        "run: (cmd: string, args: string[]) => { const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' }); return { status: r.status, ...(r.error ? { error: r.error.message } : r.status ? { error: (r.stderr || '').trim().slice(0, 200) } : {}) }; },"
       ]
     }
   },
@@ -283,7 +292,9 @@
         "if (req.method === 'POST' && id === 'first-run' && action === 'done') reply = await firstRunDone(env);",
         "runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));",
         "if (!['running', 'failed', 'done', 'interrupted'].includes(run.phase ?? '')) return fail(409, 'This run is not at a point where a task can run again.');",
-        "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;"
+        "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;",
+        "missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),",
+        "const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');",
@@ -331,6 +342,27 @@
         "if (j === undefined || (obj(j) && j.v === 2)) return { v: 3, done: [] };",
         "return { v: 3, done: newest(j.done as string[]), ...(j.commands === undefined ? {} : { commands: j.commands }) };",
         "write(path.join(folder, 'state.json'), { ...state, done: newest(state.done) }, stateWords(folder, 'could not be written. Check the Reins folder, then restart.'));"
+      ],
+      "packages/server/src/park/note.ts": [
+        "export interface ParkNote { doing: string; done: string; next: string; running: string }",
+        "return { doing: cap(m >= 0 ? (data(rows[m]!).text as string ?? '').split('\\n')[0]! : ''), done: cap(done), next: cap(lastLine || stepNext), running: cap(running) };"
+      ],
+      "packages/server/src/recover.ts": [
+        "for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "function park(o: { auto?: boolean; open?: string[] } = {}): { state: ParkState; done: Promise<void> } {",
+        "return { state: view(), done: waits };",
+        "export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }",
+        "const until = async (gen: number, done: () => boolean) => { while (gen === generation && !closed && !done()) await sleep(host.pollMs ?? 50); };",
+        "return { state: view(), done: waits };"
+      ],
+      "packages/app/src/rows/park_note.tsx": [
+        "const LINES: [keyof Omit<ParkNoteData, 'keys'>, string][] = [['doing', 'Doing: '], ['done', 'Done: '], ['next', 'Next: '], ['running', 'Running when parked: ']];",
+        "export interface ParkNoteData { doing: string; done: string; next: string; running: string; keys: string[] }"
+      ],
+      "packages/app/src/api.ts": [
+        "export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }"
       ],
       "packages/app/src/rows/engine.tsx": [
         "const state = call?.refused !== undefined ? 'blocked' : done ? (call.stopped ? 'stopped' : call.failed ? 'failed' : 'done') : ctx.running ? 'running' : 'open';",
@@ -497,6 +529,9 @@
       ],
       "packages/server/src/mods/discord/render.ts": [
         "const what = question.kind === 'usd' ? 'a spending limit' : question.kind === 'gate' && question.human === true ? 'a bound approval' : undefined;"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "const DETACHES = new Set(['gate', 'budget', 'resume', 'switch', 'usd']);"
       ]
     }
   },
@@ -928,6 +963,7 @@
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "now: o.schedulerClock?.now ?? Date.now,",
+        "now: Date.now,",
         "now: Date.now,"
       ],
       "packages/server/src/session.ts": [
@@ -935,7 +971,8 @@
         "intent = { kind: 'now', text };",
         "if (it?.kind === 'now') queue.unshift(it.text);",
         "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {",
-        "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {"
+        "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {",
+        "function cardIn(text: string, kind: 'steer' | 'now' | 'stop', command: string | undefined, by: 'tool' | undefined, reach: boolean): Ack {"
       ],
       "packages/server/src/login.ts": [
         "now?: () => number;",
@@ -1238,6 +1275,11 @@
   "run": {
     "reason": "the word run: the feed piece type 'run', a `run:` thunk or tool field, the run command. Not the run block. Also a variable holding a parallel run record.",
     "files": {
+      "packages/server/src/mods/park/login.ts": [
+        "export type Plan = { files: { path: string; text: string }[]; on: Cmd[]; off: { run: Cmd[]; remove: string[] } };",
+        "off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },",
+        "return { files: [{ path: plist, text }], on: [], off: { run: [], remove: [plist] } };"
+      ],
       "packages/server/src/running.ts": [
         "...(run ? { task: { run: run.id, name: run.tasks.find((t) => t.sessionId === c.id)!.name } } : {}),"
       ],
@@ -1318,7 +1360,6 @@
       ],
       "packages/server/src/server.ts": [
         "run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),",
-        "function resumeParallel(run: ReturnType<Store['listParallel']>[number]): Reply {",
         "function mergeRoute(run: Run): Reply {",
         "async function cleanRoute(run: Run): Promise<Reply> {",
         "const unstartedOf = (run: Run) => run.tasks.flatMap((t) => (unstarted(run, t) ? [t.name] : []));",
@@ -1326,7 +1367,10 @@
         "const unstarted = (run: Run, t: Run['tasks'][number]): ParallelJobTask | undefined => {",
         "function stopRun(run: Run): { stopped: string[]; idle: string[] } {",
         "async function rerunRoute(run: Run, body: unknown): Promise<Reply> {",
-        "if (['message', 'answer', 'card', 'run', 'resume', 'template', 'goal'].includes(action)) s.settings({ chatAuto: null });"
+        "if (['message', 'answer', 'card', 'run', 'resume', 'template', 'goal'].includes(action)) s.settings({ chatAuto: null });",
+        "run: (cmd: string, args: string[]) => { const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' }); return { status: r.status, ...(r.error ? { error: r.error.message } : r.status ? { error: (r.stderr || '').trim().slice(0, 200) } : {}) }; },",
+        "login?: Pick<LoginDeps, 'platform' | 'fs' | 'run'>;",
+        "function resumeParallel(run: ReturnType<Store['listParallel']>[number], resume: (s: Session, rid: string) => Ack = (s, rid) => s.resume(rid)): Reply {"
       ],
       "packages/server/src/parallel-wave.ts": [
         "export function waitsOn(run: ParallelRow, name: string, endOf: (sessionId: string) => string | undefined): string[] {",
@@ -1361,7 +1405,8 @@
       "packages/app/src/SchedulePage.tsx": [
         "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
         "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>",
-        "function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu }: { j: CronJob; started?: string; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
+        "<Dropdown label=\"If missed while Reins is off\" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />",
+        "function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu, onMissed }: { j: CronJob; started?: string; onMissed: (catchUp: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
         "const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
         "{ label: 'Run now', go: () => doAct(j.id, 'run') },"
       ],
@@ -1418,6 +1463,26 @@
       ],
       "packages/app/src/appEvents.ts": [
         "export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }"
+      ],
+      "packages/server/src/park/cuts.ts": [
+        "what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled';",
+        "run: (chat: string, rid: string, rows: Array<{ type: string; seq: number; runId?: string }>) =>"
+      ],
+      "packages/server/src/recover.ts": [
+        "mine.push({ key: cutKey.run(s.id, rid, rows), sessionId: s.id, what: 'run', runId: rid });"
+      ],
+      "packages/app/src/api.ts": [
+        "key: string; sessionId: string; what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled'; title: string; how: 'parked' | 'sudden'; at: number;"
+      ],
+      "packages/server/src/mods/park/park.ts": [
+        "if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });",
+        "run: (c) => guarded(c, [c.sessionId], () => host.resumeRun(c.sessionId, c.runId!)),"
+      ],
+      "packages/server/src/cli/park.ts": [
+        "run: (i) => `playbook run ${i.runId ?? ''}`.trim(),"
+      ],
+      "packages/app/src/ResumeCard.tsx": [
+        "run: () => 'A playbook run',"
       ]
     }
   },
@@ -1481,6 +1546,9 @@
         "case 'say':",
         "if ((row.type === 'engine' && d.type === 'text') || row.type === 'say') p.said.push(R(d.text));",
         "case 'card_queued': case 'say': case 'goal': case 'turn_failed': return true;"
+      ],
+      "packages/server/src/cli/serve.ts": [
+        "export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<void> {"
       ]
     }
   },
@@ -1583,14 +1651,15 @@
       ],
       "packages/server/src/serve.ts": [
         "stop: Promise<void>;",
-        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {"
+        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark'>): Promise<Hosted> {"
       ],
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
         "if (pm[2] === 'stop') return ok(stopRun(run));",
-        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },"
+        "stop: (id) => { sessions.get(id)?.card('', 'stop'); },",
+        "stop: () => scheduler?.stop(),"
       ],
       "packages/server/src/session.ts": [
         "let intent: { kind: 'now'; text: string } | { kind: 'stop' } | undefined;",
@@ -1601,13 +1670,11 @@
         "if (kind === 'stop') stopOpening();",
         "else if (kind === 'stop') void applyStop();",
         "if (!ok || stopping || it?.kind === 'stop') {",
-        "const gone = kind !== 'stop' ? providerGone() : undefined;",
         "if (kind === 'stop' && held) { held.abort(); return OK; } // queued for a slot: `route` only logs when there is no run",
         "if (kind === 'stop' && oldest) {",
         "settle(oldest.q.id, 'stop');",
         "return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';",
         "settle(sq[0], sq[1].q.kind === 'gate' ? 'stop' : 'keep'); // the Composer shows Stop while the session waits; an idle gate is a parallel run's redirect card",
-        "const attached = kind === 'stop' ? attachedRun() : undefined;",
         "const item = bgChat.start({ kind: 'helpers', name: redactText(tasks.map((t) => t.name).join(', ')), cwd, outDir: outDirOf(), held: { stop: () => {",
         "function route(text: string, kind: 'steer' | 'now' | 'stop', media: Media[] = [], command?: string, by?: 'reins' | 'tool') {",
         "stopChat: () => { card('', 'stop', undefined, 'tool'); },",
@@ -1615,9 +1682,13 @@
         "function card(text: string, kind: 'steer' | 'now' | 'stop', command?: string, by?: 'tool'): Ack {",
         "if (kind !== 'stop') return startPlain(text, true, undefined, [], command);",
         "if (k === 'tool' || k === 'judge') route(text, 'stop', [], command, by);",
-        "if (stopping || intent?.kind === 'stop') log('turn_ended', { text: '', stopped: true });",
+        "const gone = kind !== 'stop' ? parkedAck() ?? providerGone() : undefined;",
+        "return cardIn(text, 'stop', undefined, undefined, false);",
+        "function cardIn(text: string, kind: 'steer' | 'now' | 'stop', command: string | undefined, by: 'tool' | undefined, reach: boolean): Ack {",
+        "const attached = kind === 'stop' && reach ? attachedRun() : undefined;",
+        "if (!plainActive) { if (kind !== 'stop') hold(); else log('note', { text: 'Nothing was running.' }); }",
         "stopped = stopping || intent?.kind === 'stop';",
-        "if (!plainActive) { if (kind !== 'stop') hold(); else log('note', { text: 'Nothing was running.' }); }"
+        "if (stopping || intent?.kind === 'stop') log('turn_ended', { text: '', stopped: true });"
       ],
       "packages/server/src/parallel-fix.ts": [
         "+ 'Find the cause, fix it in this folder and run the failed tests again. Do not change the check or the tests to get a pass unless the test is what is wrong. When they pass, stop: Reins merges your work and runs the check again.\\n'",
@@ -1629,7 +1700,7 @@
       ],
       "packages/server/src/cli/serve.ts": [
         "export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop' | 'open' | 'port'> {",
-        "stop: io.stop ?? new Promise<void>((resolve) => {"
+        "stop: io.stop ?? signalStop(process, c.err),"
       ],
       "packages/server/src/cli-command.ts": [
         "stop?: Promise<void>;"
@@ -1701,6 +1772,9 @@
       "packages/app/src/RunningPage.tsx": [
         "stop: () => act(r.kind === 'background' ? stopBackground(r.id!) : sendCard(r.chat!, 'stop')),",
         ": { label: LABEL[a], ...(a === 'stop' ? { danger: true } : {}), go: go[a] };"
+      ],
+      "packages/server/src/recover.ts": [
+        "if (tail.type === 'run_paused' && data(tail).reason === 'stop' && data(tail).text !== PARK_STOP_TEXT) continue;"
       ],
       "packages/app/src/feed.ts": [
         "return x.kind === 'stop';"

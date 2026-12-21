@@ -1,7 +1,27 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 
-export interface LockInfo { pid: number; port: number; token: string }
+/** `boot` is when the machine started (ms). A lock from another boot is stale even if its pid is alive again (a reused pid after a reboot). None = an older lock: judged by pid alone. */
+export interface LockInfo { pid: number; port: number; token: string; boot?: number }
+
+/** ponytail: the start time as `now - uptime`; it drifts by seconds, so 10 minutes apart counts as another boot. A real reboot is hours apart. */
+export const bootTime = (): number => Date.now() - os.uptime() * 1000;
+const BOOT_SLACK_MS = 10 * 60 * 1000;
+
+function live(held: LockInfo, alive: (pid: number) => boolean): boolean {
+  if (typeof held.boot === 'number' && Math.abs(held.boot - bootTime()) > BOOT_SLACK_MS) return false;
+  return alive(held.pid);
+}
+
+/** True when `file` holds a lock whose owner is gone: the last server did not shut down cleanly. Read it BEFORE `takeLock`, which replaces the stale lock. */
+export function staleLock(file: string, alive: (pid: number) => boolean = pidAlive): boolean {
+  try {
+    return !live(JSON.parse(fs.readFileSync(file, 'utf8')) as LockInfo, alive);
+  } catch {
+    return false; // no file, or one we cannot read
+  }
+}
 
 function pidAlive(pid: number): boolean {
   try {
@@ -42,7 +62,7 @@ export function takeLock(file: string, info: LockInfo, alive: (pid: number) => b
       } catch {
         held = undefined; // never a half-written lock (see above), so a corrupt file is stale
       }
-      if (held && alive(held.pid)) return { ok: false, running: held };
+      if (held && live(held, alive)) return { ok: false, running: held };
       try {
         if (fs.readFileSync(file, 'utf8') === raw) fs.rmSync(file, { force: true }); // only the lock we judged stale
       } catch {
@@ -59,7 +79,7 @@ export function takeLock(file: string, info: LockInfo, alive: (pid: number) => b
 export function runningLock(file: string, alive: (pid: number) => boolean = pidAlive): LockInfo | undefined {
   try {
     const held = JSON.parse(fs.readFileSync(file, 'utf8')) as LockInfo;
-    return alive(held.pid) ? held : undefined;
+    return live(held, alive) ? held : undefined;
   } catch {
     return undefined;
   }

@@ -147,6 +147,23 @@ describe('the tick, against a scripted host', () => {
     expect(x.jobs()[0]!.runs).toMatchObject([{ status: 'failed', why: 'boom' }, { status: 'failed', why: 'boom' }]);
   });
 
+  it('a chat cut by Reins stopping ends the run stopped with the words, not failed', async () => {
+    const x = scripted(tmpDir());
+    writeJobs(x.host.dir, [job(tmpDir(), { schedule: 'every 1d' })]);
+    await x.runner.tick();
+    x.h.chats.set('c1', { status: 'idle', cut: true });
+    await x.runner.tick();
+    expect(x.jobs()[0]!.runs[0]).toMatchObject({ status: 'stopped', why: 'Reins stopped before it ended.' });
+  });
+
+  it('a late fire is marked caughtUp on its run row', async () => {
+    const x = scripted(tmpDir());
+    writeJobs(x.host.dir, [job(tmpDir())]);
+    x.h.t = T0 + 3 * HOUR;
+    await x.runner.tick();
+    expect(x.jobs()[0]!.runs[0]).toMatchObject({ status: 'running', caughtUp: true });
+  });
+
   it('a usd or budget question stops the run with a stop card; a gate question makes it needs-you, told once', async () => {
     const x = scripted(tmpDir());
     writeJobs(x.host.dir, [job(tmpDir(), { schedule: 'every 1d' })]);

@@ -73,7 +73,7 @@ describe('buildPalette', () => {
     for (const n of ['ghost', 'portal', 'both', 'neither']) expect(r.items.find((i) => i.name === n), n).toBeUndefined();
     expect(r.problems.map((p) => [p.mod, p.name])).toEqual([['mine', 'ghost'], ['mine', 'portal'], ['mine', 'both'], ['mine', 'neither']]);
     expect(r.problems.every((p) => p.problem.length > 0)).toBe(true);
-    expect(OPENS).toEqual(['new-chat', 'marketplace', 'help']);
+    expect(OPENS).toEqual(['new-chat', 'marketplace', 'help', 'park']);
   });
 
   it('with no playbook command there are no saved-playbook items and one problem', () => {

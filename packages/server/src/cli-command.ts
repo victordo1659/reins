@@ -12,6 +12,11 @@ export interface Io {
   env: NodeJS.ProcessEnv;
   stop?: Promise<void>;
   open?: (url: string) => void;
+  /**
+   * W48 final review B6: `serve` hands the in-process auto park here once it serves. Calling it writes park.json and
+   * parks before it returns (no HTTP round trip), for an OS event that may end the process right after its handler.
+   */
+  onPark?: (park: () => void) => void;
   /** Only the process entry point sets it, so no test reaches the network. */
   fetch?: typeof fetch;
   /** The entry point: process.stdin.isTTY === true. */

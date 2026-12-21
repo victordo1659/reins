@@ -1,5 +1,8 @@
 /* The chat panes: one grid cell of .shell, with each pane and bar placed by percent (Panes.tsx). */
 .panes { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+/* W48: the Resume card above the panes takes the same grid cell; the panes fill what is left. */
+.parkwrap { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.parkwrap > .panes, .parkwrap > .chat { flex: 1; }
 .panes > .pane { position: absolute; overflow: hidden; min-width: 0; }
 /* the focus mark: a line on top of the focused pane's strip, once there is more than one pane */
 .panes.many > .pane > .ctabs { box-shadow: inset 0 2px 0 transparent; }

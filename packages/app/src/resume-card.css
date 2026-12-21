@@ -1,0 +1,23 @@
+/* W48: the Resume card above the panes and the park note row. Values come from tokens.css only. */
+.resume-card {
+  margin: var(--s2);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  color: var(--t1);
+  font: 400 var(--fs-ui)/var(--lh-ui) var(--font);
+}
+.resume-card .rc-head { display: flex; align-items: center; gap: var(--s2); }
+.resume-card .rc-title { flex: 1; font-weight: 600; }
+.resume-card .rc-sub { margin-top: var(--s3); color: var(--t2); font-size: var(--fs-sm); }
+.resume-card .rc-list { list-style: none; margin: var(--s2) 0 0; padding: 0; }
+.resume-card .rc-item { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.resume-card .rc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume-card .rc-muted { color: var(--t2); font-size: var(--fs-sm); }
+.resume-card .rc-acts { margin-left: auto; display: flex; gap: var(--s2); }
+
+.park-note { border-left: 2px solid var(--line2); padding-left: var(--s3); }
+.park-note .pn-head { font-weight: 600; }
+.park-note .pn-line { color: var(--t2); }
+.park-note .pn-label { color: var(--t3); }

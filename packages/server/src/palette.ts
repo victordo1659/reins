@@ -25,7 +25,7 @@ export interface Palette {
   problems: Array<{ mod: string; name: string; problem: string }>;
 }
 
-export const OPENS = ['new-chat', 'marketplace', 'help'];
+export const OPENS = ['new-chat', 'marketplace', 'help', 'park'];
 const ARG = '{arg}';
 
 /** A call with `{arg}` in its body strings replaced by `value` (put in whole: no `$` pattern of replace applies). */

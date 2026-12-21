@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { graceOf, nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
-export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[] }
+export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[]; caughtUp?: boolean }
 export interface Job {
   id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;
   provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: boolean; deliver: string[];
@@ -87,6 +87,7 @@ export interface Decision {
   ended: boolean;
   repeat?: number; // what is left, when the job has a repeat count
   lastFire?: string; // the slot just fired, as wall-clock text
+  caughtUp?: boolean; // it fired past its grace: a missed slot run once now
 }
 
 const MAX_COUNTED = 1000;
@@ -99,7 +100,8 @@ export function decide(job: Job, now: number): Decision {
   if ('error' in s) return keep;
   const one = 'once' in s;
   const late = now - job.nextAt;
-  const fire = late <= graceOf(job, now) || (job.catchUp ?? !one);
+  const inGrace = late <= graceOf(job, now);
+  const fire = inGrace || (job.catchUp ?? true);
   const slot = wallText(job.nextAt);
   // A catch-up (a whole period late) must not be followed seconds later by the old rhythm: every-jobs count from the fire, cron lines skip a slot within half a period.
   const catchUp = fire && !one && late >= periodOf(s, now);
@@ -108,6 +110,7 @@ export function decide(job: Job, now: number): Decision {
   const out: Decision = { fire, nextAt: next ?? job.nextAt, ended: next === undefined };
   if (fire) {
     out.lastFire = slot;
+    if (!inGrace) out.caughtUp = true;
     if (job.repeat !== undefined) {
       out.repeat = job.repeat - 1;
       if (out.repeat <= 0) out.ended = true;

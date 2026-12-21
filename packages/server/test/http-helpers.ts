@@ -186,6 +186,10 @@ export interface LoopBootOptions extends Pick<BootOptions, 'heartbeatMs' | 'stor
   probe?: () => Promise<EngineProbe>;
   /** The catalog key the test provider's manifest names, so a model catalog adds its models to the list. */
   catalogKey?: string;
+  /** W48: the server's lock file (a stale one makes this start `sudden`). */
+  lockFile?: string;
+  /** W48: the login item's fakes. */
+  login?: ServerOptions['login'];
 }
 
 /**
@@ -229,6 +233,9 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
     ...(o.autoMemory ? { autoMemory: true } : {}),
     ...(o.learnIdleMs !== undefined ? { learnIdleMs: o.learnIdleMs } : {}),
     machine: o.machine ?? idleMachine,
+    ...(o.lockFile ? { lockFile: o.lockFile } : {}),
+    ...(o.login ? { login: o.login } : {}),
+    parkPollMs: 10,
   });
   undo.push(() => srv.close());
   return { srv, store, dir, cwd, fake, probes: () => probes, ...worldApi(srv, store, cwd, FAKE_PROVIDER) };

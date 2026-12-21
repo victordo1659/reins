@@ -1,6 +1,6 @@
 // Reins desktop: one window around the reins-ai server. The server's own `main` already takes `open` and `stop`,
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
-import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -9,7 +9,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, loginItem, onBeforeQuit, onClose, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkByHand, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -23,15 +23,24 @@ const stopped = new Promise((resolve) => { stop = resolve; });
 let toast; // held until clicked or closed: a collected toast loses its click handler on Windows
 let tray; // the tray icon, which stays for the whole run so a hidden window can always be opened again
 let address; // the server's address with its token, from the first open
+let parkHook; // the server's in-process auto park (main's io.onPark); none when the window opened a server already running
 let quitting = false;
 
 const show = () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
 
-// Read desktop.tray from the server and set the login item to match; returns the value.
+// Read desktop.tray and start.atLogin from the server and set the login item to match start.atLogin; returns the tray value.
+// The first time, start.atLogin is saved from desktop.tray so a person who had the tray on keeps starting at login.
 async function applyTray() {
-  const on = await readTray(address, globalThis.fetch);
-  const item = loginItem(on, process.platform);
+  const { tray: on, atLogin } = await readStart(address, globalThis.fetch);
+  const marker = path.join(app.getPath('userData'), 'login-seeded');
+  let login = atLogin === true;
+  if (!fs.existsSync(marker) && atLogin !== true && await seedLogin(address, on, globalThis.fetch)) {
+    login = on;
+    fs.writeFileSync(marker, '1');
+  }
+  const item = loginItem(login, process.platform);
   if (item) app.setLoginItemSettings(item);
+  if (login) void dropPlainLogin(address, globalThis.fetch);
   return on;
 }
 
@@ -53,7 +62,16 @@ async function askQuit() {
 
 function paintTray() {
   tray.setToolTip(trayTip(bg.count, bg.holds));
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch) })));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => void parkClick() })));
+}
+
+// A manual Park from the tray: a failure is shown, since nothing else would tell the person.
+async function parkClick() {
+  if (await parkByHand(address, globalThis.fetch)) return;
+  toast = new Notification({ title: 'Reins could not park', body: 'Open Reins and press Park there.' });
+  toast.on('click', () => { toast = undefined; show(); });
+  toast.on('close', () => { toast = undefined; });
+  toast.show();
 }
 
 async function setupTray() {
@@ -151,9 +169,18 @@ async function start() {
     });
   });
   win.on('closed', () => { win = undefined; stop(); });
+  // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park in-process, so park.json is written
+  // before the handler returns (final review B6). Before the server has opened there is neither a hook nor an address: nothing happens.
+  if (!smoke) {
+    const onOsEvent = () => autoPark(() => parkHook, address, globalThis.fetch);
+    win.on('session-end', onOsEvent);
+    powerMonitor.on('suspend', onOsEvent);
+    powerMonitor.on('shutdown', onOsEvent);
+  }
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
     open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
+    onPark: (park) => { parkHook = park; },
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
   if (afterMain(code) === 'exit') app.exit(code);

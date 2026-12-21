@@ -61,6 +61,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       t.at = now;
       clock.set(sid, t);
       if (st.status === 'idle') {
+        if (st.cut) { end(job, run, { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd }); clock.delete(sid); continue; }
         end(job, run, st.failed ? { status: 'failed', why: 'The model stopped with an error.', costUsd: st.costUsd } : { status: 'done', costUsd: st.costUsd });
         clock.delete(sid);
         continue;
@@ -83,14 +84,14 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   }
 
   // The run row goes to the file before the chat starts: a crash during a fire never fires it twice.
-  async function launch(job: Job, move: Partial<Job>): Promise<{ sessionId: string } | { error: string }> {
+  async function launch(job: Job, move: Partial<Job>, caughtUp?: boolean): Promise<{ sessionId: string } | { error: string }> {
     const now = host.now();
     if (!fs.statSync(job.cwd, { throwIfNoEntry: false })?.isDirectory()) {
       const why = 'The folder is gone.';
       book1(job, move, { at: now, endedAt: now, status: 'failed', why });
       return { error: why };
     }
-    const row: Run = { at: now, status: 'running' };
+    const row: Run = { at: now, status: 'running', ...(caughtUp ? { caughtUp: true } : {}) };
     const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
     if (!saved) return { error: 'No such job.' };
     let made: { sessionId: string } | { error: string };
@@ -119,7 +120,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       }
       const most = limit('cron.maxRunning');
       if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace
-      await launch(job, move);
+      await launch(job, move, d.caughtUp);
     }
   }
 
@@ -133,7 +134,8 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       for (const job of book.read()) for (const run of job.runs) {
         if (!live(run)) continue;
         const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
-        if (!st || st.status === 'idle') end(job, run, { status: 'failed', why: CLOSED });
+        // A run park cut is an item to resume, not a failure (W48).
+        if (!st || st.status === 'idle') end(job, run, st?.cut ? { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd } : { status: 'failed', why: CLOSED });
       }
     },
     /** Fires one job now, outside its schedule (its next time stays). The chat id, or the words why not. */

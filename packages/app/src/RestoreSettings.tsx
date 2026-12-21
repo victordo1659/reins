@@ -96,10 +96,12 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
       </label>
       <p className="hint">Empty: Reins starts its own browser with its own saved profile. With an address, Reins drives that browser and never closes it. It checks each address it opens, but not the requests a page makes itself. Chrome 136 and later ignore --remote-debugging-port on your default profile, so start Chrome with its own --user-data-dir.</p>
       {flag('computer.cursor', 'Show a cursor where Reins clicks on the computer')}
+      {flag('start.atLogin', 'Start Reins when I log in')}
+      <p className="hint">Reins starts hidden at login on the same address.</p>
       {desktop && (
         <>
           {flag('desktop.tray', 'Keep Reins running in the tray')}
-          <p className="hint">Starts Reins when you log in and keeps it running when you close the window, so scheduled jobs run on time.</p>
+          <p className="hint">Keeps Reins running when you close the window, so scheduled jobs run on time.</p>
         </>
       )}
     </Section>

@@ -148,6 +148,7 @@ export const SETTINGS = {
   autoApprove: { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W32: the desktop app starts hidden at login and keeps running in the tray when its window is closed.
   'desktop.tray': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  'start.atLogin': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W32 scheduler. 0 is none for each limit: no limit unless the user sets one.
   'cron.capUsd': { default: 0, valid: isMoney },
   'cron.dayUsd': { default: 0, valid: isMoney },

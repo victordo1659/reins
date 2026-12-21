@@ -48,9 +48,16 @@ describe('decide', () => {
     const d = decide(job({ schedule: 'every 1m', catchUp: false }), T + 5000 * MIN);
     expect(d.row?.count).toBe(1000);
   });
-  it('a one-shot past grace is missed by default, and ends', () => {
-    const d = decide(job({ schedule: '2026-12-07T12:00' }), T + 3 * MIN);
-    expect(d).toMatchObject({ fire: false, row: { status: 'missed', count: 1 }, ended: true });
+  it('a one-shot 3 hours late fires by default (and is marked caught up), and with catchUp false it is missed', () => {
+    const one = '2026-12-07T12:00';
+    expect(decide(job({ schedule: one }), T + 180 * MIN)).toMatchObject({ fire: true, caughtUp: true, ended: true });
+    expect(decide(job({ schedule: one, catchUp: false }), T + 180 * MIN)).toMatchObject({ fire: false, row: { status: 'missed', count: 1 }, ended: true });
+  });
+  it('a fire within grace is not marked caught up', () => {
+    expect(decide(job({ schedule: 'every 10m' }), T + 4 * MIN).caughtUp).toBeUndefined();
+  });
+  it('a late every-job fire is marked caught up', () => {
+    expect(decide(job(), T + 3 * 60 * MIN).caughtUp).toBe(true);
   });
   it('a one-shot within grace fires and ends', () => {
     expect(decide(job({ schedule: '2026-12-07T12:00' }), T + MIN)).toMatchObject({ fire: true, ended: true });
