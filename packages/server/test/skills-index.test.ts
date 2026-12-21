@@ -42,6 +42,7 @@ function spyOpens(): string[] {
   return opened;
 }
 const skillReads = (opened: string[]) => opened.filter((p) => p.endsWith('SKILL.md'));
+const playbookReads = (opened: string[]) => opened.filter((p) => p.endsWith('.reins.md'));
 
 describe('a chat on a home with 200 skills', () => {
   it('a message reads no SKILL.md, each file is read at most once over two chats, and nothing waits on the loop', async () => {
@@ -55,14 +56,18 @@ describe('a chat on a home with 200 skills', () => {
     await w.say(one, 'yo');
     await w.settled(one, 1);
     const afterOpen = skillReads(opened).length;
+    const afterPlaybooks = playbookReads(opened).length;
     await w.say(one, LONG);
     await w.settled(one, 2);
+    expect(playbookReads(opened).length).toBe(afterPlaybooks);   // W52: the hint is on, and a message reads no playbook or template file
     const two = await w.session();
     await w.say(two, 'yo');
     await w.settled(two, 1);
+    const afterTwo = playbookReads(opened).length;               // a chat's open lists them once
     await w.say(two, LONG);
     await w.settled(two, 2);
     stopWatch();
+    expect(playbookReads(opened).length).toBe(afterTwo);
 
     const reads = skillReads(opened);
     const per = new Map<string, number>();
@@ -72,17 +77,18 @@ describe('a chat on a home with 200 skills', () => {
     expect(stalls).toEqual([]);                    // the loop was never held for 1 s
   }, 60_000);
 
-  it('the playbook match and the keyword hint are off by default and on with the setting', async () => {
+  it('the keyword hint is on by default and off with the setting', async () => {
     const w = await bootLoop([{ text: 'a' }, { text: 'b' }]);
     hermesTree(w.dir, 20);
     const one = await w.session();
     await w.say(one, 'make the zorblax summary for this repo');
     await w.settled(one, 1);
-    expect(w.rows(one, 'note').map((r) => JSON.stringify(r.data)).join('\n')).not.toContain('Suggested');
-    w.store.putSetting('suggest.onMessage', true);
-    await w.say(one, 'again, the zorblax summary please');
-    await w.settled(one, 2);
     expect(w.rows(one, 'note').map((r) => JSON.stringify(r.data)).join('\n')).toContain('Suggested: skill:zq-report');
+    w.store.putSetting('suggest.onMessage', false);
+    const two = await w.session();
+    await w.say(two, 'again, the zorblax summary please');
+    await w.settled(two, 1);
+    expect(w.rows(two, 'note').map((r) => JSON.stringify(r.data)).join('\n')).not.toContain('Suggested');
   }, 30_000);
 
   it('reins_find finds a skill by its words and reins_load reads only that one', async () => {

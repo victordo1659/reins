@@ -27,10 +27,10 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, denyFor, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, roleSpecs, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
-import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
+import { Refuse, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
@@ -962,6 +962,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await tools?.ready?.(cwd);   // the skill index is built off this path (and at chat open); the counts line below reads it
     mark('skills ready');
     const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
+    // W52: one list taken here feeds the names block of the prompt and the fit of every message (no disk read on a message). ponytail: an item added mid-chat shows from the next open; reins_find sees it at once.
+    catalog = tools ? items(findCtx()) : [];
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
     const pinTexts: string[] = [];
@@ -987,7 +989,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
-      ...(counts || pinTexts.length ? { skills: [counts, ...pinTexts].filter(Boolean).join('\n\n') } : {}),
+      ...(counts || pinTexts.length ? { skills: [counts, namesBlock(catalog), ...pinTexts].filter(Boolean).join('\n\n') } : {}),
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
@@ -1242,7 +1244,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const compactCall = (s: EngineSession) => s.compact!();
-  const givenPlaybooks = new Set<string>();
   // A playbook's saved files are shown as a copy in the tmp dir (outside every Reins home and the project, so the shell does not refuse the path). One copy per playbook per chat, made when the files are first shown.
   // The dir is private to this chat and user (mkdtemp makes it 0700 with a name nobody can guess or pre-create), made on the first copy and removed on close.
   let workDir: string | undefined;
@@ -1257,7 +1258,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   });
   // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
   const loaded = new Set<string>();
-  const suggested = new Set<string>();
+  /** The installed items taken at open (W52): the names block and the fit of each message read this list. */
+  let catalog: Item[] = [];
   /** The message that starts this plain turn was written by Reins, not the user: no suggestions on it. */
   let reinsWrote = false;
   /** The skills the user attached to the message that starts the next plain turn; taken by that turn (`turnWithAutoCompress`). */
@@ -1363,23 +1365,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       sent = m;
       mark('memory');
     }
-    // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
+    // The installed items that best fit the user's own words (W26, W52): a note in front of this message, never in the system block, ranked over the list taken at open.
+    // Not for a message Reins wrote, and never for an item that is loaded or attached (plain chat only: a run has its own prompt). An item shown before shows again when it still fits.
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
     const hints = plainTools && readSetting(store, 'suggest.onMessage');
-    const fit = hints ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
-    if (fit) {
-      givenPlaybooks.add(fit.id);
-      sent = `${fit.note}\n\n---\n\n${sent}`;
-      log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
-    }
-    // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
-    // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
     if (hints && !reinsWrote) {
-      const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
-      const hits = suggest(text, items(findCtx()), skip);
+      const skip = new Set([...loaded, ...attach.map((k) => `skill:${k.name}`)]);
+      const hits = fits(text, catalog, skip);
       if (hits.length) {
-        for (const h of hits) suggested.add(h.id);
-        sent = `${hintOf(hits)}\n\n---\n\n${sent}`;
+        sent = `${hintOf(hits, new Set(catalog.filter((i) => i.kind === 'skill').map((i) => i.name)))}\n\n---\n\n${sent}`;
         log('note', { text: suggestNote(hits) }, runId);
       }
     }

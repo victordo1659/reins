@@ -224,11 +224,11 @@ describe('a chat with tool mods', () => {
   it('a message that holds a trigger word suggests the tool (code trigger and manifest trigger)', async () => {
     const w = await setup();
     await first(w, 'please fix the gizmo');
-    expect(w.sent[0]).toMatch(/^\[Reins note, not from the user\] These installed items may fit this message\.[\s\S]*tool:echo_loose/);
-    expect(w.notes().filter((n) => n.startsWith('Suggested:'))).toEqual(['Suggested: tool:echo_loose.']);
+    expect(w.sent[0]).toMatch(/^\[Reins note, not from the user\] The installed items that best fit this message, best first\.[\s\S]*tool:echo_loose/);
+    expect(w.notes().filter((n) => n.startsWith('Suggested:'))).toEqual([expect.stringMatching(/^Suggested: tool:echo_loose[,.]/)]);   // the trigger ranks it first; W52 lists up to 6
     const x = await setup();
     await first(x, 'a quietword in this one');
-    expect(x.notes().filter((n) => n.startsWith('Suggested:'))).toEqual(['Suggested: tool:echo_quiet.']);
+    expect(x.notes().filter((n) => n.startsWith('Suggested:'))).toEqual([expect.stringMatching(/^Suggested: tool:echo_quiet[,.]/)]);
     const none = await setup();
     await first(none, 'nothing to see here');
     expect(none.sent[0]).toBe('nothing to see here');

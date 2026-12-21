@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { countsLine, type FindCtx } from '../src/finder.js';
+import { countsLine, namesBlock, type FindCtx, type Item } from '../src/finder.js';
 import { findSkills, type SkillSource } from '../src/skills.js';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'hermes-home');
@@ -63,7 +63,7 @@ describe('skills-hermes', () => {
     expect(new Set(got.map((s) => s.dir)).size).toBe(got.length);
   });
 
-  it('PIN: 400 skills are still one short counts line with no skill name', () => {
+  it('PIN: 400 skills are still one short counts line with no skill name; the names block (W52) holds all 400', () => {
     const root = path.join(tmp, 'many');
     for (let i = 0; i < 400; i++) {
       const d = path.join(root, 'skills', `pinned-skill-${i}`);
@@ -81,5 +81,9 @@ describe('skills-hermes', () => {
     expect(big).not.toContain('pinned-skill');
     // The 0-skill line is empty (nothing installed), so the base is the 1-skill line.
     expect(big.length - line(1).length).toBeLessThan(40);
+    const all = findSkills({ home: path.join(tmp, 'reins'), cwd: tmp, sources: [{ ...bundled, read: true }], env: env(root) });
+    const names = namesBlock(all.map((s) => ({ kind: 'skill', id: `skill:${s.name}`, name: s.name, line: s.description ?? '', words: '' }) as unknown as Item));
+    expect(names).toContain('pinned-skill-399');
+    expect(names).toContain('pinned-skill-0');
   });
 });

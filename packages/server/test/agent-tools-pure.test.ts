@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, playbookFor, saveCheck, stepsIn, skillsIn,
+  AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, saveCheck, stepsIn, skillsIn,
   HELPERS_LIMITS, PARALLEL_LIMITS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   roleSpecs, type Playbook,
 } from '../src/agent-tools.js';
@@ -222,19 +222,6 @@ describe('playbook steps', () => {
   it('skillsIn reads every skills: line once, in order', () => {
     expect(skillsIn('## phase a\nskills: x, y\n> go\n## phase b\nskills: y, z\n')).toEqual(['x', 'y', 'z']);
     expect(skillsIn('> no skills')).toEqual([]);
-  });
-});
-
-describe('playbookFor', () => {
-  const saved = { id: 'add-endpoint', purpose: 'Add a new REST endpoint to the kanban app, with a test and a CHANGELOG line.', steps: 'Steps.' };
-  it('fits on two shared long words, takes the best, skips seen and stepless ones', () => {
-    const chat2 = "We need a route that lists a board's empty columns. Cover it with a test and note it in the changelog.";
-    expect(playbookFor(chat2, [saved], new Set())?.id).toBe('add-endpoint');
-    expect(playbookFor(chat2, [saved], new Set(['add-endpoint']))).toBeUndefined();
-    expect(playbookFor('fix the login test', [saved], new Set())).toBeUndefined();   // one shared word
-    expect(playbookFor(chat2, [{ ...saved, steps: undefined }], new Set())).toBeUndefined();
-    const decoy = { id: 'write-test', purpose: 'Write a unit test.', steps: 'x' };
-    expect(playbookFor(chat2, [decoy, saved], new Set())?.id).toBe('add-endpoint');
   });
 });
 

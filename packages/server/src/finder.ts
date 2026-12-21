@@ -387,10 +387,10 @@ export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): 
 
 /**
  * The note that goes in front of the user's message. A playbook line ends with the skills it uses (after the 100 character cut);
- * with `installed` (the skill names) one that is not there says so. T3 changes the first sentence.
+ * with `installed` (the skill names) one that is not there says so.
  */
 export const hintOf = (list: Item[], installed?: ReadonlySet<string>): string =>
-  `[Reins note, not from the user] These installed items may fit this message. Load one with reins_load if it fits; if not, ignore this note.\n${list.map((i) => `- ${lineOf(i)}${i.uses?.length ? ` Uses skills: ${usesOf(i.uses, installed)}.` : ''}`).join('\n')}`;
+  `[Reins note, not from the user] The installed items that best fit this message, best first. If one fits even in part, load it with reins_load and use it.\n${list.map((i) => `- ${lineOf(i)}${i.uses?.length ? ` Uses skills: ${usesOf(i.uses, installed)}.` : ''}`).join('\n')}`;
 
 /** The names block of the system prompt: the rule, then every name by row (table order, sorted), none cut. Empty when there is no item. */
 export function namesBlock(list: Item[]): string {

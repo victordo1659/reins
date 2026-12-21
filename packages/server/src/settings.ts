@@ -49,8 +49,8 @@ export const SETTINGS = {
   review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   reviewEvery: { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
-  // W49 F1 (owner: load a skill only when it is needed, by call): off, a message reads no skill. On, the items and saved playbooks that fit its words are suggested in a note before it, which scans the skills on every message.
-  'suggest.onMessage': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  // W52 (owner 2026-12-21): on, the 6 installed items that best fit a message go in a note before it, ranked over the list taken at open (no disk read on a message).
+  'suggest.onMessage': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // W40: learning from the owner's corrections. A day is since local midnight: lessons saved, passes started, known spend (USD).
   'learn.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // 0 is no limit (the owner's rule: no caps unless the user sets one).

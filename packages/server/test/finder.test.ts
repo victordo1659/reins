@@ -293,7 +293,7 @@ describe('suggest', () => {
 
   it('the hint and the note use the one line form of find', () => {
     const list = [one('skill:pdf', 'Read PDF files.')];
-    expect(hintOf(list)).toBe('[Reins note, not from the user] These installed items may fit this message. Load one with reins_load if it fits; if not, ignore this note.\n- skill:pdf: Read PDF files.');
+    expect(hintOf(list)).toBe('[Reins note, not from the user] The installed items that best fit this message, best first. If one fits even in part, load it with reins_load and use it.\n- skill:pdf: Read PDF files.');
     expect(suggestNote([...list, one('skill:b', 'x')])).toBe('Suggested: skill:pdf, skill:b.');
   });
 });
