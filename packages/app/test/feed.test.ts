@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import { initial, mergeOutput, reduceAll } from '../src/state.js';
 import { runView } from '../src/runState.js';
-import { feed, isOpen, knotLine, knotName, KNOT, ordinal, toolRuns, type Feed, type Knot, type Piece } from '../src/feed.js';
+import { feed, isOpen, knotLine, knotName, KNOT, ordinal, workingNow, type Feed, type Knot, type Piece } from '../src/feed.js';
 import { STATE_WORDS } from '../src/stepStatus.js';
 import { hidden } from '../src/rows/hidden.js';
 
@@ -411,30 +411,110 @@ describe('feed: 500 rows', () => {
   });
 });
 
-describe('toolRuns', () => {
-  const tool = () => eng({ type: 'tool_call', tool: 'Read', input: {} });
-  const say = () => eng({ type: 'text', text: 'hi' });
-  const shape = (rows: LogRow[]) => toolRuns(rows).map((g) => ('tools' in g ? g.tools.length : 'row'));
-  it('two or more tool beads in a row are one group', () => {
+describe('W50: tool answers, stop, pending, restore wait', () => {
+  const at = (ts: number, r: LogRow): LogRow => ({ ...r, ts });
+  const call = (id: string, ts: number, tool = 'Bash') => at(ts, eng({ type: 'tool_call', id, tool, input: {} }));
+  const ask = (id: string, ts: number, extra: object = {}) => at(ts, plain('question', { id, kind: 'tool', prompt: 'Allow?', ...extra }));
+  const ans = (id: string, answer: string, ts: number, by?: string) => at(ts, plain('answer', { questionId: id, answer, ...(by ? { by } : {}) }));
+  const turn = (f: Feed) => (f.pieces.find((p) => p.type === 'turn') as Extract<Piece, { type: 'turn' }>).knot;
+  const kinds = (f: Feed) => turn(f).beads.map((r) => r.type);
+  const msg = (ts = 0) => at(ts, plain('message', { role: 'user', text: 'go' }));
+
+  it('an auto yes (by auto) leaves no question bead', () => {
     reset();
-    expect(shape([tool(), tool(), tool()])).toEqual([3]);
+    const f = run([msg(), call('c1', 1000), ask('q1', 1100), ans('q1', 'y', 1100, 'auto')]);
+    expect(kinds(f)).toEqual(['engine']);
+    expect(f.asked.size).toBe(0);
   });
-  it('one tool bead stays bare', () => {
+  it('a fence yes leaves no bead; a fence no keeps the question bead', () => {
     reset();
-    expect(shape([tool()])).toEqual(['row']);
-    expect(shape([say(), tool(), say()])).toEqual(['row', 'row', 'row']);
+    expect(kinds(run([msg(), call('c1', 1000), ask('q1', 1100), ans('q1', 'y', 1100, 'fence')]))).toEqual(['engine']);
+    reset();
+    expect(kinds(run([msg(), call('c1', 1000), ask('q1', 1100), ans('q1', 'n', 1100, 'fence')]))).toEqual(['engine', 'question']);
   });
-  it('text between tools splits the groups; order and rows are kept', () => {
+  it('an old auto yes (no by, same time as its question) is automatic; a later one is a person', () => {
     reset();
-    const rows = [tool(), tool(), say(), tool(), say(), tool(), tool()];
-    expect(shape(rows)).toEqual([2, 'row', 'row', 'row', 2]);
-    expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual(rows);
+    expect(kinds(run([msg(), call('c1', 1000), ask('q1', 1100), ans('q1', 'y', 1100)]))).toEqual(['engine']);
+    reset();
+    const f = run([msg(), call('c1', 1000), ask('q1', 1100), ans('q1', 'y', 5000)]);
+    expect(kinds(f)).toEqual(['engine']);
+    expect(f.asked.size).toBe(1);
   });
-  it('a note between two tools (the slow restore point) does not split them; it shows after the group, and a note after the last tool stays where it is', () => {
+  it('a person\'s answer is a mark on its tool row, not a bead', () => {
     reset();
-    const note = () => row('note', { text: 'Taking a restore point of the folder first.' });
-    const rows = [tool(), note(), tool(), note()];
-    expect(shape(rows)).toEqual([2, 'row', 'row']);
-    expect(toolRuns(rows).flatMap((g) => ('tools' in g ? g.tools : [g.row]))).toEqual([rows[0], rows[2], rows[1], rows[3]]);
+    const m = msg(); const c = call('c1', 1000);
+    const f = run([m, c, ask('q1', 1100), ans('q1', 'n too risky', 4000)]);
+    expect(kinds(f)).toEqual(['engine']);
+    expect(f.asked.get(c.seq)).toBe('n too risky');
+  });
+  it('several calls first, then their answers: each answer goes on its own call (callId)', () => {
+    reset();
+    const m = msg(); const a = call('c1', 1000); const b = call('c2', 1010);
+    const f = run([m, a, b, ask('q1', 1100, { callId: 'c1' }), ask('q2', 1200, { callId: 'c2' }), ans('q1', 'y', 4000), ans('q2', 'n', 5000)]);
+    expect(f.asked.get(a.seq)).toBe('y');
+    expect(f.asked.get(b.seq)).toBe('n');
+    expect(kinds(f)).toEqual(['engine', 'engine']);
+  });
+  it('an open tool question stays a bead and the turn is asking', () => {
+    reset();
+    const s = reduceAll(initial(), [msg(), call('c1', 1000), ask('q1', 1100)], 0).sessions.s1!;
+    const f = feed(mergeOutput(s.rows), runView(s), new Set(['q1']));
+    expect(kinds(f)).toEqual(['engine', 'question']);
+    expect(turn(f).asking).toBe(true);
+  });
+  it('a person\'s answer with no call before it stays the done card', () => {
+    reset();
+    const f = run([msg(), ask('q1', 1100), ans('q1', 'y', 4000)]);
+    expect(f.pieces.some((p) => p.type === 'bead' && p.row.type === 'question')).toBe(true);
+  });
+
+  it('Stop: a stopped turn_ended closes the turn as stopped, and the review cost row after it opens nothing', () => {
+    reset();
+    const f = run([msg(0), call('c1', 1000), at(8000, plain('turn_ended', { text: '', cost: 0.01, stopped: true })), at(9000, plain('status', { status: 'idle' })), at(9500, plain('turn_ended', { text: '', by: 'review', unknown: true }))]);
+    expect(f.pieces.map((p) => p.type)).toEqual(['note', 'turn']);
+    expect(turn(f).state).toBe('stopped');
+    expect(knotLine(turn(f))).toBe('Reply 1 · stopped · 8 s · $0.0100');
+  });
+  it('a review cost row never closes or charges the next open turn', () => {
+    reset();
+    const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: '', by: 'review', cost: 0.5 })]);
+    expect(turn(f)).toMatchObject({ state: 'running', cost: 0 });
+  });
+  it('a turn\'s own cost row (by cost) adds to the open turn and does not close it', () => {
+    reset();
+    const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: '', by: 'cost', cost: 0.01 }), at(10_000, plain('turn_ended', { text: '', stopped: true }))]);
+    expect(f.pieces.filter((p) => p.type === 'turn')).toHaveLength(1);
+    expect(turn(f)).toMatchObject({ state: 'stopped', cost: 0.01 });
+  });
+  it('the turn time starts at the message even when a memory row sits between (stopped · 10 s)', () => {
+    reset();
+    const f = run([msg(0), at(2000, plain('memory', { text: 'x' })), at(8000, eng({ type: 'text', text: 'a' })), at(10_000, plain('turn_ended', { text: '', stopped: true }))]);
+    expect(knotLine(turn(f))).toBe('Reply 1 · stopped · 10 s');
+  });
+
+  it('pending: a memory row after the message does not hide the working line', () => {
+    reset();
+    const s = reduceAll(initial(), [msg(), plain('memory', { text: 'Memory: 4 notes' })], 0).sessions.s1!;
+    expect(feed(mergeOutput(s.rows), runView(s), new Set(), true).pending).toBe(true);
+    expect(feed(mergeOutput(s.rows), runView(s), new Set(), false).pending).toBeUndefined();
+  });
+  it('a wait note is no bead; workingNow says the restore point', () => {
+    reset();
+    const rows = [msg(0), at(1000, plain('note', { text: 'Taking a restore point of the folder first.', wait: true }))];
+    const s = reduceAll(initial(), rows, 0).sessions.s1!;
+    expect(feed(mergeOutput(s.rows), runView(s), new Set(), true).pieces.map((p) => p.type)).toEqual(['note']);
+    expect(workingNow(s.rows)).toEqual({ state: 'thinking', specific: 'Taking a restore point', since: 1000 });
+    const more = reduceAll(initial(), [...rows, call('c1', 2000)], 0).sessions.s1!;
+    expect(workingNow(more.rows)?.state).toBe('running');
+  });
+  it('state: a tool_result with error marks its call failed', () => {
+    reset();
+    const m = msg(); const c = call('c1', 1000);
+    const s = reduceAll(initial(), [m, c, at(2000, eng({ type: 'tool_result', id: 'c1', tool: 'Bash', output: '1 failing', error: true }))], 0).sessions.s1!;
+    expect(s.calls[c.seq]!.failed).toBe(true);
+    reset();
+    const m2 = msg(); const d = call('c1', 1000);
+    const ok = reduceAll(initial(), [m2, d, at(2000, eng({ type: 'tool_result', id: 'c1', tool: 'Bash', output: 'ok' }))], 0).sessions.s1!;
+    expect(ok.calls[d.seq]!.failed).toBeUndefined();
   });
 });

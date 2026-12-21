@@ -266,6 +266,14 @@ describe('askTool and askJudge', () => {
     expect('title' in t.questions[2]!).toBe(false);
   });
 
+  it('askTool puts the call id on the question so the feed can pair them; no id, no callId key', async () => {
+    const t = testIo(() => 'y');
+    await askTool(t.io, { tool: 'Bash', input: { command: 'ls' }, id: 'toolu_1' });
+    expect(t.questions[0]!.callId).toBe('toolu_1');
+    await askTool(t.io, { tool: 'Bash', input: { command: 'ls' } });
+    expect('callId' in t.questions[1]!).toBe(false);
+  });
+
   it('askJudge: prints the question and the last 15 lines, y is yes, anything else is no', async () => {
     const cond: Cond = { t: 'llm', q: 'ok' };
     const t = testIo(() => 'y');

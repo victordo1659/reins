@@ -4,7 +4,7 @@ import type { Question } from '@reins/server/drive.js';
 import type { Media } from '@reins/core';
 import { ApiError } from './api.js';
 import { MediaList } from './Media.js';
-import { actionsFor, detailFor, promptWords, type Action } from './questions.js';
+import { actionsFor, answerWords, detailFor, promptWords, type Action } from './questions.js';
 import type { Sess } from './state.js';
 
 // The whole detail is shown (the box scrolls). The server wrote the question's text with control, direction and zero-width characters already
@@ -18,9 +18,6 @@ const detailOf = (q: Question) => {
     return q.detail;
   }
 };
-
-/** "y" is you allowed it; "n <reason>" is you said no, with the reason. */
-const doneWords = (a: string) => (a === 'y' ? 'you allowed it' : a === 'n' ? 'you said no' : a.startsWith('n ') ? `you said no: ${a.slice(2)}` : `answered: ${a}`);
 
 function ActionView({ a, send, disabled }: { a: Action; send: (answer: string) => void; disabled: boolean }) {
   const [v, setV] = useState(a.field?.initial ?? '');
@@ -44,7 +41,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   useEffect(() => { if (answered === undefined && closed === undefined) ref.current?.scrollIntoView({ block: 'nearest' }); }, []);
 
   const who = q.title ? `${q.title} · ` : '';
-  if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? doneWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}{q.review && <details><summary>Rules &amp; checks</summary><Review text={q.review} /></details>}</div>;
+  if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? answerWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}{q.review && <details><summary>Rules &amp; checks</summary><Review text={q.review} /></details>}</div>;
   if (closed !== undefined) return <div className="row q-done">{who}{q.kind} · closed: {closed}</div>;
   const detail = detailOf(q);
   const plain = promptWords(q.prompt, actionsFor(q.kind)[0]!.label);
