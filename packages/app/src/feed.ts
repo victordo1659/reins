@@ -28,7 +28,8 @@ export type Piece =
       items: Array<{ knot: Knot } | { row: LogRow }>;   // knots and mid-strand beads (run_detached, notes) in seq order
       end: LogRow[] };                                  // the receipt
 // pending: sent, no answer yet, so the working line shows
-export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean }
+// asked: tool-call row seq -> the raw answer a person gave to its question (e.g. y, or n too risky); the call row shows it as a mark
+export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean; asked: Map<number, string> }
 
 // ponytail: re-walks every row once per 16 ms batch (as mergeOutput does); make it incremental if a 5,000-row log is slow. A loop's passes are separate knots ("2nd time"); an inline playbook's inner steps are knots named by their prefixed ids; rows are placed by the cursor (the strand's current knot).
 type Data = Record<string, any>;
@@ -39,6 +40,7 @@ interface Walk {
   pieces: Piece[]; strands: Map<string, Strand>; plain?: Knot; plains: number; cards: Map<number, CardState>;
   queued: Array<{ seq: number; text: string; scope: string }>; // cards waiting for their delivery, first in first out; scope = run id or '' (plain)
   evidence: Map<Knot, { state: 'failed' | 'stuck'; why?: string }>;
+  answers: Map<string, { answer: string; by?: string; ts: number }>; asked: Map<number, string>;
 }
 // a structural handler returns true when the row is consumed (it is not a bead)
 type Fold = (w: Walk, row: LogRow, x: Data, s?: Strand) => boolean;
@@ -83,12 +85,6 @@ export function knotParts(k: Knot, at?: number): { title: string; state: string;
   return { title: k.title, state: ` · ${state}`, rest: rest.map((r) => ` · ${r}`).join('') };
 }
 export const knotLine = (k: Knot): string => { const p = knotParts(k); return p.title + p.state + p.rest; };
-const isTool = (r: LogRow) => r.type === 'engine' && data(r).type === 'tool_call';
-/** A tool group's summary: "Ran 2 tools: Search this project's memory, Run a command" (the first two plain lines, cut at the colon); no plain lines: only the count. */
-export function toolGroupWords(tools: LogRow[]): string {
-  const named = tools.map((r) => data(r).plain).filter((p): p is string => typeof p === 'string' && p !== '').slice(0, 2).map((p) => p.split(': ')[0]!.replace(/\.$/, ''));
-  return `Ran ${tools.length} tools${named.length ? `: ${named.join(', ')}` : ''}`;
-}
 /** The working line while a check runs ("Checking: npm test"); undefined: the caller keeps its own words. */
 export function workingWords(rows: LogRow[]): string | undefined {
   const last = rows.at(-1);
@@ -105,6 +101,10 @@ export function workingNow(rows: LogRow[]): { state: string; specific?: string; 
   const last = rows.at(-1);
   const cmd = last?.type === 'check_started' ? (last.data as { command?: unknown } | undefined)?.command : undefined;
   if (typeof cmd === 'string') return { state: 'running', specific: cmd.slice(0, 40), since: last!.ts };
+  // the restore point wait: the newest row that draws, or waits, is a wait note (a tool call after it would be an engine row)
+  let newest: LogRow | undefined;
+  for (let i = rows.length - 1; i >= 0 && !newest; i--) if (drawable(rows[i]!) || waitNote(rows[i]!)) newest = rows[i];
+  if (newest && waitNote(newest)) return { state: 'thinking', specific: 'Taking a restore point', since: newest.ts };
   const closed = new Set<unknown>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
@@ -122,24 +122,8 @@ export function workingNow(rows: LogRow[]): { state: string; specific?: string; 
   }
   return undefined;
 }
+const waitNote = (r: LogRow) => r.type === 'note' && data(r).wait === true;
 const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
-/** Two or more tool beads in a row become one group (a fold in the feed); a lone one stays bare. Order and rows are kept. */
-export function toolRuns(beads: LogRow[]): Array<{ row: LogRow } | { tools: LogRow[] }> {
-  const out: Array<{ row: LogRow } | { tools: LogRow[] }> = [];
-  for (let i = 0; i < beads.length;) {
-    // a note between two tools ("Taking a restore point..." on a slow disk) does not split the run: it shows after the fold
-    const tools: LogRow[] = []; const notes: LogRow[] = [];
-    let j = i;
-    for (; j < beads.length; j++) {
-      const b = beads[j]!;
-      if (isTool(b)) tools.push(b);
-      else if (b.type === 'note' && tools.length && isTool(beads.slice(j + 1).find((x) => x.type !== 'note') ?? b)) notes.push(b);
-      else break;
-    }
-    if (tools.length >= 2) { out.push({ tools }, ...notes.map((row) => ({ row }))); i = j; } else { out.push({ row: beads[i]! }); i++; }
-  }
-  return out;
-}
 /** The toggle's accessible name: it contains the visible text, and adds the id (when the title differs) and the run's age. */
 export function knotName(k: Knot, older: boolean): string {
   if (k.type === 'turn') return knotLine(k);
@@ -178,11 +162,20 @@ function openKnot(s: Strand, row: LogRow, step: string, parents: string[], kind?
 }
 const latest = (s: Strand, step: unknown) => s.knots.filter((k) => k.step === step).at(-1);
 
+/** The newest user message with only loose rows (a memory row, a note) after it: what the person is waiting on. */
+function sentMessage(pieces: Piece[]): LogRow | undefined {
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    const p = pieces[i]!;
+    if (p.type === 'bead') continue;
+    return p.type === 'note' && p.row.type === 'message' && (data(p.row).role ?? 'user') === 'user' ? p.row : undefined;
+  }
+  return undefined;
+}
 function openPlain(w: Walk, row: LogRow): Knot {
   const k = blank(`turn:${row.seq}`, 'turn', `Reply ${++w.plains}`, row);
   // The turn began when the person sent the message, not at its first engine row (the model's first words come seconds later).
-  const sent = w.pieces.at(-1);
-  if (sent?.type === 'note' && sent.row.type === 'message' && (data(sent.row).role ?? 'user') === 'user' && sent.row.ts <= row.ts) k.start = sent.row.ts;
+  const sent = sentMessage(w.pieces);
+  if (sent && sent.ts <= row.ts) k.start = sent.ts;
   w.plain = k;
   w.pieces.push({ type: 'turn', knot: k });
   return k;
@@ -236,9 +229,11 @@ export const ROLE: Record<string, Fold> = {
   turn_started: (_w, row, x, s) => { if (s && !s.v2 && typeof x.step === 'string' && s.cur?.step !== x.step) openKnot(s, row, x.step, []); return true; },
   turn_ended: (w, row, x, s) => {
     if (s) { const k = latest(s, x.step) ?? s.cur; if (k && typeof x.cost === 'number') k.cost += x.cost; return true; }
+    // a row with y is a cost row, not a turn end: a turn's own cost (cost) is added to the open turn, a review's or a learn pass's belongs to no turn
+    if (typeof x.by === 'string') { if (x.by === 'cost' && w.plain && typeof x.cost === 'number') w.plain.cost += x.cost; return true; }
     const k = w.plain ?? openPlain(w, row);
     if (typeof x.cost === 'number') k.cost += x.cost;
-    closePlain(w, row.ts, 'done');
+    closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');
     return true;
   },
   turn_failed: (w, row, x, s) => {
@@ -247,6 +242,21 @@ export const ROLE: Record<string, Fold> = {
     closePlain(w, row.ts, 'failed', String(x.error ?? '').slice(0, 160));
     // The failure is drawn as its own row: it carries Retry (and Log in for a login failure).
     return false;
+  },
+  // A tool question that has an answer is not a card: an automatic yes shows nothing; a person's answer is a mark on the tool row it was about.
+  question: (w, row, x, s) => {
+    const a = x.kind === 'tool' ? w.answers.get(String(x.id)) : undefined;
+    if (!a) return false;
+    // an answer logged before W50 has no y: a yes at the very moment of its question was automatic
+    const auto = a.by !== undefined || (a.answer === 'y' && a.ts === row.ts);
+    if (auto) return a.answer === 'y';
+    // ponytail: with no callId (an old log) it pairs with the newest call of its knot, because the engine logs 	ool_call before it asks (loop/engine.ts:914, 997)
+    const beads = (s ? s.cur : w.plain)?.beads ?? [];
+    const calls = beads.filter((r) => r.type === 'engine' && data(r).type === 'tool_call');
+    const call = (typeof x.callId === 'string' ? calls.find((r) => data(r).id === x.callId) : undefined) ?? calls.at(-1);
+    if (!call) return false;
+    w.asked.set(call.seq, a.answer);
+    return true;
   },
   gate_approved: () => true,
   run_resumed: () => true,
@@ -322,7 +332,8 @@ function place(w: Walk, row: LogRow, s?: Strand) {
 
 /** One walk in seq order (never by ts) over the merged rows. */
 export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<string>, busy = false): Feed {
-  const w: Walk = { pieces: [], strands: new Map(), plains: 0, cards: new Map(), queued: [], evidence: new Map() };
+  const w: Walk = { pieces: [], strands: new Map(), plains: 0, cards: new Map(), queued: [], evidence: new Map(), answers: new Map(), asked: new Map() };
+  for (const row of rows) if (row.type === 'answer') { const x = data(row); w.answers.set(String(x.questionId), { answer: String(x.answer), ...(typeof x.by === 'string' ? { by: x.by } : {}), ts: row.ts }); }
   for (const row of rows) {
     const x = data(row);
     const key = row.type === 'engine' ? `engine:${x.type}` : row.type;
@@ -364,8 +375,7 @@ export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<s
     open.running = true;
     now ??= open;
   }
-  // sent, not yet answered: busy, no run on screen, no open turn, and the newest piece is the user's message
-  const last = w.pieces.at(-1);
-  const pending = busy && !view.live && !open && last?.type === 'note' && last.row.type === 'message' && (data(last.row).role ?? 'user') === 'user';
-  return { pieces: w.pieces, ...(now ? { now } : {}), ...(pending ? { pending } : {}), cards: w.cards };
+  // sent, not yet answered: busy, no run on screen, no open turn, and the newest user message has only loose rows after it
+  const pending = busy && !view.live && !open && sentMessage(w.pieces) !== undefined;
+  return { pieces: w.pieces, ...(now ? { now } : {}), ...(pending ? { pending } : {}), cards: w.cards, asked: w.asked };
 }

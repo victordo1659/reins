@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
 import { Horse } from './Horse.js';
-import { isOpen, KNOT, knotName, knotParts, toolGroupWords, toolRuns, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
@@ -35,9 +35,7 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   const text = last?.type === 'engine' && (last.data as { type: string }).type === 'text';
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
-  return <>{toolRuns(rows).map((g) => 'row' in g ? <Bead row={g.row} ctx={ctx} key={g.row.seq} />
-    : <li className="sx-bead" key={g.tools[0]!.seq}><details className="toolrun"><summary>{toolGroupWords(g.tools)}</summary>
-      <ol className="sx-toolrun">{g.tools.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol></details></li>)}
+  return <>{rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}
     {working && !text && !thinking && <WorkingLine sess={ctx.sess} />}
   </>;
 }
