@@ -1084,9 +1084,6 @@
       "packages/server/src/agent-tools.ts": [
         "action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },"
       ],
-      "packages/server/src/finder.ts": [
-        "kind: 'playbook', label: ['playbook', 'playbooks'],"
-      ],
       "packages/server/src/parallel-fix.ts": [
         "export function plannerWords(o: { task: string; playbook: string; diff: string; output: string; redirect: number; of: number | null }): string {"
       ],
@@ -1155,6 +1152,9 @@
         "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'finished' | 'hold';",
         "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
         "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';"
+      ],
+      "packages/server/src/finder.ts": [
+        "kind: 'playbook', group: 'Playbooks', label: ['playbook', 'playbooks'],"
       ]
     }
   },
