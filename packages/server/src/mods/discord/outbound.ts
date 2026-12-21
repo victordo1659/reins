@@ -216,7 +216,7 @@ export function makeOutbound(o: OutboundOpts) {
     const d = data(row);
     if (row.type === 'turn_failed' || row.type === 'run_stopped' || (row.type === 'card_queued' && d.kind === 'stop')
       || (row.type === 'answer' && d.answer === 'stop')) return react(id, r, 'failed');
-    if (row.type === 'turn_ended') return react(id, r, 'succeeded');
+    if (row.type === 'turn_ended') return d.by !== undefined ? undefined : react(id, r, d.stopped === true ? 'failed' : 'succeeded');
     if (row.type === 'status' && (d.status === 'idle' || d.status === 'closed')) return react(id, r, 'failed');
     if (r.batched) return;
     if ((row.type === 'status' && d.status === 'waiting')
@@ -245,7 +245,7 @@ export function makeOutbound(o: OutboundOpts) {
     if (row.type === 'card_queued') t.cardQueued = true;
     else if (row.type === 'message' && d.fromCards) t.cardQueued = false;
     else if (row.type === 'status' && (d.status === 'idle' || d.status === 'closed')) t.cardQueued = false;
-    else if (row.type === 'turn_ended' || row.type === 'turn_failed') t.engineText = false;
+    else if ((row.type === 'turn_ended' && d.by === undefined) || row.type === 'turn_failed') t.engineText = false;
     else if (row.type === 'engine' && d.type === 'text' && !d.step) t.engineText = true;
     else if (row.type === 'note') t.lastNote = str(d.text);
   }

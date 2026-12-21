@@ -104,16 +104,11 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await tool.getByRole('button', { name: 'Allow', exact: true }).click();
     await idle();
 
-    // 2. the tool group: two tools in a row are one fold; its summary counts them and names the plain lines; each tool keeps its name in the summary title beside its plain line, JSON behind Details
-    const fold = page.locator('details.toolrun');
-    await fold.waitFor();
-    const summary = await fold.locator('> summary').innerText();
-    expect(summary).toMatch(/^Ran 2 tools: Read the file .*, Change the file/);
-    await fold.locator('> summary').click();
-    const edit = fold.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
+    // 2. the tool rows: no fold, one line each; each tool keeps its name in the summary title beside its plain line, JSON behind Details
+    const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     await edit.waitFor();
     expect(await edit.locator('summary .sx-plain').innerText()).toBe(`Change the file ${file}`);
-    const read = fold.locator('details.tool', { has: page.locator('summary[title="Read"]') });
+    const read = page.locator('details.tool', { has: page.locator('summary[title="Read"]') });
     expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${notes[0]}`);   // no table line for Read: the loop tool's own plain words
     await edit.locator('summary').click();
     const inner = edit.locator('details.sx-detail');
@@ -121,8 +116,6 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await inner.locator('summary').click();
     expect(JSON.parse(await inner.locator('pre').innerText()).file_path).toBe(file);
     await shot('03-tool-group');
-    // the summary line is the sentence before its first colon (spec 8.2); say what it shows
-    console.log(`tool group summary: ${summary}`);
 
     // 3a. a path of 121 to 200 characters: the words are cut and say "see Details" (looked at in the screenshot: Details stays closed, as `long` follows the 200 character rule)
     await open(idM);

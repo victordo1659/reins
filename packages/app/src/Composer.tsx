@@ -329,7 +329,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       )}
       <textarea
         ref={box} id={focused ? 'chat-input' : undefined} aria-label="Message" rows={2} value={text} disabled={locked}
-        placeholder={hint ?? (runLine ? 'Steer the run…' : busy ? 'Steer the agent…' : 'Message, or / for commands and skills')}
+        placeholder={hint ?? (runLine ? 'Steer the run: it reads this at its next step' : busy ? 'Steer the agent: it reads this at its next step' : 'Message, or / for commands and skills')}
         {...(placeholder === undefined ? {} : { placeholder })}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); setHelp(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -342,7 +342,6 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         <button className="cchip" aria-label="Attach files" title={noAttach ?? 'Attach files'} disabled={locked || !!noAttach} onClick={() => pickFile.current?.click()}><Icon name="plus" /></button>
         {bar}
         <span className="grow" />
-        {busy && <span className="t3 cnote">Goes to the AI at its next step</span>}
         {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" title="Stop (Esc)" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
         {typeof navigator !== 'undefined' && hasMic(navigator) && (

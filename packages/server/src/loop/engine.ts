@@ -294,10 +294,11 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   };
 
   /** Answers every tool call that has no result with the interrupted stub, in the history and in the events. */
-  const stubUnanswered = () => {
+  const stubUnanswered = (by?: AbortSignal) => {
     const r = pairUp(history);
     history = r.msgs;
-    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED, id: c.id, error: true });
+    // `stopped`: a Stop cut the call (the abort signal fired), so the app says "stopped", not "failed"
+    for (const c of r.stubbed) emit({ type: 'tool_result', tool: c.name, output: INTERRUPTED, id: c.id, error: true, ...(by?.aborted ? { stopped: true as const } : {}) });
   };
 
   /** What a failed call says (spec 4.9 table). */
@@ -785,7 +786,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     try {
       for (;;) {
         if (signal.aborted) {
-          stubUnanswered();
+          stubUnanswered(signal);
           return finish('');
         }
         // Before the call, not after it: a call that would start with no room is not sent.
@@ -828,7 +829,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           },
         });
         if (reply === 'cancelled') {
-          stubUnanswered();
+          stubUnanswered(signal);
           return finish('');
         }
         if ('stop' in reply) return stopForBudget(reply.stop);
@@ -913,7 +914,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
         for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });
         if (signal.aborted) {
-          stubUnanswered();
+          stubUnanswered(signal);
           return finish('');
         }
         const ctx: ToolCtx = { reads, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
@@ -984,7 +985,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
           }
-          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}), ...(media?.length ? { media } : {}), ...(show && media?.length ? { show } : {}) });
+          emit({ type: 'tool_result', tool: c.name, output: shown, id: c.id, ...(isError ? { error: true as const } : {}), ...(isError && signal.aborted ? { stopped: true as const } : {}), ...(media?.length ? { media } : {}), ...(show && media?.length ? { show } : {}) });
           results.push(resultBlock(c.id, shown, isError, media));
         };
         /**
@@ -1035,7 +1036,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (opts.beforeTools) {
           const gate = Promise.resolve().then(opts.beforeTools).then(() => undefined, () => undefined);
           if ((await Promise.race([gate, aborted])) === 'aborted' || signal.aborted) {
-            stubUnanswered();
+            stubUnanswered(signal);
             return finish('');
           }
         }
@@ -1125,7 +1126,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (signal.aborted) {
           // What did finish happened for real: it is kept. The calls it does not answer are stubbed again when the file is read.
           if (results.length) save(() => convo.appendMsg(message, p.protocol));
-          stubUnanswered();
+          stubUnanswered(signal);
           return finish('');
         }
         // Spec 4.5 step 6: the cards queued while the tools ran go in the same user message as the results, after them. An aborted batch leaves them queued.
@@ -1169,7 +1170,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         if (message.blocks.length) save(() => convo.appendMsg(message, p.protocol));
       }
     } catch (e) {
-      stubUnanswered();
+      stubUnanswered(signal);
       // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it.
       if (finished === 0) history = history.slice(0, mark);
       // `partial`: a call of this turn finished, so the host goes on from the history instead of sending the text again (spec D2).

@@ -3,6 +3,8 @@ import { parseBudget } from './panelEdit.js';
 
 export interface Field { placeholder: string; initial?: string }
 export interface Action { label: string; primary?: boolean; field?: Field; build: (input: string) => string | null }
+/** "y" is you allowed it; "n <reason>" is you said no, with the reason. One set of words for the done card and the mark on a tool row. */
+export const answerWords = (a: string): string => (a === 'y' ? 'you allowed it' : a === 'n' ? 'you said no' : a.startsWith('n ') ? `you said no: ${a.slice(2)}` : `answered: ${a}`);
 export interface QuestionDef { kind: string; actions: Action[]; detail?: 'json' }
 
 // The question cards come from the server (`GET /api/kinds`, read in App.tsx), as data; the app holds none of its own. Until the reply (or for a

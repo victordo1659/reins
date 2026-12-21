@@ -14,7 +14,7 @@ export const render = (row: LogRow, ctx: Ctx) => {
   const saves = d.review ? coveredBy(ctx.sess.rows, row) : [];
   return (
     <>
-      <div className={`row muted italic${d.review ? ' sx-review' : ''}`}>{d.text}</div>
+      <div className={`row sx-reins${d.review ? ' sx-review' : ''}`}>{d.text}</div>
       {saves.map((r) => <SkillLine key={r.seq} row={r} sess={ctx.sess} />)}
     </>
   );

@@ -63,7 +63,7 @@ describe('Phase 3b exit test (spec 3b.8)', () => {
     // both questions are logged (spec 1418); the second is answered y at once by auto-approve
     const asked = w.rows(id, 'question').map((r) => (r.data as { id: string }).id);
     expect(asked).toHaveLength(2);
-    expect(w.rows(id, 'answer').map((r) => r.data)).toEqual([{ questionId: asked[0], answer: 'n no way' }, { questionId: asked[1], answer: 'y' }]);
+    expect(w.rows(id, 'answer').map((r) => r.data)).toEqual([{ questionId: asked[0], answer: 'n no way' }, { questionId: asked[1], answer: 'y', by: 'auto' }]);
     const rows = w.store.readLog(id);
     const at = rows.findIndex((r) => r.type === 'settings');
     expect(at).toBeGreaterThan(0);

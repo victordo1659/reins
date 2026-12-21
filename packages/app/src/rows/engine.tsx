@@ -6,6 +6,8 @@ import { Icon, type IconName } from '../icons.js';
 import { Horse } from '../Horse.js';
 import { CopyButton } from '../copy.js';
 import { Md } from '../Md.js';
+import { STATE_OF } from '../feed.js';
+import { answerWords } from '../questions.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
 import { thinkingWords } from '../runState.js';
@@ -18,7 +20,9 @@ export const chip = (e: { channel: string }) => <div className="row"><span class
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
-const toolIcon = (tool: string, input: any): IconName => (tool === 'Bash' ? 'term' : tool === 'Grep' || tool === 'Glob' ? 'search' : input?.file_path ? 'mem' : 'gear');
+// One table: a tool's own entry first, else the entry of its working state (feed.ts STATE_OF), else the gear.
+const TOOL_ICON: Record<string, IconName> = { Grep: 'search', Glob: 'search', reading: 'mem', editing: 'pen', running: 'term', searching: 'search', fetching: 'globe', browsing: 'globe' };
+const toolIcon = (tool: string): IconName => TOOL_ICON[tool] ?? TOOL_ICON[STATE_OF[tool] ?? ''] ?? 'gear';
 
 // ponytail: tool timing is the gap between the call row and its result row, as logged; a result after its turn ended loses its call (state.ts:72-74).
 /** A shown call's media (and every sound) sit outside the closed bead; the rest stays inside. */
@@ -32,19 +36,24 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const [seen, setSeen] = useState(false);
   const call = ctx.sess.calls[row.seq];
   const { out, inside } = splitMedia(call);
+  const done = call && 'result' in call;
+  const state = call?.refused !== undefined ? 'blocked' : done ? (call.stopped ? 'stopped' : call.failed ? 'failed' : 'done') : ctx.running ? 'running' : 'open';
+  const secs = `${((call?.ms ?? 0) / 1000).toFixed(1)} s`;
+  const mark = ctx.asked?.get(row.seq);
+  const line = typeof e.plain === 'string' ? e.plain : `${e.tool} ${summary(e.input)}`;
   return (
-    <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool, e.input)} />{typeof e.plain === 'string' ? <span className="sx-plain">{e.plain}</span> : <><b>{e.tool}</b> <span className="arg">{summary(e.input)}</span></>}<span className="sx-took">
-        {call?.refused !== undefined ? '✗ blocked' : call && 'result' in call ? `✓ ${((call.ms ?? 0) / 1000).toFixed(1)} s`
-          : ctx.running ? <span className="sx-spin" role="img" aria-label="running" /> : null}
-      </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{call && 'result' in call && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
+    <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} data-state={state} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
+      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool)} />{typeof e.plain === 'string' ? <span className="sx-plain" title={line}>{e.plain}</span> : <span className="arg" title={line}><b>{e.tool}</b> {summary(e.input)}</span>}
+        {mark !== undefined && <span className="sx-asked">{answerWords(mark)}</span>}<span className="sx-took">
+          {state === 'blocked' ? '✗ blocked' : state === 'failed' ? <><span className="sx-tick">✗</span> failed · {secs}</> : state === 'stopped' ? <>stopped · {secs}</> : state === 'done' ? <><span className="sx-tick">✓</span> {secs}</>
+            : state === 'running' ? <span className="sx-spin" role="img" aria-label="running" /> : null}
+        </span></summary>
+      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{done && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
     {out.length > 0 && <MediaList media={out} actions />}</>
   );
 }
-
 /** Read aloud. A second press stops, also while the sound is still being made; another message's press stops this one. */
 function Speaker({ id, text }: { id: string; text: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'playing'>('idle');

@@ -417,6 +417,16 @@ describe('status reactions', () => {
     expect(w.drops).toEqual([]);
   });
 
+  it('a review or learn cost row (by) is not the turn end: no succeeded reaction', async () => {
+    const w = await setup();
+    allow(w);
+    w.out.received(T1, 'c1', T1, '100');
+    w.log('c1', 'turn_ended', { text: '', by: 'review', cost: 0.1 });
+    w.log('c1', 'turn_ended', { text: '', by: 'learn', cost: 0.1 });
+    await w.run(1500);
+    expect(requests(w).filter((r) => r.includes('✅'))).toEqual([]);
+  });
+
   it('reads the setting again before sending a pending change', async () => {
     const w = await setup();
     allow(w);

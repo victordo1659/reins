@@ -234,6 +234,23 @@ describe('tool pairing', () => {
     const b = call('Bash');
     expect(fold([b, row('turn_failed', { error: 'x' }), result('Bash')]).sessions[S]!.calls).toEqual({});
   });
+
+  it('a review or learn cost row keeps the next turn\'s open call; a turn end clears it', () => {
+    seq = 0;
+    const a = call('Read');
+    expect(fold([a, row('turn_ended', { by: 'review', cost: 0.1 }), result('Read', 'ok')]).sessions[S]!.calls[a.seq]).toMatchObject({ result: 'ok' });
+    expect(fold([a, row('turn_ended', { by: 'learn', cost: 0.1 }), result('Read', 'ok')]).sessions[S]!.calls[a.seq]).toMatchObject({ result: 'ok' });
+  });
+
+  it('a result the engine marks stopped is stopped, not failed', () => {
+    seq = 0;
+    const a = call('Bash');
+    const c = fold([a, eng({ type: 'tool_result', tool: 'Bash', output: 'x', error: true, stopped: true })]).sessions[S]!.calls[a.seq]!;
+    expect(c.stopped).toBe(true);
+    expect(c.failed).toBeUndefined();
+    const b = call('Bash');
+    expect(fold([b, eng({ type: 'tool_result', tool: 'Bash', output: 'x', error: true })]).sessions[S]!.calls[b.seq]).toMatchObject({ failed: true });
+  });
 });
 
 describe('selectors', () => {

@@ -26,7 +26,7 @@ describe('row registry', () => {
     expect(html(ctx)).not.toContain('<pre');
     expect(html(ctx)).not.toContain('sx-spin');
     expect(html({ ...ctx, running: true })).toContain('sx-spin');
-    expect(html({ ...ctx, sess: { ...sess, calls: { 1: { result: 'ok', ms: 400 } } } })).toContain('✓ 0.4 s');
+    expect(html({ ...ctx, sess: { ...sess, calls: { 1: { result: 'ok', ms: 400 } } } })).toContain('✓</span> 0.4 s');
     expect(html({ ...ctx, sess: { ...sess, calls: { 1: { refused: 'read-only', ms: 400 } } } })).toContain('✗ blocked');
   });
 

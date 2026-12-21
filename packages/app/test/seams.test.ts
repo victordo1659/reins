@@ -38,9 +38,12 @@ describe('Composer', () => {
     expect(composer({ placeholder: 'Describe the job' })).toContain('placeholder="Describe the job"');
     expect(composer()).toContain('placeholder="Message, or / for commands and skills"');
   });
-  it('says where a message goes while the AI is busy; not busy, no line', () => {
-    expect(composer({ busy: true })).toContain('Goes to the AI at its next step');
-    expect(composer({ busy: false })).not.toContain('Goes to the AI at its next step');
+  it('says where a message goes in the placeholder while busy; no separate note', () => {
+    const busy = composer({ busy: true });
+    expect(busy).toContain('placeholder="Steer the agent: it reads this at its next step"');
+    expect(busy).not.toContain('Goes to the AI at its next step');
+    expect(busy).not.toContain('cnote');
+    expect(composer({ busy: false })).not.toContain('at its next step');
   });
   it('sends to the template route with a template, to the message route without', () => {
     expect(sendTarget({ id: 'template-fix-tests' })).toBe('template');

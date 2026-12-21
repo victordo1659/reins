@@ -12,6 +12,8 @@ import { readSkill, type Skill } from './skills.js';
 import { shownStep } from './trackKey.js';
 
 export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'tool' | 'judge' | 'trust' | 'switch' | 'usd'; prompt: string; detail?: string;
+  /** The tool call this question is about, so the feed puts the answer on that call's row. */
+  callId?: string;
   /** Who asks, when not the run's own agent (a subagent, D); the card shows it. */
   title?: string;
   /** Whose turn a tool question belongs to: a track's key or a subagent's step. Absent: the run's own line. The question is closed when THAT turn ends. */
@@ -216,7 +218,7 @@ export async function askTool(io: DriveIo, req: ToolRequest, title?: string, ful
   const w = io.words?.(req.tool, req.input ?? {});
   // A rule's ask puts its words first: the plain line is what a person reads, so the reason must be in it.
   const plain = w && (req.human && req.reason ? `${hide(req.reason)}. ` : '') + hide(w.text) + (w.more > 0 ? ` (${w.more} more characters, see Details)` : long ? ' (see Details)' : '');
-  const a = await io.ask({ id: questionId(), kind: 'tool', ...(plain !== undefined ? { plain } : {}), prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(req.human ? { human: true as const } : {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
+  const a = await io.ask({ id: questionId(), kind: 'tool', ...(req.id ? { callId: req.id } : {}), ...(plain !== undefined ? { plain } : {}), prompt: `? Allow ${showText(hide(req.tool))}${req.reason ? ` (${showText(hide(req.reason))})` : ''}: ${what}${more}  [y / n <reason>]`, detail: JSON.stringify(req.input ?? {}), ...(req.human ? { human: true as const } : {}), ...(title ? { title } : {}), ...(owner ? { owner } : {}), ...(long ? { long: true as const } : {}) });
   if (a !== null && /^(y|yes)$/i.test(a)) return { behavior: 'allow' };
   const reason = a?.replace(/^(n|no)\b\s*/i, '').trim();
   return { behavior: 'deny', message: reason ? `The user said no: ${reason}` : 'The user said no.' };

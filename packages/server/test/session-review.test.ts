@@ -79,7 +79,7 @@ describe('the background review: when it is due', () => {
     const a = setup();
     await a.say(() => a.calls(10)); await a.reviewed();
     expect(a.made).toHaveLength(2);
-    expect(a.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+    expect(a.result()).toBeUndefined();   // W50: "nothing to save" is no note
     const b = setup();
     await b.say(() => b.calls(9)); await b.reviewed();
     expect(b.made).toHaveLength(1);
@@ -273,7 +273,52 @@ describe('the background review: what it gets and what it writes', () => {
     const w = setup({ skills: [X] });
     w.review.run = async (k) => { await w.opens[k]!.onAgentTool!('reins_find', { query: 'a skill' }); };
     await w.say(() => w.calls(10)); await w.reviewed();
-    expect(w.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+    expect(w.result()).toBeUndefined();
+  });
+});
+
+describe('W50 T1: what the feed sees', () => {
+  const ends = (w: ReturnType<typeof setup>) => w.store.readLog('s1').filter((r) => r.type === 'turn_ended').map((r) => r.data as { text: string; cost?: number; by?: string; stopped?: boolean });
+
+  it('a review that saves nothing logs no note, and its cost row says by: review', async () => {
+    const w = setup();
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    expect(w.result()).toBeUndefined();
+    expect(ends(w).filter((d) => d.by === 'review')).toHaveLength(1);
+  });
+
+  for (const how of ['resolves', 'rejects'] as const) {
+    it(`Stop while the turn holds (the interrupt ${how}): one stopped turn_ended, no turn_failed, no review`, async () => {
+      const w = setup({ settings: { reviewEvery: 1 } });
+      let open!: () => void;
+      let started = false;
+      const gate = new Promise<void>((r) => { open = r; });
+      w.before.push(async () => { w.calls(2); started = true; await gate; if (how === 'rejects') throw Object.assign(new Error('interrupted'), { paid: { cost: 0.01 } }); });
+      expect(w.s.message('go')).toEqual({ ok: true });
+      await until(() => started);
+      expect(w.s.card('halt', 'stop')).toEqual({ ok: true });
+      open();
+      await w.s.idle(); await w.reviewed();
+      const rows = w.store.readLog('s1');
+      expect(rows.some((r) => r.type === 'turn_failed')).toBe(false);
+      const own = ends(w).filter((d) => d.by === undefined);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ stopped: true });
+      if (how === 'rejects') expect(ends(w).filter((d) => d.by === 'cost')).toEqual([{ text: '', cost: 0.01, by: 'cost' }]);
+      expect(ends(w).some((d) => d.by === 'review')).toBe(false);
+      expect(w.made).toHaveLength(1);
+      expect(w.result()).toBeUndefined();
+    });
+  }
+
+  it('a real failure that is not a stop still logs turn_failed', async () => {
+    const w = setup();
+    w.before.push(() => { throw new Error('the model is gone'); });
+    w.s.message('go');
+    await w.s.idle();
+    expect(w.store.readLog('s1').some((r) => r.type === 'turn_failed')).toBe(true);
+    expect(ends(w).some((d) => d.stopped)).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@ import type { Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { SessionStatus } from '@reins/server/session.js';
 
-export interface Call { result?: unknown; media?: Media[]; show?: true; refused?: string; ms?: number }
+export interface Call { failed?: true; stopped?: true; result?: unknown; media?: Media[]; show?: true; refused?: string; ms?: number }
 export interface Sess {
   id: string; cwd: string; status: SessionStatus; rows: LogRow[]; lastSeq: number; lastTs: number; cost: number;
   /** A reply cost something nobody knows (no cost on its row, or marked unknown): `cost` is at least this much, never the exact figure. */
@@ -104,7 +104,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
     case 'turn_ended':
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
-      n.queue = [];
+      if (x.by === undefined) n.queue = [];   // a review's or learn pass's cost row is not this turn's end
       break;
     case 'bg_started':
       if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts } };
@@ -130,7 +130,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
         const call = s.queue[at];
         if (call) {
           n.queue = s.queue.filter((_, i) => i !== at);
-          n.calls = { ...s.calls, [call.seq]: { ...(x.type === 'refusal' ? { refused: x.reason } : { result: x.output, ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts } };
+          n.calls = { ...s.calls, [call.seq]: { ...(x.type === 'refusal' ? { refused: x.reason } : { result: x.output, ...(x.stopped === true ? { stopped: true as const } : x.error === true ? { failed: true as const } : {}), ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts } };
         }
       }
       break;
