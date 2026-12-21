@@ -77,6 +77,10 @@ describe('recover: the rules over a log (3b.7)', () => {
       ['failed', (w) => { msg(w); w.add('turn_failed', { error: 'x' }); }, false],
       ['a tagged message is a run, not a plain turn', (w) => msg(w, { tags: [{ tag: 'gate' }] }), false],
       ['an earlier turn ended and the latest is in flight', (w) => { msg(w); w.add('turn_ended', { text: 'x' }); msg(w); }, true],
+      // W52 F1 B1: a mid-turn review (or a learn pass) logs its own turn_ended inside the running turn; that is not the turn's end
+      ['a mid-turn review ended, the turn is still in flight', (w) => { msg(w); w.add('turn_ended', { by: 'review' }); }, true],
+      ['a learn pass ended, the turn is still in flight', (w) => { msg(w); w.add('turn_ended', { by: 'learn' }); }, true],
+      ['a review ended and then the turn ended', (w) => { msg(w); w.add('turn_ended', { by: 'review' }); w.add('turn_ended', { text: 'x' }); }, false],
     ];
     for (const [label, setup, inFlight] of cases) {
       const w = world();

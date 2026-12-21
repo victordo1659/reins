@@ -257,7 +257,7 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
 
 const SKILL_PLAYBOOK = 'playbook.reins.md';
 /** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */
@@ -324,6 +324,12 @@ export const stepsIn = (text: string): string | undefined => {
   const s = lines.join('\n').trim();
   return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
 };
+/** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
+export const skillsIn = (text: string): string[] => {
+  const out: string[] = [];
+  for (const m of text.matchAll(/^skills:[ \t]*(.+)$/gm)) for (const n of m[1]!.split(',').map((s) => s.trim()).filter(Boolean)) if (!out.includes(n)) out.push(n);
+  return out;
+};
 
 const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
 
@@ -339,27 +345,6 @@ export function playbookLookup(name: string, o: { templates: Playbook[]; workflo
 
 /** The skills the agent can load: read by the agent, with no problem, not hidden by a same-named one. */
 export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read && !s.problem && !s.shadowedBy);
-const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-/**
- * The saved playbook a chat message fits, with its steps, so the agent reads them without a tool call (W15 benchmark: a playbook
- * the agent had to search for was reused in 2 of 4 chats; other harnesses load a fitting skill by relevance).
- * `seen` holds the ids already given in this chat: each is given once.
- */
-// ponytail: word overlap (words of 4+ letters, 2 shared) on the id and purpose; a real relevance score if it fires wrongly.
-export function playbookFor(text: string, workflows: Playbook[], seen: ReadonlySet<string>): { id: string; note: string } | undefined {
-  const long = (s: string) => new Set(wordsOf(s).filter((w) => w.length >= 4));
-  const q = long(text);
-  let best: { p: Playbook; score: number } | undefined;
-  for (const p of workflows) {
-    if (!p.steps || p.broken || seen.has(p.id)) continue;
-    const score = [...long(`${p.id.replace(/[-_]/g, ' ')} ${p.purpose ?? ''}`)].filter((w) => q.has(w)).length;
-    if (score >= 2 && (!best || score > best.score)) best = { p, score };
-  }
-  if (!best) return undefined;
-  const { p } = best;
-  return { id: p.id, note: `A saved playbook may fit this job: ${p.id}. Follow its steps if they fit, skip them if not.\n\n${p.steps}${filesNote(p.files)}` };
-}
 
 /** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
 /**

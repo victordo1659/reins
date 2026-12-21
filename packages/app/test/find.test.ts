@@ -24,7 +24,7 @@ describe('hitCmds', () => {
 
 describe('knotOf', () => {
   const f: Feed = {
-    cards: new Map(),
+    cards: new Map(), asked: new Map(),
     pieces: [
       { type: 'note', row: row(1) },
       { type: 'run', runId: 'r', workflow: 'w', newest: true, state: 'done', items: [{ knot: knot('r:1', [2, 3]) }, { row: row(4) }, { knot: knot('r:2', [5]) }], end: [] },

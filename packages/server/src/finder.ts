@@ -17,6 +17,8 @@ export interface Item {
   triggers?: string[];
   /** The server of an MCP tool: its own exact name, and the server a load waits for. */
   server?: string;
+  /** A playbook's skills (its `skills:` lines): the hint and the load name them. */
+  uses?: string[];
 }
 
 export interface FindCtx {
@@ -45,6 +47,8 @@ export class Refuse extends Error {}
 
 export interface Source {
   kind: string;
+  /** The word of this row's line in the names block. */
+  group: string;
   /** `[one, many]`, for the counts line. */
   label: [string, string];
   list(ctx: FindCtx): Item[];
@@ -70,6 +74,9 @@ const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const waiting = (server: string) => `Waiting for MCP server ${server} to start.`;
 const callWords = (id: string, input: string) => `Call it with reins_call { id: "${id}", input: ${input} }.`;
 
+/** A playbook's skill names, each marked when it is not among the installed ones (`have`). */
+const usesOf = (uses: string[], have: ReadonlySet<string> | undefined) => uses.map((n) => (have && !have.has(n) ? `${n} (not installed here)` : n)).join(', ');
+
 const gone = (item: Item) => new Refuse(`Pinned ${item.id} is not available now; find it with reins_find.`);
 
 const FIND_WAIT_MS = 15_000;
@@ -84,7 +91,7 @@ const capped = (p: Promise<unknown>, signal: AbortSignal) => new Promise<void>((
 
 const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx: FindCtx): Array<Omit<Item, 'id' | 'kind'>> }> = [
   {
-    kind: 'skill', label: ['skill', 'skills'],
+    kind: 'skill', group: 'Skills', label: ['skill', 'skills'],
     // A skill folder with a good playbook.reins.md is the one `playbook:` item (below); with a broken file, or a name a workflow or template holds, it stays a skill.
     list: (ctx) => {
       const asPlaybook = new Set(ctx.playbooks().filter((p) => p.skill && !p.broken).map((p) => p.id));
@@ -97,8 +104,8 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     },
   },
   {
-    kind: 'playbook', label: ['playbook', 'playbooks'],
-    list: (ctx) => ctx.playbooks().filter((p) => !p.broken).map((p) => ({ name: p.id, line: p.purpose ?? p.label ?? p.id, words: `${p.id} ${p.label ?? ''} ${p.purpose ?? ''}`, ...(p.triggers && { triggers: p.triggers }) })),
+    kind: 'playbook', group: 'Playbooks', label: ['playbook', 'playbooks'],
+    list: (ctx) => ctx.playbooks().filter((p) => !p.broken).map((p) => ({ name: p.id, line: p.purpose ?? p.label ?? p.id, words: `${p.id} ${p.label ?? ''} ${p.purpose ?? ''}`, ...(p.triggers && { triggers: p.triggers }), ...(p.skills?.length ? { uses: p.skills } : {}) })),
     async load(ctx, item) {
       const looked = playbookLookup(item.name, { templates: [], workflows: ctx.playbooks(), chatLeft: ctx.check?.chatLeft, hasCheck: ctx.check?.hasCheck ?? true });
       if ('refused' in looked) throw new Refuse(looked.refused);
@@ -106,8 +113,10 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       // A skill folder's know-how is its SKILL.md body (the 20,000 cap), without the file list: those paths are in the folder the shell refuses, and the temp copies come below.
       let know = p.skill ? await ctx.readSkill(p.id) : undefined;
       if (know !== undefined && know.includes('\n\nFiles in ')) know = know.slice(0, know.lastIndexOf('\n\nFiles in '));
+      const have = new Set(ctx.skills().map((s) => s.name));
       return [
         `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`,
+        ...(p.skills?.length ? [`Skills its steps use: ${usesOf(p.skills, have)}. Load each with reins_load before its step.`] : []),
         ...(know !== undefined ? ['', `Know-how of ${p.id} (follow it in this chat, or run it as a run):`, know] : p.steps ? ['', `Steps of ${p.id} (follow them in this chat, or run it as a run):`, p.steps] : []),
         ...(p.files?.length ? [filesNote(p.files).trimStart()] : []),
         '', `Run it with reins_call { id: "${item.id}", input: {} }.`,
@@ -116,7 +125,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     call: (item, input) => ({ name: 'reins_run_playbook', input: { ...input, name: item.name } }),
   },
   {
-    kind: 'mcp', label: ['MCP server', 'MCP servers'],
+    kind: 'mcp', group: 'MCP tools', label: ['MCP server', 'MCP servers'],
     list: (ctx) => { const seen = ctx.mcp.tools(); return [...seen.tools, ...(seen.cached ?? [])].map((o) => ({ name: o.name, line: first(o.description), words: `${o.name} ${o.description} ${o.server}`, server: o.server, ...(o.triggers && { triggers: o.triggers }) })); },
     pending(_ctx, id) {
       const m = /^(?:mcp:)?(mcp__(.+?)__.+)$/.exec(id);
@@ -169,7 +178,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     },
   },
   {
-    kind: 'tool', label: ['Reins tool', 'Reins tools'],
+    kind: 'tool', group: 'Reins tools', label: ['Reins tool', 'Reins tools'],
     list: (ctx) => ctx.specs().map((s) => ({ name: s.name, line: first(s.description), words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) })),
     async load(ctx, item) {
       const s = ctx.specs().find((x) => x.name === item.name)!;
@@ -185,7 +194,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     },
   },
   {
-    kind: 'block', label: ['block', 'blocks'],
+    kind: 'block', group: 'Blocks', label: ['block', 'blocks'],
     list: (ctx) => ctx.blocks().map((b) => ({ name: b.id, line: first(b.description) || b.label, words: `${b.id} ${b.label} ${b.description}` })),
     async load(ctx, item) {
       const b = ctx.blocks().find((x) => x.id === item.name)!;
@@ -219,14 +228,28 @@ const K1 = 1.2;
 const B = 0.75;
 interface Hit { item: Item; score: number; named: boolean; trigger: boolean; strong: boolean }
 
+/**
+ * A light English stem: a final `ies` to `y`, `ing`, `ed`, or `s` (not `ss`) goes, then a doubled last consonant of the first two folds.
+ * Only words of 5+ letters, and only when 3+ letters stay ("this", "is", "does" are left whole). ponytail: English suffixes only; a real stemmer if users write in other languages.
+ */
+const stem = (w: string): string => {
+  if (w.length < 5) return w;
+  const cut = w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.endsWith('ing') ? w.slice(0, -3) : w.endsWith('ed') ? w.slice(0, -2) : w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+  if (cut === w || cut.length < 3) return w;
+  return !w.endsWith('s') && /([^aeiou\d])\1$/.test(cut) ? cut.slice(0, -1) : cut;
+};
+const terms = (s: string) => wordsOf(s).map(stem);
+
 /** True when `needle`'s words stand in `hay` in the same order, side by side. */
 const stands = (hay: string[], needle: string[]) => needle.length > 0 && hay.some((_, i) => needle.every((w, j) => hay[i + j] === w));
 
 /** Scores every item against `text`. `whole`: the exact-name rule is the whole text (find); else the text holds the name (a message). `triggers`: read each item's trigger words. */
 function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hit[] {
   const msg = wordsOf(text);
-  const q = [...new Set(msg)];
-  const docs = list.map((i) => wordsOf(i.words));
+  const all = [...new Set(msg.map(stem))];
+  // In a message a function word (raw or stemmed) or a word under 3 letters adds no score; in a find every word does.
+  const q = whole ? all : [...new Set(msg.filter((w) => !STOP.has(w) && !STOP.has(stem(w)) && w.length >= 3).map(stem))];
+  const docs = list.map((i) => terms(i.words));
   const df = new Map<string, number>();
   for (const d of docs) for (const w of new Set(d)) df.set(w, (df.get(w) ?? 0) + 1);
   const n = list.length;
@@ -234,9 +257,9 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
   const whole1 = text.toLowerCase().trim();
   // A word counts toward the floor only when it says something: not a common function word, and in at most 1 item of 10 (or 2 items, for a small catalog).
   // Measured on the owner's home (336 skills, ~250 MCP tools): "what does" in a plain question brought up five long MCP tool texts under the old half-of-items bar.
-  const rare = new Set(q.filter((w) => w.length >= 4 && !STOP.has(w) && ((df.get(w) ?? n) * 10 < n || (df.get(w) ?? n) <= 2)));
+  const rare = new Set(all.filter((w) => w.length >= 4 && !STOP.has(w) && ((df.get(w) ?? n) * 10 < n || (df.get(w) ?? n) <= 2)));
   // A long message shares 2 words with some item by chance (a task text of 60 words met a template's "project" and "test"): one more word for every 20 distinct words in the message.
-  const need = 2 + Math.floor(q.length / 20);
+  const need = 2 + Math.floor(all.length / 20);
   return list.map((item, i) => {
     const tf = new Map<string, number>();
     for (const w of docs[i]!) tf.set(w, (tf.get(w) ?? 0) + 1);
@@ -249,7 +272,7 @@ function scan(list: Item[], text: string, whole: boolean, triggers: boolean): Hi
     }
     const names = [item.id, item.name, ...(item.server ? [item.server] : [])];
     // The floor reads the name and the one line only: a long MCP tool text holds common words by sheer size (dogfood: a 2k-word video tool matched "reply single word").
-    const short = new Set(wordsOf(`${item.name} ${item.line}`));
+    const short = new Set(terms(`${item.name} ${item.line}`));
     return {
       item, score,
       // A block's name is a playbook word (if, run, ask): in a message it is plain English, not a pick (bench: "you can run" suggested block:if and block:run).
@@ -279,19 +302,27 @@ export async function find(ctx: FindCtx, query: string, kind?: string, limit = F
     const hits = scan(pool, query, true, false).filter((h) => h.score > 0).sort(byRank);
     // A kind with no match (bench: GPT looked only for a playbook, never saw the MCP tool that fits, and did the job by hand): the other kinds are searched too.
     // No wait here: a kind that is not mcp never waits for a server.
+    const others = () => scan(SOURCES.filter((r) => !rows.includes(r)).flatMap((r) => r.list(ctx)), query, true, false).filter((h) => h.score > 0).sort(byRank);
     if (!hits.length && kind !== undefined) {
       const rest = scan(SOURCES.flatMap((r) => r.list(ctx)), query, true, false).filter((h) => h.score > 0).sort(byRank);
       if (rest.length) return [`No ${(rows[0]?.label[0] ?? kind).toLowerCase()} matches "${query.slice(0, 60)}". Other items that match:`, ...lines(rest.slice(0, limit).map((h) => h.item))].join('\n');
     }
     out = hits.length ? lines(hits.slice(0, limit).map((h) => h.item)) : [`No item matches "${query.slice(0, 60)}". Use other words${kind === undefined ? ' or a kind' : ''}.`];
     if (hits.length > limit) out.push(`${hits.length - limit} more match; use more words or a kind.`);
+    // A kind with hits may still hide a better fit in another row (a playbook search never showed the skill): best 3 of the other rows, ids only.
+    if (hits.length && kind !== undefined) {
+      const more = others().slice(0, 3);
+      if (more.length) out.push(`Other kinds that match: ${more.map((h) => h.item.id).join(', ')}.`);
+    }
   }
   return [...out, ...state].join('\n');
 }
 
-/** The item an id names: the exact id, a bare name that only one item has, else a row's pending item (a server still starting). Words when there is none or more than one. */
-export function resolve(ctx: FindCtx, id: string): { item: Item } | { text: string; error: true } {
-  const all = items(ctx);
+/**
+ * The item an id names: the exact id, a bare name that only one item has, else a row's pending item (a server still starting). Words when there is none or more than one.
+ * `all`: a list already taken (the one taken at open), so nothing is listed again.
+ */
+export function resolve(ctx: FindCtx, id: string, all: Item[] = items(ctx)): { item: Item } | { text: string; error: true } {
   let hit = all.filter((i) => i.id === id);
   if (!hit.length) hit = all.filter((i) => i.name === id);
   if (hit.length > 1) return { text: `More than one item is named "${id}": ${hit.map((i) => i.id).join(', ')}. Use the full id.`, error: true };
@@ -327,22 +358,51 @@ export const pinOf = (ctx: FindCtx, item: Item) => rowOf(item).pin(ctx, item);
 const NEVER_SUGGESTED = 'tool:reins_parallel';
 
 /**
+ * A path or a file name in the message names a file of the project, not an installed item (dogfood: "packages/server/src/mcp/pool.ts" matched a video tool's "media pool" and "server").
+ * Split on spaces, not one regex over the text: a pasted 60k-character blob made a backtracking regex hang the server.
+ */
+const plain = (text: string) => text.split(/\s+/).filter((t) => !/[\\/]|\w\.[a-z0-9]{1,5}\W*$/i.test(t)).join(' ');
+
+const FIT_MAX = 6;
+
+/**
+ * The items that fit one message, best first (at most 6): the same scan as `suggest` without its floor. An item passes on a trigger, an exact name, or a score above 0
+ * from words that are not function words (a word under 3 letters does not score). Almost any plain message with a real word in it gets some hit; "yo" and "thanks, looks good" get none.
+ * `skip`: ids not to show (loaded, attached).
+ */
+export function fits(text: string, list: Item[], skip: ReadonlySet<string>): Item[] {
+  return scan(list, plain(text), false, true)
+    .filter((h) => (h.trigger || h.named || h.score > 0) && !skip.has(h.item.id) && h.item.id !== NEVER_SUGGESTED)
+    .sort(byRank).slice(0, FIT_MAX).map((h) => h.item);
+}
+
+/**
  * The items that fit a user's message: triggers first, then exact names, then the rest by the score `find` uses. An item passes the floor
  * when a trigger matches, the message holds its exact id, name or server, or its name and one line share 2 telling words with the message (one more for every 20 distinct words in the message)
  * (4+ letters, not a function word, in few items; a raw BM25 number means nothing across catalogs of other sizes). At most 5; none when nothing passes. `skip`: ids not to suggest again.
  */
 export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): Item[] {
-  // A path or a file name in the message names a file of the project, not an installed item (dogfood: "packages/server/src/mcp/pool.ts" matched a video tool's "media pool" and "server").
-  // Split on spaces, not one regex over the text: a pasted 60k-character blob made a backtracking regex hang the server.
-  const words = text.split(/\s+/).filter((t) => !/[\\/]|\w\.[a-z0-9]{1,5}\W*$/i.test(t)).join(' ');
-  return scan(list, words, false, true)
+  return scan(list, plain(text), false, true)
     .filter((h) => (h.trigger || h.named || h.strong) && !skip.has(h.item.id) && h.item.id !== NEVER_SUGGESTED)
     .sort(byRank).slice(0, SUGGEST_MAX).map((h) => h.item);
 }
 
-/** The note that goes in front of the user's message. */
-export const hintOf = (list: Item[]): string =>
-  `[Reins note, not from the user] These installed items may fit this message. Load one with reins_load if it fits; if not, ignore this note.\n${list.map((i) => `- ${lineOf(i)}`).join('\n')}`;
+/**
+ * The note that goes in front of the user's message. A playbook line ends with the skills it uses (after the 100 character cut);
+ * with `installed` (the skill names) one that is not there says so.
+ */
+export const hintOf = (list: Item[], installed?: ReadonlySet<string>): string =>
+  `[Reins note, not from the user] The installed items that best fit this message, best first. If one fits even in part, load it with reins_load and use it.\n${list.map((i) => `- ${lineOf(i)}${i.uses?.length ? ` Uses skills: ${usesOf(i.uses, installed)}.` : ''}`).join('\n')}`;
+
+/** The names block of the system prompt: the rule, then every name by row (table order, sorted), none cut. Empty when there is no item. */
+export function namesBlock(list: Item[]): string {
+  const rows = SOURCES.map((r) => ({ group: r.group, names: list.filter((i) => i.kind === r.kind).map((i) => i.name).sort() })).filter((r) => r.names.length);
+  if (!rows.length) return '';
+  return [
+    'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
+    '<installed>', ...rows.map((r) => `${r.group}: ${r.names.join(', ')}`), '</installed>',
+  ].join('\n');
+}
 
 /** The row in the chat. */
 export const suggestNote = (list: Item[]): string => `Suggested: ${list.map((i) => i.id).join(', ')}.`;

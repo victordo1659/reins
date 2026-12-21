@@ -103,7 +103,7 @@ export interface OpenOptions {
 export type EngineEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_call'; tool: string; input: any; id?: string }
-  | { type: 'tool_result'; tool: string; output: any; id?: string; error?: true; media?: Media[]; show?: true }
+  | { type: 'tool_result'; tool: string; output: any; id?: string; error?: true; stopped?: true; media?: Media[]; show?: true }
   | { type: 'refusal'; reason: string }
   | { type: 'card_delivered'; card: string; channel: 'mid-turn' | 'next-turn' }
   | { type: 'cost'; usd: number }

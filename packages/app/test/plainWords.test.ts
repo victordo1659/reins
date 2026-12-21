@@ -9,7 +9,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { Activity } from '../src/Activity.js';
 import { Rail } from '../src/Rail.js';
 import { QuestionCard } from '../src/QuestionCard.js';
-import { toolGroupWords, workingWords } from '../src/feed.js';
+import { workingWords } from '../src/feed.js';
 import { renderRow } from '../src/rows.js';
 import { initial, reduce, type Sess, type State } from '../src/state.js';
 import { whereOf, type AgentRow } from '../src/agents.js';
@@ -55,20 +55,6 @@ describe('the question card in plain words', () => {
 });
 
 describe('tool words in the feed', () => {
-  it('a group names the first two plain lines cut at the colon', () => {
-    const rows = [tool("Search this project's memory: x", 'q'), tool('Run a command: npm test')];
-    expect(toolGroupWords(rows)).toBe("Ran 2 tools: Search this project's memory, Run a command");
-  });
-  it('a line that ends in a period loses it inside the list (no ".," between names)', () => {
-    expect(toolGroupWords([tool('Load the skill release-notes.'), tool('Run a command: git log')])).toBe('Ran 2 tools: Load the skill release-notes, Run a command');
-  });
-  it('a Windows path in a line is not cut at its drive colon (pair: the words colon still cuts)', () => {
-    const rows = [tool('Change the file C:\\Users\\a\\b.js'), tool('Run a command: npm test')];
-    expect(toolGroupWords(rows)).toBe('Ran 2 tools: Change the file C:\\Users\\a\\b.js, Run a command');
-  });
-  it('a group with no plain lines says only the count (pair)', () => {
-    expect(toolGroupWords([tool(undefined), tool(undefined)])).toBe('Ran 2 tools');
-  });
   it('a bead shows the plain line, the tool name in its title, the JSON behind Details', () => {
     const html = renderToStaticMarkup(renderRow({ ...tool('Change the file a.ts', 'Edit'), seq: 7 }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
     expect(html).toContain('<summary title="Edit">');   // the tool name sits in the title, not in bold

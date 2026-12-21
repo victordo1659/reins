@@ -10,5 +10,5 @@ export const hidden: { has(type: string): boolean; [Symbol.iterator](): Iterator
 };
 // the engine event types that draw nothing (the call row shows the result, the cost is in the turn, the context size is in the header)
 export const SILENT = new Set(['tool_result', 'hook', 'cost', 'usage']);
-// one predicate for "does this row draw": the feed groups with it and renderRow checks it
-export const drawable = (row: LogRow): boolean => !hidden.has(row.type) && !(row.type === 'engine' && SILENT.has((row.data as { type: string } | null)?.type ?? ''));
+// one predicate for "does this row draw": the feed groups with it and renderRow checks it. A note with `wait: true` is only the working line's words (a slow restore point).
+export const drawable = (row: LogRow): boolean => !hidden.has(row.type) && !(row.type === 'note' && (row.data as { wait?: unknown } | null)?.wait === true) && !(row.type === 'engine' && SILENT.has((row.data as { type: string } | null)?.type ?? ''));

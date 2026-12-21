@@ -79,7 +79,7 @@ describe('the background review: when it is due', () => {
     const a = setup();
     await a.say(() => a.calls(10)); await a.reviewed();
     expect(a.made).toHaveLength(2);
-    expect(a.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+    expect(a.result()).toBeUndefined();   // W50: "nothing to save" is no note
     const b = setup();
     await b.say(() => b.calls(9)); await b.reviewed();
     expect(b.made).toHaveLength(1);
@@ -273,7 +273,116 @@ describe('the background review: what it gets and what it writes', () => {
     const w = setup({ skills: [X] });
     w.review.run = async (k) => { await w.opens[k]!.onAgentTool!('reins_find', { query: 'a skill' }); };
     await w.say(() => w.calls(10)); await w.reviewed();
-    expect(w.result()?.text).toBe('Reins reviewed this chat: nothing to save.');
+    expect(w.result()).toBeUndefined();
+  });
+});
+
+describe('W50 T1: what the feed sees', () => {
+  const ends = (w: ReturnType<typeof setup>) => w.store.readLog('s1').filter((r) => r.type === 'turn_ended').map((r) => r.data as { text: string; cost?: number; by?: string; stopped?: boolean });
+
+  it('a review that saves nothing logs no note, and its cost row says by: review', async () => {
+    const w = setup();
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    expect(w.result()).toBeUndefined();
+    expect(ends(w).filter((d) => d.by === 'review')).toHaveLength(1);
+  });
+
+  for (const how of ['resolves', 'rejects'] as const) {
+    it(`Stop while the turn holds (the interrupt ${how}): one stopped turn_ended, no turn_failed, no review`, async () => {
+      const w = setup({ settings: { reviewEvery: 1 } });
+      let open!: () => void;
+      let started = false;
+      const gate = new Promise<void>((r) => { open = r; });
+      w.before.push(async () => { w.calls(2); started = true; await gate; if (how === 'rejects') throw Object.assign(new Error('interrupted'), { paid: { cost: 0.01 } }); });
+      expect(w.s.message('go')).toEqual({ ok: true });
+      await until(() => started);
+      expect(w.s.card('halt', 'stop')).toEqual({ ok: true });
+      open();
+      await w.s.idle(); await w.reviewed();
+      const rows = w.store.readLog('s1');
+      expect(rows.some((r) => r.type === 'turn_failed')).toBe(false);
+      const own = ends(w).filter((d) => d.by === undefined);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ stopped: true });
+      if (how === 'rejects') expect(ends(w).filter((d) => d.by === 'cost')).toEqual([{ text: '', cost: 0.01, by: 'cost' }]);
+      expect(ends(w).some((d) => d.by === 'review')).toBe(false);
+      expect(w.made).toHaveLength(1);
+      expect(w.result()).toBeUndefined();
+    });
+  }
+
+  it('a real failure that is not a stop still logs turn_failed', async () => {
+    const w = setup();
+    w.before.push(() => { throw new Error('the model is gone'); });
+    w.s.message('go');
+    await w.s.idle();
+    expect(w.store.readLog('s1').some((r) => r.type === 'turn_failed')).toBe(true);
+    expect(ends(w).some((d) => d.stopped)).toBe(false);
+  });
+});
+
+describe('W52 T4: the review may start inside a long turn', () => {
+  const MID = 'You are a background reviewer. The chat below is still in a long turn';
+  const ended = (w: ReturnType<typeof setup>) => w.store.readLog('s1').filter((r) => r.type === 'turn_ended' && (r.data as { by?: string }).by === undefined).length;
+  const result = (w: ReturnType<typeof setup>) => w.made[0]!.onLive({ type: 'tool_result', tool: 'Read', output: 'x' });
+
+  it('3 calls with reviewEvery 2: the review request reaches the fake before the turn ends', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    let endedThen = -1;
+    let promptThen = '';
+    await w.say(async () => {
+      w.calls(3); result(w);
+      await until(() => w.review.prompts.length === 1);
+      endedThen = ended(w); promptThen = w.review.prompts[0]!;
+    });
+    await w.reviewed();
+    expect(endedThen).toBe(0);
+    expect(promptThen.startsWith(MID)).toBe(true);
+  });
+
+  it('inside a playbook run: no review before the run ends', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    const file = path.join(w.cwd, 'w.reins.md');
+    fs.writeFileSync(file, '---\nreins: 1\nname: w\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## phase one\n> Go.\n');
+    let during = -1;
+    w.before.push(() => { w.calls(3); result(w); during = w.made.length; });
+    const open = () => w.store.readLog('s1').filter((r) => r.type === 'question').map((r) => r.data as { id: string; kind: string });
+    expect(w.s.runFile(file)).toEqual({ ok: true });
+    await until(() => open().some((q) => q.kind === 'trust'));
+    w.s.answer(open().find((q) => q.kind === 'trust')!.id, 'y');
+    await until(() => w.store.readLog('s1').some((r) => r.type === 'turn_ended'));
+    expect(during).toBe(1);
+    expect(w.review.prompts).toHaveLength(0);
+  });
+
+  it('the turn itself is the same with the review off, and the review adds nothing to its messages', async () => {
+    const turns = async (review: boolean) => {
+      const w = setup({ settings: { reviewEvery: 2, review } });
+      await w.say(async () => { w.calls(3); result(w); if (review) await until(() => w.review.prompts.length === 1); });
+      await w.reviewed();
+      return w.store.readLog('s1').filter((r) => r.type === 'message' || (r.type === 'turn_ended' && (r.data as { by?: string }).by === undefined)).map((r) => [r.type, (r.data as { text?: string }).text]);
+    };
+    expect(await turns(true)).toEqual(await turns(false));
+  });
+
+  it('reviewHold (the `reins ask` path): no review starts mid-turn', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    w.s.reviewHold();
+    await w.say(() => { w.calls(3); result(w); });
+    expect(w.made).toHaveLength(1);
+    expect(w.review.prompts).toHaveLength(0);
+  });
+
+  it('at the turn end right after a mid-turn review no second review starts, until reviewEvery more calls came', async () => {
+    const w = setup({ settings: { reviewEvery: 2 } });
+    await w.say(async () => { w.calls(3); result(w); await until(() => w.review.prompts.length === 1); });
+    await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    await w.say(() => w.calls(1)); await w.reviewed();
+    expect(w.made).toHaveLength(2);
+    await w.say(() => w.calls(1)); await w.reviewed();
+    expect(w.made).toHaveLength(3);
   });
 });
 

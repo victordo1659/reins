@@ -43,6 +43,15 @@ describe('reins ask and the review', () => {
     expect(off.calls).toBe((await job(['--no-review'])).calls);
   }, T);
 
+  it('W52: the first request of reins ask holds the names block and a note with the items that fit', async () => {
+    const f = await fakeHome([{}]);
+    const code = await main(['ask', '--yes', '--no-review', 'plan and build a feature with tests'], { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), cwd: f.cwd, tty: false, env: f.env });
+    expect(code).toBe(0);
+    const first = f.fake.requests.find((r) => r.path.endsWith('/v1/messages'))!.body as { system: unknown; messages: unknown };
+    expect(JSON.stringify(first.system)).toContain('<installed>');
+    expect(JSON.stringify(first.messages)).toContain('[Reins note');
+  }, T);
+
   it('a job that is not due prints no line', async () => {
     const none = await job([], { reviewEvery: 50 });
     expect(none.out).not.toContain(LINE);

@@ -28,6 +28,7 @@ beforeAll(async () => {
 });
 afterAll(() => { mods?.dispose(); h.cleanup(); });
 
+const BUNDLED = ['template-blank', 'template-fix-tests', 'template-add-feature', 'template-build-task', 'template-explain', 'template-milestone'];
 const text = (id: string) => {
   const t = templateText(mods, id);
   if ('error' in t) throw new Error(t.error);
@@ -46,13 +47,15 @@ describe('the template mods', () => {
       ['template-blank', 0, true, undefined],
       ['template-fix-tests', 20, true, 'check'],
       ['template-add-feature', 30, true, undefined],
+      ['template-build-task', 35, true, undefined],
       ['template-explain', 40, true, undefined],
+      ['template-milestone', 45, true, undefined],
       ['mine-big', 50, false, undefined],
       ['mine-broken', 50, false, undefined],
       ['mine-missing', 50, false, undefined],
     ]);
     expect(l[0]).toMatchObject({ label: expect.any(String), description: expect.any(String) });
-    expect(l.slice(0, 4).every((t) => t.broken === undefined)).toBe(true);
+    expect(l.slice(0, 6).every((t) => t.broken === undefined)).toBe(true);
   });
 
   it('the blank template is today\'s text of a new playbook', () => {
@@ -69,13 +72,23 @@ describe('the template mods', () => {
     expect(templateText(mods, 'template-explain')).toMatchObject({ bundled: true, label: expect.any(String) });
   });
 
-  it('every bundled template parses with no error, and the other three write always as a block list', () => {
-    for (const id of ['template-blank', 'template-fix-tests', 'template-add-feature', 'template-explain']) {
+  it('every bundled template parses with no error, and the other five write always as a block list', () => {
+    for (const id of BUNDLED) {
       const p = parseWorkflow(text(id));
       expect(p.diagnostics.filter((d) => d.severity === 'error'), id).toEqual([]);
       expect(p.workflow?.steps.length, id).toBeGreaterThan(0);
     }
-    for (const id of ['template-fix-tests', 'template-add-feature', 'template-explain']) expect(text(id).replace(/\r\n/g, '\n'), id).toMatch(/\nalways:\n {2}- /);
+    for (const id of BUNDLED.slice(1)) expect(text(id).replace(/\r\n/g, '\n'), id).toMatch(/\nalways:\n {2}- /);
+  });
+
+  it('the milestone names its skills in valid lines: lower-case names, at most 5 a step', () => {
+    const steps = parseWorkflow(text('template-milestone')).workflow!.steps as Array<{ attrs?: { skills?: string } }>;
+    expect(steps.some((s) => s.attrs?.skills === 'writing-plans')).toBe(true);
+    for (const s of steps) {
+      const names = (s.attrs?.skills ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+      expect(names.length).toBeLessThanOrEqual(5);
+      for (const n of names) expect(n).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
+    }
   });
 });
 
@@ -111,7 +124,7 @@ describe('fillTemplate', () => {
   });
 
   it('every bundled template still parses after filling, and task and test land', () => {
-    for (const id of ['template-blank', 'template-fix-tests', 'template-add-feature', 'template-explain']) {
+    for (const id of BUNDLED) {
       const p = parseWorkflow(fillTemplate(text(id), { name: 'n', task: 'Do it', test: 'npm test' }));
       expect(p.diagnostics.filter((d) => d.severity === 'error'), id).toEqual([]);
       expect(p.workflow).toMatchObject({ task: 'Do it', test: 'npm test' });

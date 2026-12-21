@@ -85,7 +85,8 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
         </>
       )}>
       {flag('restore.on', 'Take a restore point before each job')}
-      {flag('check.afterJob', 'Run the check after a job that changed files')}
+      {flag('suggest.onMessage', 'Suggest installed items that fit each message')}
+      {flag('check.afterJob','Run the check after a job that changed files')}
       {flag('bg.wake', 'Wake the chat when a background job ends')}
       {flag('browser.show', 'Show the browser Reins drives')}
       <label className="ffield">Attach to a browser you started (address)

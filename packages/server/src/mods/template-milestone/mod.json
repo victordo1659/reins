@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-milestone",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Milestone",
+  "description": "Plans a milestone with writing-plans, reviews the plan once, builds each task in its own copy with tests first, merges, runs the affected tests, reviews and fixes once.",
+  "order": 45,
+  "file": "milestone.reins.md"
+}

@@ -94,7 +94,7 @@ describe('plain turns (3b.4)', () => {
     x.s.message('go');
     await x.s.idle();
     const q = x.data('question')[0] as Question;
-    expect(x.data('answer')).toEqual([{ questionId: q.id, answer: 'y' }]);
+    expect(x.data('answer')).toEqual([{ questionId: q.id, answer: 'y', by: 'auto' }]);
     expect(x.t.decisions).toEqual([{ behavior: 'allow' }]);
     expect(x.data('status').map((d) => d.status)).toEqual(['running', 'idle']);
     expect(x.data('settings')).toEqual([{ autoApprove: true }, { title: 'named' }]);

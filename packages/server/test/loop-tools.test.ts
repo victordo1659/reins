@@ -861,7 +861,7 @@ describe('interrupt (4.10)', () => {
     expect(took).toBeLessThan(1000);
     expect(res.text).toBe('');
     expect(res.isError).toBeUndefined();
-    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Grep', output: INTERRUPTED }));
+    expect(res.events).toContainEqual(expect.objectContaining({ type: 'tool_result', tool: 'Grep', output: INTERRUPTED, stopped: true }));
     expect(r.fake.requests).toHaveLength(1);
     // the history is whole: the next turn is accepted by a strict API
     r.host.onLive = (e) => void r.live.push(e);
