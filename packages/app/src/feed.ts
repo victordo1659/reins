@@ -229,7 +229,7 @@ export const ROLE: Record<string, Fold> = {
   turn_started: (_w, row, x, s) => { if (s && !s.v2 && typeof x.step === 'string' && s.cur?.step !== x.step) openKnot(s, row, x.step, []); return true; },
   turn_ended: (w, row, x, s) => {
     if (s) { const k = latest(s, x.step) ?? s.cur; if (k && typeof x.cost === 'number') k.cost += x.cost; return true; }
-    // a row with y is a cost row, not a turn end: a turn's own cost (cost) is added to the open turn, a review's or a learn pass's belongs to no turn
+    // a row with `by` is a cost row, not a turn end: a turn's own cost (cost) is added to the open turn, a review's or a learn pass's belongs to no turn
     if (typeof x.by === 'string') { if (x.by === 'cost' && w.plain && typeof x.cost === 'number') w.plain.cost += x.cost; return true; }
     const k = w.plain ?? openPlain(w, row);
     if (typeof x.cost === 'number') k.cost += x.cost;
@@ -247,10 +247,10 @@ export const ROLE: Record<string, Fold> = {
   question: (w, row, x, s) => {
     const a = x.kind === 'tool' ? w.answers.get(String(x.id)) : undefined;
     if (!a) return false;
-    // an answer logged before W50 has no y: a yes at the very moment of its question was automatic
+    // an answer logged before W50 has no `by`: a yes at the very moment of its question was automatic
     const auto = a.by !== undefined || (a.answer === 'y' && a.ts === row.ts);
     if (auto) return a.answer === 'y';
-    // ponytail: with no callId (an old log) it pairs with the newest call of its knot, because the engine logs 	ool_call before it asks (loop/engine.ts:914, 997)
+    // ponytail: with no callId (an old log) it pairs with the newest call of its knot, because the engine logs the tool_call row before it asks (loop/engine.ts:914, 997)
     const beads = (s ? s.cur : w.plain)?.beads ?? [];
     const calls = beads.filter((r) => r.type === 'engine' && data(r).type === 'tool_call');
     const call = (typeof x.callId === 'string' ? calls.find((r) => data(r).id === x.callId) : undefined) ?? calls.at(-1);
@@ -276,7 +276,7 @@ export const ROLE: Record<string, Fold> = {
       w.queued.push({ seq: row.seq, text: String(x.card ?? ''), scope: s?.piece.runId ?? '' });
       w.cards.set(row.seq, { state: 'queued' });
     }
-    return false;
+    return x.kind === 'stop';
   },
   card_delivered: delivery,
   'engine:card_delivered': delivery,
@@ -320,7 +320,9 @@ function place(w: Walk, row: LogRow, s?: Strand) {
     }
     return;
   }
-  // a subagent's rows (the background review: step set, no run) join an open turn but never open one: nothing would close it
+  // the background review's rows stay in the log for the Inspector but are never drawn in the chat
+  if (!s && data(row).step === 'review') return;
+  // a subagent's rows (step set, no run) join an open turn but never open one: nothing would close it
   const k = w.plain ?? (OPENS.has(row.type) && typeof data(row).step !== 'string' ? openPlain(w, row) : undefined);
   if (!k) { w.pieces.push({ type: 'bead', row }); return; }
   k.beads.push(row);

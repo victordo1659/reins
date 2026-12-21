@@ -54,12 +54,13 @@ describe.skipIf(skip)('chat look (W50)', () => {
     add(2, 'memory', { op: 'recall', items: ['a', 'b', 'c', 'd'], tokens: 60 });   // a loose row between the message and the engine (W50 review B1)
     eng(2.5, { type: 'thinking', text: 'I should read the test first.', tokens: 40 });
     add(3, 'note', { text: 'Taking a restore point of the folder first.', wait: true });
-    const calls: Array<[string, Record<string, unknown>, boolean?]> = [
+    const calls: Array<[string, Record<string, unknown>, (boolean | 'stopped')?]> = [
       ['Read', { path: 'src/cart.ts' }],
       ['Grep', { pattern: 'discount\\(.*\\)' }],
       ['Bash', { command: 'git log --oneline -5' }],
       ['Edit', { file_path: 'src/cart.ts' }],
       ['PowerShell', { command: 'npm test' }, true],
+      ['WebFetch', { url: 'https://example.com' }, 'stopped'],   // cut by Stop (W50 F1 B4)
     ];
     let at = 3.5;
     calls.forEach(([tool, input, bad], i) => {
@@ -67,7 +68,7 @@ describe.skipIf(skip)('chat look (W50)', () => {
       eng(at, { type: 'tool_call', id: cid, tool, input, plain: `${tool} line` });
       if (tool === 'Bash') { add(at + 0.1, 'question', { id: 'q1', kind: 'tool', prompt: 'Wants to run git log', callId: cid }); add(at + 0.1, 'answer', { questionId: 'q1', answer: 'y', by: 'auto' }); }
       if (tool === 'Edit') { add(at + 0.1, 'question', { id: 'q2', kind: 'tool', prompt: 'Wants to edit src/cart.ts', callId: cid }); add(at + 0.4, 'answer', { questionId: 'q2', answer: 'y' }); }
-      eng(at + 0.6, { type: 'tool_result', id: cid, tool, output: bad ? '1 failing' : 'ok', ...(bad ? { error: true } : {}) });
+      eng(at + 0.6, { type: 'tool_result', id: cid, tool, output: bad ? '1 failing' : 'ok', ...(bad ? { error: true } : {}), ...(bad === 'stopped' ? { stopped: true } : {}) });
       at += 0.8;
     });
     add(7.2, 'note', { text: 'The hook fmt added a line.' });
@@ -76,6 +77,9 @@ describe.skipIf(skip)('chat look (W50)', () => {
     add(8, 'turn_ended', { text: 'One test fails: the discount is applied twice.', cost: 0.01, stopped: true });
     add(8, 'status', { status: 'idle' });
     add(9, 'turn_ended', { text: '', by: 'review', unknown: true });
+    eng(9.1, { type: 'tool_call', id: 'rv1', tool: 'Read', input: { path: 'x' }, step: 'review' });   // the background review's own rows (W50 F1 B1)
+    eng(9.2, { type: 'tool_result', id: 'rv1', tool: 'Read', output: 'ok', step: 'review' });
+    eng(9.3, { type: 'text', text: 'Nothing to save.', step: 'review' });
     vi.useRealTimers();
 
     browser = await chromium.launch();
@@ -108,6 +112,7 @@ describe.skipIf(skip)('chat look (W50)', () => {
     expect.soft(feed).not.toMatch(/Ran \d/);
     expect.soft(feed).not.toContain('Taking a restore point');
     expect.soft(feed).not.toContain('<1 s');
+    expect.soft(feed.toLowerCase()).not.toContain('nothing to save');
     expect.soft(await log.locator('.sx-nowbar button').count()).toBe(0);
     expect.soft(await log.locator('.row.tool .sx-asked').count()).toBe(1);
     expect.soft(await log.locator('.row.tool .sx-asked').innerText()).toContain('you allowed it');
@@ -116,7 +121,7 @@ describe.skipIf(skip)('chat look (W50)', () => {
     // four kinds, plainly different
     expect.soft(await log.locator('.msg.agent').count()).toBe(1);
     expect.soft(await log.locator('.row.think').count()).toBe(1);
-    expect.soft(await log.locator('.row.tool').count()).toBe(5);
+    expect.soft(await log.locator('.row.tool').count()).toBe(6);
     expect.soft(await log.locator('.sx-reins').count()).toBe(1);
     const agent = await paint('.msg.agent');
     for (const sel of ['.row.think', '.row.tool', '.sx-reins']) expect.soft(await paint(sel), sel).not.toBe(agent);
@@ -126,15 +131,20 @@ describe.skipIf(skip)('chat look (W50)', () => {
     expect.soft(await tools.nth(4).getAttribute('data-state')).toBe('failed');
     expect.soft(await tools.nth(4).innerText()).toContain('✗ failed');
     for (let i = 0; i < 4; i++) expect.soft(await tools.nth(i).innerText(), `row ${i}`).toContain('✓');
+    expect.soft(await tools.nth(5).getAttribute('data-state')).toBe('stopped');
+    expect.soft(await tools.nth(5).innerText()).toContain('stopped ·');
+    expect.soft((feed.match(/failed/g) ?? []).length, 'only the real failure says failed').toBe(1);
+    expect.soft(await log.locator('.chip', { hasText: /^Stop$/ }).count(), 'a Stop chip in the feed').toBe(0);
+    expect.soft(await tools.nth(5).evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).borderLeftColor)).not.toBe(await tools.nth(4).evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).borderLeftColor));
     // icons: each row has one, Read and Bash differ
     const ico = async (i: number) => await tools.nth(i).locator('summary .ico').first().evaluate((el: any) => el.innerHTML);
-    for (let i = 0; i < 5; i++) expect.soft((await ico(i)).length, `icon ${i}`).toBeGreaterThan(0);
+    for (let i = 0; i < 6; i++) expect.soft((await ico(i)).length, `icon ${i}`).toBeGreaterThan(0);
     expect.soft(await ico(0)).not.toBe(await ico(2));
     // the turn head
     expect.soft(await log.locator('.sx-turn').first().innerText()).toMatch(/stopped · 8 s/);
 
     // narrow (the viewport was set above): one line per tool row, cut with an ellipsis
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const sum = tools.nth(i).locator('summary');
       expect.soft((await sum.boundingBox())!.height, `summary ${i}`).toBeLessThanOrEqual(32);
       const cut = await sum.locator('*').evaluateAll((els: any[]) => els.some((e) => e.ownerDocument.defaultView.getComputedStyle(e).textOverflow === 'ellipsis'));
@@ -175,13 +185,14 @@ describe.skipIf(skip)('chat look (W50)', () => {
         const rein = (globalThis as any).document.querySelector('.sx-rein');
         const lines = (globalThis as any).document.querySelectorAll('.sx-working');
         const last = rein?.lastElementChild;
-        return { text: lines[0]?.textContent ?? '', kstate: [...(globalThis as any).document.querySelectorAll('.sx-turn .sx-kstate')].some((n: any) => n.getBoundingClientRect().width > 0), idle: !!(globalThis as any).document.querySelector('.statusbar [data-status="idle"]'), n: lines.length, last: !!last && (last === lines[0] || last.contains(lines[0] ?? null)) };
+        return { text: lines[0]?.textContent ?? '', ended: [...(globalThis as any).document.querySelectorAll('.sx-turn')].some((n: any) => n.textContent.includes('stopped')), kstate: [...(globalThis as any).document.querySelectorAll('.sx-turn .sx-kstate')].some((n: any) => n.getBoundingClientRect().width > 0), idle: !!(globalThis as any).document.querySelector('.statusbar [data-status="idle"]'), n: lines.length, last: !!last && (last === lines[0] || last.contains(lines[0] ?? null)) };
       });
       const elapsed = Date.now() - t0;
       if (elapsed > 300 && s.idle) break;
       if (!s.idle) {
         // after Stop is pressed the turn ends and the line goes; the status bar says idle a moment later
-        if (stopped) { await page.waitForTimeout(100); continue; }
+        // W50 F1 N7: from Stop to the real end (the head says stopped) the working line stays
+        if (stopped) { if (!s.ended && s.n !== 1) bad.push(`${elapsed} ms: after Stop the working line is gone before the turn ended`); await page.waitForTimeout(100); continue; }
         if (s.n !== 1) bad.push(`${elapsed} ms: ${s.n} working lines`);
         else if (!s.last) bad.push(`${elapsed} ms: the working line is not last`);
         if (s.text.includes('wl-marker-7')) bad.push(`${elapsed} ms: the working line repeats the command`);
@@ -192,6 +203,8 @@ describe.skipIf(skip)('chat look (W50)', () => {
           expect.soft(await box.getAttribute('placeholder')).toBe('Steer the agent: it reads this at its next step');
           const kids = await page.locator('.cfoot > *').evaluateAll((els: any[]) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
           for (const h of kids) expect.soft(h).toBeLessThanOrEqual(32);
+          expect.soft(idleH, 'idle composer height at 520 px').toBeLessThanOrEqual(140);
+          expect.soft((await page.locator('.composer').boundingBox())!.height, 'busy composer height at 520 px').toBeLessThanOrEqual(140);
           console.log('cfoot child heights: ' + kids.join(','));
           console.log(`composer height idle/busy at 520 px: ${Math.round(idleH)}/${Math.round((await page.locator('.composer').boundingBox())!.height)}`);
           await shot(page, 'running');
@@ -216,5 +229,7 @@ describe.skipIf(skip)('chat look (W50)', () => {
     expect.soft(rein).not.toContain('done');
     expect.soft(rein.toLowerCase()).not.toContain('nothing to save');
     expect.soft(rein).not.toContain('<1 s');
+    expect.soft(await page.locator('.sx-feed .chip', { hasText: /^Stop$/ }).count(), 'a Stop chip in the feed').toBe(0);
+    expect.soft(rein).not.toContain('failed');
   }, T);
 });

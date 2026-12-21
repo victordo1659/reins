@@ -481,6 +481,21 @@ describe('W50: tool answers, stop, pending, restore wait', () => {
     expect(f.pieces.filter((p) => p.type === 'turn')).toHaveLength(1);
     expect(turn(f).state).toBe('done');
   });
+  it('the review\'s rows (reasoning, tool, answer) draw nothing and open no turn, also when the next message came first', () => {
+    reset();
+    const rv = [eng({ type: 'thinking', tokens: 5, step: 'review' }), eng({ type: 'tool_call', id: 'x', tool: 'Read', input: {}, step: 'review' }), eng({ type: 'text', text: 'Nothing to save.', step: 'review' })];
+    const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: 'hi' }), ...rv]);
+    expect(f.pieces.map((p) => p.type)).toEqual(['note', 'turn']);
+    expect(turn(f).beads).toHaveLength(1);
+    const g = run([msg(50_000), eng({ type: 'text', text: 'again' }), ...rv]);
+    expect(turn(g).beads.every((r) => (r.data as { step?: string }).step !== 'review')).toBe(true);
+  });
+  it('a Stop card draws nothing (the turn\'s stopped line says it)', () => {
+    reset();
+    const f = run([msg(0), call('c1', 1000), plain('card_queued', { card: '', kind: 'stop' }), plain('turn_ended', { text: '', stopped: true })]);
+    expect(kinds(f)).toEqual(['engine']);
+    expect(f.pieces.some((p) => p.type === 'bead' && p.row.type === 'card_queued')).toBe(false);
+  });
   it('a review cost row never closes or charges the next open turn', () => {
     reset();
     const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: '', by: 'review', cost: 0.5 })]);

@@ -1531,7 +1531,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     log('card_queued', { card: text, kind, ...(media.length ? { media } : {}), ...mark });
     // No plain turn is open (a file-trust question, say): nothing to interrupt, so a now card waits like a steer card and moves into the run.
     const hold = () => { if (text || !media.length) queue.push(text); queueMedia.push(...media); };   // a steer of media alone has no text card
-    if (!plainActive) { if (kind !== 'stop') hold(); }
+    if (!plainActive) { if (kind !== 'stop') hold(); else log('note', { text: 'Nothing was running.' }); }
     else if (kind === 'steer') hold();
     else if (kind === 'stop') void applyStop();
     else if (intent) queue.push(text);
@@ -2382,7 +2382,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
     if (!parts.length && (nothing || canSave)) return;   // W50: "nothing to save" is no note
-    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
+    log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
   }
 
   // W40 (spec 2.1, 2.4, 2.5): the learn pass. Two tool-less quiet calls that answer JSON; the code here applies the answer. When it runs: `learnIfDue` below.
