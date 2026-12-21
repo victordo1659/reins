@@ -137,7 +137,8 @@ function make(action: string, name: string, description: string, text: string, f
 function homeDir(name: string, o: Opts): { dir: string } | { refused: string } {
   const s = o.skills.find((k) => k.name === name && k.read && !k.problem && !k.shadowedBy);
   if (!s) return refuse(`There is no skill ${name} that Reins can change. Load it first, or create it.`);
-  if (s.source !== 'home') return refuse(`The skill ${name} is not in the Reins skills folder. Edit its files with your file tools.`);
+  // W52 F1: an imported skill (Hermes, a project folder) is read-only to Reins; never invite editing its files
+  if (s.source !== 'home') return refuse(`This skill is imported read-only from ${s.dir}. Save the lesson as a new Reins skill (reins_skill create) or in memory.`);
   const dir = homeSkillDir(o.home, path.basename(s.dir));
   if (!dir || dir !== real(s.dir)) return refuse(`The skill ${name} is a link or sits outside the Reins skills folder, so Reins does not change it.`);
   return { dir };

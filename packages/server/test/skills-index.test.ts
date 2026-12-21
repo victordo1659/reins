@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetSkills, findSkills, warmSkills } from '../src/skills.js';
 import { watchLoop } from '../src/stall.js';
 import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
+import { repliesOf } from './helpers.js';
 
 afterEach(() => { vi.restoreAllMocks(); return cleanup(); });
 
@@ -75,6 +76,48 @@ describe('a chat on a home with 200 skills', () => {
     expect([...per.values()].filter((n) => n > 1)).toEqual([]);
     expect(reads.length).toBe(afterOpen);          // the messages after the first reply read no skill
     expect(stalls).toEqual([]);                    // the loop was never held for 1 s
+  }, 60_000);
+
+  // W52 F1 (final review non-blocking 1): the counts line, the names block and the pins come from the one list taken at open
+  it('a chat open with two pins lists the playbooks once: half the playbook file reads of a reins_load turn (two listings)', async () => {
+    const w = await bootLoop([{ text: 'a' }, { tools: [{ name: 'reins_load', input: { id: 'skill:zq-report' } }], text: 'b' }]);
+    hermesTree(w.dir, 20);
+    w.store.putSetting('loader.pinned', ['skill:zq-report', 'tool:reins_helpers']);
+    const opened = spyOpens();
+    const one = await w.session();
+    await w.say(one, 'yo');
+    await w.settled(one, 1);
+    const atOpen = playbookReads(opened).length;
+    await w.say(one, 'load it');
+    await w.settled(one, 2);
+    // a message reads none; the load lists twice on purpose, so it sees an item added mid-chat: loadItem resolves the id, and so does the engine's itemOf
+    const loadTurn = playbookReads(opened).length - atOpen;
+    console.log(`playbook file reads at open: ${atOpen}; a reins_load turn: ${loadTurn}`);
+    expect(atOpen).toBeGreaterThan(0);
+    expect(loadTurn).toBe(2 * atOpen);
+    expect(JSON.stringify(w.fake.requests[0])).toContain('Begin your answer with ZQMARK-8812');   // the skill pin still went in
+    // the counts line counts from the list: 20 + zq-report + the two bundled skills, the 6 bundled templates
+    expect(String((w.fake.requests[0]!.body as { system?: unknown }).system)).toMatch(/Installed here: 23 skills, 6 playbooks, \d+ Reins tools, \d+ blocks\./);
+  }, 30_000);
+
+  // W52 F1 (final review non-blocking 2): once the turn holds a reins_load, a tool result reads no playbook file (skillItem looks in the list taken at open)
+  it('tool results after a reins_load read no playbook file', async () => {
+    const turn = async (reads: number) => {
+      const w = await bootLoop();
+      const f = path.join(w.cwd, 'note.txt');   // a file of the chat's folder: no approval question
+      fs.writeFileSync(f, 'hello\n');
+      w.fake.push(...repliesOf({ tools: [{ name: 'reins_load', input: { id: 'skill:zq-report' } }, ...Array.from({ length: reads }, () => ({ name: 'Read', input: { file_path: f } }))], text: 'done' }));
+      hermesTree(w.dir, 20);
+      const one = await w.session();
+      const opened = spyOpens();
+      await w.say(one, 'yo');
+      await w.settled(one, 1);
+      vi.restoreAllMocks();
+      expect(w.rows(one, 'engine').filter((r) => (r.data as { type?: string }).type === 'tool_result')).toHaveLength(reads + 1);
+      return playbookReads(opened).length;
+    };
+    const none = await turn(0);
+    expect(await turn(4)).toBe(none);
   }, 60_000);
 
   it('the keyword hint is on by default and off with the setting', async () => {

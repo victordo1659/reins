@@ -30,7 +30,7 @@ import {
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
-import { Refuse, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
+import { Refuse, SOURCES, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
@@ -574,7 +574,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
-        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark, and once the turn loaded a playbook or skill, reviewDue's hardIn also lists playbook files; a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
+        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark (hardIn looks ids up in the list taken at open, no file read); a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
         if (e.type === 'tool_result' && !run && !reviewHold) reviewSoon(true); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
@@ -961,16 +961,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     mark('skills wait');
     await tools?.ready?.(cwd);   // the skill index is built off this path (and at chat open); the counts line below reads it
     mark('skills ready');
-    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
-    // W52: one list taken here feeds the names block of the prompt and the fit of every message (no disk read on a message). ponytail: an item added mid-chat shows from the next open; reins_find sees it at once.
+    // W52: one list taken here feeds the counts line, the names block, the pins and the fit of every message (no disk read on a message; each playbook file is listed once per open).
+    // ponytail: an item added mid-chat shows from the next open; reins_find sees it at once.
     catalog = tools ? items(findCtx()) : [];
+    // A row with a count given is not listed again (`??` in countsLine); MCP is counted by servers.
+    const counts = tools ? countsLine(findCtx(), { ...Object.fromEntries(SOURCES.map((r) => [r.kind, catalog.filter((i) => i.kind === r.kind).length])), mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
     const pinTexts: string[] = [];
     if (tools) {
       const ctx = findCtx();
       for (const pid of readSetting(store, 'loader.pinned')) {
-        const r = resolve(ctx, pid);
+        const r = resolve(ctx, pid, catalog);
         try {
           if ('error' in r) throw new Refuse('');
           const got = await pinOf(ctx, r.item);
@@ -2293,9 +2295,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let reviewOff = false;
   let reviewHold = false;   // `reins ask`: the review starts when ask says so, not by itself, so ask can print its line and wait
   let reviewStop: (() => Promise<void>) | undefined;
-  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. */
+  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. Looked up in the list taken at open: a tool result reads no playbook file. */
   const skillItem = (itemId: string): boolean => {
-    const r = resolve(findCtx(), itemId);
+    const r = resolve(findCtx(), itemId, catalog);
     if (!('item' in r)) return false;
     const { kind, name } = r.item;
     return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));

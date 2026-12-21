@@ -318,9 +318,11 @@ export async function find(ctx: FindCtx, query: string, kind?: string, limit = F
   return [...out, ...state].join('\n');
 }
 
-/** The item an id names: the exact id, a bare name that only one item has, else a row's pending item (a server still starting). Words when there is none or more than one. */
-export function resolve(ctx: FindCtx, id: string): { item: Item } | { text: string; error: true } {
-  const all = items(ctx);
+/**
+ * The item an id names: the exact id, a bare name that only one item has, else a row's pending item (a server still starting). Words when there is none or more than one.
+ * `all`: a list already taken (the one taken at open), so nothing is listed again.
+ */
+export function resolve(ctx: FindCtx, id: string, all: Item[] = items(ctx)): { item: Item } | { text: string; error: true } {
   let hit = all.filter((i) => i.id === id);
   if (!hit.length) hit = all.filter((i) => i.name === id);
   if (hit.length > 1) return { text: `More than one item is named "${id}": ${hit.map((i) => i.id).join(', ')}. Use the full id.`, error: true };
