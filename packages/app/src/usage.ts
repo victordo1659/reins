@@ -144,7 +144,8 @@ export function hasReplied(rows: LogRow[]): boolean {
   let errored = false;
   for (const r of rows) {
     if (r.type === 'turn_failed') errored = false;
-    else if (r.type === 'turn_ended') { if (!errored) return true; errored = false; }
+    // a row with `by` (a mid-turn review, a learn pass, a cost row) is not the turn's reply
+    else if (r.type === 'turn_ended' && (r.data as { by?: unknown } | null)?.by === undefined) { if (!errored) return true; errored = false; }
     else if (r.type === 'engine' && (r.data as { type?: string; step?: unknown } | null)?.type === 'error' && typeof (r.data as { step?: unknown }).step !== 'string') errored = true;
   }
   return false;

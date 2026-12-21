@@ -69,9 +69,9 @@ Check memory first with its search tool. Then store 1 to 3 lasting findings with
 const NOT_THESE = `Do not save: a one-off fact or step of this task, what a command printed, finished work, a guess the chat never proved, thanks or filler, or any secret or key. Not a setup failure the user can fix (a missing program, an unset key); save the fix instead, if one was found. Not a claim that a tool does not work. Not an error that went away on a retry; the retry is the lesson. Not attempts that never worked: if no working way was found, save nothing. Facts about one project go to memory, not to a skill.`;
 
 /** The review agent's prompt. `canSave` false: no save is allowed, so changes are written as text. */
-export function reviewPrompt(o: { skill: boolean; memory: boolean; memTools?: string[]; canSave: boolean; chat: string }): string {
+export function reviewPrompt(o: { skill: boolean; memory: boolean; memTools?: string[]; canSave: boolean; mid?: boolean; chat: string }): string {
   const parts = [
-    'You are a background reviewer. The chat below just ended a turn. Nobody is waiting for you and you cannot ask the user anything, so never ask. Your tools are only reins_find, reins_load, reins_skill' + (o.memory ? ` and the memory tools${o.memTools?.length ? ` (${o.memTools.join(', ')})` : ''}` : '') + '. You have no file or shell tools.',
+    `You are a background reviewer. The chat below ${o.mid ? 'is still in a long turn; review what it has done so far' : 'just ended a turn'}. Nobody is waiting for you and you cannot ask the user anything, so never ask. Your tools are only reins_find, reins_load, reins_skill` + (o.memory ? ` and the memory tools${o.memTools?.length ? ` (${o.memTools.join(', ')})` : ''}` : '') + '. You have no file or shell tools.',
     o.skill ? SKILLS : '',
     o.memory ? MEMORY : '',
     NOT_THESE,

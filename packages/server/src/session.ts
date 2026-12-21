@@ -27,10 +27,10 @@ import { isUnder } from './loop/paths.js';
 import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, denyFor, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
-  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookFor, playbookLookup, roleSpecs, usableSkills, type Playbook,
+  capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
 } from './agent-tools.js';
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
-import { Refuse, callOf, countsLine, find, hintOf, items, loadItem, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
+import { Refuse, SOURCES, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
 import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
@@ -573,7 +573,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
       onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
-      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); } },
+      onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
+        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark (hardIn looks ids up in the list taken at open, no file read); a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
+        if (e.type === 'tool_result' && !run && !reviewHold) reviewSoon(true); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
@@ -959,14 +961,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     mark('skills wait');
     await tools?.ready?.(cwd);   // the skill index is built off this path (and at chat open); the counts line below reads it
     mark('skills ready');
-    const counts = tools ? countsLine(findCtx(), { mcp: tools.mcpLabels() }) : '';
+    // W52: one list taken here feeds the counts line, the names block, the pins and the fit of every message (no disk read on a message; each playbook file is listed once per open).
+    // ponytail: an item added mid-chat shows from the next open; reins_find sees it at once.
+    catalog = tools ? items(findCtx()) : [];
+    // A row with a count given is not listed again (`??` in countsLine); MCP is counted by servers.
+    const counts = tools ? countsLine(findCtx(), { ...Object.fromEntries(SOURCES.map((r) => [r.kind, catalog.filter((i) => i.kind === r.kind).length])), mcp: tools.mcpLabels() }) : '';
     // Pins (W27): read here only, so the tool list and the start text are the same all chat. A spec joins the tool list, a text joins the counts slot; a pin that is not there now gets a note.
     const pinSpecs: AgentToolSpec[] = [];
     const pinTexts: string[] = [];
     if (tools) {
       const ctx = findCtx();
       for (const pid of readSetting(store, 'loader.pinned')) {
-        const r = resolve(ctx, pid);
+        const r = resolve(ctx, pid, catalog);
         try {
           if ('error' in r) throw new Refuse('');
           const got = await pinOf(ctx, r.item);
@@ -985,7 +991,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       cwd, ...(sid ? { sessionId: sid } : {}),
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
-      ...(counts || pinTexts.length ? { skills: [counts, ...pinTexts].filter(Boolean).join('\n\n') } : {}),
+      ...(counts || pinTexts.length ? { skills: [counts, namesBlock(catalog), ...pinTexts].filter(Boolean).join('\n\n') } : {}),
       ...(block?.text ? { memory: block.text } : {}),
       // A chat's own tools: reins_memory only with the memory files, the loader only with `deps.agentTools`. The backend's tools come with the engine's `hostConfig`, so a memory chat gets the callback too.
       ...(tools || (!fenced && (files || deps.memory)) ? { onAgentTool: agentCall } : {}),
@@ -1240,7 +1246,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const compactCall = (s: EngineSession) => s.compact!();
-  const givenPlaybooks = new Set<string>();
   // A playbook's saved files are shown as a copy in the tmp dir (outside every Reins home and the project, so the shell does not refuse the path). One copy per playbook per chat, made when the files are first shown.
   // The dir is private to this chat and user (mkdtemp makes it 0700 with a name nobody can guess or pre-create), made on the first copy and removed on close.
   let workDir: string | undefined;
@@ -1255,7 +1260,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   });
   // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
   const loaded = new Set<string>();
-  const suggested = new Set<string>();
+  /** The installed items taken at open (W52): the names block and the fit of each message read this list. */
+  let catalog: Item[] = [];
   /** The message that starts this plain turn was written by Reins, not the user: no suggestions on it. */
   let reinsWrote = false;
   /** The skills the user attached to the message that starts the next plain turn; taken by that turn (`turnWithAutoCompress`). */
@@ -1361,23 +1367,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       sent = m;
       mark('memory');
     }
-    // A saved playbook that fits the message comes with it, once per chat (plain chat only: a run has its own prompt).
+    // The installed items that best fit the user's own words (W26, W52): a note in front of this message, never in the system block, ranked over the list taken at open.
+    // Not for a message Reins wrote, and never for an item that is loaded or attached (plain chat only: a run has its own prompt). An item shown before shows again when it still fits.
     const plainTools = !run && deps.agentTools && !deps.parallel?.fenced(id) ? deps.agentTools : undefined;
     const hints = plainTools && readSetting(store, 'suggest.onMessage');
-    const fit = hints ? playbookFor(text, withWork(plainTools.workflows(cwd)), givenPlaybooks) : undefined;
-    if (fit) {
-      givenPlaybooks.add(fit.id);
-      sent = `${fit.note}\n\n---\n\n${sent}`;
-      log('note', { text: `Saved playbook ${fit.id} fits this message: its steps were sent with it.` }, runId);
-    }
-    // The installed items that fit the user's own words (W26), with the search of reins_find: a note in front of this message, never in the system block. Not for a message
-    // Reins wrote, and never for an item that is loaded, attached, given above or already suggested (the note stays in the history, so saying it again only costs tokens).
     if (hints && !reinsWrote) {
-      const skip = new Set([...loaded, ...suggested, ...attach.map((k) => `skill:${k.name}`), ...[...givenPlaybooks].map((p) => `playbook:${p}`)]);
-      const hits = suggest(text, items(findCtx()), skip);
+      const skip = new Set([...loaded, ...attach.map((k) => `skill:${k.name}`)]);
+      const hits = fits(text, catalog, skip);
       if (hits.length) {
-        for (const h of hits) suggested.add(h.id);
-        sent = `${hintOf(hits)}\n\n---\n\n${sent}`;
+        sent = `${hintOf(hits, new Set(catalog.filter((i) => i.kind === 'skill').map((i) => i.name)))}\n\n---\n\n${sent}`;
         log('note', { text: suggestNote(hits) }, runId);
       }
     }
@@ -2297,9 +2295,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let reviewOff = false;
   let reviewHold = false;   // `reins ask`: the review starts when ask says so, not by itself, so ask can print its line and wait
   let reviewStop: (() => Promise<void>) | undefined;
-  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. */
+  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. Looked up in the list taken at open: a tool result reads no playbook file. */
   const skillItem = (itemId: string): boolean => {
-    const r = resolve(findCtx(), itemId);
+    const r = resolve(findCtx(), itemId, catalog);
     if (!('item' in r)) return false;
     const { kind, name } = r.item;
     return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));
@@ -2312,12 +2310,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return dueOf(rows, { every: readSetting(store, 'reviewEvery'), memoryOn: hosted.size > 0, hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
   }
   /** Starts a review when one is due; true while one runs. */
-  function reviewSoon(): boolean {
+  function reviewSoon(mid = false): boolean {
     const due = reviewDue();
     if (due) {
       reviewMark = store.readLog(id, reviewMark).at(-1)?.seq ?? reviewMark;
-      inSlot(runReview(due).then(() => learnIfDue()));   // W40: the learn pass follows the review, in the same slot
-    } else if (!reviewing) {
+      inSlot(runReview(due, mid).then(() => (mid ? undefined : learnIfDue())));   // W40: the learn pass follows the review, in the same slot; W52: not after a mid-turn one
+    } else if (!reviewing && !mid) {
       const pass = learnIfDue();
       if (pass) inSlot(pass);
     }
@@ -2327,7 +2325,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function inSlot(work: Promise<unknown>): void {
     reviewing = work.then(() => {}).catch(() => {}).finally(() => { reviewing = undefined; reviewStop = undefined; });
   }
-  async function runReview(due: { skill: boolean; memory: boolean }): Promise<void> {
+  async function runReview(due: { skill: boolean; memory: boolean }, mid = false): Promise<void> {
     const from = store.readLog(id).at(-1)?.seq ?? 0;
     const canSave = ownFence || autoOn();   // as the agent's own saves: no card, because nobody is waiting
     const ac = new AbortController();
@@ -2364,7 +2362,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         },
       });
       if (ac.signal.aborted) return;
-      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, chat: transcript(store.readLog(id), redactText) }));
+      const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, mid, chat: transcript(store.readLog(id), redactText) }));
       answer = r.text.trim();
       paid = r;
     } catch (e) {

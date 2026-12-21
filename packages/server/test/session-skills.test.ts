@@ -85,12 +85,12 @@ describe('skills in a chat: the counts line and the loader', () => {
     await first(w);
     expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
     expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 Reins tools, 1 block\. None is loaded\./);
-    expect(w.opens[0]!.skills).not.toContain('release-notes');
+    expect(w.opens[0]!.skills).toContain('release-notes');   // W52: the names block lists it; hidden-one is userOnly and stays out
     expect(w.opens[0]!.skills).not.toContain('hidden-one');
     const none = await setup({ skills: false });
     await first(none);
     expect(names(none.opens[0]!)).toContain('reins_load');
-    expect(none.opens[0]!.skills).not.toMatch(/skill/);
+    expect(none.opens[0]!.skills).not.toMatch(/\d skills?|Skills:/);   // the names block's rule says "a skill", so check the count and the row
   });
 
   it('find and load never ask, even with auto-approve off, and the card words of the load hold the id', async () => {

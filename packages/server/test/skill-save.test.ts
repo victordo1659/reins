@@ -222,7 +222,8 @@ describe('patch', () => {
     fs.mkdirSync(path.join(cwd, '.agents', 'skills', 'ps'), { recursive: true });
     const pmd = '---\nname: ps\ndescription: P.\n---\nbody\n';
     fs.writeFileSync(path.join(cwd, '.agents', 'skills', 'ps', 'SKILL.md'), pmd);
-    expect(refused(run({ action: 'patch', name: 'ps', old_text: 'body', text: 'x' }))).toMatch(/not in the Reins skills folder/);
+    // W52 F1: an imported skill is read-only; the words never invite editing its files
+    expect(refused(run({ action: 'patch', name: 'ps', old_text: 'body', text: 'x' }))).toBe(`This skill is imported read-only from ${path.join(cwd, '.agents', 'skills', 'ps')}. Save the lesson as a new Reins skill (reins_skill create) or in memory.`);
     expect(fs.readFileSync(path.join(cwd, '.agents', 'skills', 'ps', 'SKILL.md'), 'utf8')).toBe(pmd);
     seed('ok');
     for (const file of ['../x', 'C:x', 'a\\b', 'scripts/nul.txt', '/etc/x']) expect(refused(run({ action: 'patch', name: 'ok', old_text: 'a', text: 'b', file })), file).toMatch(/relative path|Windows/);

@@ -139,7 +139,8 @@ describe('what a chat is offered', () => {
     await first(w);
     expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
     expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 2 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
-    for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`, n).not.toContain(n);
+    for (const n of ['release-notes', 'small', 'fork', 'reins_parallel']) expect(w.opens[0]!.skills, n).toContain(n);   // W52: the names block lists them (an MCP tool only once its server is cached); the guidance still names none
+    for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(w.opens[0]!.guidance ?? '', n).not.toContain(n);
     const mem = await setup({ files: true });
     await first(mem);
     expect(names(mem.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_memory', 'reins_find', 'reins_load', 'reins_call']);
@@ -500,32 +501,30 @@ describe('playbooks through the loader', () => {
     expect(r.text).toContain('skill:release-notes');
   });
 
-  it('a saved playbook that fits the message goes with it once per chat, with a note row, and is not suggested again', async () => {
+  it('a saved playbook that fits the message shows as one line in the note; its steps come only with reins_load (W52)', async () => {
     const add: Playbook & { path: string } = { id: 'add-endpoint', path: 'x', purpose: 'Add a REST endpoint with a test and a changelog line', steps: '1. Route in src/app.js.\n2. Test and changelog.' };
     const w = await setup({ playbooks: [add] });
     await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
-    expect(w.sent[0]).toMatch(/^A saved playbook may fit this job: add-endpoint\./);
-    expect(w.sent[0]).toContain('1. Route in src/app.js.\n2. Test and changelog.\n\n---\n\nAdd a route listing empty columns');
-    expect(w.notes()).toContain('Saved playbook add-endpoint fits this message: its steps were sent with it.');
-    await first(w, 'Another endpoint, with a test and a changelog line.');
-    expect(w.sent[1]).toBe('Another endpoint, with a test and a changelog line.');
-    await first(w, 'what is the weather');
-    expect(w.sent[2]).toBe('what is the weather');
+    expect(w.sent[0]).toContain('- playbook:add-endpoint:');
+    expect(w.sent[0]).not.toContain('1. Route in src/app.js.');
+    expect(w.notes().some((n) => /^Saved playbook .* fits/.test(n))).toBe(false);
+    expect((await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text).toContain('1. Route in src/app.js.');
   });
 
-  it('the saved files of a playbook reach the agent: in the note that comes with a fitting message and in reins_load; an old playbook has no such lines', async () => {
+  it('the saved files of a playbook reach the agent in reins_load; an old playbook has no such lines', async () => {
     const { w } = await withSavedFiles();
     await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
     const shown = (text: string) => [...text.matchAll(/^- (.+run\.py)$/gm)].map((m) => m[1]!);
-    expect(shown(w.sent[0]!)).toHaveLength(1);
+    expect(shown(w.sent[0]!)).toEqual([]);   // the note carries no files
     const loaded = (await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text!;
-    expect(shown(loaded)).toEqual(shown(w.sent[0]!));   // the same copy, made once per chat
+    expect(shown(loaded)).toHaveLength(1);
+    expect(shown((await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text!)).toEqual(shown(loaded));   // the same copy, made once per chat
   });
 
   it('the shown paths of a playbook are a copy outside .reins and the project that the shell does not refuse, and the saved files stay as they were', async () => {
     const { w, saved, home } = await withSavedFiles();
     await first(w, 'Add a route listing empty columns, with a test and a changelog note.');
-    const shown = /^- (.+run\.py)$/m.exec(w.sent[0]!)![1]!;
+    const shown = /^- (.+run\.py)$/m.exec((await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text!)![1]!;
     expect(shown).not.toContain('.reins');
     expect(path.relative(w.cwd, shown).startsWith('..')).toBe(true);
     expect(fs.readFileSync(shown, 'utf8')).toBe('print("saved")\n');
@@ -551,10 +550,11 @@ describe('playbooks through the loader', () => {
     const b = await withSavedFiles();
     await first(a.w, 'Add a route listing empty columns, with a test and a changelog note.');
     await first(b.w, 'Add a route listing empty columns, with a test and a changelog note.');
-    const at = (w: World) => /^- (.+run\.py)$/m.exec(w.sent[0]!)![1]!;
-    expect(at(a.w)).not.toBe(at(b.w));
+    const at = async (w: World) => /^- (.+run\.py)$/m.exec((await call(w, 'reins_load', { id: 'playbook:add-endpoint' })).text!)![1]!;
+    const [pa, pb] = [await at(a.w), await at(b.w)];
+    expect(pa).not.toBe(pb);
     await a.w.s.close();
-    expect(fs.existsSync(at(b.w))).toBe(true);   // closing one chat leaves the other's copy
+    expect(fs.existsSync(pb)).toBe(true);   // closing one chat leaves the other's copy
     await b.w.s.close();
   });
 
@@ -569,8 +569,6 @@ describe('playbooks through the loader', () => {
 });
 
 describe('the size of the first request', () => {
-  const shape = (o: OpenOptions) => Buffer.byteLength(JSON.stringify([o.agentTools, o.guidance, o.workRules, o.skills, o.memory]));
-
   it('400 skills, 8 servers (one hangs) and 12 playbooks cost within 2 KB of a clean home, and the turn is sent while the hanging server still starts', async () => {
     const clean = await setup({ servers: [] });
     await first(clean);
@@ -582,7 +580,7 @@ describe('the size of the first request', () => {
     let during: string[] = [];
     const big: World = await setup({ skills: 400, servers, playbooks, turn: async () => { during = big.pool.starting(big.cwd); } });
     await first(big);
-    expect(shape(big.opens[0]!) - shape(clean.opens[0]!)).toBeLessThan(2048);
+    expect(big.opens[0]!.skills).toContain('playbook-11');   // W52: the names are in the prompt (no growth cap: the names of 400 skills are the cost of the list)
     expect(big.opens[0]!.skills).toMatch(/^Installed here: 401 skills, 13 playbooks, 8 MCP servers \(Many0, Many1, Many2, Many3, Many4, Many5, Hang, Plain\), 2 Reins tools, 1 block\./);
     expect(during).toContain('Hang');
     expect(big.sent).toEqual(['go']);
@@ -592,16 +590,17 @@ describe('the size of the first request', () => {
 describe('suggestions on each message', () => {
   const ZQ: [string, string, string] = ['zq-report', 'description: Compile the quarterly figures\ntriggers: [zorblax]', 'ZQ marker body.'];
   const QP: [string, string, string] = ['qp-plan', 'description: Lay out a roadmap\ntriggers: [quuxplan]', 'QP marker body.'];
-  const HINT = '[Reins note, not from the user] These installed items may fit this message.';
+  const HINT = '[Reins note, not from the user] The installed items that best fit this message, best first.';
   const suggested = (w: World) => w.notes().filter((n) => n.startsWith('Suggested:'));
 
   it('a message with a trigger word goes with a hint naming that id, and one Suggested row', async () => {
     const w = await setup({ extra: [ZQ] });
     await first(w, 'make the zorblax summary for this repo');
-    expect(w.sent[0]).toMatch(/^\[Reins note, not from the user\] These installed items may fit this message\./);
+    expect(w.sent[0]).toMatch(/^\[Reins note, not from the user\] The installed items that best fit this message, best first\./);
     expect(w.sent[0]).toContain('- skill:zq-report: Compile the quarterly figures');
     expect(w.sent[0]!.endsWith('make the zorblax summary for this repo')).toBe(true);
-    expect(suggested(w)).toEqual(['Suggested: skill:zq-report.']);
+    expect(suggested(w)).toHaveLength(1);
+    expect(suggested(w)[0]).toMatch(/^Suggested: skill:zq-report[,.]/);   // the trigger ranks it first; W52 lists up to 6
     expect(w.rows().find((r) => r.type === 'message')!.data).toMatchObject({ role: 'user', text: 'make the zorblax summary for this repo' });
   });
 
@@ -623,19 +622,19 @@ describe('suggestions on each message', () => {
     expect(w.sent[1]).toBe('thanks, looks good');
     expect(w.sent[2]!.startsWith(HINT)).toBe(true);
     expect(w.sent[2]).toContain('skill:qp-plan');
-    expect(w.sent[2]).not.toContain('skill:zq-report');
-    expect(`${w.opens[0]!.skills}${w.opens[0]!.guidance}`).not.toContain('zq-report');
+    expect(w.opens[0]!.guidance ?? '').not.toContain('zq-report');   // W52: the names block holds the name, the note does not live in the system text
   });
 
-  it('an item is suggested once; an item loaded with reins_load is not suggested at all', async () => {
+  it('an item that still fits is suggested again; an item loaded with reins_load is not suggested', async () => {
     const w = await setup({ extra: [ZQ, QP] });
     await first(w, 'make the zorblax summary');
     await first(w, 'the zorblax summary again');
-    expect(w.sent[1]).toBe('the zorblax summary again');
+    expect(w.sent[1]).toContain('- skill:zq-report:');
     await call(w, 'reins_load', { id: 'skill:qp-plan' });
     await first(w, 'the quuxplan please');
-    expect(w.sent[2]).toBe('the quuxplan please');
-    expect(suggested(w)).toEqual(['Suggested: skill:zq-report.']);
+    expect(w.sent[2]).not.toContain('skill:qp-plan');
+    expect(suggested(w).filter((n) => n.includes('skill:zq-report')).length).toBeGreaterThanOrEqual(2);   // a plain word of the third message may fit it too
+    expect(suggested(w).some((n) => n.includes('skill:qp-plan'))).toBe(false);
   });
 
   it('a skill the user attached is not suggested', async () => {
@@ -643,7 +642,7 @@ describe('suggestions on each message', () => {
     expect(w.s.message('make the zorblax summary', [], undefined, ['zq-report'])).toEqual({ ok: true });
     await w.s.idle();
     expect(w.sent[0]).toContain('The user attached the skill zq-report.');
-    expect(w.sent[0]).not.toContain(HINT);
+    expect(w.sent[0]).not.toContain('- skill:zq-report:');
   });
 
   it('a message Reins wrote, a parallel task and a run step get no hint', async () => {

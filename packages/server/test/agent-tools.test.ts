@@ -192,8 +192,8 @@ describe('the agent tools', () => {
     const pb = await world([[turn(step('reins_run_playbook', { name: 'big' }))]], { auto: true, cap: 2, files });
     await pb.say('go');
     const opened = pb.engines[0]!.opens[0]!;
-    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);   // the prompt holds a count, never a playbook name
-    expect(opened.skills).not.toContain('small');
+    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);   // the prompt holds a count, and (W52) the names block holds the playbook names
+    expect(opened.skills).toContain('small');
     expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
     expect(pb.words()).toEqual([expect.stringMatching(/spending limit has \$2 left, and this needs up to \$6/)]);
     expect(pb.rows('message').filter((r) => (r.data as { template?: string }).template !== undefined)).toEqual([]);
@@ -462,7 +462,7 @@ describe('the agent tools', () => {
     }
   });
 
-  it('12: the prompt names no playbook and holds one counts line under 1 KB; reins_find finds one by words and never a broken one', async () => {
+  it('12: the prompt names every playbook (W52) and holds one counts line; reins_find finds one by words and never a broken one', async () => {
     const files: Record<string, string> = { '.reins/workflows/broken.reins.md': 'not a playbook', '.reins/workflows/big.reins.md': PLAY(6) };
     for (let i = 0; i < 80; i++) files[`.reins/workflows/${'p'.repeat(30)}${i}.reins.md`] = PLAY();
     const w = await world([[turn(step('reins_find', { query: 'big' }), step('reins_find', { query: 'broken' }))]], { auto: true, files });
@@ -470,8 +470,7 @@ describe('the agent tools', () => {
     const opened = w.engines[0]!.opens[0]!;
     expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
     expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);
-    expect(Buffer.byteLength(opened.skills!)).toBeLessThan(1024);
-    expect(opened.skills).not.toContain('ppp');
+    expect(opened.skills).toContain('ppp');   // W52: the names are listed, none cut
     expect(w.words()[0]).toContain('playbook:big: ');   // no chat cap, so a playbook with its own $6 budget is found
     expect(w.words()[1]).not.toContain('playbook:broken');
     expect(w.rows('question')).toEqual([]);

@@ -61,7 +61,8 @@ export function recover(store: Store, past?: BgItem[]): number {
     }
 
     const m = lastIndex((r) => r.type === 'message' && !data(r).tags?.length);
-    if (m >= 0 && !rows.slice(m + 1).some((r) => r.type === 'turn_ended' || r.type === 'turn_failed')) {
+    // W52 F1 B1: a mid-turn review (or a learn pass) logs its own turn_ended inside the running turn; that row is not the turn's end
+    if (m >= 0 && !rows.slice(m + 1).some((r) => (r.type === 'turn_ended' && data(r).by !== 'review' && data(r).by !== 'learn') || r.type === 'turn_failed')) {
       add('turn_failed', { error: 'server restarted' });
     }
 

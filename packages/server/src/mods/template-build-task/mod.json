@@ -1,0 +1,10 @@
+{
+  "reins": 1,
+  "id": "template-build-task",
+  "kind": "template",
+  "version": "1.0.0",
+  "label": "Build a task",
+  "description": "Builds one task: tests first, then the code, then the affected tests and the typecheck, then a short report.",
+  "order": 35,
+  "file": "build-task.reins.md"
+}

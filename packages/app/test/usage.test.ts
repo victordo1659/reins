@@ -225,6 +225,12 @@ describe('hasReplied', () => {
     // a failed turn ends the error's turn: the error before it does not follow into the next reply
     expect(hasReplied([err(), row('turn_failed', { error: 'x' }), ended()])).toBe(true);
   });
+  it('a turn_ended with `by` (a mid-turn review, a learn pass, a cost row) is not a reply', () => {
+    for (const by of ['review', 'learn', 'cost']) expect(hasReplied([row('turn_ended', { text: '', by })]), by).toBe(false);
+    // and it does not end the turn: an error before it still belongs to the turn it sits in
+    expect(hasReplied([err(), row('turn_ended', { text: '', by: 'review' }), ended()])).toBe(false);
+    expect(hasReplied([row('turn_ended', { text: '', by: 'review' }), ended()])).toBe(true);
+  });
 });
 
 describe('pickerBlock', () => {
