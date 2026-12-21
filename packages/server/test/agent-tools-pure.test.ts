@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, playbookFor, saveCheck, stepsIn,
+  AGENT_TOOL_SPECS, FIXED_TOOLS, TEMPLATE_NAME, checkTasks, usableSkills, contextOf, costLine, playbookLookup, playbookFile, playbookFor, saveCheck, stepsIn, skillsIn,
   HELPERS_LIMITS, PARALLEL_LIMITS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   roleSpecs, type Playbook,
 } from '../src/agent-tools.js';
@@ -217,6 +217,11 @@ describe('playbook steps', () => {
     const file = '---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> 1. Route in src/app.js.\n';
     expect(stepsIn(file)).toBe('Add a REST endpoint.\n\n1. Route in src/app.js.');
     expect(stepsIn('> ' + 'x'.repeat(2100))!.endsWith(' (cut)')).toBe(true);
+  });
+
+  it('skillsIn reads every skills: line once, in order', () => {
+    expect(skillsIn('## phase a\nskills: x, y\n> go\n## phase b\nskills: y, z\n')).toEqual(['x', 'y', 'z']);
+    expect(skillsIn('> no skills')).toEqual([]);
   });
 });
 

@@ -324,6 +324,12 @@ export const stepsIn = (text: string): string | undefined => {
   const s = lines.join('\n').trim();
   return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
 };
+/** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
+export const skillsIn = (text: string): string[] => {
+  const out: string[] = [];
+  for (const m of text.matchAll(/^skills:[ \t]*(.+)$/gm)) for (const n of m[1]!.split(',').map((s) => s.trim()).filter(Boolean)) if (!out.includes(n)) out.push(n);
+  return out;
+};
 
 const fits = (p: Playbook, left: number | undefined) => left === undefined || p.usd === undefined || p.usd <= left;
 

@@ -158,7 +158,7 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   it('12: templates list, fill, refuse a bad name, and start a run from one', async () => {
     const { w, id } = await world();
     const list = await w.api('GET', '/api/templates');
-    expect(list.json.templates.map((t: { id: string }) => t.id).sort()).toEqual(['template-add-feature', 'template-blank', 'template-explain', 'template-fix-tests']);
+    expect(list.json.templates.map((t: { id: string }) => t.id).sort()).toEqual(['template-add-feature', 'template-blank', 'template-build-task', 'template-explain', 'template-fix-tests', 'template-milestone']);
     const t = await w.api('GET', '/api/templates/template-blank?name=my-flow');
     expect(t.status).toBe(200);
     expect(String(t.json.text)).toContain('name: my-flow');
