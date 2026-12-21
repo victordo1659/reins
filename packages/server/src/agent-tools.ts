@@ -66,7 +66,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_helpers',
     words: 'Give these parts to helpers: {tasks}.',
-    description: 'Hand 2 to 6 separate parts of this job to helpers that run at once in this folder; their short answers come back here. Use it when the parts need nothing from each other and each takes many tool calls, or for a wide search across many files or areas, and always when the user asks for subagents or parallel work. Do small or linked work yourself. `files` is the only files a helper may write; without it a helper only reads (Read, Grep, Glob) and runs no commands. Shared files are yours: change them after.',
+    description: 'Hand 2 to 6 separate parts of this job to helpers that run at once in this folder; their short answers come back here. Use it for parts that need nothing from each other and take many tool calls, for a wide search, and whenever the user asks for subagents or parallel work. `files` is all a helper may write; without it a helper only reads. Shared files are yours: change them after.',
     schema: closed({
       tasks: {
         type: 'array',
@@ -88,7 +88,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_skill',
     words: 'Save to the skill {name} ({action}).',
-    description: 'Save know-how as a skill so later chats and other agents can use it. create: a new skill (name, description, text is the SKILL.md body). patch: fix a skill in place (old_text is a unique part of the file, text replaces it; file for another file of the skill). file: add or replace a file under references/, templates/, scripts/ or assets/. playbook: save a large job whose steps fit the blocks as a skill Reins can also run (text is the steps in plain Markdown, files the scripts you wrote). Save only what lasts: a method that worked, a pitfall and its fix. When a skill you loaded was wrong or missed a step, patch it. No secrets.',
+    description: 'Save know-how as a skill for later chats. create: a new skill (text is the SKILL.md body). patch: fix a skill (old_text is a unique part, text replaces it). file: add a file under references/, templates/, scripts/ or assets/. playbook: a large job as a skill Reins can run (text is the steps, files the scripts). Save only what lasts. Patch a skill that was wrong. No secrets.',
     schema: closed({
       action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },
       name: { type: 'string', description: 'Skill name, lower case with dashes.' },
@@ -103,7 +103,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     name: 'reins_memory',
     readOnly: true,
     words: 'Change the memory files.',
-    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences (a few lines); facts, decisions, findings and history go to the memory store tool when the chat has one, never both. user: about the user, every project. project: this project. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. All changes apply together or none do. Put all of a turn\'s changes in one call.',
+    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences; facts, decisions and history go to the memory store tool when the chat has one, never both. user: every project. project: this one. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. One call per turn.',
     schema: closed({
       ops: {
         type: 'array',

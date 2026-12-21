@@ -91,6 +91,8 @@ describe('reins "<prompt>" with a run', () => {
     const r = reins(['build three libs'], f);
     await autoApprove(home);
     await until(() => r.armed() >= 2, 60_000);
+    // the press must come after the tasks have really started (a request that opens with their own prompt is in the fake's requests; the parent's request only quotes it), not when the follow arms: a task still getting its folder ready is stopped as never started
+    await until(() => TASKS.filter((t) => { const mine = JSON.stringify(`step 1 of 1: prompt]\n\n${t.prompt}`).slice(1, -1); return f.fake.requests.some((q) => (JSON.stringify(q.body) ?? '').includes(mine)); }).length >= 2, 60_000);
     r.press();
     expect(await r.done).toBe(0);   // the run's end: every task stopped, nothing merged
     expect(r.said.out.match(/Stopping the tasks\./g)).toHaveLength(1);

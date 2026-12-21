@@ -21,7 +21,7 @@ const isSlots = (v: unknown) => isLimit(v) && Number.isInteger(v.min) && Number.
 const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10;
 const noControl = (s: string) => [...s].every((c) => c.charCodeAt(0) > 31 && c.charCodeAt(0) !== 127);
 const isMoney = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-/** The tools `loader.pinned` holds by default and that the one-time merge adds to a list saved before W32. */
+/** The two web tools W32 pinned by default; the one-time drop removes them from a saved list. */
 export const WEB_PINS = ['tool:web_search', 'tool:web_fetch'] as const;
 // ponytail: the estimate uses the provider file's measured price table, else catalog prices; both can go stale; a model with no price is refused.
 export const SETTINGS = {
@@ -49,6 +49,8 @@ export const SETTINGS = {
   review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   reviewEvery: { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
+  // W49 F1 (owner: load a skill only when it is needed, by call): off, a message reads no skill. On, the items and saved playbooks that fit its words are suggested in a note before it, which scans the skills on every message.
+  'suggest.onMessage': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W40: learning from the owner's corrections. A day is since local midnight: lessons saved, passes started, known spend (USD).
   'learn.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // 0 is no limit (the owner's rule: no caps unless the user sets one).
@@ -106,7 +108,7 @@ export const SETTINGS = {
   'memory.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'memory.scope': { default: 'project' as const, valid: (v: unknown) => v === 'project' },
   'memory.alwaysTokens': { default: 1000, valid: Number.isInteger },
-  'memory.turnTokens': { default: 2000, valid: Number.isInteger },
+  'memory.turnTokens': { default: 0, valid: Number.isInteger },
   'memory.recallItems': { default: 5, valid: Number.isInteger },
   'memory.timeoutMs': { default: 10_000, valid: Number.isInteger },   // memory recall takes 0.5 to 2 s on Windows even when empty
   'memory.idleMinutes': { default: 30, valid: Number.isInteger },
@@ -136,12 +138,12 @@ export const SETTINGS = {
     valid: (v: unknown) => Array.isArray(v) && v.length <= 200 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 400 && noControl(s)),
   },
   // W27: items always loaded in a new chat, one `<kind>:<name>` per entry (read at open only).
-  // W32: the web tools are pinned by default; `loader.webPinned` records that they were added once to a list saved before.
+  // W49: nothing is pinned by default; `loader.webPinsDropped` records that the two web pins W32 added were removed once from a saved list.
   'loader.pinned': {
-    default: [...WEB_PINS],
+    default: [] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 20 && v.every((s) => typeof s === 'string' && s.length <= 200 && /^[^\s:]+:\S+$/.test(s) && noControl(s)),
   },
-  'loader.webPinned': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
+  'loader.webPinsDropped': { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W32: one auto-approve for every chat, run and scheduled job (A1 wires the readers).
   autoApprove: { default: false, valid: (v: unknown) => typeof v === 'boolean' },
   // W32: the desktop app starts hidden at login and keeps running in the tray when its window is closed.
@@ -189,6 +191,9 @@ export const SETTINGS = {
   'fetch.digest': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   // W33 background work: a finished item wakes its chat; 0 minutes = no limit on a background command.
   'bg.wake': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
+  // W49 T9: a model or tool call with no output shows "No output for N s" after showSecs; after stopSecs it is stopped and the agent is told. 0 = never stop. No limit on total time.
+  'silence.showSecs': { default: 40, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  'silence.stopSecs': { default: 600, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   'bg.maxMinutes': { default: 0, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   // W33 browser: '' = Reins starts its own; show = a visible window; idleMinutes: the browser closes after that long unused.
   'browser.cdpUrl': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 && noControl(v) },
@@ -210,18 +215,18 @@ export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: 
 }
 
 /**
- * Once: a pin list saved before W32 gets the two web tools (as many as fit under the 20-pin cap; nothing the user saved is dropped), then
- * `loader.webPinned` is set, so a user who removes them later keeps them out. With no saved list the default has them; only the marker is set.
+ * Once: the two web tools W32 added to a saved pin list are taken out (the web tools load on first use, so a plain reply does not carry their schemas),
+ * then `loader.webPinsDropped` is set, so a pin the person adds later is honoured.
  */
-export function mergeWebPins(store: Store): void {
-  if (readSetting(store, 'loader.webPinned')) return;
+export function dropWebPins(store: Store): void {
+  if (readSetting(store, 'loader.webPinsDropped')) return;
   const saved = store.getSetting('loader.pinned');
   if (SETTINGS['loader.pinned'].valid(saved)) {
     const list = saved as string[];
-    const add = WEB_PINS.filter((p) => !list.includes(p)).slice(0, 20 - list.length);
-    if (add.length) store.putSetting('loader.pinned', [...list, ...add]);
+    const kept = list.filter((p) => !(WEB_PINS as readonly string[]).includes(p));
+    if (kept.length !== list.length) store.putSetting('loader.pinned', kept);
   }
-  store.putSetting('loader.webPinned', true);
+  store.putSetting('loader.webPinsDropped', true);
 }
 
 export const editCap =(db: Store): number => Math.min(Math.max(readSetting(db, 'edits.maxBytes'), 65_536), 16_777_216);

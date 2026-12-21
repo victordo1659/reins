@@ -309,3 +309,99 @@ describe.skipIf(skip)('panes (W45 T4)', () => {
     expect(await page.locator('.toast').count()).toBe(0);    expect(errors).toEqual([]);
   }, T);
 });
+describe.skipIf(skip)('drag from the side list and from a search hit (W49 T5)', () => {
+  let browser: Browser | undefined;
+  let srv: Server | undefined;
+  let store: Store | undefined;
+  afterAll(async () => {
+    await browser?.close();
+    await Promise.race([srv?.close(), new Promise((r) => setTimeout(r, 5_000))]);
+    store?.close();
+    await cleanup();
+  }, T);
+
+  it('a row dragged to an edge splits, a hit dragged to a centre opens there, a short press only selects, and a chat is in one pane', async () => {
+    store = openStore(':memory:');
+    const eng = testEngine([]);
+    srv = await startServer({
+      store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE,
+      env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token' }, makeEngine: eng.makeEngine, machine: idleMachine,
+    });
+    const call = async (url: string, body: unknown) => {
+      const r = await fetch(new URL(url, srv!.url), { method: 'POST', headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(r.ok).toBe(true);
+      return (await r.json()) as { id: string };
+    };
+    const cwd = tmpDir();
+    const ids: Record<string, string> = {};
+    for (const title of ['Alpha chat', 'Bravo chat', 'Charlie chat']) {
+      const { id } = await call('/api/sessions', { cwd, engine: 'claude-sub' });
+      await call(`/api/sessions/${id}/settings`, { title });
+      ids[title] = id;
+    }
+    browser = await chromium.launch();
+    const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    await skipWelcome(page);
+    page.setDefaultTimeout(W);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/api/search*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([
+      { sessionId: ids['Charlie chat'], seq: 1, ts: 1, who: 'you', title: 'Charlie chat', snippet: 'a word of charlie', at: 0 },
+    ]) }));
+    await page.goto(srv.url);
+    await page.evaluate(`location.hash = 's=${ids['Alpha chat']}&v=sessions'`);
+    await page.reload();
+    const list = page.getByRole('navigation', { name: 'Chats' });
+    const item = (t: string) => list.locator('.item', { hasText: t });
+    const panes = page.locator('section.pane');
+    const paneOf = (title: string) => panes.filter({ has: page.getByRole('tab', { name: title, exact: true }) });
+    const tabsOf = (title: string) => paneOf(title).locator('.ctabs [role=tab]').allInnerTexts();
+    const box = async (l: Locator) => (await l.boundingBox())!;
+    await panes.first().waitFor();
+    const dragFrom = async (from: Locator, to: Locator, fx: number, fy: number) => {
+      const s = await box(from);
+      await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
+      await page.mouse.down();
+      const t = await box(to);
+      await page.mouse.move(t.x + t.width * fx, t.y + t.height * fy, { steps: 10 });
+      await page.mouse.up();
+    };
+
+    // 1. a press that moves less than 6 px only selects
+    const bravo = item('Bravo chat');
+    const b0 = await box(bravo);
+    await page.mouse.move(b0.x + 20, b0.y + b0.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b0.x + 23, b0.y + b0.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(() => tabsOf('Alpha chat')).toEqual(['Alpha chat', 'Bravo chat']);
+    expect(await panes.count()).toBe(1);
+
+    // 2. a row dragged to the right edge: two panes, the chat in the new one, and in one pane only
+    await dragFrom(item('Alpha chat'), page.locator('.panes'), 0.97, 0.5);   // already open: moves, not copies
+    await expect.poll(async () => panes.count()).toBe(2);
+    expect(await tabsOf('Alpha chat')).toEqual(['Alpha chat']);
+    expect(await page.getByRole('tab', { name: 'Alpha chat', exact: true }).count()).toBe(1);
+    expect(await page.getByRole('tab', { name: 'Bravo chat', exact: true }).count()).toBe(1);
+
+    // 3. a chat in no pane, dragged to the bottom of a pane, makes a third pane with only that chat
+    expect(await page.getByRole('tab', { name: 'Charlie chat', exact: true }).count()).toBe(0);
+    await dragFrom(item('Charlie chat'), paneOf('Bravo chat'), 0.5, 0.95);
+    await expect.poll(async () => panes.count()).toBe(3);
+    expect(await tabsOf('Charlie chat')).toEqual(['Charlie chat']);
+    expect(await page.getByRole('tab', { name: 'Charlie chat', exact: true }).count()).toBe(1);
+
+    // 4. a search hit dragged to a pane centre opens its chat there, and the box closes
+    await page.keyboard.press('Control+k');
+    const bar = page.getByRole('dialog', { name: 'Command bar' });
+    await bar.getByRole('combobox', { name: 'Search' }).fill('charlie');
+    const hit = bar.getByRole('option').filter({ hasText: 'a word of charlie' });
+    await hit.waitFor();
+    await dragFrom(hit, paneOf('Alpha chat'), 0.5, 0.5);
+    await bar.waitFor({ state: 'hidden' });
+    await expect.poll(() => tabsOf('Alpha chat')).toEqual(['Alpha chat', 'Charlie chat']);
+    expect(await panes.count()).toBe(2);
+    expect(await page.getByRole('tab', { name: 'Charlie chat', exact: true }).count()).toBe(1);
+    expect(errors).toEqual([]);
+  }, T);
+});

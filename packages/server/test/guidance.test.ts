@@ -205,9 +205,12 @@ describe('W15 guidance words', () => {
     expect(t).toContain('knowl_update (id, and the new title and content) instead of storing a new one');
   });
 
-  it('the Knowl guidance asks to query first and to store verified findings during the work', () => {
+  it('the Knowl guidance says when to query (past work, people, preferences, decisions; not small talk) and to store verified findings during the work', () => {
     const t = read('memory-knowl/guidance.md');
-    expect(t).toContain('before you choose how to build something, call knowl_query');
+    expect(t).toContain('touches past work, people, preferences or decisions, call knowl_query');
+    expect(t).toContain('skip it for small talk');
+    expect(t).not.toContain('recalled in the message');
+    expect(t).not.toContain('call knowl_query once');
     expect(t).toContain('store what you verified yourself too');
     expect(t).toContain('could a fresh session get this back from memory alone');
     expect(t).toContain('Never store transcripts, secrets or noise');

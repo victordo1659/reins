@@ -45,7 +45,10 @@ function project() {
 
 describe('backend hostConfig', () => {
   it('for the host reins: the agent tools with their schemas and the guidance, and no hooks or MCP servers', async () => {
-    const c = (await world().backend.hostConfig!('reins', { cwd: project() }))!;
+    const w = world();
+    const cwd = project();
+    await w.backend.start({ cwd }, new AbortController().signal);   // a turn never waits on a starting Knowl (W49)
+    const c = (await w.backend.hostConfig!('reins', { cwd }))!;
     expect(c.tools!.length).toBeGreaterThan(0);
     for (const t of c.tools!) expect(t).toMatchObject({ name: expect.any(String), description: expect.any(String), schema: expect.anything() });
     expect(c.guidance).toBeTruthy();

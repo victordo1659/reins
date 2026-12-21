@@ -11,7 +11,7 @@ import { Registry } from '../src/mods/registry.js';
 import type { DeliveryFn, LoadedMod, Mods, RegisteredTool, SchedulerFactory } from '../src/mods/types.js';
 import { activeScheduler } from '../src/scheduler-host.js';
 import { readSecrets } from '../src/secrets.js';
-import { mergeWebPins, readSetting, SETTINGS } from '../src/settings.js';
+import { dropWebPins, readSetting, SETTINGS } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 import { tempHome } from './mods-harness.js';
@@ -201,14 +201,14 @@ describe('the scheduler kind', () => {
 });
 
 describe('the W32 settings', () => {
-  it('the defaults: every limit is none, the tray is on, auto-approve is off, the web tools are pinned', () => {
+  it('the defaults: every limit is none, the tray is on, auto-approve is off, nothing is pinned', () => {
     const s = openStore(':memory:');
     expect(['cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning'].map((k) => readSetting(s, k as 'cron.capUsd'))).toEqual([0, 0, 0, 0]);
     expect(readSetting(s, 'desktop.tray')).toBe(true);
     expect(readSetting(s, 'autoApprove')).toBe(false);
     expect(readSetting(s, 'cron.deliver')).toEqual(['delivery-app', 'delivery-file']);
-    expect(readSetting(s, 'loader.pinned')).toEqual(['tool:web_search', 'tool:web_fetch']);
-    expect(readSetting(s, 'loader.webPinned')).toBe(false);
+    expect(readSetting(s, 'loader.pinned')).toEqual([]);
+    expect(readSetting(s, 'loader.webPinsDropped')).toBe(false);
     expect([readSetting(s, 'fetch.search'), readSetting(s, 'fetch.timeoutMs'), readSetting(s, 'fetch.maxBytes'), readSetting(s, 'fetch.minChars'), readSetting(s, 'fetch.browser'), readSetting(s, 'fetch.allowHosts'), readSetting(s, 'fetch.allowPrivate')])
       .toEqual(['', 30_000, 10_485_760, 500, '', [], false]);
     s.close();
@@ -218,7 +218,7 @@ describe('the W32 settings', () => {
     ['autoApprove', 'yes'], ['desktop.tray', 1], ['cron.capUsd', -1], ['cron.capUsd', Number.NaN], ['cron.dayUsd', '5'], ['cron.maxMinutes', 1.5], ['cron.maxMinutes', -1], ['cron.maxRunning', 0.5],
     ['cron.deliver', ['bad id']], ['cron.deliver', ['ok:line\nbreak']], ['cron.deliver', ['discord:' + 'x'.repeat(201)]], ['cron.deliver', 'delivery-app'],
     ['fetch.allowHosts', ['http://x']], ['fetch.allowHosts', Array.from({ length: 51 }, (_, i) => `h${i}`)], ['fetch.allowPrivate', 'true'], ['fetch.timeoutMs', 5], ['fetch.maxBytes', 10], ['fetch.minChars', -1],
-    ['loader.webPinned', 'yes'],
+    ['loader.webPinsDropped', 'yes'],
   ])('%s refuses %j', (key, value) => {
     expect((SETTINGS as Record<string, { valid(v: unknown): boolean }>)[key]!.valid(value)).toBe(false);
   });
@@ -243,55 +243,39 @@ describe('GET and PUT /api/restore/settings for desktop.tray', () => {
   });
 });
 
-describe('the one-time web pin merge', () => {
-  it('a list saved before W32 gets both web tools once; nothing the user saved is dropped; the marker is set', () => {
+describe('the one-time web pin drop', () => {
+  it('a saved list loses both web tools once; the rest is kept; the marker is set', () => {
     const s = openStore(':memory:');
-    s.putSetting('loader.pinned', ['skill:mine']);
-    mergeWebPins(s);
-    expect(readSetting(s, 'loader.pinned')).toEqual(['skill:mine', 'tool:web_search', 'tool:web_fetch']);
-    expect(readSetting(s, 'loader.webPinned')).toBe(true);
-    s.close();
-  });
-
-  it('a user who removes them after is not given them again', () => {
-    const s = openStore(':memory:');
-    s.putSetting('loader.pinned', ['skill:mine']);
-    mergeWebPins(s);
-    s.putSetting('loader.pinned', ['skill:mine']);
-    mergeWebPins(s);
+    s.putSetting('loader.pinned', ['tool:web_search', 'skill:mine', 'tool:web_fetch']);
+    dropWebPins(s);
     expect(readSetting(s, 'loader.pinned')).toEqual(['skill:mine']);
+    expect(readSetting(s, 'loader.webPinsDropped')).toBe(true);
     s.close();
   });
 
-  it('only the missing one is added, and the 20-pin cap is kept without dropping a saved pin', () => {
+  it('a web pin the person adds after is kept', () => {
     const s = openStore(':memory:');
-    s.putSetting('loader.pinned', ['tool:web_search', 'skill:a']);
-    mergeWebPins(s);
-    expect(readSetting(s, 'loader.pinned')).toEqual(['tool:web_search', 'skill:a', 'tool:web_fetch']);
-    const t = openStore(':memory:');
-    const full = Array.from({ length: 19 }, (_, i) => `skill:s${i}`);
-    t.putSetting('loader.pinned', full);
-    mergeWebPins(t);
-    expect(readSetting(t, 'loader.pinned')).toEqual([...full, 'tool:web_search']);
-    expect(readSetting(t, 'loader.webPinned')).toBe(true);
+    s.putSetting('loader.pinned', ['tool:web_search']);
+    dropWebPins(s);
+    s.putSetting('loader.pinned', ['tool:web_search']);
+    dropWebPins(s);
+    expect(readSetting(s, 'loader.pinned')).toEqual(['tool:web_search']);
     s.close();
-    t.close();
   });
 
-  it('with no saved list the default has them and only the marker is set', () => {
+  it('with no saved list only the marker is set', () => {
     const s = openStore(':memory:');
-    mergeWebPins(s);
+    dropWebPins(s);
     expect(s.getSetting('loader.pinned')).toBeUndefined();
-    expect(readSetting(s, 'loader.pinned')).toEqual(['tool:web_search', 'tool:web_fetch']);
-    expect(readSetting(s, 'loader.webPinned')).toBe(true);
+    expect(readSetting(s, 'loader.webPinsDropped')).toBe(true);
     s.close();
   });
 
   it('the server runs it at start, and a restart does not run it again', async () => {
     const store = openStore(':memory:');
-    store.putSetting('loader.pinned', ['skill:mine']);
+    store.putSetting('loader.pinned', ['skill:mine', 'tool:web_search']);
     const w = await bootLoop([], { store });
-    expect(readSetting(store, 'loader.pinned')).toEqual(['skill:mine', 'tool:web_search', 'tool:web_fetch']);
-    expect((await w.api('GET', '/api/restore/settings')).json['loader.pinned']).toEqual(['skill:mine', 'tool:web_search', 'tool:web_fetch']);
+    expect(readSetting(store, 'loader.pinned')).toEqual(['skill:mine']);
+    expect((await w.api('GET', '/api/restore/settings')).json['loader.pinned']).toEqual(['skill:mine']);
   });
 });

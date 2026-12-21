@@ -306,11 +306,12 @@ function wireProvider(mods: Mods, id: string): { manifest: ProviderManifest; pro
 }
 
 /** What the settings page shows of a provider's key and consent: states only, never a value (spec 8.1). `needed` = no yes for the CURRENT origin. */
-export function providerStatus(env: Pick<ModEnv, 'home' | 'mods' | 'consent' | 'env'>, id: string): { host: string; key: KeyStatus; consent: 'granted' | 'needed' } | undefined {
+export function providerStatus(env: Pick<ModEnv, 'home' | 'mods' | 'consent' | 'env'>, id: string, secrets?: ReturnType<typeof readSecrets>): { host: string; key: KeyStatus; consent: 'granted' | 'needed' } | undefined {
   const found = wireProvider(env.mods, id);
   const origin = found && originOf(found.manifest.baseUrl);
   if (!found || !origin) return undefined;
-  return { host: new URL(origin).host, key: keyStatus(found.manifest, readSecrets(env.home), env.env), consent: env.consent.has(id, origin) ? 'granted' : 'needed' };
+  // `secrets`: a caller that asks about many providers and does not use `key` passes a map it already has, so the file is not read for each.
+  return { host: new URL(origin).host, key: keyStatus(found.manifest, secrets ?? readSecrets(env.home), env.env), consent: env.consent.has(id, origin) ? 'granted' : 'needed' };
 }
 
 export type CodeTrust = 'none' | 'trusted' | 'needs-trust' | 'restart';

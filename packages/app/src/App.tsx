@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
+import { linkNext, type Link } from './link.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
 import { JobPrompt } from './JobPrompt.js';
@@ -69,6 +70,13 @@ export function App() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  // W49 T9: the time of the last word from the server (a row or the stream's beat), and the bar made from it.
+  const lastWord = useRef(Date.now());
+  const [link, setLink] = useState<Link>({ gone: false });
+  useEffect(() => {
+    const t = setInterval(() => setLink((p) => linkNext(p, Date.now(), lastWord.current)), 1000);
+    return () => clearInterval(t);
+  }, []);
   const [selected, setSelected] = useState<string | null>(fromHash);
   // The panes and the open chats in each (reins-layout). Changed through setLayout, which keeps layoutRef current at once, so a handler never reads a stale layout.
   const [layout, setLayoutState] = useState(() => readLayout(localStorage));
@@ -168,7 +176,8 @@ export function App() {
       void refreshParallel();
       flush();
       es = stream(afterOf(stRef.current));
-      es.onopen = () => setReconnecting(false);
+      es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
+      es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
         clearTimeout(timer);
         flush();
@@ -176,6 +185,7 @@ export function App() {
       });
       es.onmessage = (m) => {
         const row: LogRow = JSON.parse(m.data);
+        lastWord.current = Date.now();
         buffer.push(row);
         if (isLoginRow(row)) window.dispatchEvent(new Event(LOGIN_EVENT));
         // A timer, not requestAnimationFrame: rAF never fires in a background tab, so a waiting badge would never show.
@@ -347,6 +357,7 @@ export function App() {
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
   const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
+  const dragRef = useRef<((id: string, e: PointerEvent) => void) | null>(null);   // Panes' way to start a drag, for the side list and the search hits
   const dropLayout = (n: Layout) => {
     const a = n.panes[n.focus]?.active;
     if (!a || !leave()) return;
@@ -440,6 +451,14 @@ export function App() {
   // The folder chooser is a window of the computer, outside the page: while the request waits, the page says so (the button, the + and Ctrl+O all come here).
   // The line stays only on the side it was opened from: moving to another side takes it away.
   const [choosing, setChoosing] = useState<Side | null>(null);
+  // After 5 s with no answer the window may be lost behind others: the line turns into a hint to type the path instead.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (choosing === null) return;
+    const t = setTimeout(() => setLate(true), 5000);
+    return () => clearTimeout(t);
+  }, [choosing]);
   const newSession = async () => {
     setChoosing(side);
     try {
@@ -626,6 +645,7 @@ export function App() {
 
   return (
     <div className={lone ? 'shell lone' : 'shell'}>
+      {link.text && <div className={link.gone ? 'toast linkbar' : 'toast linkbar calm'} role="status">{link.text}</div>}
       <Activity side={settings ? undefined : side} settings={settings !== null} theme={theme}
         needs={Object.values(st.sessions).some((s) => stateOf(s) === 'need')}
         onSide={goSide}
@@ -640,7 +660,7 @@ export function App() {
           state={st} selected={selected} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
-          parallel={parallel}
+          parallel={parallel} onDrag={(id, e) => dragRef.current?.(id, e)}
           pathBox={pathBox && (
             <form className="pathbox" onSubmit={(e) => { e.preventDefault(); void start(path.trim()).then(() => setPath('')); }}>
               <label>No folder picker here. Absolute folder path
@@ -653,7 +673,8 @@ export function App() {
       )}
       {settings ? <Settings open={settings} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
-          onOpen={() => void newSession()} onStart={(c) => start(c, true)}
+          onOpen={() => void newSession()} onStart={(c) => start(c, true)} focusBox={late && choosing !== null}
+          suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
           onSettings={() => openSettings()}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
       ) : side === 'agents' ? (
@@ -671,7 +692,7 @@ export function App() {
       ) : sess ? (
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
-          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} dragRef={dragRef}
           render={(p, n, drag) => {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;
@@ -704,9 +725,9 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>
       )}
       <StatusBar sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
-      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} />}
+      {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
-      {choosing !== null && choosing === side && <p className="toast calm" role="status">A folder window opened on your computer. Choose your project folder there.</p>}
+      {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       <MarketplaceDialog onChanged={marketChanged} />
       {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}

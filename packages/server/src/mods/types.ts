@@ -53,7 +53,9 @@ export interface EngineHost {
    */
   redactStream?: () => { push(text: string): string; end(): string };
   /** The API agent loop's settings, read on every turn (a getter works). None: the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean; silenceShowSecs?: number; silenceStopSecs?: number };
+  /** W49 T9: gets the rows of a silence or a death of this chat's calls (`watch` rows). None: nothing is said. */
+  watch?: (w: import('@reins/core').WatchRow) => void;
   /** Whether the provider's key is set, missing, or not needed. Never the key. None: the loop does not check before a request. */
   key?(p: ProviderManifest): KeyStatus;
   /** The wire calls this for every chunk it receives (`parseSse`'s third argument): the loop's stall timer. The loop sets it per call. */
@@ -196,6 +198,8 @@ export interface HostConfig {
   tools?: Array<{ name: string; description: string; schema: Record<string, unknown> }>;
   /** Words for the agent's instructions about the tools this config gives. */
   guidance?: string;
+  /** Set when the tools are not ready yet and the chat has none to use: the words for a note in the chat (the tools come with the next message). */
+  pending?: string;
 }
 export interface MemoryBackend {
   id: string;

@@ -17,6 +17,7 @@ const NUMBERS = [
   ['restore.maxFiles', 'Most files in a folder'],
   ['restore.waitMs', 'Most time for a copy (seconds)'],
   ['check.timeoutMs', 'Most time for the check (seconds)'],
+  ['silence.stopSecs', 'Stop a tool that prints nothing for (seconds, 0 is never)'],
 ] as const;
 
 /** The two times are stored in milliseconds and shown in seconds; the limits are the server's (settings.ts). */

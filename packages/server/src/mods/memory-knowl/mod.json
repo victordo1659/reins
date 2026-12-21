@@ -3,6 +3,6 @@
   "knowl": { "range": ">=5.28.4 <6.0.0",
              "need": ["knowl_query", "knowl_store", "knowl_update", "knowl_context"],
              "agent": ["knowl_query", "knowl_store", "knowl_update"],
-             "agentNote": { "knowl_store": "For facts, decisions, findings and history; short always-on rules go to reins_memory, never both. If memory already has an item on this subject (the recalled notes show what exists, with ids), use knowl_update on it or pass supersedes with its id; do not store a second active item." },
+             "agentNote": { "knowl_query": "Reins does not look up memory before your message. Search it yourself when the task may rest on earlier work: past decisions, facts about this project, or what the person prefers. Skip it for small talk and for questions that need no history.", "knowl_store": "For facts, decisions, findings and history; short always-on rules go to reins_memory, never both. If memory already has an item on this subject (the recalled notes show what exists, with ids), use knowl_update on it or pass supersedes with its id; do not store a second active item." },
              "use":{ "feedback": "knowl_feedback", "history": "knowl_timeline" },
              "write": ["knowl_store", "knowl_update", "knowl_ingest", "knowl_ingest_atoms", "knowl_decide"] } }

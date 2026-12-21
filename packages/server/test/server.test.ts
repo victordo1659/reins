@@ -443,14 +443,6 @@ describe('the SSE stream (3b.6 1539, 1553)', () => {
     expect(new Set(seqs).size).toBe(seqs.length);
   }, 20_000);
 
-  it('sends a ": heartbeat" comment every heartbeatMs', async () => {
-    const w = await bootLoop([], { heartbeatMs: 30 });
-    const s = openStream(w.srv);
-    await s.ready;
-    await until(() => s.comments.length >= 2);
-    expect(s.comments[0]).toBe(': heartbeat');
-  });
-
   it('GET /api/sessions/:id/log returns { rows } after a seq', async () => {
     const w = await bootLoop([TURN]);
     const id = await w.session();

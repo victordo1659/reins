@@ -23,6 +23,8 @@ export interface ServeOptions {
   stop: Promise<void>;
   appDir?: string;
   pickFolder?: (signal: AbortSignal) => Promise<string | null>;
+  warmPicker?: () => void;
+  stopPicker?: () => void;
   open?: (url: string) => void;
   /** The network fetch for the model catalog; none = the cached copy only, no network call. */
   fetch?: typeof fetch;
@@ -47,6 +49,7 @@ export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promis
       catalog: createCatalog({ file: path.join(dir, 'models-dev-cache.json'), ...(o.fetch ? { fetch: o.fetch } : {}) }),
       ...(o.port !== undefined ? { port: o.port } : { fallback: true, ...(last ? { port: last.port, token: last.token } : {}) }),
       ...(o.appDir ? { appDir: o.appDir } : {}), ...(o.pickFolder ? { pickFolder: o.pickFolder } : {}),
+      ...(o.warmPicker ? { warmPicker: o.warmPicker } : {}), ...(o.stopPicker ? { stopPicker: o.stopPicker } : {}),
     });
     let closing: Promise<void> | undefined;
     return {
