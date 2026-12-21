@@ -503,7 +503,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return Promise.resolve(auto);
     }
     if (q.kind === 'tool' && autoOn() && !q.human) {
-      log('answer', { questionId: q.id, answer: 'y' }, rid);
+      log('answer', { questionId: q.id, answer: 'y', by: 'auto' }, rid);
       return Promise.resolve('y');
     }
     const a = autoAnswer(q);
@@ -1000,7 +1000,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       beforeTools: async () => {
         const t = pointTake?.();
         if (!t) return;
-        const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }, runId), 1000);
+        const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.', wait: true }, runId), 1000);
         await t.finally(() => clearTimeout(slow));
       },
       pendingCards: () => (run ? run.takeCards() : takeQueue()),
@@ -1417,7 +1417,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (picked) {
           if (paid) {
             if (run) spent = spent ? addPaid(spent, paid) : paid;
-            else if (paid.cost !== undefined) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+            else if (paid.cost !== undefined) log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
             if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
           }
           pre = undefined;
@@ -1438,7 +1438,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         if (run) {
           try { Object.assign((tried.length > 1 ? first : e) as object, { paid }); } catch { /* an error that cannot carry it: the row below is all there is */ }
         } else if (paid.cost !== undefined || paid.unknownCost) {
-          log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+          log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
         }
         if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
       }
@@ -1478,7 +1478,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    */
   function handOver(s: EngineSession, pre: TurnResult, res: TurnResult): TurnResult {
     if (pre.total !== undefined) store.putEngineTotal(s.sessionId, pre.total, pre.totals);
-    if (notSent && !run && pre.cost !== undefined) log('turn_ended', { text: '', cost: pre.cost });
+    if (notSent && !run && pre.cost !== undefined) log('turn_ended', { text: '', by: 'cost', cost: pre.cost });
     return { ...res, ...paidOf(pre) };
   }
 
@@ -1550,17 +1550,20 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   async function plainTurn(text: string, compact = false, media?: Media[]): Promise<boolean> {
     let res: TurnResult;
+    let stopped = false;
     turnOk = false;
     clearTimeout(learnTimer);   // a new message: the idle time starts again at its turn's end
     try {
       res = await (compact ? lent.compact!() : media?.length ? lent.turn(text, media) : lent.turn(text));
     } catch (e) {
-      log('turn_failed', { error: msg(e), ...loginOf(e) });
+      // A Stop that made the turn throw is a stop, not a failure (the cost row of the throw is already logged, `by: 'cost'`).
+      if (stopping || intent?.kind === 'stop') log('turn_ended', { text: '', stopped: true });
+      else log('turn_failed', { error: msg(e), ...loginOf(e) });
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
-      if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+      if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
       // Helpers that were paid before the reply failed: their spend is in the chat's figures too.
-      if (helpersCost > 0 || helpersUnknown) log('turn_ended', { text: '', ...(helpersCost > 0 ? { cost: helpersCost } : {}), ...(helpersUnknown ? { unknown: true } : {}) });
+      if (helpersCost > 0 || helpersUnknown) log('turn_ended', { text: '', by: 'cost', ...(helpersCost > 0 ? { cost: helpersCost } : {}), ...(helpersUnknown ? { unknown: true } : {}) });
       helpersCost = 0; helpersUnknown = false;
       // The spend is in the log now: it is also the counted baseline, so the next call is charged only for itself.
       if (paid?.total !== undefined) store.putEngineTotal(lent.sessionId, paid.total, paid.totals);
@@ -1574,11 +1577,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const cost = res.cost === undefined && helpersCost === 0 ? undefined : (res.cost ?? 0) + helpersCost;
       const unknown = res.unknownCost === true || helpersUnknown;
       helpersCost = 0; helpersUnknown = false;
-      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}) });
+      stopped = stopping || intent?.kind === 'stop';
+      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}), ...(stopped ? { stopped: true } : {}) });
       void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
     }
     turnOk = true;
-    if (!compact && !notSent && !reviewHold) reviewSoon();   // in the background: the answer is not held up and the next message does not wait
+    if (!compact && !notSent && !reviewHold && !stopped) reviewSoon();   // in the background: the answer is not held up and the next message does not wait
     return true;
   }
 
@@ -1820,7 +1824,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // the agent asked for start the take and wait for it; a turn that only talks takes none (each take is several git runs).
       pointTake = take;
     } else {
-      const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.' }), 1000);
+      const slow = setTimeout(() => log('note', { text: 'Taking a restore point of the folder first.', wait: true }), 1000);
       await take().finally(() => clearTimeout(slow));
     }
     const leave = net.restore.begin(cwd, id);
@@ -2371,12 +2375,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     if (closed || stopping || ac.signal.aborted) return;
     // Its cost joins the chat's, as a helper's does; an unknown one stays unknown.
-    if (child) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
+    if (child) log('turn_ended', { text: '', by: 'review', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
     // One failure note per chat: a chat at its limit would otherwise repeat it every review.
     if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
     const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
     const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
+    if (!parts.length && (nothing || canSave)) return;   // W50: "nothing to save" is no note
     log('note', { text: `Reins reviewed this chat: ${parts.length ? `${parts.join('; ')}.` : nothing || canSave ? 'nothing to save.' : `not saved, because saving needs your yes. It would change: ${redactText(answer).slice(0, 800)}`}`, review: true, saved, memory: stored });
   }
 
@@ -2445,7 +2450,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const unknown = !!paid.unknownCost || paid.cost === undefined;
       spend.usd += paid.cost ?? 0;
       spend.unknown ||= unknown;
-      if (!closed && !learnAbort.signal.aborted) log('turn_ended', { text: '', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) });
+      if (!closed && !learnAbort.signal.aborted) log('turn_ended', { text: '', by: 'learn', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) });
       await s.close().catch(() => {});
     }
   }

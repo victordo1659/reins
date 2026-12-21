@@ -216,7 +216,7 @@ export function makeOutbound(o: OutboundOpts) {
     const d = data(row);
     if (row.type === 'turn_failed' || row.type === 'run_stopped' || (row.type === 'card_queued' && d.kind === 'stop')
       || (row.type === 'answer' && d.answer === 'stop')) return react(id, r, 'failed');
-    if (row.type === 'turn_ended') return react(id, r, 'succeeded');
+    if (row.type === 'turn_ended') return react(id, r, d.stopped === true ? 'failed' : 'succeeded');
     if (row.type === 'status' && (d.status === 'idle' || d.status === 'closed')) return react(id, r, 'failed');
     if (r.batched) return;
     if ((row.type === 'status' && d.status === 'waiting')

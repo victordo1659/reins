@@ -263,6 +263,7 @@ describe('what a job logs (3, 4, 4b, 11)', () => {
 describe('the note while a point is taken (5)', () => {
   const NOTE = 'Taking a restore point of the folder first.';
   const notes = (x: Rig) => x.data('note').map((n) => n.text);
+  const waits = (x: Rig) => x.data('note').map((n) => n.wait);
   it('appears when taking it lasts 1,001 ms', async () => {
     vi.useFakeTimers();
     const x = rig();
@@ -270,6 +271,7 @@ describe('the note while a point is taken (5)', () => {
     x.s.message('go', [{ tag: 'read-only' }]);   // a plain message says it only when its first tool batch waits (session-restore-bg); a run waits for the take as before
     await vi.advanceTimersByTimeAsync(1000);
     expect(notes(x)).toEqual([NOTE]);
+    expect(waits(x)).toEqual([true]);
     await vi.advanceTimersByTimeAsync(2000);
     expect(x.s.status()).toBe('idle');
   });

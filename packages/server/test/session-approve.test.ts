@@ -87,12 +87,22 @@ describe('the main engine', () => {
     expect(JSON.stringify(x.log())).not.toContain('"by"');
   });
 
-  it('autoApprove without approve keeps the two-key answer row', async () => {
+  it('autoApprove answers y with by: auto, and a human request still waits', async () => {
     const x = setup([{ tools: [sh('npm run lint')] }], { autoApprove: true });
     x.s.message('go');
     await x.s.idle();
     const q = x.data('question').find((d) => d.kind === 'tool');
-    expect(x.data('answer')).toEqual([{ questionId: q.id, answer: 'y' }]);
+    expect(x.data('answer')).toEqual([{ questionId: q.id, answer: 'y', by: 'auto' }]);
+    const h = setup([{ hold: true }], { autoApprove: true });
+    h.s.message('go');
+    await until(() => h.t.turns.length === 1);
+    void h.ask({ tool: 'Bash', input: { command: 'rm x' }, human: true } as ToolRequest);
+    const hq = await h.question('tool');
+    expect(h.rows('answer')).toEqual([]);
+    expect(hq.id).toBeTruthy();
+    h.s.answer(hq.id, 'n');
+    h.t.release();
+    await h.s.idle();
   });
 });
 
