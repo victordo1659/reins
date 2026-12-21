@@ -5,10 +5,16 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { BEAT_MS, hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { bootTime, releaseLock, runningLock, staleLock, takeLock } from './lock.js';
 import { saveLast } from './park-address.js';
+import { createPark, PARKED_WORDS, type Missed, type ParkAck } from './mods/park/park.js';
+import { applyLogin, type LoginDeps } from './mods/park/login.js';
+import type { Cut } from './park/cuts.js';
+import { readJobs } from './mods/scheduler/jobs.js';
 import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
@@ -125,6 +131,10 @@ export interface ServerOptions {
   learnIdleMs?: number;
   /** The scheduler's clock and timer. None: the real ones (a test passes its own). */
   schedulerClock?: { now(): number; every(ms: number, fn: () => void): () => void };
+  /** W48: how the login item is written (a test passes fakes). None: the real machine, and only outside the desktop app, which owns its own item. */
+  login?: Pick<LoginDeps, 'platform' | 'fs' | 'run'>;
+  /** W48 (tests only): how often a park looks whether a chat has paused. None: 50 ms. */
+  parkPollMs?: number;
 }
 /** What holds a server open: chats at work (`running`, or `waiting` on a question) and the streams the app or a client has open. */
 export interface Active { busy: Array<{ id: string; title: string; status: 'running' | 'waiting' }>; watchers: number }
@@ -132,7 +142,8 @@ export interface Active { busy: Array<{ id: string; title: string; status: 'runn
 export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>
   runs.find((r) => r.job && norm(r.job.repo) === norm(repo) && !['done', 'failed', 'interrupted'].includes(r.phase ?? ''));
 /** `moved`: the wanted port was taken (`fallback`). `sudden`: the lock held by the last server was left by a process that is gone, so it did not shut down cleanly. */
-export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean }
+/** `park`: W48, park and wait until each busy chat has paused (the auto park at shutdown). */
+export interface Server { port: number; token: string; url: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean; park(o?: { auto?: boolean }): Promise<void> }
 
 /** A provider's models in the picker, with what it needs: `installed` (a key is set), `needs-key`, or `keyless`. `consent`: a yes is recorded for its current address (only for a provider Reins sends to). */
 export interface ProviderGroup { id: string; label: string; status: 'installed' | 'needs-key' | 'keyless'; consent?: 'granted' | 'needed'; models: PickerModel[] }
@@ -657,7 +668,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   /** Sends what ended in this chat, as one message the chat answers. Only when the chat is idle with no open question, never as a steer; else it waits for `onIdle`. */
   const flushWakes = (id: string) => {
     const list = pendingWakes.get(id);
-    if (!list?.length || closingNow) return;
+    if (!list?.length || closingNow || park.parked()) return;   // parked: the wake waits for Unpark
     const s = sessions.get(id);
     if (!s || s.status() === 'closed') { pendingWakes.delete(id); if (s) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. This chat is closed, so it was not woken.` }); return; }
     if (s.status() !== 'idle' || s.open().length) return;
@@ -669,7 +680,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const pendingCaps = new Map<string, string[]>();
   const flushCaps = (id: string) => {
     const list = pendingCaps.get(id);
-    if (!list?.length || closingNow) return;
+    if (!list?.length || closingNow || park.parked()) return;
     const s = sessions.get(id);
     if (!s || s.status() === 'closed') { pendingCaps.delete(id); return; }
     if (s.status() !== 'idle' || s.open().length) return;
@@ -688,8 +699,102 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: (id) => { flushWakes(id); flushCaps(id); }, kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
+
+  // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
+  const parkSubs = new Set<() => void>();
+  const ackOf = (a: Ack | undefined): ParkAck => (!a ? { ok: false, status: 404, error: 'The chat is gone.' } : a.ok ? { ok: true } : { ok: false, status: a.code, error: a.error });
+  const jobsNow = () => readJobs(o.dir).jobs;
+  const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them
+  const park = createPark({
+    dir: o.dir,
+    now: Date.now,
+    ...(o.parkPollMs ? { pollMs: o.parkPollMs } : {}),
+    sessions: () => [...sessions.values()].map((s) => ({ id: s.id, title: s.info().title ?? '', cwd: s.info().cwd, status: s.status() })),
+    rows: (id) => o.store.readLog(id),
+    row: chatRow,
+    stopCard: (id) => { sessions.get(id)?.card(park.stopText, 'stop'); },
+    stopBackground: (why) => background.stopAll(why),
+    scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id)),
+    parallelOf: (id) => o.store.listParallel().find((r) => OPEN_PHASES(r.phase) && r.tasks.some((t) => t.sessionId === id))?.id,
+    scheduler: {
+      stop: () => scheduler?.stop(),
+      // Unpark: the scheduler goes on, and the wakes that waited are sent.
+      start: () => { scheduler?.start(); for (const id of new Set([...pendingWakes.keys(), ...pendingCaps.keys()])) { flushWakes(id); flushCaps(id); } },
+    },
+    message: (id, text) => ackOf(sessions.get(id)?.message(text, [], 'reins')),
+    resumeRun: (id, rid) => {
+      const s = sessions.get(id);
+      if (!s) return ackOf(undefined);
+      const q = s.status() === 'waiting' ? openResume(o.store.readLog(id)) : undefined;
+      if (q) return ackOf(s.answer(q, 'resume'));
+      // A run detached by a restart comes back at its park pause and asks again: that question is answered as the click already said.
+      const take = (row: LogRow) => {
+        if (row.sessionId !== id) return;
+        if (row.type === 'run_finished' || row.type === 'run_stopped' || row.type === 'run_failed') { subs.delete(take); return; }
+        if (row.type !== 'question' || (row.data as { kind?: string }).kind !== 'resume') return;
+        subs.delete(take);
+        const qid = (row.data as { id: string }).id;
+        setImmediate(() => { void s.answer(qid, 'resume'); });
+      };
+      subs.add(take);
+      const a = s.resume(rid);
+      if (!a.ok) subs.delete(take);
+      return ackOf(a);
+    },
+    resumeParallel: (pid) => {
+      const run = o.store.listParallel().find((r) => r.id === pid);
+      if (!run) return { ok: false, status: 404, error: 'That parallel run is gone.' };
+      const r = resumeParallel(run);
+      return r.status === 200 ? { ok: true } : { ok: false, status: r.status, error: (r.body as { error?: string }).error ?? 'The run could not resume.' };
+    },
+    autoOff: (id) => sessions.get(id)?.askAll(true),
+    autoBack: (id) => sessions.get(id)?.askAll(false),
+    // Review B12: the runs since this boot that fired late (past their grace) or were missed.
+    missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),
+    redact,
+    changed: () => { for (const f of parkSubs) f(); },
+  });
+  // The plain server's login item; the desktop app keeps its own (it calls login-plain to take this one away).
+  const inDesktop = !o.login && !!process.versions.electron;
+  const loginDeps = (): LoginDeps => ({
+    node: process.execPath, cli: fileURLToPath(new URL('./cli.js', import.meta.url)), dir: o.dir, home: path.dirname(o.dir),
+    ...(o.login ?? {
+      platform: process.platform,
+      fs: { mkdir: (d: string) => fs.mkdirSync(d, { recursive: true }), write: (f: string, t: string) => fs.writeFileSync(f, t), rm: (f: string) => fs.rmSync(f, { force: true }) },
+      run: (cmd: string, args: string[]) => { const r = spawnSync(cmd, args, { windowsHide: true, encoding: 'utf8' }); return { status: r.status, ...(r.error ? { error: r.error.message } : r.status ? { error: (r.stderr || '').trim().slice(0, 200) } : {}) }; },
+    }),
+  });
+
+  /** `/api/park`: the state, park, one item's Resume or Dismiss, Dismiss all, and the plain login item. */
+  async function parkApi(req: http.IncomingMessage, sub: string): Promise<Reply> {
+    if (req.method === 'GET' && sub === '') return ok(hide(park.view()));
+    if (req.method !== 'POST') return fail(404, 'Not found.');
+    const r = await parse(req);
+    if ('fail' in r) return r.fail;
+    const b = r.b as Record<string, unknown>;
+    if (sub === '') {
+      if (b.open !== undefined && !(Array.isArray(b.open) && (b.open as unknown[]).every(str))) return fail(400, 'open must be a list of chat ids.');
+      return ok(hide(park.park({ auto: b.auto === true, ...(b.open ? { open: b.open as string[] } : {}) }).state));
+    }
+    if (sub === 'unpark') return ok(hide(park.unpark()));
+    if (sub === 'dismiss-all') return ok(hide(park.dismissAll()));
+    if (sub === 'login-plain') {
+      if (typeof b.on !== 'boolean') return fail(400, 'on must be true or false.');
+      const done = applyLogin(b.on, loginDeps());
+      return ok(done.ok ? { ok: true } : { ok: false, note: done.note });
+    }
+    const item = /^items\/(.+)$/.exec(sub);
+    if (item) {
+      if (b.act !== 'resume' && b.act !== 'dismiss') return fail(400, "act must be 'resume' or 'dismiss'.");
+      let key: string;
+      try { key = decodeURIComponent(item[1]!); } catch { return fail(400, 'Bad item key.'); }
+      const a = park.act(key, b.act);
+      return a.ok ? ok(hide(a.state)) : fail(a.status ?? 409, a.error ?? 'The item could not be done.');
+    }
+    return fail(404, 'Not found.');
+  }
   // A cold memory start takes longer than a reply waits: start it now for the folders used last (often a Discord or app message comes first).
   if (memory) {
     const recent = [...new Set(o.store.listSessions().sort((a, b) => b.updatedAt - a.updatedAt).map((r) => r.cwd))].slice(0, 2);
@@ -893,6 +998,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   function create(b: Body): Reply {
+    if (park.parked()) return fail(409, PARKED_WORDS);
     if (!str(b.cwd) || !path.isAbsolute(b.cwd)) return fail(400, 'cwd must be an absolute path.');
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
     const root = rootFolderWords(b.cwd);
@@ -1675,6 +1781,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const r = await modsApi(req, modsRoute[1], modsRoute[2]);
       return { status: r.status, body: hide(r.body), ...(r.headers ? { headers: r.headers } : {}) };
     }
+    const parkRoute = /^\/api\/park(?:\/(.*))?$/.exec(p);
+    if (parkRoute) return parkApi(req, parkRoute[1] ?? '');
     const cronRoute = /^\/api\/cron(?:\/(.*))?$/.exec(p);
     if (cronRoute) {
       const handler = scheduler?.api as ((r: { method: string; sub: string; body: Record<string, unknown> }) => Promise<Reply> | Reply) | undefined;
@@ -1850,6 +1958,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
       if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
       o.store.putSetting(key, value);
+      // W48 (review B10): the plain server's login item follows the setting; the desktop app sets its own.
+      if (key === 'start.atLogin' && !inDesktop) {
+        const done = applyLogin(value === true, loginDeps());
+        if (!done.ok) return ok({ note: done.note });
+      }
       return ok();
     }
     if (req.method === 'PUT' && p === '/api/providers/default') {
@@ -2117,10 +2230,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     for (const id of sessions.keys()) for (const row of o.store.readLog(id, after.get(id) ?? 0)) write(row);
     res.write('event: replay_done\ndata: {}\n\n');
     subs.add(write);
+    // W48: the park state changed; the page reads GET /api/park again.
+    const parkEvent = () => res.write('event: park\ndata: {}\n\n');
+    parkSubs.add(parkEvent);
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); watchers--; });
+    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -2239,6 +2355,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         ...(text ? { text: redact(text) } : {}),
         costUsd: spentOf(rows).usd,
         ...(last?.type === 'turn_failed' ? { failed: true } : {}),
+        ...(park.cut(id) ? { cut: true } : {}),
       };
     },
     stop: (id) => { sessions.get(id)?.card('', 'stop'); },
@@ -2503,8 +2620,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   try {
     const past: BgItem[] = [];
-    background.seed(recover(o.store, past));
+    const cut: Cut[] = [];
+    background.seed(recover(o.store, past, cut));
     background.restore(past);
+    park.boot(sudden, cut);   // park.json is written now, before the chats open (review non-blocking 10)
+    // The plain login item is made again at each start while the setting is on (a moved install gets the new paths). Off writes nothing.
+    if (!inDesktop && readSetting(o.store, 'start.atLogin') === true) applyLogin(true, loginDeps());
     for (const row of o.store.listSessions()) sessions.set(row.id, openSession(deps, row));
     // ponytail: the first 8 known folders only; a later one is built when its chat opens (the wait there is bounded at 1.5 s).
     for (const cwd of [...new Set(o.store.listSessions().map((r) => r.cwd))].slice(0, 8)) void warmSkills(skillAsk(cwd));
@@ -2547,5 +2668,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     ],
     watchers,
   });
-  return { port, token, url: `${origin}/#token=${token}`, close, active, sudden, ...(moved ? { moved } : {}) };
+  const parkNow = async (p: { auto?: boolean } = {}) => { await park.park(p).done; };
+  return { port, token, url: `${origin}/#token=${token}`, close, active, sudden, park: parkNow, ...(moved ? { moved } : {}) };
 }

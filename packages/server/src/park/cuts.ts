@@ -14,6 +14,9 @@ export interface Cut {
   calls?: string[];
   /** Set once the owner clicked Resume or Dismiss: a later merge keeps it. */
   state?: 'resumed' | 'dismissed';
+  /** How and when this item was cut (an item kept from an older park keeps its own). */
+  how?: 'parked' | 'sudden';
+  at?: number;
 }
 
 export interface Park { how: 'parked' | 'sudden'; at: number; items: Cut[] }

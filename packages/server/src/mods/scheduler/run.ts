@@ -134,7 +134,8 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       for (const job of book.read()) for (const run of job.runs) {
         if (!live(run)) continue;
         const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
-        if (!st || st.status === 'idle') end(job, run, { status: 'failed', why: CLOSED });
+        // A run park cut is an item to resume, not a failure (W48).
+        if (!st || st.status === 'idle') end(job, run, st?.cut ? { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd } : { status: 'failed', why: CLOSED });
       }
     },
     /** Fires one job now, outside its schedule (its next time stays). The chat id, or the words why not. */

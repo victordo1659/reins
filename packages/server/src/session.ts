@@ -159,6 +159,8 @@ export interface SessionDeps {
   holds?: Holds;
   /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
   onIdle?(id: string): void;
+  /** W48: while Reins is parked no new work starts; the words of the refusal. None: never parked. */
+  parked?(): string | undefined;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
@@ -473,7 +475,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** A scheduled job's own rule for this chat (W44): read once from the newest row that has one, then kept here. A person's message ends it (`null`). It is never the global setting. */
   let chatAuto: boolean | undefined = (store.readLog(id).filter((r) => r.type === 'settings' && 'chatAuto' in (r.data as object)).at(-1)?.data as { chatAuto?: boolean | null } | undefined)?.chatAuto ?? undefined;
   /** What auto-approve is for tools, shell, switch and resume: the chat's own rule, else the one setting for all of Reins (W32). */
-  const autoOn = () => chatAuto ?? readSetting(store, 'autoApprove');
+  /** W48 (review B5): a resumed turn asks for every tool until it ends, whatever the rule; kept in memory, never a row. */
+  let askAll = false;
+  const autoOn = () => !askAll && (chatAuto ?? readSetting(store, 'autoApprove'));
   /** Trust questions (a playbook's commands, a provider's address) follow only the global setting: a yes there is saved beyond this chat. */
   const globalAuto = () => readSetting(store, 'autoApprove');
   const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
@@ -484,6 +488,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (q.kind === 'trust') return globalAuto() || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
     if (q.kind === 'switch') return 'switch';
     if (q.kind !== 'resume') return undefined;
+    if (deps.parked?.()) return undefined;   // W48: park paused the run; only a click on Resume goes on
     const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
     return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';
   };
@@ -1709,6 +1714,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   function runFile(p: string): Ack {
     if (closingP) return closingAck();
+    const isParked = parkedAck();
+    if (isParked) return isParked;
     if (busy) return conflict('The session is busy.');
     const x = fileWork(p);
     if ('ack' in x) return x.ack;
@@ -1748,7 +1755,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function resume(rid: string): Ack {
     if (closingP) return closingAck();
     if (busy) return conflict('The session is busy.');
-    const gone = providerGone();
+    const gone = parkedAck() ?? providerGone();
     if (gone) return gone;
     if (deps.parallel?.fenced(id) && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return conflict(`The worktree ${cwd} is gone, so run ${rid} cannot resume here.`);
     if (store.sessionOfRun(rid) !== id) return conflict(`Run ${rid} does not belong to this session.`);
@@ -1902,6 +1909,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   const closingAck = () => conflict('The session is closing.');
+  /** W48: parked, so no new turn, run or resume starts (review B3: every way of sending text goes through here). */
+  const parkedAck = (): Ack | undefined => { const why = deps.parked?.(); return why ? conflict(why) : undefined; };
 
   /** Spec 9.4: a session whose provider is not installed (or was retired) takes no new reply; reading its log still works. A turn already running is left alone. */
   const providerGone = (): Ack | undefined => {
@@ -1936,7 +1945,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function compress(): Ack {
     if (closingP) return closingAck();
     if (busy) return conflict('Compress when the session is idle.');
-    const gone = providerGone();
+    const gone = parkedAck() ?? providerGone();
     if (gone) return gone;
     if (detachedRuns(store.readLog(id)).length > 0) return conflict('A run is left paused in this session. Resume or stop it before compressing.');
     if (!store.getSession(id)!.engineSessionId) return conflict('Nothing to compress yet: send a message first.');
@@ -1990,7 +1999,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The refusals every way of sending text shares: a closing session, a provider that is gone. */
-  const withTurn = (go: () => Ack): Ack => (closingP ? closingAck() : providerGone() ?? go());
+  const withTurn = (go: () => Ack): Ack => (closingP ? closingAck() : parkedAck() ?? providerGone() ?? go());
 
   /** The text as a one-turn run, with these tags (none for a prompt task). */
   function tagged(text: string, tags: Tag[], by?: 'reins'): Ack {
@@ -2016,7 +2025,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** G10: runs a template as a generated run file; `task` is what the user typed. The same refusals as a tagged message. */
   function template(t: { id: string; label: string; text: string; bundled: boolean }, task: string): Ack {
     if (closingP) return closingAck();
-    const gone = providerGone();
+    const gone = parkedAck() ?? providerGone();
     if (gone) return gone;
     if (busy) return conflict('The session is busy; a template starts a new run, so wait until it is idle.');
     const x = templateWork(t, task);
@@ -2963,7 +2972,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const attached = kind === 'stop' ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
-      const gone = kind !== 'stop' ? providerGone() : undefined;
+      const gone = kind !== 'stop' ? parkedAck() ?? providerGone() : undefined;
       if (gone) return gone;
       if (kind !== 'stop') return startPlain(text, true, undefined, [], command);
       const sq = [...pending].find(([, p]) => p.q.kind === 'switch' || p.q.kind === 'gate');
@@ -3143,6 +3152,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     idle: () => worker,
     /** `reins ask`: no review for this chat (`--no-review`). */
     reviewOff: () => { reviewOff = true; },
+    /** W48: on, every tool asks (a resumed turn); off, the chat's rule again. */
+    askAll: (on: boolean) => { askAll = on; },
     reviewHold: () => { reviewHold = true; },
     /** True while a review runs (one is started first when due). */
     reviewNow: reviewSoon,

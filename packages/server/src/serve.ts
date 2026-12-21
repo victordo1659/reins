@@ -34,7 +34,7 @@ export interface ServeOptions {
   redactor: Redactor;
 }
 
-export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean }
+export interface Hosted { url: string; port: number; token: string; close(): Promise<void>; active(): Active; moved?: { from: number; to: number }; sudden: boolean; park(o?: { auto?: boolean }): Promise<void> }
 
 /** The one way to start the server: opens the store, takes the lock, serves. `close()` stops it and closes the store (twice is fine). A `running` throw (another process holds the lock) leaves nothing open. */
 export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promise<Hosted> {
@@ -53,7 +53,7 @@ export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open'>): Promis
     });
     let closing: Promise<void> | undefined;
     return {
-      url: server.url, port: server.port, token: server.token, active: server.active, sudden: server.sudden,
+      url: server.url, port: server.port, token: server.token, active: server.active, sudden: server.sudden, park: server.park,
       ...(server.moved ? { moved: server.moved } : {}),
       close: () => (closing ??= server.close().finally(() => store.close())),
     };
@@ -90,6 +90,8 @@ export async function runServe(o: ServeOptions): Promise<number> {
       o.out('If the browser cannot open the page, paste the address above.');
     }
     await o.stop;
+    // W48: Ctrl-C, a signal or Quit parks first: notes and park.json, each run paused at a step (review B2), each turn stopped. No timer of ours: the OS bounds it.
+    await host.park({ auto: true });
   } finally {
     await host.close();
   }

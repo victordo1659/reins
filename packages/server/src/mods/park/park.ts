@@ -1,0 +1,241 @@
+// W48 T4: park and resume. Park stops new work, writes where each chat is, and pauses what runs at a safe point; Resume picks one item up on a click.
+// Pure of the server: server.ts fills `ParkHost`. Nothing here calls a model.
+import type { LogRow } from '../../store.js';
+import { PARK_STOP_TEXT, mergeCuts, readPark, writePark, type Cut, type Park } from '../../park/cuts.js';
+import { noteOf, openCalls } from '../../park/note.js';
+
+export const PARKED_WORDS = 'Reins is parked. Resume an item or press Unpark.';
+
+export interface ParkChat { id: string; title: string; cwd: string; status: string }
+export interface ParkAck { ok: boolean; error?: string; status?: number }
+export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
+/** One item as `GET /api/park` gives it: the cut, its chat's title, and how it was cut. */
+export type ParkItem = Cut & { title: string; how: Park['how']; at: number };
+export interface ParkState { parked: boolean; how?: Park['how']; at?: number; items: ParkItem[]; missed: Missed[] }
+
+export interface ParkHost {
+  dir: string;
+  now(): number;
+  sessions(): ParkChat[];
+  rows(id: string): LogRow[];
+  /** Appends a row in the chat and sends it to the stream. */
+  row(id: string, type: string, data: Record<string, unknown>): void;
+  /** Park's stop card (`PARK_STOP_TEXT`): a run pauses at its next step, a plain turn stops. */
+  stopCard(id: string): void;
+  stopBackground(why: string): void;
+  /** The scheduled job run this chat is, if any. */
+  scheduled(id: string): boolean;
+  /** The parallel run this chat is a task of, while that run is open. */
+  parallelOf(id: string): string | undefined;
+  scheduler: { stop(): void; start(): void };
+  message(id: string, text: string): ParkAck;
+  resumeRun(id: string, runId: string): ParkAck;
+  resumeParallel(parallelId: string): ParkAck;
+  /** Auto-approve off in this chat until `autoBack` (review B5). */
+  autoOff(id: string): void;
+  autoBack(id: string): void;
+  missed(since: number): Missed[];
+  redact(s: string): string;
+  /** The stream's `park` event. */
+  changed(): void;
+  /** How long a wait polls between looks (tests make it short). */
+  pollMs?: number;
+}
+
+const data = (r: LogRow) => (r.data ?? {}) as Record<string, any>;
+const ENDED = new Set(['run_finished', 'run_stopped']);
+const BUSY = new Set(['running', 'waiting']);
+
+/** The run this chat has open now (started, not ended), if any. */
+function openRun(rows: LogRow[]): string | undefined {
+  const ids = [...new Set(rows.filter((r) => r.type === 'run_started').map((r) => r.runId!))];
+  return ids.filter((rid) => !rows.some((r) => r.runId === rid && ENDED.has(r.type))).at(-1);
+}
+
+/** The background items started and not ended, in log order. */
+function openBg(rows: LogRow[]): LogRow[] {
+  const open = new Map<unknown, LogRow>();
+  for (const r of rows) {
+    if (r.type === 'bg_started') open.set(data(r).bg, r);
+    else if (r.type === 'bg_ended') open.delete(data(r).bg);
+  }
+  return [...open.values()];
+}
+
+const lastStatusSeq = (rows: LogRow[]) => rows.filter((r) => r.type === 'status').at(-1)?.seq ?? 0;
+
+export function createPark(host: ParkHost) {
+  const bootAt = host.now();
+  let parked = false;
+  let state: Park | undefined = readPark(host.dir);
+  /** The chats a resumed turn runs in with auto-approve off. */
+  const resuming = new Set<string>();
+  /** Bumped by Unpark: a wait of an older park gives up. */
+  let generation = 0;
+  let waits: Promise<void> = Promise.resolve();
+
+  const save = () => { if (state) writePark(host.dir, state); host.changed(); };
+  const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
+  /** Polls until `done`, or until an Unpark makes this park old. No timer of its own beyond the poll. */
+  const until = async (gen: number, done: () => boolean) => { while (gen === generation && !done()) await sleep(host.pollMs ?? 50); };
+
+  /** What this chat has that a park cuts. `turn` stands for the chat's turn, `scheduled` when the chat is a scheduled run. */
+  function cutsOf(chat: ParkChat, rows: LogRow[]): Cut[] {
+    const out: Cut[] = [];
+    const busy = BUSY.has(chat.status);
+    const rid = openRun(rows);
+    if (busy && rid) out.push({ key: `run:${chat.id}:${rid}`, sessionId: chat.id, what: 'run', runId: rid });
+    else if (busy) {
+      const calls = openCalls(rows).map(host.redact);
+      out.push({ key: `turn:${chat.id}:${lastStatusSeq(rows)}`, sessionId: chat.id, what: host.scheduled(chat.id) ? 'scheduled' : 'turn', ...(calls.length ? { calls } : {}) });
+    }
+    for (const r of openBg(rows)) {
+      const d = data(r);
+      out.push({ key: `bg:${chat.id}:${d.bg}`, sessionId: chat.id, what: 'background', bg: { command: host.redact(String(d.command ?? '')), cwd: String(d.cwd ?? ''), name: host.redact(String(d.name ?? '')) } });
+    }
+    const pid = host.parallelOf(chat.id);
+    return pid && out.length ? [{ key: `parallel:${pid}`, sessionId: chat.id, what: 'parallel', parallelId: pid }] : out;
+  }
+
+  /** Steps 1 to 6 of the plan. `done` resolves when every busy run has paused and every busy turn has stopped. Twice is fine. */
+  function park(o: { auto?: boolean; open?: string[] } = {}): { state: ParkState; done: Promise<void> } {
+    if (parked) {
+      // A second park (Electron's session-end and then its window close): the auto one stops the turns the manual one still waits on.
+      if (o.auto) for (const c of host.sessions()) if (BUSY.has(c.status) && !openRun(host.rows(c.id))) host.stopCard(c.id);
+      return { state: view(), done: waits };
+    }
+    parked = true;
+    const gen = generation;
+    const at = host.now();
+    host.scheduler.stop();
+    const open = new Set(o.open ?? []);
+    const add: Cut[] = [];
+    const runs: string[] = [];
+    const turns: string[] = [];
+    for (const chat of host.sessions()) {
+      if (chat.status === 'closed') continue;
+      const rows = host.rows(chat.id);
+      const busy = BUSY.has(chat.status);
+      const cuts = cutsOf(chat, rows);
+      if (!busy && !cuts.length && !open.has(chat.id)) continue;
+      const tagged = cuts.map((c) => ({ ...c, how: 'parked' as const, at }));
+      host.row(chat.id, 'park_note', { ...noteOf(rows, chat, host.redact), keys: tagged.map((c) => c.key) });
+      add.push(...tagged);
+      if (busy) (openRun(rows) ? runs : turns).push(chat.id);
+    }
+    state = { how: 'parked', at, items: mergeCuts(state?.items ?? [], add) };
+    save();
+    host.stopBackground('Reins parked');
+    const idle = (id: string) => !BUSY.has(host.sessions().find((c) => c.id === id)?.status ?? 'idle');
+    // A run pauses at its next step (a stop card is a pause, never `run.stop()`), which is a `run_paused` row after the park, or the chat ends.
+    const runWaits = runs.map(async (id) => {
+      const from = host.rows(id).at(-1)?.seq ?? 0;
+      host.stopCard(id);
+      await until(gen, () => idle(id) || host.rows(id).some((r) => r.seq > from && r.type === 'run_paused'));
+    });
+    // A plain turn: an auto park stops it at once; a manual park lets the tool call in flight finish first.
+    const turnWaits = turns.map(async (id) => {
+      if (!o.auto) await until(gen, () => idle(id) || openCalls(host.rows(id)).length === 0);
+      if (gen !== generation || idle(id)) return;
+      host.stopCard(id);
+      await until(gen, () => idle(id));
+    });
+    waits = Promise.all([...runWaits, ...turnWaits]).then(() => undefined);
+    return { state: view(), done: waits };
+  }
+
+  function unpark(): ParkState {
+    if (parked) {
+      parked = false;
+      generation++;
+      host.scheduler.start();
+      host.changed();
+    }
+    return view();
+  }
+
+  /** The words a resumed turn starts with. */
+  function resumeText(c: Cut): string {
+    const how = c.how ?? state?.how ?? 'parked';
+    const at = new Date(c.at ?? state?.at ?? host.now()).toLocaleString();
+    const rows = host.rows(c.sessionId);
+    const n = data(rows.filter((r) => r.type === 'park_note').at(-1) ?? ({ data: {} } as LogRow));
+    const where = [n.doing, n.done, n.next, n.running].filter((s) => typeof s === 'string' && s).join(' ') || 'no note was written';
+    const calls = c.calls?.length ? c.calls.join('; ') : 'none';
+    const bg = c.bg ? ` The background command "${c.bg.command}" in ${c.bg.cwd} was stopped. Start it again only if it is still needed.` : '';
+    return host.redact(`[Reins resume] Reins was ${how === 'sudden' ? 'stopped suddenly' : 'parked'} at ${at}. Where we were: ${where}. These calls were cut and may or may not have run: ${calls}.${bg} Check what they did before you run them again, then go on.`);
+  }
+
+  /** A turn the resume starts runs with auto-approve off until it ends. */
+  const turnResume = (c: Cut): ParkAck => {
+    if (BUSY.has(host.sessions().find((x) => x.id === c.sessionId)?.status ?? 'idle')) return { ok: false, status: 409, error: 'The chat is still busy. Wait until it stops.' };
+    host.autoOff(c.sessionId);
+    const a = host.message(c.sessionId, resumeText(c));
+    if (a.ok) resuming.add(c.sessionId);
+    else host.autoBack(c.sessionId);
+    return a;
+  };
+  // A command that held a key comes back from the log with `[key NAME]` (or the held marker) in place of it: it cannot run again.
+  const bgResume = (c: Cut): ParkAck => (/\[key [^\]]+\]|\[hidden: /.test(c.bg?.command ?? '')
+    ? { ok: false, status: 409, error: 'This command held a saved key, so Reins cannot start it again. Start it yourself in the chat.' }
+    : turnResume(c));
+  /** Resume per kind (review non-blocking 8): one entry per `Cut['what']`. */
+  const RESUME: Record<Cut['what'], (c: Cut) => ParkAck> = {
+    turn: turnResume,
+    scheduled: turnResume,
+    background: bgResume,
+    run: (c) => host.resumeRun(c.sessionId, c.runId!),
+    parallel: (c) => host.resumeParallel(c.parallelId!),
+  };
+
+  /** Resume or Dismiss one item. Resume clears parked first (review B3), so the work it starts is let through. */
+  function act(key: string, what: 'resume' | 'dismiss'): ParkAck & { state?: ParkState } {
+    const item = state?.items.find((c) => c.key === key);
+    if (!item) return { ok: false, status: 404, error: 'There is no such item.' };
+    if (item.state) return { ok: false, status: 409, error: `This item was already ${item.state}.` };
+    if (what === 'resume') {
+      unpark();
+      const a = RESUME[item.what](item);
+      if (!a.ok) return a;
+    }
+    item.state = what === 'resume' ? 'resumed' : 'dismissed';
+    save();
+    return { ok: true, state: view() };
+  }
+
+  function dismissAll(): ParkState {
+    for (const c of state?.items ?? []) c.state ??= 'dismissed';
+    if (state) save();
+    return view();
+  }
+
+  /** At start, after `recover`: the stale lock says how, and the cuts recover found join the last park's (one per key). Never parked (review B4). */
+  function boot(sudden: boolean, found: Cut[]): void {
+    const at = host.now();
+    const how: Park['how'] = sudden ? 'sudden' : state?.how ?? 'parked';
+    const add = found.map((c) => ({ ...c, ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
+    if (!state && !add.length) return;
+    state = { how, at: sudden || !state ? at : state.at, items: mergeCuts(state?.items ?? [], add) };
+    writePark(host.dir, state);   // before the chats open: a crash in that gap must not lose them (review non-blocking 10)
+  }
+
+  /** The chat's work ended: a resumed turn gets its auto-approve back. */
+  function idle(id: string): void {
+    if (resuming.delete(id)) host.autoBack(id);
+  }
+
+  function view(): ParkState {
+    const titles = new Map(host.sessions().map((c) => [c.id, c.title]));
+    const items = (state?.items ?? []).filter((c) => !c.state).map((c) => ({ ...c, title: titles.get(c.sessionId) ?? '', how: c.how ?? state!.how, at: c.at ?? state!.at }));
+    return { parked, ...(state ? { how: state.how, at: state.at } : {}), items, missed: host.missed(bootAt) };
+  }
+
+  return {
+    park, unpark, act, dismissAll, boot, idle, view,
+    parked: () => parked,
+    /** A scheduled run's chat that is an open item: the scheduler ends it as stopped, not failed. */
+    cut: (id: string) => (state?.items ?? []).some((c) => !c.state && c.sessionId === id),
+    stopText: PARK_STOP_TEXT,
+  };
+}
+export type ParkApi = ReturnType<typeof createPark>;
