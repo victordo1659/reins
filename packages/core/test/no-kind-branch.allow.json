@@ -331,6 +331,10 @@
         "if (j === undefined || (obj(j) && j.v === 2)) return { v: 3, done: [] };",
         "return { v: 3, done: newest(j.done as string[]), ...(j.commands === undefined ? {} : { commands: j.commands }) };",
         "write(path.join(folder, 'state.json'), { ...state, done: newest(state.done) }, stateWords(folder, 'could not be written. Check the Reins folder, then restart.'));"
+      ],
+      "packages/app/src/rows/engine.tsx": [
+        "{state === 'blocked' ? '✗ blocked' : state === 'failed' ? <><span className=\"sx-tick\">✗</span> failed · {secs}</> : state === 'done' ? <><span className=\"sx-tick\">✓</span> {secs}</>",
+        "const state = call?.refused !== undefined ? 'blocked' : done ? (call.failed ? 'failed' : 'done') : ctx.running ? 'running' : 'open';"
       ]
     }
   },
@@ -875,9 +879,6 @@
       "packages/app/src/Rail.tsx": [
         "return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;"
       ],
-      "packages/app/src/rows.tsx": [
-        "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number;"
-      ],
       "packages/app/src/runState.ts": [
         "export interface RunCard { text: string; kind: 'steer' | 'now'; state: 'queued' | 'delivered' | 'unsent' }",
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') v.cards.push({ text: String(x.card ?? ''), kind: x.kind, state: 'queued' });",
@@ -987,6 +988,9 @@
       "packages/app/src/runningRows.ts": [
         "return { now: rows.sort(newest), finished: finished.sort(newest) };",
         "export function runningRows(b: RunningBody): { now: Row[]; finished: Row[] } {"
+      ],
+      "packages/app/src/rows.tsx": [
+        "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;"
       ]
     }
   },
