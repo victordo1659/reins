@@ -1,5 +1,5 @@
 // W50 T5: the chat reads at a glance. Test A seeds one recorded plain turn (no engine) and checks the four kinds, the tool rows, the stop head and the row count.
-// Test B sends a real message to the fake provider and checks the working line, the composer and Stop. Screenshots go to E:/bench/w50 (name prefix: CHAT_LOOK_SHOTS, default after-).
+// Test B sends a real message to the fake provider and checks the working line, the composer and Stop. Screenshots go to docs/plan/w50-shots (name prefix: CHAT_LOOK_SHOTS, default after-).
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,12 +10,13 @@ import { openStore, type Store } from '../src/store.js';
 import { browserLoop } from './browser-loop.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
 import { skipWelcome, toBoard } from './browser-start.js';
+import { shellToolName } from '../src/loop/tools.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const skip = !fs.existsSync(path.join(APP, 'index.html')) && !process.env.CI;
 const T = 120_000;
 const W = 15_000;
-const SHOTS = 'E:/bench/w50';
+const SHOTS = fileURLToPath(new URL('../../../docs/plan/w50-shots/', import.meta.url));
 const PREFIX = process.env.CHAT_LOOK_SHOTS ?? 'after';
 const shot = async (page: Page, name: string) => { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `${PREFIX}-${name}.png`) }); };
 
@@ -144,8 +145,10 @@ describe.skipIf(skip)('chat look (W50)', () => {
 
   it('send to Stop: one working line, a short composer, a true stop', async () => {
     let folder = '';
-    const w = await browserLoop([{ text: 'DONE', hangMs: 4000 }], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => folder } });
+    const w = await browserLoop([], { claudeSub: 'key', server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => folder } });
     close = w.close;
+    // one Bash call, then a text reply that hangs: the working line must not repeat the command (W50 review 5)
+    w.fake.push({ toolCalls: [{ id: 'toolu_0', name: shellToolName(process.platform), args: JSON.stringify({ command: 'echo wl-marker-7' }) }] }, { text: 'DONE', hangMs: 4000 });
     folder = w.cwd;
     browser ??= await chromium.launch();
     const page = await (await browser.newContext({ viewport: { width: 520, height: 800 } })).newPage();
@@ -172,13 +175,17 @@ describe.skipIf(skip)('chat look (W50)', () => {
         const rein = (globalThis as any).document.querySelector('.sx-rein');
         const lines = (globalThis as any).document.querySelectorAll('.sx-working');
         const last = rein?.lastElementChild;
-        return { idle: !!(globalThis as any).document.querySelector('.statusbar [data-status="idle"]'), n: lines.length, last: !!last && (last === lines[0] || last.contains(lines[0] ?? null)) };
+        return { text: lines[0]?.textContent ?? '', kstate: [...(globalThis as any).document.querySelectorAll('.sx-turn .sx-kstate')].some((n: any) => n.getBoundingClientRect().width > 0), idle: !!(globalThis as any).document.querySelector('.statusbar [data-status="idle"]'), n: lines.length, last: !!last && (last === lines[0] || last.contains(lines[0] ?? null)) };
       });
       const elapsed = Date.now() - t0;
       if (elapsed > 300 && s.idle) break;
       if (!s.idle) {
+        // after Stop is pressed the turn ends and the line goes; the status bar says idle a moment later
+        if (stopped) { await page.waitForTimeout(100); continue; }
         if (s.n !== 1) bad.push(`${elapsed} ms: ${s.n} working lines`);
         else if (!s.last) bad.push(`${elapsed} ms: the working line is not last`);
+        if (s.text.includes('wl-marker-7')) bad.push(`${elapsed} ms: the working line repeats the command`);
+        if (s.kstate) bad.push(`${elapsed} ms: the turn head shows its running words`);
         if (!shotRunning) {
           shotRunning = true;
           expect.soft(await page.locator('.cnote').count()).toBe(0);
@@ -188,6 +195,9 @@ describe.skipIf(skip)('chat look (W50)', () => {
           console.log('cfoot child heights: ' + kids.join(','));
           console.log(`composer height idle/busy at 520 px: ${Math.round(idleH)}/${Math.round((await page.locator('.composer').boundingBox())!.height)}`);
           await shot(page, 'running');
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          expect.soft(await page.locator('.sx-wtext').evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).animationName), 'reduced motion').toBe('none');
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
         }
         if (!stopped && elapsed > 2000) { stopped = true; await page.getByRole('button', { name: 'Stop' }).click(); }
       }

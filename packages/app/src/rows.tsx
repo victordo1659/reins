@@ -16,7 +16,7 @@ export interface Actions { answer(questionId: string, answer: string): Promise<v
   retry?(seq: number): void; resend?(seq: number): void; edit?(text: string): void }
 export interface Ctx {
   sess: Sess; act: Actions; card?: Map<number, CardState>;
-  thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number;
+  thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;
 }
 export interface RowDef { type: string; render(row: LogRow, ctx: Ctx): ReactNode }
 

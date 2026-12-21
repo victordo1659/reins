@@ -1,4 +1,4 @@
-// W33 V2: the working line says `<phrase> · <specific> · <elapsed>`. The phrase comes from the active `vibe` pack and turns every 4 s (not under reduced motion);
+// W33 V2: the working line says `<phrase> · <elapsed>` (W50: the tool's command is its own row, not repeated here). The phrase comes from the active `vibe` pack and turns every 4 s (not under reduced motion);
 // the plain words stay in one stable status line. Headless Chromium against a real server; the session is seeded in the log (no engine starts).
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -98,14 +98,14 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
     return { page, line, shown: line.locator('span[aria-hidden=true]'), status: line.getByRole('status') };
   }
 
-  it('shows phrase, command and elapsed; the phrase turns after 4 s; the status line does not', async () => {
+  it('shows phrase and elapsed, not the command; the phrase turns after 4 s; the status line does not', async () => {
     const { srv, id } = await boot();
     const { page, shown, status } = await open(srv, id, (p) => p.clock.install());
-    await shown.filter({ hasText: 'npm test' }).waitFor();
+    await shown.waitFor();
     const parts = (await shown.innerText()).split(' · ');
-    expect(parts[1]).toBe('npm test');
+    expect(await shown.innerText()).not.toContain('npm test');
     expect(BUNDLED.phrases.running).toContain(parts[0]);
-    expect(parts[2]).toMatch(/^(<1 s|\d+ s|\d+m \d+s)$/);
+    expect(parts[1]).toMatch(/^(<1 s|\d+ s|\d+m \d+s)$/);
     const first = parts[0];
     const words = await status.textContent();
     await page.clock.runFor(4100);
@@ -118,7 +118,7 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
   it('keeps the first phrase under reduced motion', async () => {
     const { srv, id } = await boot();
     const { page, shown } = await open(srv, id, async (p) => { await p.emulateMedia({ reducedMotion: 'reduce' }); await p.clock.install(); });
-    await shown.filter({ hasText: 'npm test' }).waitFor();
+    await shown.waitFor();
     const first = (await shown.innerText()).split(' · ')[0];
     expect(first).toBe(BUNDLED.phrases.running![0]);
     await page.clock.runFor(13_000);
@@ -128,13 +128,13 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
   it('uses a user pack over the bundled one', async () => {
     const { srv, id } = await boot({ mine: { running: ['Cranking'] } });
     const { shown } = await open(srv, id);
-    await shown.filter({ hasText: 'Cranking · npm test' }).waitFor();
+    await shown.filter({ hasText: /^Cranking · / }).waitFor();
   }, T);
 
   it('serves a pack the user wrote with a zero-width character as nothing (the bundled words stay)', async () => {
     const { srv, id } = await boot({ sneaky: { running: ['Cran​king'] } });
     const { shown } = await open(srv, id);
-    await shown.filter({ hasText: 'npm test' }).waitFor();
+    await shown.waitFor();
     expect(BUNDLED.phrases.running).toContain((await shown.innerText()).split(' · ')[0]);
   }, T);
 });

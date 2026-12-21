@@ -475,6 +475,12 @@ describe('W50: tool answers, stop, pending, restore wait', () => {
     expect(turn(f).state).toBe('stopped');
     expect(knotLine(turn(f))).toBe('Reply 1 · stopped · 8 s · $0.0100');
   });
+  it('the review\'s own engine rows (a step, no run) open no turn that its cost row could never close', () => {
+    reset();
+    const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: 'hi', cost: 0.01 }), eng({ type: 'text', text: 'Nothing to save.', step: 'review' }), plain('turn_ended', { text: '', by: 'review', cost: 0.5 })]);
+    expect(f.pieces.filter((p) => p.type === 'turn')).toHaveLength(1);
+    expect(turn(f).state).toBe('done');
+  });
   it('a review cost row never closes or charges the next open turn', () => {
     reset();
     const f = run([msg(0), eng({ type: 'text', text: 'hi' }), plain('turn_ended', { text: '', by: 'review', cost: 0.5 })]);

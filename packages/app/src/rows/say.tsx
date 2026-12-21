@@ -5,5 +5,5 @@ export const type = 'say';
 export const render = (row: LogRow) => {
   const text = (row.data as { text: string }).text;
   const pause = /^[⏸⏹] /u.exec(text);
-  return pause ? <div className="row pause">{text.slice(pause[0].length)}</div> : <div className="row mono">{text}</div>;
+  return pause ? <div className="row pause">{text.slice(pause[0].length)}</div> : <div className="row mono sx-reins">{text}</div>;
 };

@@ -26,12 +26,11 @@ function html(rows: LogRow[], status = 'running') {
 }
 
 describe('the feed while the agent thinks', () => {
-  it('the live head is the indicator: one line, the Now line says it too, and no working bead beside it', () => {
+  it('the live head is the indicator: one line, and no working bead beside it (the Now button is gone, W50)', () => {
     const text = html([...head(), think(50), think(317)]);
     expect(text.match(/\| thinking… ~317 tokens/g)).toHaveLength(1); // one head bead, with the wave (the Now line and the strand head say it too)
     expect(text).not.toContain('~50 tokens');
     expect(text).not.toContain('working…');
-    expect(text).toContain('Now: plan · running · thinking… ~317 tokens');
   });
 
   it('after the thinking the knot says thought, and working… comes back when only a silent row follows', () => {
@@ -41,10 +40,10 @@ describe('the feed while the agent thinks', () => {
     expect(text).toContain('working…');
   });
 
-  it('agent text after a burst: thought, no working bead, nothing live', () => {
+  it('agent text after a burst: thought, nothing live, and the working line stays while the text streams (W50)', () => {
     const text = html([...head(), think(50), eng({ type: 'text', text: 'ONE' })]);
     expect(text).toContain('thought ~50 tokens');
-    expect(text).not.toContain('working…');
+    expect(text).toContain('working…');
     expect(text).not.toContain('thinking…');
   });
 

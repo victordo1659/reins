@@ -7,7 +7,7 @@ import { duration } from './elapsed.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
-import { PHASE, thinkingWords, type RunView } from './runState.js';
+import { PHASE, type RunView } from './runState.js';
 import type { Pending } from './sending.js';
 import { isFresh, type Sess } from './state.js';
 import { useTick } from './timeChips.js';
@@ -18,34 +18,31 @@ type Run = Extract<Piece, { type: 'run' }>;
 export const EARLIER = 'An earlier run: only the newest run links to its blocks.';
 const id = (key: string) => `sx-${key.replace(/[^\w-]/g, '_')}`;
 
-type BeadCtx = Ctx & { animated: Set<number> };
+type BeadCtx = Ctx & { animated: Set<number>; start?: number };
 function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
   const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
   return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <div className="row waitline"><Horse state="wait" /> Waiting for your answer</div>}{renderRow(row, ctx)}</li>;
 }
-export function Elapsed({ since }: { since: number }): ReactNode {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
-  return <span className="sx-elapsed" aria-hidden="true"> · {Math.max(0, Math.floor((now - since) / 1000))} s</span>;
-}
 function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadCtx; working?: boolean }) {
   const last = rows.at(-1);
-  const text = last?.type === 'engine' && (last.data as { type: string }).type === 'text';
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
   return <>{rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}
-    {working && !text && !thinking && <WorkingLine sess={ctx.sess} />}
+    {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
 }
+const newestMessage = (sess: Sess) => { for (let i = sess.rows.length - 1; i >= 0; i--) { const r = sess.rows[i]!; if (r.type === 'message' && (r.data as { role?: string }).role === 'user') return r.ts; } return undefined; };
 const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
-/** `<phrase> · <specific> · <elapsed>` (spec D8). The phrase rotates; the plain words sit in a stable status line for screen readers. */
+/** `<phrase> · <elapsed>`, from the turn's start so it equals the turn's time. Only a check command or the restore wait add their words (no other row shows them); a tool's own words are its row above. The phrase rotates; the plain words sit in a stable status line for screen readers. */
 function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
   const vibe = useVibe();
   const now = workingNow(sess.rows);
   const state = sess.open.length ? 'waiting' : now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
-  const since = sentAt ?? now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
+  const check = sess.rows.at(-1)?.type === 'check_started' ? workingWords(sess.rows) : undefined;
+  const own = check ?? (now?.specific === 'Taking a restore point' ? now.specific : undefined);
+  const since = sentAt ?? newestMessage(sess) ?? now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
   const [tick, setTick] = useState(0);
   const [clock, setClock] = useState(Date.now);
   useEffect(() => {
@@ -54,8 +51,8 @@ function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
     const turn = setInterval(() => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTick((n) => n + 1); }, vibe?.everyMs ?? 4000);
     return () => { clearInterval(beat); clearInterval(turn); };
   }, [vibe?.everyMs]);
-  const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(now?.specific ? [now.specific] : []), duration(Math.max(0, clock - since))].join(' · ');
-  return <li className="sx-bead sx-working"><Horse state="gallop" /> <span aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
+  const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(own ? [own] : []), duration(Math.max(0, clock - since))].join(' · ');
+  return <li className="sx-bead sx-working"><Horse state="gallop" /> <span className="sx-wtext" aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
 }
 
 const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, onBlock }: {
@@ -89,7 +86,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
           Playbook<span aria-hidden="true"> ↗</span>
         </button>
       </div>
-      {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>}
+      {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>}
     </li>
   );
 }, (a, b) => a.k.key === b.k.key && a.k.state === b.k.state && a.open === b.open && a.k.asking === b.k.asking
@@ -126,7 +123,7 @@ function TurnPiece({ k, ctx }: { k: Knot; ctx: BeadCtx }) {
   return (
     <li className="sx-turn" data-knot={k.key} data-state={k.state}>
       <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
-      <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...ctx, running: k.running }} working={k.running} /></ol>
+      <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
     </li>
   );
 }
@@ -141,11 +138,11 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 };
 
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, pending = [], open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], open, onToggle, onBlock, logRef, onScroll }: {
   pending?: Pending[]; // messages sent that no server row shows yet: drawn dimmed as the person's own message
   sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
-  onBlock(runId: string, step: string): void; calm?: string; runLine?: boolean; // runLine: the run line shows, so the Now button hides (the status stays)
+  onBlock(runId: string, step: string): void; calm?: string;
   logRef: RefObject<HTMLDivElement | null>; onScroll(e: UIEvent<HTMLDivElement>): void;
 }) {
   const seenSeq = useRef(sess.lastSeq);
@@ -162,16 +159,11 @@ export function Feed({ f, sess, run, act, thinking, calm, runLine, sentAt, pendi
       openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid),
       retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (text: string) => handlers.current.act.edit?.(text) },
   }), []);
-  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
+  const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
-  const count = f.now && run.thinking !== undefined ? ` · ${thinkingWords(run.thinking)}` : ''; // visible only: it changes at every burst, so it stays out of the live region
-  const jump = () => {
-    const target = f.now && logRef.current?.querySelector<HTMLElement>(`[data-knot="${CSS.escape(f.now.key)}"] :is(.sx-kbtn, .sx-khead)`);
-    if (target) { target.scrollIntoView({ block: 'start' }); target.focus({ preventScroll: true }); }
-  };
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
-      <div className="sx-nowbar"><span role="status">{now}</span>{f.now && !runLine && <button onClick={jump}>{now}{count}<Elapsed since={f.now.start} /></button>}</div>
+      <div className="sx-nowbar"><span role="status">{now}</span></div>
       {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
         {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}

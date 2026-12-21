@@ -320,7 +320,8 @@ function place(w: Walk, row: LogRow, s?: Strand) {
     }
     return;
   }
-  const k = w.plain ?? (OPENS.has(row.type) ? openPlain(w, row) : undefined);
+  // a subagent's rows (the background review: step set, no run) join an open turn but never open one: nothing would close it
+  const k = w.plain ?? (OPENS.has(row.type) && typeof data(row).step !== 'string' ? openPlain(w, row) : undefined);
   if (!k) { w.pieces.push({ type: 'bead', row }); return; }
   k.beads.push(row);
   const e = data(row);
