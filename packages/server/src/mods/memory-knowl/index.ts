@@ -45,9 +45,26 @@ const ACTIONS: MemoryAction[] = [
   { id: 'license', label: 'Show the license' },
 ];
 
-/** W49: Knowl's own description of a tool goes to the agent cut to this many characters (every message carries it); Reins' note follows whole. */
+/** W49: Knowl's own description of a tool goes to the agent cut to this many characters (every message carries it). */
 const AGENT_DESC_MAX = 400;
-interface Mod { knowl: { range: string; need: string[]; agent: string[]; agentNote?: Record<string, string>; use: { feedback?: string; history?: string }; write: string[] } }
+type AgentWords = { text: string; fields: Record<string, string> };
+/**
+ * W60: one Knowl tool as the agent gets it. With words (agent-words.json): our description, and our words for each field they list
+ * (a field they lack keeps Knowl's). Type, choices, limits and required are always the live ones. The live schema is not changed: `checkCall` reads it.
+ */
+export function forAgent(tool: { name: string; description?: string; inputSchema?: unknown }, words?: AgentWords): { name: string; description: string; schema: Record<string, unknown> } {
+  const { name } = tool;
+  const inputSchema = tool.inputSchema as Record<string, unknown>;
+  if (!words) return { name, description: (tool.description ?? '').slice(0, AGENT_DESC_MAX), schema: inputSchema };
+  const schema = structuredClone(inputSchema);
+  const props = schema?.properties as Record<string, { description?: string }> | undefined;
+  for (const [field, text] of Object.entries(words.fields)) {
+    const p = props?.[field];
+    if (p) p.description = text;
+  }
+  return { name, description: words.text, schema };
+}
+interface Mod { knowl: { range: string; need: string[]; agent: string[]; use: { feedback?: string; history?: string }; write: string[] } }
 type Found = { root: string; key: string } | { words: string };
 /** The one `knowl serve` every project shares; each call names its project (`__projectRoot`). */
 /** Its own abort signal: a call with no signal of its own waits on it, so only stopping the process cancels such a call, never one project's start-up timer. */
@@ -634,8 +651,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
           if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: (slot?.state === 'error' || slot?.state === 'unsupported' ? slot.words : undefined) ?? PENDING_NOTE } : undefined);
         }
         touch(slot);
-        const note = modJson().knowl.agentNote ?? {};
-        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => ({ name: n, description: [(t.description ?? '').slice(0, AGENT_DESC_MAX), note[n]].filter(Boolean).join('\n\n'), schema: t.inputSchema })));
+        const words = JSON.parse(dataFile('agent-words.json')) as Record<string, AgentWords | undefined>;
+        const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => forAgent(t, words[n])));
         const cfg = { tools, guidance: dataFile('guidance.md').trim() };
         lastHost.set(key!, cfg);
         return cfg;

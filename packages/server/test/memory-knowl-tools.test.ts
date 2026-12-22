@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
+import { forAgent, knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-knowl.mjs', import.meta.url));
@@ -13,6 +13,11 @@ const TOOLS = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/knowl
 const DIR = fileURLToPath(new URL('../src/mods/memory-knowl/', import.meta.url));
 const NAMES: string[] = JSON.parse(fs.readFileSync(path.join(DIR, 'tools.json'), 'utf8'));
 const LIMITS = { maxProjects: 4, idleMinutes: 30 };
+type Schema = { properties: Record<string, { description?: string }> };
+const liveOf = (name: string) => TOOLS.find((t) => t.name === name) as unknown as { description: string; inputSchema: Schema };
+const wordsFile = path.join(DIR, 'agent-words.json');
+const WORDS: Record<string, { text: string; fields: Record<string, string> }> = JSON.parse(fs.readFileSync(wordsFile, 'utf8'));
+const bare = (s: Schema) => ({ ...s, properties: Object.fromEntries(Object.entries(s.properties).map(([k, { description: _, ...p }]) => [k, p])) });
 
 const tmps: string[] = [];
 const backends: MemoryBackend[] = [];
@@ -97,22 +102,35 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     return { log, w: world(TOOLS, { log, answers }) };
   };
 
-  it('lists the agent list only, each with its live description and schema, and the guidance; no hooks, no servers', async () => {
+  it('lists the agent list only, each with our words on the live schema, and the guidance; no hooks, no servers', async () => {
     const cwd = project();
     const w = world();
     await started(w, cwd);
     const c = (await w.backend.hostConfig!('reins', { cwd }))!;
-    const note = JSON.parse(fs.readFileSync(path.join(DIR, 'mod.json'), 'utf8')).knowl.agentNote as Record<string, string>;
-    expect(note.knowl_store).toMatch(/knowl_update.*supersedes.*reins_memory|reins_memory.*knowl_update/s);
     expect(c.tools!.map((t) => t.name)).toEqual(AGENT);
     for (const t of c.tools!) {
-      const live = TOOLS.find((x) => x.name === t.name) as unknown as { description: string; inputSchema: unknown };
-      // knowl_store alone gets Reins' note (mod.json agentNote): one place, and update an item that exists instead of storing a second.
-      expect(t.description).toBe(note[t.name] ? `${live.description.slice(0, 400)}\n\n${note[t.name]}` : live.description.slice(0, 400));
-      if (t.name === 'knowl_query') expect(t.description).toMatch(/past decisions.*facts about this project.*prefers/s);
-      expect(t.schema).toEqual(live.inputSchema);
+      const words = WORDS[t.name]!;
+      const schema = t.schema as Schema;
+      const live = liveOf(t.name).inputSchema;
+      expect(t.description).toBe(words.text);
+      expect(Object.keys(schema.properties)).toEqual(Object.keys(live.properties));
+      for (const [f, p] of Object.entries(schema.properties)) expect(p.description).toBe(words.fields[f]);
+      // Type, choices, limits and required are the live ones.
+      expect(bare(schema)).toEqual(bare(live));
     }
     expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
+  });
+  it('every field of the recorded list has words, and every word entry has a field', () => {
+    expect(Object.keys(WORDS)).toEqual(AGENT);
+    for (const n of AGENT) expect(Object.keys(WORDS[n]!.fields).sort()).toEqual(Object.keys(liveOf(n).inputSchema.properties).sort());
+  });
+  it('a field with no words keeps Knowl\'s own, words for a missing field are skipped, a tool with no entry is cut at 400, and the live tool is never changed', () => {
+    const live = { name: 'knowl_x', description: 'L'.repeat(500), inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'theirs' }, extra: { type: 'number', description: 'new in Knowl' } }, required: ['id'] } };
+    const before = structuredClone(live);
+    const ours = forAgent(live, { text: 'Ours.', fields: { id: 'The id.', gone: 'No such field.' } });
+    expect(ours).toEqual({ name: 'knowl_x', description: 'Ours.', schema: { type: 'object', properties: { id: { type: 'string', description: 'The id.' }, extra: { type: 'number', description: 'new in Knowl' } }, required: ['id'] } });
+    expect(forAgent(live, undefined)).toEqual({ name: 'knowl_x', description: 'L'.repeat(400), schema: before.inputSchema });
+    expect(live).toEqual(before);
   });
   it('the agent list is data in mod.json, and each name is a tool of 5.28.1', () => {
     const agent = JSON.parse(fs.readFileSync(path.join(DIR, 'mod.json'), 'utf8')).knowl.agent;
@@ -227,7 +245,7 @@ describe('the settings line', () => {
 describe('guidance.md', () => {
   it('is the exact words of the spec, names the three tools, and has no em dash', () => {
     const t = fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim();
-    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Save each thing in ONE place. Facts about the project (where it deploys, versions, servers, names), decisions and their reasons (\"we decided X because Y\"), findings and history go to knowl_store, also when the user says \"note\" or \"remember\" and also when it is said in passing; do NOT write them with reins_memory. reins_memory is only for a few short always-on rules about how you should work (style, commands to run, do and don't). When the task touches past work, people, preferences or decisions, call knowl_query to see what memory already holds (each note has an id); skip it for small talk. While you work, and before your final answer, store what you verified yourself too: findings, goals, and diagnoses that will come back (an environment quirk, a config trap, a command that needs a flag). The test: could a fresh session get this back from memory alone? If yes, store it. Never store transcripts, secrets or noise. If memory already has an item on the subject you are saving, or the user changes something it holds, change that item with knowl_update (id, and the new title and content) instead of storing a new one; the old one must not stay active. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
+    expect(t).toBe("This chat also has the project's long memory: knowl_store, knowl_query, knowl_update. Save each thing in ONE place. Facts about the project (where it deploys, versions, servers, names), decisions and their reasons (\"we decided X because Y\"), findings and history go to knowl_store, also when the user says \"note\" or \"remember\" and also when it is said in passing; do NOT write them with reins_memory. When the task touches past work, people, preferences or decisions, call knowl_query to see what memory already holds (each note has an id); skip it for small talk. While you work, and before your final answer, store what you verified yourself too: findings, goals, and diagnoses that will come back (an environment quirk, a config trap, a command that needs a flag). The test: could a fresh session get this back from memory alone? If yes, store it. Never store transcripts, secrets or noise. If memory already has an item on the subject you are saving, or the user changes something it holds, change that item with knowl_update (id, and the new title and content) instead of storing a new one; the old one must not stay active. When the user says to forget something, also set it archived with knowl_update. Never ask before you store.");
     expect(t).not.toContain('—');
   });
 });

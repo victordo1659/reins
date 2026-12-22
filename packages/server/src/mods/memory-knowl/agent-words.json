@@ -1,0 +1,59 @@
+{
+  "knowl_query": {
+    "text": "Search this project's memory: past decisions, facts about this project, what the person prefers. Reins does not look it up before your message, so search yourself when the task may rest on earlier work, and again when you move to another part of it. Skip it for small talk. Long results come back cut: read one whole by its id.",
+    "fields": {
+      "id": "Read this one item whole. Only includeEvidence is used with it.",
+      "query": "The words that name the subject, no others, like: sqlite wal checkpoint corruption.",
+      "category": "Only when you are certain.",
+      "status": "Default: active.",
+      "tags": "Items that have all of these tags.",
+      "limit": "Default 3.",
+      "includeEvidence": "Add the linked evidence.",
+      "explain": "Add why each result ranks where it does.",
+      "asOf": "What was held true at this time (ISO-8601).",
+      "repos": "Only with linked repos: results from these repos alone.",
+      "scope": "Only with linked repos: local is this repo alone. Default: all of them."
+    }
+  },
+  "knowl_store": {
+    "text": "Save one finding, decision or fact of this project, as soon as you have checked it, not only at the end. No chat transcripts. If memory already has an item on the subject, use knowl_update, or pass its id as supersedes; do not store a second active item. Short always-on rules go to reins_memory, never both.",
+    "fields": {
+      "repo": "Only when you finish another linked repo's work from here: that repo's name.",
+      "category": "What kind of note it is.",
+      "title": "A short title.",
+      "content": "The finding and why it matters. One finding per item, about 2,000 characters at most; text past 8,000 is not found by a search. Write paths with forward slashes.",
+      "reasoning": "Why.",
+      "alternatives": "For a decision: what else was weighed.",
+      "tags": "Tags.",
+      "source": "Where it comes from.",
+      "sourceCommit": "The commit it was checked at.",
+      "affectedPaths": "The files it is about, relative to the repo. Give them: they lead the next reader to the source.",
+      "confidence": "From 0 to 1.",
+      "provenance": "observed: you ran it or saw it. user_stated: the user said so. inferred: you concluded it. Always say which.",
+      "conflictKey": "A key for the one thing this is about.",
+      "conflictScope": "Where that key holds.",
+      "conflictExclusive": "Only one active item may have this key.",
+      "supersedes": "The id of the item this one replaces.",
+      "steps": "For a skill: its steps in order.",
+      "namespace": "Default: project. Another one only when the user asks.",
+      "local": "True for what holds only on this machine (an absolute path, a local tool): it is then never shared with the team."
+    }
+  },
+  "knowl_update": {
+    "text": "Change an item in memory: its text, kind or status. Use it at once when something in memory turns out wrong or old, instead of storing a second item. To retire an item that another one replaces, give the new one as id and the old one as supersedeId.",
+    "fields": {
+      "repo": "Only when you finish another linked repo's work from here: that repo's name.",
+      "id": "The id of the item.",
+      "title": "The new title.",
+      "content": "The new text, whole.",
+      "category": "The right kind, when it was filed as the wrong one.",
+      "status": "The new status. archived: to forget it.",
+      "reasoning": "Why.",
+      "source": "Where it comes from.",
+      "sourceCommit": "The commit it was checked at.",
+      "affectedPaths": "The files it is about, relative to the repo.",
+      "freshness": "Default: fresh.",
+      "supersedeId": "The id of the old item to retire. Not the item you are changing."
+    }
+  }
+}
