@@ -226,7 +226,7 @@ describe('stubbed tool calls', () => {
       if (e.type === 'tool_call') void s.interrupt();
     };
     const res = await s.turn('again');
-    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED, id: 'c1', error: true });
+    expect(res.events).toContainEqual({ type: 'tool_result', tool: 'Read', output: INTERRUPTED, id: 'c1', error: true, stopped: true });
   });
 
   it('a tool call the wire gave no id still gets its result', async () => {
