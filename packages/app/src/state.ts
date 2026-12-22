@@ -19,11 +19,14 @@ export interface Sess {
   bg?: Record<string, { name: string; command?: string; startedAt: number }>;
   /** The person archived it (Close in More): it sits under Archived in Chats until a message or Unarchive. From /api/state. */
   archived?: true;
+  /** When the person pinned the chat. From /api/state. */
+  pinned?: number;
 }
 /** `autoApprove`: the one switch for all of Reins, from /api/state and then from live `settings` rows (never from replayed ones: their order across chats is not the user's last choice). */
 export interface State { sessions: Record<string, Sess>; replayed?: boolean; autoApprove?: boolean }
 export interface SessionView { id: string; cwd: string; title?: string; status: SessionStatus; createdAt?: number; updatedAt?: number; engine?: string; model?: string; effort?: string; archived?: boolean;
-  provider?: { status: 'ok' } | { status: 'missing' | 'gone'; words: string }; switchTo?: Array<{ provider: string }> }
+  provider?: { status: 'ok' } | { status: 'missing' | 'gone'; words: string }; switchTo?: Array<{ provider: string }>;
+  pinned?: number }
 
 export const initial = (): State => ({ sessions: {} });
 
@@ -43,15 +46,16 @@ export function loadSessions(state: State, views: SessionView[], autoApprove?: b
   for (const v of views) {
     const known = sessions[v.id];
     if (known) {
-      const { missing: _m, installed: _i, archived: _a, ...rest } = known;
-      const kept = { ...rest, ...(v.archived ? { archived: true as const } : {}) };
+      const { missing: _m, installed: _i, archived: _a, pinned: _p, ...rest } = known;
+      const kept = { ...rest, ...(v.archived ? { archived: true as const } : {}), ...(v.pinned ? { pinned: v.pinned } : {}) };
       if (v.provider || v.switchTo) sessions[v.id] = { ...kept, ...providerFacts(v) };
-      else if (!!v.archived !== !!known.archived) sessions[v.id] = { ...kept, ...(known.missing ? { missing: known.missing } : {}), ...(known.installed ? { installed: known.installed } : {}) };
+      else if (!!v.archived !== !!known.archived || v.pinned !== known.pinned) sessions[v.id] = { ...kept, ...(known.missing ? { missing: known.missing } : {}), ...(known.installed ? { installed: known.installed } : {}) };
       continue;
     }
     sessions[v.id] = { ...blank(v.id), ...(state.replayed ? { replaySeq: 0 } : {}), cwd: v.cwd, status: v.status, ...(v.title ? { explicitTitle: v.title } : {}),
       ...(v.engine ? { engine: v.engine } : {}), ...(v.model ? { model: v.model } : {}), ...(v.effort ? { effort: v.effort } : {}), ...providerFacts(v) };
     if (v.archived) sessions[v.id] = { ...sessions[v.id]!, archived: true };
+    if (v.pinned) sessions[v.id] = { ...sessions[v.id]!, pinned: v.pinned };
   }
   return { ...state, sessions, ...(autoApprove !== undefined ? { autoApprove } : {}) };
 }
@@ -198,10 +202,14 @@ export function railGroups(st: State, grouped: ReadonlySet<string> = new Set()) 
   const live = all.filter((s) => !s.archived);
   const waiting = live.filter((s) => s.status === 'waiting').sort(byNew);
   const archived = all.filter((s) => s.archived && !grouped.has(s.id)).sort(byNew);
+  // pinned chats have their own group, oldest pin first, so that list does not jump
+  const pinned = live.filter((s) => s.pinned).sort((a, b) => a.pinned! - b.pinned!);
   const map = new Map<string, Sess[]>();
   // a chat of a parallel run is listed by its run, except while it waits for you
   for (const s of live.filter((s) => !grouped.has(s.id) || s.status === 'waiting')) map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
-  const groups = [...map].map(([cwd, list]) => ({ cwd, name: folderName(cwd), sessions: list.sort(byNew) }))
-    .sort((a, b) => b.sessions[0]!.lastTs - a.sessions[0]!.lastTs);
-  return { waiting, groups, archived };
+  // the folder sorts by its newest chat and keeps its head when every chat is pinned, or "New chat in this folder" would be lost
+  const groups = [...map].map(([cwd, list]) => ({ cwd, list: list.sort(byNew) }))
+    .sort((a, b) => b.list[0]!.lastTs - a.list[0]!.lastTs)
+    .map(({ cwd, list }) => ({ cwd, name: folderName(cwd), sessions: list.filter((s) => !s.pinned) }));
+  return { waiting, pinned, groups, archived };
 }

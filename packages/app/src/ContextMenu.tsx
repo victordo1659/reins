@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { archiveChat, deleteChat, unarchiveChat } from './api.js';
+import { archiveChat, deleteChat, pinChat, unarchiveChat } from './api.js';
 import { CHAT_GONE, say } from './appEvents.js';
 import { placeMenu, putInside, type Pt } from './surface.js';
 import { title, type Sess } from './state.js';
@@ -77,7 +77,10 @@ export function archiveWithUndo(id: string, done?: () => void) {
   archiveChat(id).then(() => { changed(id); done?.(); say('Chat archived.', { calm: true, action: { label: 'Undo', run } }); }).catch(fail);
 }
 
-/** The chat items both lists share: `first` (Rename, Close tab...), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Archive or Delete is pressed. */
+/** Pin or unpin: the chat's menu and the command bar. */
+export const togglePin = (s: Sess) => { pinChat(s.id, !s.pinned).catch(fail); };
+
+/** The chat items both lists share: `first` (Rename, Close tab...), Pin or Unpin (not for an archived chat), Archive or Unarchive, then Delete… asking first. `after` is where the focus goes once the chat is gone, read when Archive or Delete is pressed. */
 export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement | null | undefined): MenuItem[] {
   const focus = (el: HTMLElement | null | undefined) => () => el?.focus({ preventScroll: true });
   const undo = () => { unarchiveChat(s.id).then(() => changed(s.id)).catch(fail); };
@@ -85,6 +88,7 @@ export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement |
   const remove = () => { const next = after(); deleteChat(s.id).then(() => { clearUnsent(s.id); changed(s.id); focus(next)(); }).catch(fail); };
   return [
     ...first,
+    ...(s.archived ? [] : [{ label: s.pinned ? 'Unpin' : 'Pin', go: () => togglePin(s) }]),
     s.archived ? { label: 'Unarchive', go: undo } : { label: 'Archive', go: archive },
     '-',
     { label: 'Delete…', danger: true, confirm: { words: `Delete "${title(s)}"? Its messages are removed for good.`, yes: 'Delete', go: remove } },

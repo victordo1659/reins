@@ -220,6 +220,8 @@ interface Ctx {
   learned: (s: Session, code: string) => Promise<void>;
   /** The command whose `message` call this is, so the chat log says the words are not the owner's own. */
   command?: string;
+  /** W57: a pin changed, so every open window reads the chats again. */
+  pinsChanged: () => void;
 }
 /** The app's own clicks (Read aloud, voice input): the media tool by name, no card, no turn. A words-only answer is a failure. */
 async function mediaTool(s: Session, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ r: Awaited<ReturnType<Session['runTool']>> } | { fail: Reply }> {
@@ -361,6 +363,9 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   // W42: Close archives. The engine stops as before; the chat is hidden under Archived until a message or Unarchive.
   close: async (s, _b, { store }) => { await s.close(); store.setArchived(s.id, Date.now()); return ok(); },
   unarchive: (s, _b, { store }) => { store.setArchived(s.id, null); return ok(); },
+  // W57: a second Pin (another window was first) keeps the chat's place in the list.
+  pin: (s, _b, { store, pinsChanged }) => { store.setPinned(s.id, store.getSession(s.id)?.pinnedAt ?? Date.now()); pinsChanged(); return ok(); },
+  unpin: (s, _b, { store, pinsChanged }) => { store.setPinned(s.id, null); pinsChanged(); return ok(); },
   learned: async (s, b, ctx) => {
     if (b.code !== undefined && !str(b.code)) return fail(400, 'code must be a string.');
     await ctx.learned(s, (b.code ?? '').trim());
@@ -742,6 +747,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
   const parkSubs = new Set<() => void>();
+  const pinSubs = new Set<() => void>();   // W57: the open streams, for the `chats` event
   const ackOf = (a: Ack | undefined): ParkAck => (!a ? { ok: false, status: 404, error: 'The chat is gone.' } : a.ok ? { ok: true } : { ok: false, status: a.code, error: a.error });
   const jobsNow = () => readJobs(o.dir).jobs;
   const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them
@@ -998,6 +1004,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       id: r.id, cwd: r.cwd, engine: r.engine, model: r.model, effort: r.effort, title: r.title,
       createdAt: r.createdAt, updatedAt: r.updatedAt, status: s.status(), open: s.open(),
       ...(o.store.getSession(r.id)?.archivedAt !== undefined ? { archived: true as const } : {}),
+      ...(o.store.getSession(r.id)?.pinnedAt !== undefined ? { pinned: o.store.getSession(r.id)!.pinnedAt } : {}),
     };
   };
   // The picker's view of one session (spec 9.1, 9.3, 9.4): its provider's status, `provider:model`, and where it may switch.
@@ -2279,7 +2286,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   /** What a session action is given: the route's and a channel's. */
   function ctxFor(signal: AbortSignal): Ctx {
-    return { signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact), learned: learnedCommand };
+    return { signal, store: o.store, describe: describeModel, describeEffort, installed: deps.providers!.installed, warm: warmOne, palette, skillNames, templateText: (id) => templateText(mods, id), mediaRef: (sha, name) => mediaRef(o.dir, sha, name, redact), learned: learnedCommand,
+      pinsChanged: () => { for (const f of pinSubs) f(); } };
   }
 
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
@@ -2306,10 +2314,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // W48: the park state changed; the page reads GET /api/park again.
     const parkEvent = () => res.write('event: park\ndata: {}\n\n');
     parkSubs.add(parkEvent);
+    // W57: a chat was pinned or unpinned. Not a log row: that would change the chat's "last used" time.
+    const chatsEvent = () => res.write('event: chats\ndata: {}\n\n');
+    pinSubs.add(chatsEvent);
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); offCalls(); watchers--; });
+    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); offCalls(); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the

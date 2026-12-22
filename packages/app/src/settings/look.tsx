@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Card } from '../parts.js';
 import { applySize, applyTheme, readSize, readTheme, THEME_EVENT, type TextSize, type ThemeChoice } from '../theme.js';
 import { Section } from './Section.js';
 
@@ -27,8 +28,10 @@ export function LookBody() {
   }, []);
   return (
     <Section title="Appearance" line="Light or dark, and how big the text is.">
-      <Choice label="Theme" options={THEMES} value={theme} onPick={(v) => { setTheme(v); applyTheme(v); }} />
-      <Choice label="Text size" options={TEXT} value={size} onPick={(v) => { setSize(v); applySize(v); }} />
+      <Card>
+        <Choice label="Theme" options={THEMES} value={theme} onPick={(v) => { setTheme(v); applyTheme(v); }} />
+        <Choice label="Text size" options={TEXT} value={size} onPick={(v) => { setSize(v); applySize(v); }} />
+      </Card>
     </Section>
   );
 }

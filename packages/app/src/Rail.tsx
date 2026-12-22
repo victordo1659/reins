@@ -49,7 +49,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[]; recent?: Recent[];
 }) {
-  const { groups, archived } = railGroups(state, groupedIds(parallel));
+  const { pinned, groups, archived } = railGroups(state, groupedIds(parallel));
   // a scheduled chat that waits for you is not tucked into the closed fold
   const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
   const menu = useRowMenu();
@@ -69,6 +69,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
       </div>
       {pathBox}
       {groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
+      {pinned.length > 0 && <section className="group pinned"><header><span>Pinned</span></header><ul>{pinned.map(item)}</ul></section>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
           <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>

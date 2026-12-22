@@ -12,7 +12,7 @@ describe('appCommands', () => {
   const ctx = (over: Partial<AppCtx> = {}): AppCtx => ({
     sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark', settings: false, side: 'sessions' as Side, desktop: true, panelOpen: true, tabs: ['s1', 's2'], compressWords: undefined, sections: ['providers', 'roles', 'safety', 'memory', 'mods'].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
     panes: 1, paneTabs: 2, others: [], split: no, moveTo: no, nextPane: no, join: no,
-    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
+    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, pin: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
   });
   const ids = (c: AppCtx) => appCommands(c).map((x) => x.id);
   it('an idle chat: the actions, the chat, the playbook, the theme', () => {
@@ -21,7 +21,8 @@ describe('appCommands', () => {
       ['new-other', 'Actions', 'New chat in another folder', 'Ctrl O'],
       ['rename', 'Actions', 'Rename', undefined],
       ['archive', 'Actions', 'Archive', undefined],
-      ['export', 'Actions', 'Export', undefined],
+      ['pin', 'Actions', 'Pin', undefined],
+      ['export','Actions', 'Export', undefined],
       ['compress', 'Actions', 'Compress context', undefined],
       ['s:s1', 'Chats', 'Fix it', 'reins'],
       ['p:a.reins.md', 'Playbooks', 'Run bug-fix', undefined],
@@ -60,6 +61,14 @@ describe('appCommands', () => {
     expect(l).not.toContain('archive');
     expect(l).not.toContain('tab-next');
     expect(l).toContain('tab-close');
+    expect(l).not.toContain('pin');
+  });
+  it('a pinned chat offers Unpin in place of Pin (W57 T5)', () => {
+    const calls: string[] = [];
+    const line = appCommands(ctx({ sess: { ...sess, pinned: 5 } as Sess, pin: () => calls.push('pin') })).find((c) => c.id === 'pin')!;
+    expect(line.label).toBe('Unpin');
+    line.run();
+    expect(calls).toEqual(['pin']);
   });
   it('leaves out what does not apply, and runs through the handlers', () => {
     const calls: string[] = [];

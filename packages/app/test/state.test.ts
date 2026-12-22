@@ -315,6 +315,28 @@ describe('selectors', () => {
     expect(st.sessions.a!.archived).toBeUndefined();
   });
 
+  it('pinned chats leave their folder, oldest pin first, and an emptied folder keeps its head (W57 T5)', () => {
+    seq = 0;
+    const view = (id: string, cwd: string, extra: object = {}) => ({ id, cwd, status: 'idle' as const, ...extra });
+    let st = loadSessions(initial(), [view('a', '/x/one', { pinned: 20 }), view('b', '/x/two', { pinned: 10 }), view('c', '/x/two'), view('d', '/x/one', { pinned: 5, archived: true })]);
+    st = reduceAll(st, [row('status', { status: 'idle' }, { sessionId: 'a', seq: 1, ts: 90 }), row('status', { status: 'idle' }, { sessionId: 'c', seq: 1, ts: 30 })], 1e12);
+    const g = railGroups(st);
+    expect(g.pinned.map((s) => s.id)).toEqual(['b', 'a']);
+    // folder one has only its pinned chat: it stays, and is first because that chat is the newest
+    expect(g.groups.map((x) => [x.cwd, x.sessions.map((s) => s.id)])).toEqual([['/x/one', []], ['/x/two', ['c']]]);
+    expect(g.archived.map((s) => s.id)).toEqual(['d']);
+  });
+
+  it('a chat already known gets and loses its pin from /api/state (W57 T5)', () => {
+    let st = loadSessions(initial(), [{ id: 'a', cwd: '/x', status: 'idle' }]);
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'idle', pinned: 7 }]);
+    expect(st.sessions.a!.pinned).toBe(7);
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'idle' }]);
+    expect(st.sessions.a!.pinned).toBeUndefined();
+    st = loadSessions(st, [{ id: 'a', cwd: '/x', status: 'idle', provider: { status: 'ok' }, pinned: 8 }]);
+    expect(st.sessions.a!.pinned).toBe(8);
+  });
+
   it('the page title counts the sessions waiting for you', () => {
     seq = 0;
     const mk = (id: string, status: string) => [
