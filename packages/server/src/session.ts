@@ -617,6 +617,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
   let toldPending = '';   // the last words said, so a failure that follows "still starting" is said too
+  let memoryDown = '';   // the words of the red row, until a memory call works
   /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
@@ -1669,7 +1670,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         intent = undefined;
         if (!ok || stopping || it?.kind === 'stop') {
           if (it?.kind === 'now') queue.unshift(it.text);
-          return unsent();
+          unsent();
+          break;
         }
         let next: string | undefined;
         if (it) {
@@ -1678,7 +1680,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         } else if (queue.length || queueMedia.length) {
           next = queue.splice(0).join('\n\n');
         }
-        if (next === undefined) return;
+        if (next === undefined) break;
         media = queueMedia.splice(0);
         log('message', { role: 'user', text: next, fromCards: true, ...(media.length ? { media } : {}) });
         text = next;
@@ -1686,6 +1688,22 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     } finally {
       plainActive = false;
     }
+    await runAfter();
+  }
+
+  /**
+   * The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing
+   * asked to stop; else it is said. Every turn's loop ends here, a turn made from queued cards too.
+   */
+  async function runAfter(): Promise<void> {
+    const go = after;
+    after = undefined;
+    if (!go) return;
+    if (!turnOk || stopping || stopAsked) { log('note', { text: `The playbook "${afterName}" did not start, because the reply ${stopping || stopAsked ? 'was stopped' : 'failed'}.` }); return; }
+    // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
+    await pointTake?.();
+    jobDirty = true;
+    await go();
   }
 
   const logRunEvent = (ev: RunEventRecord, rid: string) => {
@@ -2032,18 +2050,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (replaces !== undefined) { const no = postMessage(row, replaces); if (no) return no; }
     begin();
     if (replaces === undefined) postMessage(row, undefined);
-    start(async () => {
-      await plainLoop(text, false, false, media);
-      // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
-      const go = after;
-      after = undefined;
-      if (go && turnOk && !stopping && !stopAsked) {
-        // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
-        await pointTake?.();
-        jobDirty = true;
-        await go();
-      } else if (go) log('note', { text: `The playbook "${afterName}" did not start, because the reply ${stopping || stopAsked ? 'was stopped' : 'failed'}.` });
-    }, false, true);
+    start(() => plainLoop(text, false, false, media), false, true);
     return OK;
   }
 
@@ -2853,12 +2860,14 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     memTurns.add(ac);
     let answer: string;
     try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } catch (e) {
-      // W58: memory is down. Told to both: a red row, and the same words as the result.
+      // W58: memory is down. Told to both: a red row (one while it is down), and the same words as the result.
       if (!(e as { down?: boolean }).down) throw e;
       const words = `Memory failed. ${redactText(msg(e))}`;
-      log('watch', watchRow('died', 'memory', 'Memory', words) as unknown as Record<string, unknown>, runId);
+      if (words !== memoryDown) log('watch', watchRow('died', 'memory', 'Memory', words) as unknown as Record<string, unknown>, runId);
+      memoryDown = words;
       return words;
     } finally { memTurns.delete(ac); }
+    memoryDown = '';
     const made = deps.memory!.storedId?.(answer);
     if (made) {
       const title = (args as { title?: unknown } | null)?.title;

@@ -36,7 +36,14 @@ describe('a closed pipe', () => {
     const out = new PassThrough();
     ignoreEpipe(out);
     expect(() => out.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
-    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'EIO' }))).toThrow('disk');
+    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'ENOSPC' }))).toThrow('disk');
+  });
+
+  // A closed terminal on macOS or Linux gives EIO, a closed Windows pipe can give EOF: neither may stop the server before it parks.
+  it.each(['EIO', 'EOF'])('%s from a terminal or pipe that is gone is ignored too', (code) => {
+    const out = new PassThrough();
+    ignoreEpipe(out);
+    expect(() => out.emit('error', Object.assign(new Error(`write ${code}`), { code }))).not.toThrow();
   });
 });
 

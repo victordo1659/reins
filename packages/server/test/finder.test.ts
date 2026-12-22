@@ -591,6 +591,7 @@ describe('W52 fits, stem, names, other kinds, playbook skills', () => {
     const all = items(c);
     const out = namesBlock(all);
     expect(out).toContain('MCP tools (put the prefix in front of the name):\nmcp__server0__: do_thing_0, do_thing_10,');
+    expect(out).toContain('Load by the name shown (an MCP tool with its prefix)');
     for (let s = 0; s < 10; s++) expect(out.split(`mcp__server${s}__`)).toHaveLength(2);
     for (let i = 0; i < 250; i++) expect(out).toMatch(new RegExp(`[ ]do_thing_${i}(,|\\n)`));
     const mcp = out.slice(out.indexOf('MCP tools'), out.indexOf('\n</installed>'));

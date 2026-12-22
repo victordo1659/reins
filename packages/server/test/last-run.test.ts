@@ -40,15 +40,13 @@ const write = (run: Record<string, unknown>) => {
 };
 
 describe('the trace', () => {
-  for (const [name, origin] of [['an uncaught error', 'uncaughtException'], ['a rejection', 'unhandledRejection']] as const) {
-    it(`${name} leaves its message, with the key hidden`, () => {
-      const { dir, proc } = trace({ redact: (s) => s.replaceAll('sk-secret', '[key K]') });
-      proc.emit('uncaughtExceptionMonitor', new Error('bad sk-secret'), origin);
-      expect(readStop(dir)).toMatchObject({ words: 'an error: bad [key K]', about: false });
-      expect(log(dir)).toContain('server error: an error: bad [key K]');
-      expect(fs.readFileSync(file(dir), 'utf8') + log(dir)).not.toContain('sk-secret');
-    });
-  }
+  it('an uncaught error or a rejection leaves its message, with the key hidden', () => {
+    const { dir, proc } = trace({ redact: (s) => s.replaceAll('sk-secret', '[key K]') });
+    proc.emit('uncaughtExceptionMonitor', new Error('bad sk-secret'));
+    expect(readStop(dir)).toMatchObject({ words: 'an error: bad [key K]', about: false });
+    expect(log(dir)).toContain('server error: an error: bad [key K]');
+    expect(fs.readFileSync(file(dir), 'utf8') + log(dir)).not.toContain('sk-secret');
+  });
 
   it('the first reason wins: an exit after it changes nothing', () => {
     const { dir, proc, t } = trace();
@@ -148,6 +146,12 @@ describe('reins serve', () => {
     expect(log(a.dir)).toContain('stop: the console window was closed');
   }, 60_000);
 
+  it('a throw after the trace starts is written as the error, not as "quit, asked"', async () => {
+    const { c, dir } = await ctxFor(tmpDir());
+    await expect(runServe({ ...serveOptions(c), out: () => { throw new Error('the terminal is gone'); }, stop: Promise.resolve() })).rejects.toThrow('the terminal is gone');
+    expect(saved(dir).end).toMatchObject({ why: 'an error: the terminal is gone', asked: false });
+  }, 60_000);
+
   it('a stop with no reason (Ctrl-C, Quit) is asked: the next start shows nothing', async () => {
     const { c, dir } = await ctxFor(tmpDir());
     expect(await runServe({ ...serveOptions(c), stop: Promise.resolve() })).toBe(0);
@@ -157,22 +161,27 @@ describe('reins serve', () => {
 });
 
 describe('a closed stderr pipe', () => {
-  it('a child process whose parent closed the pipe lives after a stderr write', async () => {
+  it('a serving server whose parent closed its pipes lives after a write, and still answers', async () => {
     const dir = tmpDir();
     const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
     const script = path.join(dir, 'child.mjs');
     const go = path.join(dir, 'go');
     const lived = path.join(dir, 'lived');
-    // The real entry of cli.ts runs (`--version` ends at once), so its own guards are on the streams.
+    // The real entry of cli.ts serves, so its own guards are on the streams. Not awaited: it resolves only when the server stops.
     fs.writeFileSync(script, `import fs from 'node:fs';
-process.argv = [process.argv[0], ${JSON.stringify(cli)}, '--version'];
-await import(${JSON.stringify(pathToFileURL(cli).href)});
-console.log('READY');
+process.argv = [process.argv[0], ${JSON.stringify(cli)}, 'serve', '--port', '0'];
+void import(${JSON.stringify(pathToFileURL(cli).href)});
 const t = setInterval(() => {
   if (!fs.existsSync(${JSON.stringify(go)})) return;
   clearInterval(t);
+  process.stdout.write('one more line\\n');
   process.stderr.write('one more line\\n');
-  setTimeout(() => { fs.writeFileSync(${JSON.stringify(lived)}, ''); process.exit(0); }, 500);
+  setTimeout(async () => {
+    const port = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, '.reins', 'serve.lock'))}, 'utf8')).port;
+    const res = await fetch('http://127.0.0.1:' + port + '/api/health');
+    fs.writeFileSync(${JSON.stringify(lived)}, String(res.status));
+    process.exit(0);
+  }, 500);
 }, 20);
 `);
     const viteNode = fileURLToPath(new URL('../../../node_modules/vite-node/vite-node.mjs', import.meta.url));
@@ -183,10 +192,11 @@ const t = setInterval(() => {
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
     const code = new Promise<number | null>((r) => child.on('exit', r));
-    await until(() => out.includes('READY'), 40_000);
+    await until(() => out.includes('http://127.0.0.1:'), 40_000);
+    child.stdout.destroy();
     child.stderr.destroy();
     fs.writeFileSync(go, '');
     expect(await code, err).toBe(0);
-    expect(fs.existsSync(lived)).toBe(true);
+    expect(Number(fs.readFileSync(lived, 'utf8'))).toBeGreaterThanOrEqual(200);
   }, 60_000);
 });

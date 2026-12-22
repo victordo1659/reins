@@ -52,6 +52,8 @@ export function startTrace(dir: string, o: { proc?: NodeJS.EventEmitter; now?: (
   beat.unref?.();
   return {
     end: (why: string, asked: boolean) => finish(why, asked, false),
+    /** An error the caller saw: as an uncaught one, it replaces a stop that was asked for. */
+    error: onError,
     stop() {
       clearInterval(beat);
       proc.off('uncaughtExceptionMonitor', onError);

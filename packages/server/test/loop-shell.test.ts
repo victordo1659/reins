@@ -252,7 +252,7 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
   // W58: the last statement decides. It worked: 0. It failed: the program's code, else 1 for a cmdlet error.
   const x3 = `& $env:NODE -e 'process.exit(3)'`;
   const ok0 = `& $env:NODE -e 'process.exit(0)'`;
-  it.each<[string, string, number]>([
+  it.skipIf(!win).each<[string, string, number]>([
     ['a program that exits 3', x3, 3],
     ['in an if', `if ($true) { ${x3} }`, 3],
     ['in a foreach', `foreach ($i in 1) { ${x3} }`, 3],
@@ -282,8 +282,22 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
     ['an end block', `end { ${x3} }`, 3],
     ['using', `using namespace System.IO\n${x3}`, 3],
   ])('the exit code: %s', async (_name, command, code) => {
-    if (!win) return;
     expect((await run(command)).text).toMatch(new RegExp(`(^|\\n)exit ${code}$`));
+  }, 60_000);
+
+  // W58 F1: PowerShell holds a table back for a moment, and a hard `exit` at the end threw it away. Output and code are read together.
+  const table = '[pscustomobject]@{Alpha=1111;Beta=2222}';
+  const gone = 'Get-Content reins-nope-x';
+  it.skipIf(!win).each<[string, string, RegExp[], number]>([
+    ['a table alone', table, [/Alpha\s+Beta/, /1111\s+2222/], 0],
+    ['a table then a program that exits 3', `${table}; cmd /c exit 3`, [/1111\s+2222/], 3],
+    ['a table then a failed cmdlet', `${table}; ${gone}`, [/1111\s+2222/, /reins-nope-x/], 1],
+    ['text, table, text', `'before-x'; ${table}; 'after-x'`, [/before-x[\s\S]*1111\s+2222[\s\S]*after-x/], 0],
+    ['an error silenced by a preference on an earlier line', `$ErrorActionPreference='SilentlyContinue'\n${gone}`, [], 0],
+  ])('output and code: %s', async (_name, command, shows, code) => {
+    const { text } = await run(command);
+    for (const s of shows) expect(text).toMatch(s);
+    expect(text).toMatch(new RegExp(`(^|\\n)exit ${code}$`));
   }, 60_000);
 
   it('non-ASCII text reaches PowerShell as the same code points (checked as numbers, not by echo)', async (t) => {

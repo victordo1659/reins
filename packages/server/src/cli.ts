@@ -89,7 +89,8 @@ const isEntry = (): boolean => {
 };
 /** `reins cron list | head -1`: the reader closed the pipe. Every command writes through io.stdout, so one handler covers them all. */
 export function ignoreEpipe(out: NodeJS.WritableStream): void {
-  out.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') throw e; });
+  // EIO: a closed terminal on macOS or Linux. EOF: a Windows pipe.
+  out.on('error', (e: NodeJS.ErrnoException) => { if (!['EPIPE', 'EIO', 'EOF'].includes(e.code ?? '')) throw e; });
 }
 
 if (isEntry()) {

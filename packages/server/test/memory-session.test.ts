@@ -124,9 +124,18 @@ describe('W58: memory that fails is said', () => {
     expect(await call()).toBe('no such item');
     expect(x.rows('watch')).toEqual([]);
     const backend = x.fake.factory(undefined as never);
-    backend.callTool = async () => { throw Object.assign(new Error('Memory stopped.'), { down: true }); };
+    const down = async () => { throw Object.assign(new Error('Memory stopped.'), { down: true }); };
+    backend.callTool = down;
+    expect(await call()).toBe('Memory failed. Memory stopped.');
+    // W58 F1: one row while it is down, not one per call.
     expect(await call()).toBe('Memory failed. Memory stopped.');
     expect(x.data('watch').map((d) => d.words)).toEqual(['Memory failed. Memory stopped.']);
+    // A call that works clears it: the next time it goes down is said again.
+    backend.callTool = async () => 'ok';
+    expect(await call()).toBe('ok');
+    backend.callTool = down;
+    await call();
+    expect(x.rows('watch')).toHaveLength(2);
   });
 });
 

@@ -127,7 +127,7 @@ describe('POST /api/mods/mcp', () => {
     w.store.appendLog(used, { type: 'engine', data: { type: 'tool_call', tool: 'reins_call', input: { name: 'mcp__fake__echo' } } });
     const watches = (id: string) => w.store.readLog(id).filter((r) => r.type === 'watch').map((r) => (r.data as { words: string }).words);
     for (let i = 0; i < 300 && watches(used).length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-    expect(watches(used)).toEqual(['MCP server fake stopped. Its last line was: fake server gave up Reins starts it again with the next message.']);
+    expect(watches(used)).toEqual(['MCP server fake stopped. Its last line was: fake server gave up. Reins starts it again with the next message.']);
     expect(watches(other)).toEqual([]);
     expect((await rowOf(w, 'fake')).status).toEqual({ text: 'Stopped: fake server gave up', tone: 'warn' });
   });

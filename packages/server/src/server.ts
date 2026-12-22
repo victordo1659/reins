@@ -799,7 +799,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const parkSubs = new Set<() => void>();
   const pinSubs = new Set<() => void>();   // W57: the open streams, for the `chats` event
   const ackOf = (a: Ack | undefined): ParkAck => (!a ? { ok: false, status: 404, error: 'The chat is gone.' } : a.ok ? { ok: true } : { ok: false, status: a.code, error: a.error });
-  const jobsNow = () => readJobs(o.dir).jobs;
+  // A jobs file that cannot be read right now is empty here, never a throw; nothing is written from this.
+  const jobsNow = () => { try { return readJobs(o.dir).jobs; } catch { return []; } };
   const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them
   const park = createPark({
     dir: o.dir,

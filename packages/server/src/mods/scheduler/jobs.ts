@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { logLine } from '../../server-log.js';
 import { graceOf,nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
@@ -30,22 +30,34 @@ export function setTickProblem(dir: string, words: string | undefined): void {
 
 const file = (dir: string): string => join(dir, 'cron', 'jobs.json');
 
-// A file that does not parse is moved aside and said so; never a silent empty list.
-export function readJobs(dir: string, now = Date.now()): { jobs: Job[]; words?: string } {
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** What the runner reads from a job without looking: one that lacks it would stop every job after it. */
+const usable = (j: unknown): boolean => isObject(j) && typeof j.id === 'string' && typeof j.schedule === 'string' && typeof j.cwd === 'string' && Array.isArray(j.runs) && j.runs.every(isObject);
+
+// A file with bad content is put aside and said so; never a silent empty list. A read that fails throws and leaves the file where it is.
+export function readJobs(dir: string, now = Date.now()): { jobs: Job[] } {
   const f = file(dir);
   if (!existsSync(f)) return { jobs: [] };
-  try {
-    const jobs: unknown = JSON.parse(readFileSync(f, 'utf8'));
-    if (!Array.isArray(jobs)) throw new Error('not a list');
-    return { jobs: jobs as Job[] };
-  } catch (e) {
-    const moved = `${f}.bad-${now}`;
-    renameSync(f, moved);
-    const words = `The jobs file could not be read (${e instanceof Error ? e.message : String(e)}). It was moved to ${moved}.`;
-    broken.set(dir, words);
-    logLine(dir, words);
-    return { jobs: [], words };
+  const text = readFileSync(f, 'utf8');
+  let all: unknown;
+  let why: string | undefined;
+  try { all = JSON.parse(text); } catch { why = 'it is not valid JSON'; }   // not the parser's words: they can quote the file
+  if (!why && !Array.isArray(all)) why = 'it is not a list';
+  const aside = `${f}.bad-${now}`;
+  const say = (words: string) => { broken.set(dir, words); logLine(dir, words); };
+  if (why) {
+    renameSync(f, aside);
+    say(`The jobs file could not be read (${why}). It was moved to ${aside}.`);
+    return { jobs: [] };
   }
+  const jobs = (all as unknown[]).filter(usable) as Job[];
+  const bad = (all as unknown[]).length - jobs.length;
+  if (bad) {
+    copyFileSync(f, aside);
+    writeJobs(dir, jobs);
+    say(`${bad} job${bad === 1 ? '' : 's'} in the jobs file could not be read. The whole file was kept as ${aside}, and the other jobs go on.`);
+  }
+  return { jobs };
 }
 
 export function writeJobs(dir: string, jobs: Job[]): void {

@@ -98,6 +98,40 @@ describe('1. the secrets file', () => {
     }
   });
 
+  it('a file with an entry that has no text key is kept before the save drops that entry', () => {
+    const t = tempHome();
+    try {
+      const file = path.join(t.home, 'secrets.json');
+      const odd = `{"providers":{"good":{"key":"made-up-good-0001"},"x":"made-up-bare-0002"}}`;
+      fs.writeFileSync(file, odd);
+      setKey(t.home, 'p', 'made-up-new-0003');
+      const kept = fs.readdirSync(t.home).filter((n) => n.startsWith('secrets.json.bad-'));
+      expect(kept).toHaveLength(1);
+      expect(fs.readFileSync(path.join(t.home, kept[0]!), 'utf8')).toBe(odd);
+      expect([...readSecrets(t.home).keys()]).toEqual(['good', 'p']);
+      expect(fs.readFileSync(path.join(t.home, 'server.log'), 'utf8')).not.toContain('made-up');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('a read that fails for any reason but "no such file" fails the save and leaves the file', () => {
+    const t = tempHome();
+    try {
+      setKey(t.home, 'old', 'made-up-old-0001');
+      const file = path.join(t.home, 'secrets.json');
+      const before = fs.readFileSync(file, 'utf8');
+      for (const change of [() => setKey(t.home, 'p', 'made-up-new-0002'), () => clearKey(t.home, 'old')]) {
+        // Only the first read fails: a later one that works must not let the save go on with what the first one lost.
+        const spy = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+        try { expect(change).toThrow('busy'); } finally { spy.mockRestore(); }
+        expect(fs.readFileSync(file, 'utf8')).toBe(before);
+      }
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it('a corrupt, missing or oddly shaped file reads as empty and never throws; setKey then repairs it', () => {
     const t = tempHome();
     try {

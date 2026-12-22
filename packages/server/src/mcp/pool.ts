@@ -103,9 +103,16 @@ const STOP_WAIT_MS = 3000;
 const START_SECS = 60;
 // The same memory bound as the client's (`client.ts` MAX_LINE).
 const HTTP_MAX_LINE = 256 * 1024 * 1024;
+// As the memory server: the third death in 10 minutes ends the restarts; the count is over a sliding window, so later it starts again.
+const DEATHS = 3;
+const DEATH_MS = 10 * 60_000;
+const GAVE_UP = `Reins does not start it again for now: it stopped ${DEATHS} times in 10 minutes.`;
 const NAME_OK = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const toolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+/** `WATCH.died` with a full stop, also after a last line that has none, so a sentence can follow. */
+const stopped = (what: string, last: string): string => WATCH.died(what, last).replace(/([^.!?])$/, '$1.');
 
 const nameOf = (b: Block) => {
   const r = b.resource;
@@ -134,6 +141,12 @@ export function createMcpPool(deps: PoolDeps) {
   let servers: McpServer[] = [];
   const slots = new Map<string, Slot>();
   const keyOf = (cwd: string, id: string) => `${id}\0${cwd}`;
+  /** When each server of a folder died, within the window. A `url` server is never counted: a session that ends is normal there. */
+  const deaths = new Map<string, number[]>();
+  const recent = (s: Slot): number => (deaths.get(keyOf(s.cwd, s.server.id)) ?? []).filter((t) => Date.now() - t < DEATH_MS).length;
+  const gaveUp = (s: Slot): boolean => recent(s) >= DEATHS;
+  /** What a failed slot says about itself: it gave up, or it did not start. */
+  const whyDown = (s: Slot): string => (gaveUp(s) ? `MCP server ${s.server.label} stopped. ${GAVE_UP}` : `MCP server ${s.server.label} did not start: ${s.words}.`);
   const keysOf = (s: McpServer) => (s.keys ?? []).map((v) => ({ v, value: deps.key(s.id, v) }));
   const fingerprint = (s: McpServer) => JSON.stringify([s, keysOf(s).map((k) => k.value ?? '')]);
   const said = (e: unknown) => {
@@ -163,6 +176,8 @@ export function createMcpPool(deps: PoolDeps) {
     s.offered = [];
     s.notOffered = [];
     void kill(s);
+    // A restart that did not get ready: one row. Its new slot has no `ran`, so nothing tries it again.
+    if (s.again && !s.ran) deps.onDied?.(s.cwd, s.server.id, `MCP server ${s.server.label} could not be started again: ${words}. Its tools are not in this chat.`, '');
   }
   async function halt(s: Slot): Promise<void> {
     if (slots.get(keyOf(s.cwd, s.server.id)) === s) slots.delete(keyOf(s.cwd, s.server.id));
@@ -237,11 +252,12 @@ export function createMcpPool(deps: PoolDeps) {
       s.tell = s.again;
       void client.exited.then(() => {
         if (s.state !== 'ready' || s.stopping) return;
+        if (!s.server.url) deaths.set(keyOf(s.cwd, s.server.id), [...(deaths.get(keyOf(s.cwd, s.server.id)) ?? []).filter((t) => Date.now() - t < DEATH_MS), Date.now()]);
         fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail }));
         // A call that was open has run its `catch` by now (the client rejects it before `exited` resolves) and marked the slot.
         if (s.told || s.server.url) return;
         const last = redact(lastLine(client.stderrTail));
-        deps.onDied?.(s.cwd, s.server.id, `${WATCH.died(`MCP server ${label}`, last)} Reins starts it again with the next message.`, last);
+        deps.onDied?.(s.cwd, s.server.id, `${stopped(`MCP server ${label}`, last)} ${gaveUp(s) ? GAVE_UP : 'Reins starts it again with the next message.'}`, last);
       });
     } catch (e) {
       fail(s, said(e));
@@ -288,6 +304,7 @@ export function createMcpPool(deps: PoolDeps) {
     for (const server of servers) {
       const old = slots.get(keyOf(cwd, server.id));
       if (old && !((retry || server.url || old.ran) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old?.state === 'failed' && gaveUp(old)) continue;
       if (old) void halt(old);
       // The new slot has no `ran` until it is ready, so a server that cannot start is not tried each turn.
       const s = begin(cwd, server);
@@ -300,7 +317,7 @@ export function createMcpPool(deps: PoolDeps) {
     const cached = wait.flatMap((s) => s.cached ?? []);
     return {
       tools: mine.filter((s) => s.state === 'ready').flatMap((s) => s.offered),
-      notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`MCP server ${s.server.label} did not start: ${s.words}. Its tools are not in this chat.`] : [])),
+      notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`${whyDown(s)} Its tools are not in this chat.`] : [])),
       starting: wait.map((s) => s.server.label),
       startingIds: wait.map((s) => s.server.id),
       ...(cached.length ? { cached } : {}),
@@ -324,7 +341,8 @@ export function createMcpPool(deps: PoolDeps) {
       const stops: Promise<void>[] = [];
       for (const s of [...slots.values()]) {
         const now = next.find((x) => x.id === s.server.id);
-        if (!now || fingerprint(now) !== s.fp) stops.push(halt(s));
+        // A server switched off or changed starts with a clean count.
+        if (!now || fingerprint(now) !== s.fp) { deaths.delete(keyOf(s.cwd, s.server.id)); stops.push(halt(s)); }
       }
       await Promise.all(stops);
       dropStale(next);
@@ -355,7 +373,10 @@ export function createMcpPool(deps: PoolDeps) {
       }
       const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));
       const tool = s?.offered.find((o) => o.name === name);
-      if (!s || !tool) throw new Error(`The MCP tool ${name} is not available.`);
+      if (!s || !tool) {
+        const down = inFolder(cwd).find((x) => x.state === 'failed' && name.startsWith(toolName(x.server.id, '')));
+        throw new Error(`The MCP tool ${name} is not available.${down ? ` ${whyDown(down)}` : ''}`);
+      }
       const { label, timeout } = s.server;
       const ac = new AbortController();
       const stop = () => ac.abort(signal.reason);
@@ -372,7 +393,9 @@ export function createMcpPool(deps: PoolDeps) {
           s.told = true;
           const what = `MCP server ${label}`;
           const last = redact(lastLine((e as { stderrTail?: string }).stderrTail));
-          throw Object.assign(new Error(WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
+          // This death is not counted yet (`exited` resolves after this), so the third one is two counted and this.
+          const over = !s.server.url && recent(s) >= DEATHS - 1;
+          throw Object.assign(new Error(over ? `${stopped(what, last)} ${GAVE_UP}` : WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
         }
         throw e;
       } finally {

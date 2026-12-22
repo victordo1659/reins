@@ -104,6 +104,10 @@ export async function runServe(o: ServeOptions): Promise<number> {
     trace.end(why || 'quit', !why);
     // W48: Ctrl-C, a signal or Quit parks first: notes and park.json, each run paused at a step (review B2), each turn stopped. No timer of ours: the OS bounds it.
     await host.park({ auto: true });
+  } catch (e) {
+    // Before the `finally`, which would else write "quit, asked".
+    trace.error(e);
+    throw e;
   } finally {
     await host.close();
     trace.end('quit', true);
