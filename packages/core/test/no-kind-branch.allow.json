@@ -445,6 +445,9 @@
       ],
       "packages/server/src/recover.ts": [
         "const pair = (start: LogRow, end: { ts: number; d: Record<string, any> }) => {"
+      ],
+      "packages/app/src/parts.tsx": [
+        "label: string; line?: ReactNode; lead?: ReactNode; end?: ReactNode; actions?: ReactNode;"
       ]
     }
   },
@@ -1483,6 +1486,9 @@
       ],
       "packages/app/src/ResumeCard.tsx": [
         "run: () => 'A playbook run',"
+      ],
+      "packages/app/src/parts.tsx": [
+        "onOpen?: () => void; onMenu?: (e: MouseEvent<HTMLElement>) => void; tone?: 'need' | 'bad' | 'run'; id?: string; children?: ReactNode;"
       ]
     }
   },
