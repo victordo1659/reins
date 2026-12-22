@@ -150,7 +150,7 @@ function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice
     <li className="sx-turn" data-knot={k.key} data-state={k.state}>
       {fold
         ? <h3 className="sx-khead sx-worked"><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<span className="sx-chev" aria-hidden="true" /></button></h3>
-        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>}
+        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}{' '}</span><span className="sx-kstate">{t.state.replace(/^\s*·\s*/, '')}</span><span className="sx-krest">{t.rest}</span></h3>}
       <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
     </li>
   );
