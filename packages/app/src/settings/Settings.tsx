@@ -1,23 +1,37 @@
+import { useEffect, useRef, useState } from 'react';
 import { useModsData } from '../ModStore.js';
-import { Card, ListRow, Page, PageHeader, PageSection } from '../parts.js';
-import { SECTIONS, type SettingsSection } from './index.js';
+import { Card, Empty, ListRow, Page, PageHeader, PageSection } from '../parts.js';
+import { findSections, SECTIONS, type SettingsSection } from './index.js';
 import './settings.css';
 
-/** The Settings page: the list of sections (`open` is `all`, or an id nothing has), or one section with Back. */
+// Usage is a page of its own, so this component is gone while it shows: kept here to put the focus back on its row
+let leftForUsage = false;
+
+/** The Settings page: the list of sections with a search box (`open` is `all`, or an id nothing has), or one section with Back. */
 export function Settings({ open, onOpen, onUsage, folders }: { open: string; onOpen: (id: string) => void; onUsage: () => void; folders: string[] }) {
   const cur = SECTIONS.find((s) => s.id === open);
+  const [text, setText] = useState('');
+  const from = useRef<string | null>(leftForUsage ? 'usage' : null);
+  useEffect(() => {
+    leftForUsage = false;
+    if (cur) { from.current = cur.id; setText(''); }
+    else if (from.current) document.querySelector<HTMLElement>(`.page li[data-id="${from.current}"] .ropen`)?.focus();
+  }, [cur]);
   if (cur) return <SectionPage cur={cur} onOpen={onOpen} folders={folders} />;
+  const hits = findSections(text);
+  const openRow = (id: string) => { if (id === 'usage') { leftForUsage = true; onUsage(); } else onOpen(id); };
   return (
     <Page label="Settings">
       <PageHeader title="Settings" line="How Reins works for you." />
-      {[...new Set(SECTIONS.map((s) => s.group))].map((g) => (
+      <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim() && hits[0]) openRow(hits[0].id); }}>
+        <input type="search" className="ssearch" aria-label="Search settings" placeholder="Search settings" value={text} onChange={(e) => setText(e.target.value)} />
+      </form>
+      {hits.length === 0 && <Empty words="No setting matches." />}
+      {[...new Set(hits.map((s) => s.group))].map((g) => (
         <PageSection key={g} title={g}>
-          <Card list>{SECTIONS.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => onOpen(s.id)} />)}</Card>
+          <Card list>{hits.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => openRow(s.id)} />)}</Card>
         </PageSection>
       ))}
-      <PageSection title="Usage">
-        <Card list><ListRow id="usage" label="Usage" line="Tokens and cost of the last 7, 30 or 90 days." onOpen={onUsage} /></Card>
-      </PageSection>
     </Page>
   );
 }
@@ -26,10 +40,10 @@ export function Settings({ open, onOpen, onUsage, folders }: { open: string; onO
 function SectionPage({ cur, onOpen, folders }: { cur: SettingsSection; onOpen: (id: string) => void; folders: string[] }) {
   const { problem, ...mods } = useModsData();
   return (
-    <main className="providers" aria-label="Settings">
-      <div className="pback"><button type="button" onClick={() => onOpen('all')}>Back</button><span className="pcrumb">Settings &gt; {cur.label}</span></div>
+    <Page label="Settings">
+      <PageHeader title={cur.label} back={{ label: 'Settings', onBack: () => onOpen('all') }} />
       {problem && <p className="ferr" role="alert">{problem}</p>}
       <cur.Body mods={mods} folders={folders} />
-    </main>
+    </Page>
   );
 }

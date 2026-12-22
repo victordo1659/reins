@@ -13,11 +13,10 @@ export function useSaved(): [boolean, () => void] {
   return [saved, mark];
 }
 
-/** One Settings section: a title, one plain line, the controls, then the long words under Details and the rare numbers under More. `saved` (when given) draws the "Saved." sign, empty when false. */
+/** One Settings section, named `title` (the page draws the heading): one plain line,the controls, then the long words under Details and the rare numbers under More. `saved` (when given) draws the "Saved." sign, empty when false. */
 export function Section({ title, line, details, more, saved, children }: { title: string; line: string; details?: ReactNode; more?: ReactNode; saved?: boolean; children?: ReactNode }) {
   return (
     <section className="mset" aria-label={title}>
-      <h3>{title}</h3>
       {saved !== undefined && <p className="hint ssaved" role="status">{saved ? 'Saved.' : ''}</p>}
       <p className="hint lead">{line}</p>
       {children}

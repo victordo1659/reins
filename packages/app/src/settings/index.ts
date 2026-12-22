@@ -30,3 +30,12 @@ export const SECTIONS: SettingsSection[] = [
   { id: 'voice', label: 'Voice', group: 'Voice and alerts', line: 'How Read aloud sounds: the speed and the voices.', words: 'speech speak read aloud speed microphone', Body: VoiceBody },
   { id: 'apps', label: 'Chat apps', group: 'Voice and alerts', line: 'What shows in the chat apps you connected.', words: 'discord thread reasoning reaction message', Body: AppsBody },
 ];
+
+/** The last row of the list: it opens the Usage page, so it is not a section. */
+export const USAGE = { id: 'usage', label: 'Usage', group: 'Usage', line: 'Tokens and cost of the last 7, 30 or 90 days.', words: 'tokens cost spent money' } as const;
+
+/** The rows whose name, line or words hold every typed word, in the order of the list. An empty box keeps them all. */
+export function findSections(text: string) {
+  const want = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return [...SECTIONS, USAGE].filter((s) => want.every((w) => `${s.label} ${s.line} ${s.words}`.toLowerCase().includes(w)));
+}

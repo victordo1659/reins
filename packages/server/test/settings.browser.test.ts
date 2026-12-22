@@ -96,7 +96,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     if ((await d.getAttribute('open')) === null) await d.locator('summary').first().click();
     return d;
   };
-  const size = (page: Page) => page.evaluate(`(() => { const m = document.querySelector('main.providers'); return { h: m.scrollHeight, ch: m.clientHeight, w: m.scrollWidth, cw: m.clientWidth }; })()`) as Promise<{ h: number; ch: number; w: number; cw: number }>;
+  const size = (page: Page) => page.evaluate(`(() => { const m = document.querySelector('main[aria-label="Settings"]'); return { h: m.scrollHeight, ch: m.clientHeight, w: m.scrollWidth, cw: m.clientWidth }; })()`) as Promise<{ h: number; ch: number; w: number; cw: number }>;
 
   it('frame, history, Providers, Safety and Memory', async () => {
     const w = await boot();
@@ -106,10 +106,31 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     // 1. the frame: the gear opens the list; one section at a time, with Back; the address; the sizes (before any provider is added)
     await openSettings(page);
     await page.getByRole('heading', { name: 'Settings' }).waitFor();
-    expect(await sectionList(page).allInnerTexts()).toEqual(SECTION_LABELS);
+    const rows = [...SECTION_LABELS, 'Usage'];
+    expect(await sectionList(page).allInnerTexts()).toEqual(rows);
+    // the search box: by other words, no hit, Enter opens the first hit, Back returns the focus to the row
+    const search = main.getByRole('searchbox', { name: 'Search settings' });
+    await search.fill('tokens cost spent money');
+    expect(await sectionList(page).allInnerTexts()).toEqual(['Usage']);
+    await search.fill('zzz');
+    await main.getByText('No setting matches.', { exact: true }).waitFor();
+    expect(await sectionList(page).count()).toBe(0);
+    await search.press('Enter');
+    expect(await hash(page)).toContain('set=all');
+    await search.fill('speech');
+    await search.press('Enter');
+    await main.locator('section.mset[aria-label="Voice"]').waitFor();
+    expect(await main.locator('.ropen').count()).toBe(0);
+    await main.getByRole('button', { name: 'Back', exact: true }).press('Enter');
+    await expect.poll(() => page.evaluate('document.activeElement?.textContent')).toBe('Voice');
+    expect(await sectionList(page).allInnerTexts()).toEqual(rows);
+    // Usage is a row too: its page has Back, and the focus returns to it
+    await main.getByRole('button', { name: 'Usage', exact: true }).press('Enter');
+    await page.getByRole('main', { name: 'Usage' }).getByRole('button', { name: 'Back', exact: true }).press('Enter');
+    await expect.poll(() => page.evaluate('document.activeElement?.textContent')).toBe('Usage');
     for (const [i, label] of SECTION_LABELS.entries()) {
       const sec = await openSection(page, label);
-      await sec.getByRole('heading', { name: label, level: 3 }).waitFor();
+      await main.getByRole('heading', { name: label, level: 1 }).waitFor();
       expect(await main.locator('section.mset').count()).toBe(1);
       expect(await hash(page)).toContain(`set=${SECTION_IDS[i]}`);
       expect(await main.locator('.pcrumb').innerText()).toBe(`Settings > ${label}`);
@@ -122,7 +143,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       if (label === 'Roles') await sec.getByRole('combobox', { name: /provider$/ }).first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
-      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual(label === 'Memory' || label === 'Safety' ? 2 * s.ch : s.ch);   // Memory grows with the memory files group; Safety scrolls since the W53 type and the Back row
+      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual((label === 'Memory' ? 3 : label === 'Safety' || label === 'Roles' ? 2 : 1) * s.ch);   // Memory grows with the memory files group and Learning; Safety and Roles scroll since the W53 type and page header
     }
     await openSection(page, 'Memory');
     await page.reload();
@@ -187,9 +208,9 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await views(page).getByRole('button', { name: 'Mods', exact: true }).click();
     const market = page.getByRole('main', { name: 'Mods' });
     await market.getByRole('tab', { name: /^Browse/ }).click();
-    await market.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).click();
+    await market.locator('li.lrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).click();
     await market.getByRole('tab', { name: /^Installed/ }).click();
-    await market.locator('li.mrow[data-id="alpha"]').waitFor();
+    await market.locator('li.lrow[data-id="alpha"]').waitFor();
     const prov2 = await openSection(page, 'Providers');
     await prov2.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     // T12: Fallback and goal says "Saved." too, after a number is saved
@@ -198,12 +219,12 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await rounds.fill('7');
     await rounds.blur();
     await prov2.getByText('Saved.', { exact: true }).waitFor();
-    // T12: so does Learning on the Memory page
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Memory/ }).click();
-    const lessons = page.getByRole('spinbutton', { name: 'Most lessons a day' });
+    // T12: so does Learning, under Settings > Memory
+    await openSection(page, 'Memory');
+    const lessons = main.getByRole('spinbutton', { name: 'Most lessons a day' });
     await lessons.fill('9');
     await lessons.blur();
-    await page.getByRole('group', { name: 'Learning' }).getByText('Saved.', { exact: true }).waitFor();
+    await main.getByRole('group', { name: 'Learning' }).getByText('Saved.', { exact: true }).waitFor();
     await openSettings(page);
     // 4. Safety: the two switches, then the numbers under More
     const safety = await openSection(page, 'Safety');

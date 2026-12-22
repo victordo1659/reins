@@ -142,7 +142,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     expect(await chosen(mode)).toBe('a');
     await mode.click();
     await menu.waitFor();
-    await mem.getByRole('heading').first().click();
+    await mem.locator('.lead').first().click();
     await menu.waitFor({ state: 'detached' });
     expect(await chosen(mode)).toBe('a');
     await mode.press('b');   // typing a letter on the closed button picks the entry that starts with it
