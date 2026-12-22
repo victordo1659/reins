@@ -193,3 +193,48 @@ T4 and T5 share no file. T5 changes nothing in the `message` action.
 **Left out:** pin folders, a size slider, moving the 880 px step with the size, a new chat title after the first message is edited (Rename does it).
 
 **Going back to an older Reins:** it counts a `mark` line as damaged, so the chat's total cost shows as unknown there, and it sends the replaced messages again. Nothing is lost, but tell people in the notes.
+
+---
+
+## Lead fixes after the review (these win over everything above)
+
+The whole review is in docs/plan/w57-review.md. Read the points named for your task there.
+
+**T1**
+1. Set a `recut` flag in the same step as the edit row is written. `ensureEngine` (`session.ts:1140`) acts on it: wait for `opening`, drop the engine, clear `loaded`, open again, then clear the flag. So a turn that never starts (Stop while it waits for a slot) cannot leave the old engine in use. Test: edit, Stop while held, then a plain message: the request holds nothing of the hidden part.
+2. For an edit, read back that the row is in the database before it is shown, before background work is stopped and before the turn starts. If it is not there: refuse in plain words, the text stays in the box, nothing is stopped. Test with a store whose write fails.
+3. An edit whose text is any `/command` is refused in the route, also the ones that become a message (`server.ts:262-268`). Test.
+4. `memFresh = !sid || recut` at `session.ts:1056`. Test: memory text comes with the edited turn.
+5. The `message` row carries the names of the skills that were sent with it.
+6. `liveRows` in `contextWindow` keeps `settings` rows (a model switch in the hidden part still counts). `freeSignals` (`learn-signals.ts:42`) reads live rows too.
+7. A background result that already waits to wake the chat and belongs to the hidden part is cleared with the edit.
+8. The mark is a variable. `save()` never reads the whole log.
+9. Test 8 uses a chat without a schedule rule (`takeOver` may write a `settings` row before a refusal).
+10. Messages sent while the AI worked (`fromCards` rows) have no Edit, as today. Leave that.
+11. Guard: add new fields on new lines (the `Body` type in `server.ts` and `state.ts:25` are on the exact list).
+12. CHANGELOG: one entry for the milestone's edit part, with the note on going back to an older Reins.
+
+**T2**
+1. `elementFromPoint` (`Panes.tsx:56`, `CanvasView.tsx:242`) takes the raw window point. Convert only for rects and styles. Browser test at Big: a tab dropped on a pane, and a canvas link dropped on a block, land where the pointer is.
+2. `tokens.css` already sets `.ico { zoom: 1.3 }` from 1500 px and 1 inside `.canvaswrap`; the page zoom multiplies with it. Do not remove it.
+3. The section is named "Appearance", in the group "Look".
+
+**T3**
+1. The strip chip is `runningHere.ts:15`; it may have moved, search for the word.
+2. The working line hides only while the chat's own turn waits for the person. When a background helper asks and the turn goes on, the line stays.
+3. `elapsed.test.ts:48` expects "Waiting for you": change it.
+4. Do NOT drop the status bar's words in `shell.ts:41` for every page. Give the function one more input, "this chat is on screen", default false, and drop them only then. T5 passes it from `App.tsx` (`chatShown`).
+5. `tabs.browser.test.ts` has no such words: leave it alone.
+
+**T4**
+1. The box takes the skills back from the row (T1, point 5).
+2. The bar gives no exact file count when a point is missing in the hidden part: "Files changed since then. They stay as they are."
+3. The bar names a parallel run that was started in the hidden part and still goes on.
+4. While editing: the template chip is set aside like the text, and Now is hidden.
+
+**T5**
+1. Pass `chatShown` to the status bar words (T3, point 4). Test: the words are gone in the chat, and there on the Memory page.
+2. The `chats` event goes out after pin and unpin only.
+3. `App.tsx`'s `stop/rename/archive` line and its type in `commandBar.ts:23` are on the guard's exact list: add new lines, do not change those.
+
+**Waves:** T1 T2 T3, then T4 T5. Leave `no-kind-branch.allow.json` to the lead, T3 too: put the exact lines in the report.
