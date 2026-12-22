@@ -67,45 +67,43 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Mods', exact: true }).click();
     const main = page.getByRole('main', { name: 'Mods' });
     await main.waitFor();
-    // the Marketplace list on the Models group (Providers and Protocols); a row opens its detail with a click
-    await main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Models/ }).click();
-    const list = main.locator('.mlist');
-    const other = (id: string) => list.locator(`li.mrow[data-id="${id}"]`);
+    // the list; a row opens its detail in place of the list, Back returns
+    const other = (id: string) => main.locator(`li.lrow[data-id="${id}"]`);
     const detail = main.locator('aside.mdetail');
-    const kind = (name: RegExp) => main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name }).click();
-    const pick = async (id: string) => { if (!/\bsel\b/.test((await other(id).getAttribute('class')) ?? '')) await other(id).locator('.mpick').click(); await detail.getByRole('heading', { level: 3 }).waitFor(); };
+    const back = () => main.getByRole('button', { name: 'Back', exact: true }).click();
+    const pick = async (id: string) => { await other(id).locator('.ropen').click(); await detail.waitFor(); };
     const quiet = (id: string) => expect.poll(() => other(id).locator('.mpill').count()).toBe(0);
 
     // 1. the bundled protocol is in the list with its kind and source and the provider that uses it; no Remove (a provider needs it), no Edit, no Trust
     const chat = other('openai-chat');
     await chat.waitFor();
     await quiet('openai-chat');
+    expect(await chat.getByRole('switch').isDisabled()).toBe(true);
     await pick('openai-chat');
     await detail.getByText(/^Providers · .*Ships with Reins$/).waitFor();
     await detail.getByText('needed by Shown', { exact: true }).waitFor();
     expect(await detail.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
+    await back();
 
     // 2. remove the provider that needs it (a mod of the user's own: its files go); now the protocol can go: it asks first, Keep changes nothing,
     // the confirm removes it and its detail turns into an Add, which brings it back
-    await kind(/^Models/);
     await pick('shown');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove shown' }).click();
     await other('shown').waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'shown'))).toBe(false);
-    await kind(/^Models/);
     await pick('openai-chat');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     const sure = detail.getByRole('alert');
     await sure.getByText('Add it back any time from Mods.', { exact: false }).waitFor();
     await sure.getByRole('button', { name: 'Keep' }).click();
     await sure.waitFor({ state: 'detached' });
-    await quiet('openai-chat');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await sure.getByRole('button', { name: 'Remove Chat completions' }).click();
-    await chat.waitFor({ state: 'detached' });
     await detail.getByRole('button', { name: 'Add', exact: true }).click();
-    await chat.waitFor();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+    await back();
+    expect(await chat.getByRole('switch').isChecked()).toBe(true);
     await quiet('openai-chat');
     // 3. import a code protocol without trust: it shows in the list as needs trust, and has not run
     const files = {
@@ -132,9 +130,8 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     expect(ran()).toEqual([]);
     await detail.getByRole('button', { name: 'Trust', exact: true }).click();
     await dlg.getByRole('button', { name: 'Trust and run wirey' }).click();
-    await quiet('wirey');
-    expect(await detail.getByRole('button', { name: 'Trust', exact: true }).count()).toBe(0);
-    expect(ran()).toEqual(['ran']);
+    await detail.getByRole('button', { name: 'Trust', exact: true }).waitFor({ state: 'detached' });
+    await expect.poll(ran).toEqual(['ran']);
 
     // 5. a user protocol can be exported and removed (with a confirm); the list forgets it
     await detail.getByRole('button', { name: 'Export' }).waitFor();

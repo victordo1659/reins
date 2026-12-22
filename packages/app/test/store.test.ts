@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { GROUPS, byKind, cardsOf, grouped, inTab, isLogo, kindNav, matches, needsLine, pillOf, requiresLine, resultLine, sourceLine, type ChooserEntry } from '../src/store.js';
+import { GROUPS, byKind, cardsOf, grouped, inTab, isLogo, kindNav, matches, needsLine, pillOf, requiresLine, resultLine, sourceLine, switchOf, type ChooserEntry } from '../src/store.js';
 import type { ModRow } from '../src/providersStatus.js';
 
 const entry = (id: string, over: Partial<ChooserEntry> = {}): ChooserEntry => ({
@@ -64,9 +64,35 @@ describe('the Marketplace tabs, kind list and status pill (D1)', () => {
     for (const x of ['\u{1F680}', '../logo.svg', 'a/b.svg', 'logo.png', '', undefined]) expect(isLogo(x), String(x)).toBe(false);
   });
 
-  it('inTab splits the list into Installed and Browse', () => {
-    expect(cards.filter((c) => inTab(c, 'installed')).map((c) => c.id)).toEqual(['one', 'b1', 'pr1', 'keyed']);
-    expect(cards.filter((c) => inTab(c, 'browse')).map((c) => c.id)).toEqual(['gone', 'alpha', 'beta']);
+  it('inTab splits the list into Installed and Browse, and a built-in that is off stays in Installed', () => {
+    expect(cards.filter((c) => inTab(c, 'installed')).map((c) => c.id)).toEqual(['one', 'gone', 'b1', 'pr1', 'keyed']);
+    expect(cards.filter((c) => inTab(c, 'browse')).map((c) => c.id)).toEqual(['alpha', 'beta']);
+    const [own] = cardsOf([row('mine', { bundled: false, source: 'custom', enabled: false })], []);
+    expect(inTab(own!, 'installed')).toBe(false);
+  });
+
+  it('switchOf: only a built-in that replaces nothing has a switch, on or off', () => {
+    const rows = [
+      row('on'), row('off', { enabled: false }),
+      row('cat', { bundled: false, source: 'installed' }), row('own', { bundled: false, source: 'custom' }),
+      row('copy', { bundled: false, source: 'custom', replaces: 'bundled' }),
+    ];
+    const got = cardsOf(rows, [entry('alpha')]).map((c) => [c.id, switchOf(c, rows, '')]);
+    expect(got).toEqual([['on', { on: true }], ['off', { on: false }], ['cat', undefined], ['own', undefined], ['copy', undefined], ['alpha', undefined]]);
+  });
+
+  it('switchOf: a required mod and a mod others need are grey, with the reason', () => {
+    const rows = [row('core', { required: true }), row('wire', { kind: 'protocol' }), row('a', { requires: ['wire'] }), row('b', { requires: ['wire'] }), row('c', { requires: ['wire'], enabled: false })];
+    const of = (id: string) => switchOf(cardsOf(rows, []).find((c) => c.id === id)!, rows, '');
+    expect(of('core')).toEqual({ on: true, why: 'Reins cannot run without it.' });
+    expect(of('wire')).toEqual({ on: true, why: 'Needed by A, B.' });
+  });
+
+  it('switchOf: turning off the default provider asks first and names the next one', () => {
+    const rows = [row('one'), row('two')];
+    const [one, two] = cardsOf(rows, []);
+    expect(switchOf(one!, rows, 'one')).toEqual({ on: true, ask: 'New chats will use TWO.' });
+    expect(switchOf(two!, rows, 'one')).toEqual({ on: true });
   });
 
   it('kindNav lists the five groups in order with counts, and leaves out a group with no card', () => {

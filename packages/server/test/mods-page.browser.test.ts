@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
-import { Redactor } from '../src/secrets.js';
+import { readSecrets, Redactor, setKey } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
@@ -89,8 +89,9 @@ describe.skipIf(skip)('the Mods page', () => {
     await main.waitFor();
     return main;
   };
-  /** How many rows the open tab holds, counting each group in turn. */
-  const inAllGroups = async (sec: Locator) => { let n = 0; const nav = sec.getByRole('navigation', { name: 'Kinds' }).getByRole('button'); for (let i = 0; i < await nav.count(); i++) { await nav.nth(i).click(); n += await sec.locator('.mlist li.mrow').count(); } return n; };
+  const rowIn = (main: Locator, id: string) => main.locator(`li.lrow[data-id="${id}"]`);
+  const openRow = (main: Locator, id: string) => rowIn(main, id).locator('.ropen').click();
+  const back = (main: Locator) => main.getByRole('button', { name: 'Back', exact: true }).click();
 
   it('the sidebar opens it; Installed and Browse; search, add and remove; a row opens its detail; an untrusted code mod says so', async () => {
     const w = await world();
@@ -98,7 +99,7 @@ describe.skipIf(skip)('the Mods page', () => {
     expect(await page.getByRole('dialog', { name: 'Welcome to Reins' }).count()).toBe(0);
 
     const market = await openMods(page);
-    const row = (id: string) => market.locator(`li.mrow[data-id="${id}"]`);
+    const row = (id: string) => rowIn(market, id);
     const detail = market.locator('aside.mdetail');
     // it opens on Installed, on the providers: the shipped ones are there, the catalog is not
     await row('claude-sub').waitFor();
@@ -107,17 +108,18 @@ describe.skipIf(skip)('the Mods page', () => {
     await row('alpha').getByRole('button', { name: 'Add', exact: true }).waitFor();
     const search = market.getByRole('searchbox', { name: 'Search mods' });
     await search.fill('beta');
-    expect(await market.locator('li.mrow').count()).toBe(1);
+    expect(await market.locator('li.lrow').count()).toBe(1);
     await row('beta').getByRole('button', { name: 'Add', exact: true }).click();
     await market.getByRole('tab', { name: /^Installed/ }).click();
     await search.fill('beta');
     await row('beta').waitFor();
     expect(fs.existsSync(path.join(w.dir, 'mods', 'beta', 'mod.json'))).toBe(true);
-    await row('beta').locator('.mpick').click();
+    await openRow(market, 'beta');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove Beta' }).click();
-    await row('beta').waitFor({ state: 'detached' });
+    await detail.getByRole('button', { name: 'Add', exact: true }).waitFor();   // back in the catalog: the detail now offers it
     expect(fs.existsSync(path.join(w.dir, 'mods', 'beta'))).toBe(false);
+    await back(market);
     // a removed mod is back in Browse; add everything
     await market.getByRole('tab', { name: /^Browse/ }).click();
     for (const id of ['alpha', 'beta']) {
@@ -127,15 +129,15 @@ describe.skipIf(skip)('the Mods page', () => {
     }
     await search.fill('');
 
-    // one row per mod, installed or available; the kind list shows every kind; search narrows the list
+    // one row per mod; All kinds by default; a built-in that is off stays in Installed; search narrows the list
     const reply = await w.api('/api/mods');
-    const rows = reply.mods as Array<{ id: string; adds?: string[]; enabled: boolean }>;
-    const cards = market.locator('.mlist');
+    const rows = reply.mods as Array<{ id: string; adds?: string[]; enabled: boolean; bundled: boolean }>;
+    const cards = market.locator('li.lrow');
     await market.getByRole('tab', { name: /^Installed/ }).click();
-    await cards.locator('li.mrow').first().waitFor();
-    expect(await inAllGroups(market)).toBe(rows.filter((r) => r.enabled).length);
+    await cards.first().waitFor();
+    expect(await cards.count()).toBe(rows.filter((r) => r.enabled || r.bundled).length);
     await market.getByRole('tab', { name: /^Browse/ }).click();
-    expect(await inAllGroups(market)).toBe(rows.filter((r) => !r.enabled).length + (reply.chooser as unknown[]).length);
+    expect(await cards.count()).toBe(rows.filter((r) => !r.enabled && !r.bundled).length + (reply.chooser as unknown[]).length);
     await market.getByText('Everything is installed.').waitFor();
     await search.fill('no-such-mod');
     await market.getByText('Everything is installed.').waitFor();
@@ -143,13 +145,13 @@ describe.skipIf(skip)('the Mods page', () => {
     await market.getByRole('tab', { name: /^Installed/ }).click();
     await search.fill('alpha');
     await row('alpha').waitFor();
-    expect(await cards.locator('li.mrow').count()).toBe(1);
+    expect(await cards.count()).toBe(1);
     await search.fill('');
     const aboutOps = rows.find((r) => r.enabled && (r.adds ?? []).some((l) => /operations|events/.test(l)));
     expect(aboutOps, 'a built-in row that says what it adds').toBeDefined();
-    await search.fill(aboutOps!.id);
-    await row(aboutOps!.id).first().locator('.mpick').click();
+    await openRow(market, aboutOps!.id);
     await detail.getByText(/operations|events/).first().waitFor();
+    await back(market);
     await search.fill('');
     // an untrusted code mod, imported without trust: its row says Needs trust, and its detail has Trust
     const files = {
@@ -161,9 +163,8 @@ describe.skipIf(skip)('the Mods page', () => {
     await panel.getByLabel('Mod file text').fill(JSON.stringify({ reinsMod: 1, files }));
     await panel.getByRole('button', { name: 'Preview' }).click();
     await panel.getByRole('button', { name: 'Import without running its code' }).click();
-    await market.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Models/ }).click();
     await row('wirey').getByText('Needs trust', { exact: true }).waitFor();
-    await row('wirey').locator('.mpick').click();
+    await openRow(market, 'wirey');
     await detail.getByRole('button', { name: 'Trust', exact: true }).waitFor();
     expect(w.errors).toEqual([]);
   }, T);
@@ -277,27 +278,74 @@ describe.skipIf(skip)('the Mods page', () => {
     const addons = await openMods(w.page);
     const reply = await w.api('/api/mods');
     const byId = (id: string) => (reply.mods as Array<{ id: string; problems: string[] }>).find((r) => r.id === id);
-    const other = addons.locator('.mlist');
     const detail = addons.locator('aside.mdetail');
-    await addons.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Reins itself/ }).click();   // a kind the list does not know sits in the last group
-    await other.locator('li.mrow[data-id="broken"]').waitFor();
-    const items = other.locator('li.mrow');
+    await addons.getByRole('combobox', { name: 'Kind' }).click();
+    await w.page.getByRole('option', { name: 'Reins itself' }).click();   // a kind the list does not know sits in the last group
+    await rowIn(addons, 'broken').waitFor();
+    const items = addons.locator('li.lrow');
     const n = await items.count();
     expect([await items.nth(n - 1).getAttribute('data-id'), await items.nth(n - 2).getAttribute('data-id')].sort()).toEqual(['broken', 'oddkind']);   // a kind the list does not know goes last
     for (const id of ['broken', 'oddkind']) {
-      const li = other.locator(`li.mrow[data-id="${id}"]`);
-      await li.getByText('Has a problem', { exact: true }).waitFor();
-      await li.locator('.mpick').click();
+      await rowIn(addons, id).getByText('Has a problem', { exact: true }).waitFor();
+      await openRow(addons, id);
       const why = byId(id)?.problems[0];
       expect(why, `${id} has a problem in /api/mods`).toBeTruthy();
       await detail.getByText(why!, { exact: false }).first().waitFor();
       await detail.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+      await back(addons);
     }
-    const broken = other.locator('li.mrow[data-id="broken"]');
-    await broken.locator('.mpick').click();
+    await openRow(addons, 'broken');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove broken' }).click();
-    await broken.waitFor({ state: 'detached' });
+    await rowIn(addons, 'oddkind').waitFor();   // the list again
+    expect(await rowIn(addons, 'broken').count()).toBe(0);
     expect(fs.existsSync(path.join(w.dir, 'mods', 'broken'))).toBe(false);
+  }, T);
+
+  it('the switch: off then on keeps the key, the default provider asks first, a needed mod is grey, your own has none; reload keeps the detail', async () => {
+    const key = 'sk-test-0123456789abcdef';
+    const w = await world((dir) => setKey(dir, 'claude-sub', key));
+    const { page } = w;
+    const market = await openMods(page);
+    const row = (id: string) => rowIn(market, id);
+    const sw = (id: string) => row(id).getByRole('switch');
+    const on = async (id: string) => (await w.api('/api/mods')).mods.find((r: { id: string }) => r.id === id).enabled as boolean;
+    await sw('claude-sub').waitFor();
+
+    expect(await row('steady').getByRole('switch').count()).toBe(0);
+    expect(await sw('openai-chat').isDisabled()).toBe(true);
+    expect(await sw('openai-chat').getAttribute('title')).toMatch(/^Needed by .*Steady/);
+    expect(await sw('rules').isDisabled()).toBe(true);
+
+    // the default provider asks; Keep changes nothing
+    await sw('claude-sub').click();
+    const sure = row('claude-sub').getByRole('alert');
+    await sure.getByText(/New chats will use /).waitFor();
+    await sure.getByRole('button', { name: 'Keep' }).click();
+    await sure.waitFor({ state: 'detached' });
+    expect(await on('claude-sub')).toBe(true);
+    await sw('claude-sub').click();
+    await sure.getByRole('button', { name: /^Turn off / }).click();
+    await expect.poll(() => sw('claude-sub').isChecked()).toBe(false);
+    expect(await on('claude-sub')).toBe(false);
+    expect(readSecrets(w.dir).get('claude-sub')).toBe(key);
+    await sw('claude-sub').click();   // still in Installed; on again with one click
+    await expect.poll(() => sw('claude-sub').isChecked()).toBe(true);
+    expect(await on('claude-sub')).toBe(true);
+    expect(readSecrets(w.dir).get('claude-sub')).toBe(key);
+
+    // any other built-in goes off in one click from the list
+    await sw('chatgpt-sub').click();
+    await expect.poll(() => sw('chatgpt-sub').isChecked()).toBe(false);
+    expect(await on('chatgpt-sub')).toBe(false);
+
+    await openRow(market, 'steady');
+    await market.getByRole('heading', { level: 1, name: 'Steady' }).waitFor();
+    expect(page.url()).toContain('d=steady');
+    await page.reload();
+    await market.getByRole('heading', { level: 1, name: 'Steady' }).waitFor();
+    await back(market);
+    await expect.poll(() => page.evaluate(`document.activeElement?.closest('li')?.getAttribute('data-id')`)).toBe('steady');
+    expect(w.errors).toEqual([]);
   }, T);
 });

@@ -1,18 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+// What the Mods page (ModsPage.tsx) and the welcome share: the read of the list, the detail of one mod, and Add. The welcome's own list is here too.
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, del, get, post, put } from './api.js';
 import { cx } from './generic.js';
 import { OptionPicker } from './OptionPicker.js';
-import { McpForm } from './McpFormView.js';
 import { GlyphContext, ModIcon, Row, type KindRow } from './Providers.js';
 import { isWire, nextDefault, usedBy, type Served } from './providersStatus.js';
 import type { ModsData } from './settings/index.js';
-import { cardsOf, grouped, inTab, kindNav, matches, pillOf, resultLine, sourceLine, type Card, type InstallResult, type Tab } from './store.js';
+import { cardsOf, grouped, matches, pillOf, resultLine, sourceLine, type Card, type InstallResult } from './store.js';
 import './modstore.css';
 
-const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
-const url = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
-/** The kind the Add MCP server form makes; the button shows when the server lists it. */
-const MCP_KIND = 'mcp-server';
+export const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
+export const modUrl = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
 
 /** What `GET /api/mods` and `/api/state` say, read again after every change. `problem` is the words when a read failed. */
 export function useModsData(): ModsData & { problem: string } {
@@ -45,41 +43,59 @@ export function useModsData(): ModsData & { problem: string } {
   return { rows, kinds, chooser, secretsPath, served, defaultProvider, loaded, reload, problem };
 }
 
-/** One compact row: the tile, the name, one line of description, the status pill, and Add when the mod is not installed. A click on the row opens its detail. */
-function Item({ card, welcome, selected, served, busy, onPick, onAdd }: { card: Card; welcome: boolean; selected: boolean; served?: Served; busy: boolean; onPick: () => void; onAdd: () => void }) {
-  const pill = pillOf(card, served);
+/** Add one mod, then read the lists again. `results` are the server's answers, `failed` the words when the request itself failed. */
+export function useAdd(reload: () => Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const [results, setResults] = useState<InstallResult[]>([]);
+  const add = async (id: string) => {
+    setBusy(true);
+    setFailed('');
+    try {
+      const r = await post<{ results: InstallResult[] }>('/api/mods/install', { ids: [id] });
+      setResults(r.results);
+      await reload();
+    } catch (e) {
+      setFailed(sayErr(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, failed, setFailed, results, add };
+}
+
+export function AddResults({ results }: { results: InstallResult[] }) {
+  if (!results.length) return null;
   return (
-    <li className={cx('mrow', selected && 'sel')} data-id={card.id}>
-      <button type="button" className="mpick" aria-pressed={selected} onClick={onPick}>
-        <ModIcon id={card.id} icon={card.icon} label={card.label} kind={card.kind} />
-        <span className="mtext"><b className="mname">{card.label}</b><span className="mdesc">{card.description}</span></span>
-        {pill && <span className={cx('mpill', pill.tone)}>{pill.text}</span>}
-      </button>
-      {!card.installed ? <button type="button" className="primary" disabled={busy} onClick={onAdd}>Add</button> : welcome ? <span className="mpill">Added</span> : null}
-    </li>
+    <ul className="mresults" aria-label="Add results">
+      {results.map((r) => <li key={r.id} className={r.ok ? 'pmsg' : 'ferr'} role="status">{resultLine(r)}</li>)}
+    </ul>
   );
 }
 
-/** The detail pane: the big tile, what the mod is, what it needs, its status and default model, and its actions (an installed one is the `Row` actions; an available one has Add). */
-function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
-  card: Card; all: Card[]; mods: ModsData; kindLabel: string; busy: boolean; add: (id: string) => void; reload: () => Promise<void>; customize?: (file: string) => void;
+export const glyphsOf = (kinds: ModsData['kinds']) => Object.fromEntries(kinds.flatMap((k) => (k.glyph ? [[k.id, k.glyph]] : [])));
+
+/** What the mod is, what it needs, its status and default model, and its actions (an installed one is the `Row` actions; an available one has Add). `titled`: the page's own title already names it. */
+export function Detail({ card, all, mods, busy, add, reload, customize, titled }: {
+  card: Card<KindRow>; all: Card<KindRow>[]; mods: ModsData; busy: boolean; add: (id: string) => void; reload: () => Promise<void>; customize?: (file: string) => void; titled?: boolean;
 }) {
   const [sure, setSure] = useState(false);
   const [bad, setBad] = useState('');
   const row = card.row;
   const e = card.entry;
   const pill = pillOf(card, mods.served[card.id]);
+  const kindLabel = mods.kinds.find((k) => k.id === card.kind)?.label ?? card.kind;
   const needs = card.requires.map((id) => all.find((x) => x.id === id)?.label ?? id).join(', ');
   const models = card.installed && row && Array.isArray(row.manifest?.models) ? (row.manifest.models as Array<{ id: string; label?: string }>).map((m) => ({ id: m.id, label: m.label || m.id })) : [];
   const chosen = typeof row?.manifest?.defaultModel === 'string' ? row.manifest.defaultModel : '';
   // A built-in's model is chosen in the chat; the manifest of one the user owns (or took from the catalog) can name another default.
-  const setModel = (v: string) => void put(url(card.id), { defaultModel: v }).then(reload, (x) => setBad(sayErr(x)));
+  const setModel = (v: string) => void put(modUrl(card.id), { defaultModel: v }).then(reload, (x) => setBad(sayErr(x)));
   const deletable = !card.installed && row !== undefined && !row.bundled;
   const toolNames = row?.status?.tools ?? [];
   return (
     <aside className="mdetail" aria-label={`${card.label} details`}>
       <ModIcon id={card.id} icon={card.icon} label={card.label} kind={card.kind} big />
-      <h3>{card.label}</h3>
+      {!titled && <h3>{card.label}</h3>}
       <div className="meta">{[kindLabel, card.version && `v${card.version}`, sourceLine(card)].filter(Boolean).join(' · ')}</div>
       {card.description && <p>{card.description}</p>}
       <dl>
@@ -103,7 +119,7 @@ function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
       {deletable && sure && (
         <div className="pconfirm" role="alert">
           Remove {card.label}? Its files are deleted. Export it first to keep a copy.
-          <button type="button" className="danger" onClick={() => void del(url(card.id)).then(reload, (x) => { setSure(false); setBad(sayErr(x)); })}>{`Remove ${card.label}`}</button>
+          <button type="button" className="danger" onClick={() => void del(modUrl(card.id)).then(reload, (x) => { setSure(false); setBad(sayErr(x)); })}>{`Remove ${card.label}`}</button>
           <button type="button" onClick={() => setSure(false)}>Keep</button>
         </div>
       )}
@@ -112,91 +128,54 @@ function Detail({ card, all, mods, kindLabel, busy, add, reload, customize }: {
   );
 }
 
-/**
- * The Marketplace: tabs Installed and Browse, a kind list on the left, one compact row per mod, and the detail of the picked one on the right.
- * `welcome`: no tabs and no kind list, providers only, the installed ones first and marked Added. `title` and `onClose` draw the dialog's own header parts;
- * without `onClose` it sits inline (Settings > Mods). `onChanged` runs after every add or remove, once the lists are read again.
- */
-export function ModStore({ mods, welcome = false, title, onClose, customize, onChanged, open }: {
-  mods: ModsData; welcome?: boolean; title?: string; onClose?: () => void; customize?: (file: string) => void; onChanged?: () => void; /** The id whose detail starts open. */ open?: string;
-}): ReactNode {
-  const [tab, setTab] = useState<Tab>('installed');
-  const [group, setGroup] = useState('');
+/** One compact row of the welcome: the tile, the name, one line, the status pill, and Add or Added. A click on the row opens its detail. */
+function Item({ card, selected, served, busy, onPick, onAdd }: { card: Card; selected: boolean; served?: Served; busy: boolean; onPick: () => void; onAdd: () => void }) {
+  const pill = pillOf(card, served);
+  return (
+    <li className={cx('mrow', selected && 'sel')} data-id={card.id}>
+      <button type="button" className="mpick" aria-pressed={selected} onClick={onPick}>
+        <ModIcon id={card.id} icon={card.icon} label={card.label} kind={card.kind} />
+        <span className="mtext"><b className="mname">{card.label}</b><span className="mdesc">{card.description}</span></span>
+        {pill && <span className={cx('mpill', pill.tone)}>{pill.text}</span>}
+      </button>
+      {card.installed ? <span className="mpill">Added</span> : <button type="button" className="primary" disabled={busy} onClick={onAdd}>Add</button>}
+    </li>
+  );
+}
+
+/** The welcome's list: providers only, the installed ones first and marked Added, the detail of the picked one on the right. `onChanged` runs after every add or remove. */
+export function ModStore({ mods, onChanged }: { mods: ModsData; welcome: true; onChanged?: () => void }): ReactNode {
   const [text, setText] = useState('');
-  const [sel, setSel] = useState<string | null>(open ?? null);
-  const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState('');
-  const [results, setResults] = useState<InstallResult[]>([]);
+  const [sel, setSel] = useState<string | null>(null);
   const reload = async () => { await mods.reload(); onChanged?.(); };
+  const { busy, failed, results, add } = useAdd(reload);
 
   const all = cardsOf(mods.rows, mods.chooser);
-  const pool = welcome ? all.filter((c) => c.kind === 'provider' && !(c.row && isWire(c.row))) : all.filter((c) => inTab(c, tab));
-  const nav = kindNav(pool, mods.kinds);
-  const now = nav.some((k) => k.id === group) ? group : nav[0]?.id;   // opens on the first group that has mods
-  const searching = text.trim() !== '';
-  // A search looks through every group of the tab; the group list narrows only when nothing is typed.
+  const pool = all.filter((c) => c.kind === 'provider' && !(c.row && isWire(c.row)));
   const shown = pool.filter((c) => matches(c, text));
-  const sections = grouped(welcome ? [...shown.filter((c) => c.installed), ...shown.filter((c) => !c.installed)] : shown, mods.kinds, welcome || searching ? undefined : now);
+  const sections = grouped([...shown.filter((c) => c.installed), ...shown.filter((c) => !c.installed)], mods.kinds);
   const picked = sel === null ? undefined : all.find((c) => c.id === sel);
-  const glyphs = Object.fromEntries(mods.kinds.flatMap((k) => (k.glyph ? [[k.id, k.glyph]] : [])));
-  const go = (t: Tab) => { setTab(t); setGroup(''); setSel(null); };
-
-  async function add(id: string) {
-    setBusy(true);
-    setProblem('');
-    try {
-      const r = await post<{ results: InstallResult[] }>('/api/mods/install', { ids: [id] });
-      setResults(r.results);
-      await reload();
-    } catch (e) {
-      setProblem(sayErr(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
-    <GlyphContext.Provider value={glyphs}>
-      <section className={cx('mstore', onClose === undefined && !welcome && 'inline')} aria-label="Mods">
+    <GlyphContext.Provider value={glyphsOf(mods.kinds)}>
+      <section className="mstore" aria-label="Mods">
         <header className="mhead">
-          {title && <h2>{title}</h2>}
-          {!welcome && (
-            <div className="mtabs" role="tablist" aria-label="Show">
-              {(['installed', 'browse'] as const).map((t) => (
-                <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => go(t)}>
-                  {t === 'installed' ? 'Installed' : 'Browse'}<span className="n">{all.filter((c) => inTab(c, t)).length}</span>
-                </button>
-              ))}
-            </div>
-          )}
           <input className="msearch" type="search" aria-label="Search mods" placeholder="Search mods" value={text} onChange={(e) => setText(e.target.value)} />
-          {!welcome && mods.kinds.some((k) => k.id === MCP_KIND) && <button type="button" onClick={() => setAdding(true)}>Add MCP server</button>}
-          {onClose && <button type="button" className="mx" aria-label="Close" onClick={onClose}>×</button>}
         </header>
-        {problem && <p className="ferr" role="alert">{problem}</p>}
-        {results.length > 0 && (
-          <ul className="mresults" aria-label="Add results">
-            {results.map((r) => <li key={r.id} className={r.ok ? 'pmsg' : 'ferr'} role="status">{resultLine(r)}</li>)}
-          </ul>
-        )}
-        <div className={cx('mbody', welcome && 'solo', picked && 'open')}>
-          {!welcome && (
-            <nav aria-label="Kinds">
-              {nav.map((k) => <button key={k.id} type="button" aria-current={now === k.id} onClick={() => setGroup(k.id)}><span>{k.label}</span><span className="c">{k.count}</span></button>)}
-            </nav>
-          )}
-          {adding ? <div className="mlist"><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup('tools'); void reload(); }} onCancel={() => setAdding(false)} /></div> : <div className="mlist">
-            {!mods.loaded ? <p className="hint">Loading...</p> : sections.length === 0 ? <p className="hint">{pool.length === 0 && !welcome ? (tab === 'installed' ? 'Nothing is installed.' : 'Everything is installed.') : 'No mod matches.'}</p> : sections.map((g) => (
+        {failed && <p className="ferr" role="alert">{failed}</p>}
+        <AddResults results={results} />
+        <div className={cx('mbody', picked && 'open')}>
+          <div className="mlist">
+            {!mods.loaded ? <p className="hint">Loading...</p> : sections.length === 0 ? <p className="hint">No mod matches.</p> : sections.map((g) => (
               <section key={g.id} aria-label={g.label}>
                 <h4 className="sec">{g.label}</h4>
                 <ul aria-label={`${g.label} list`}>
-                  {g.cards.map((c) => <Item key={c.id} card={c} welcome={welcome} selected={sel === c.id} served={mods.served[c.id]} busy={busy} onPick={() => setSel(sel === c.id ? null : c.id)} onAdd={() => void add(c.id)} />)}
+                  {g.cards.map((c) => <Item key={c.id} card={c} selected={sel === c.id} served={mods.served[c.id]} busy={busy} onPick={() => setSel(sel === c.id ? null : c.id)} onAdd={() => void add(c.id)} />)}
                 </ul>
               </section>
             ))}
-          </div>}
-          {picked && <Detail key={picked.id} card={picked} all={all} mods={mods} kindLabel={mods.kinds.find((k) => k.id === picked.kind)?.label ?? picked.kind} busy={busy} add={(id) => void add(id)} reload={reload} customize={customize} />}
+          </div>
+          {picked && <Detail key={picked.id} card={picked} all={all} mods={mods} busy={busy} add={(id) => void add(id)} reload={reload} />}
         </div>
       </section>
     </GlyphContext.Provider>
@@ -206,29 +185,3 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
 export const OPEN_MARKETPLACE = 'reins:marketplace';
 /** Opens the Mods page (App listens). Any button can call it. */
 export const openMarketplace = (): void => { window.dispatchEvent(new Event(OPEN_MARKETPLACE)); };
-
-function MarketplaceBody({ title, onClose, onChanged }: { title: string; onClose: () => void; onChanged?: () => void }) {
-  const { problem, ...mods } = useModsData();
-  return (
-    <>
-      {problem && <p className="ferr" role="alert">{problem}</p>}
-      <ModStore mods={mods} title={title} onClose={onClose} {...(onChanged ? { onChanged } : {})} />
-    </>
-  );
-}
-
-/** The Marketplace in a native dialog. Nothing is read from the server until it is open. */
-export function Marketplace({ open, onClose, title = 'Mods', onChanged }: { open: boolean; onClose: () => void; title?: string; onChanged?: () => void }): ReactNode {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <dialog ref={ref} className="marketplace" aria-label={title} onClose={onClose}>
-      {open && <MarketplaceBody title={title} onClose={onClose} onChanged={onChanged} />}
-    </dialog>
-  );
-}

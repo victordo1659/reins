@@ -1,33 +1,26 @@
-/* The Marketplace and the welcome (W22 design round). The look is docs/plan/w22-marketplace-mockup.html: tabs and search on top, kinds on the left, one compact row per mod, the detail on the right. */
+/* The welcome (a dialog: search on top, one compact row per provider, the detail on the right) and what the Mods page adds to parts.css. */
 .marketplace { width: min(960px, 94vw); height: min(640px, 88vh); max-height: none; padding: 0; border: 0; border-radius: var(--r-panel); background: var(--main); color: var(--t1); box-shadow: var(--pop-shadow); overflow: hidden; }
 .marketplace[open] { display: flex; flex-direction: column; }
 .marketplace::backdrop { background: var(--scrim); }
 .mstore { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.mstore.inline { height: min(640px, 70vh); flex: none; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--main); overflow: hidden; }
-[data-theme='dark'] .mstore.inline { background: var(--side); }
 
 .mhead { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); border-bottom: 1px solid var(--line); }
-.mhead h2 { margin: 0; }
-.mtabs { display: flex; gap: 2px; background: var(--hover); padding: 2px; border-radius: var(--r-ctl); }
-.mtabs button { height: 24px; border: 0; background: none; padding: 0 10px; border-radius: calc(var(--r-ctl) - 2px); line-height: var(--lh-ui); color: var(--t2); }
-.mtabs button[aria-selected='true'] { background: var(--raised); color: var(--t1); box-shadow: var(--hi), 0 0 0 .5px var(--line2); }
-.mtabs .n { color: var(--t3); margin-left: 6px; font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); }
 .msearch { margin-left: auto; width: 240px; }
-.mx { border: 0; background: none; color: var(--t3); font-size: var(--fs-title); line-height: 1; padding: 0 var(--s1); }
+.mfilter { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
+.mfilter .msearch { margin-left: 0; flex: 1; min-width: 0; }
+.msw { display: inline-flex; }
+.msw input { appearance: none; width: 34px; height: 20px; margin: 0; padding: 2px; border: 0; border-radius: 10px; background: var(--line2); cursor: pointer; }
+.msw input::after { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--raised); transition: transform var(--fast) var(--ease); }
+.msw input:checked { background: var(--ink); }
+.msw input:checked::after { transform: translateX(14px); background: var(--on-ink); }
+.msw input:disabled { opacity: 0.45; cursor: default; }
 .mwelcome { padding: var(--s4) var(--s4) 0; }
 .mwelcome h2 { margin: 0; }
 .mhelp { margin: var(--s1) 0 0; padding: 0 var(--s4) 10px; color: var(--t2); border-bottom: 1px solid var(--line); }
 .mresults { list-style: none; margin: 0; padding: 6px var(--s4) 0; }
 
-.mbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px 1fr; }
-.mbody.open { grid-template-columns: 232px 1fr 300px; }
-.mbody.solo { grid-template-columns: 1fr; }
-.mbody.solo.open { grid-template-columns: 1fr 300px; }
-.mbody nav { border-right: 1px solid var(--line); padding: var(--s2); overflow: auto; }
-.mbody nav button { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); width: 100%; min-height: var(--row); padding: var(--s1) var(--s2); border: 0; border-radius: var(--r-ctl); background: none; font-weight: 400; line-height: var(--lh-ui); color: var(--t2); text-align: left; }
-.mbody nav button:hover { background: var(--hover); }
-.mbody nav button[aria-current='true'] { background: var(--sel); color: var(--t1); }
-.mbody nav .c { color: var(--t3); font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); }
+.mbody { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; }
+.mbody.open { grid-template-columns: 1fr 300px; }
 
 .mlist { overflow: auto; padding: var(--s2) var(--s3); min-width: 0; }
 .mlist ul { list-style: none; margin: 0; padding: 0; }
@@ -60,6 +53,7 @@
 .tile.big img, .tile.big svg { width: 32px; height: 32px; }
 
 .mdetail { border-left: 1px solid var(--line); overflow: auto; padding: var(--s4); min-width: 0; }
+.card > .mdetail { border: 0; padding: 0; overflow: visible; }
 .mdetail h3 { margin: var(--s3) 0 2px; font-size: var(--fs-read); line-height: var(--lh-read); color: var(--t1); }
 .mdetail .meta { color: var(--t3); font-size: var(--fs-sm); }
 .mdetail p { color: var(--t2); }

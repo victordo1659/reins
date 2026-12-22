@@ -1,10 +1,11 @@
 // W5 D4 (W22: the Marketplace list instead of the chooser): restore settings, the chat draft header, the tidy words, the memory folder question, the New playbook templates.
-import { createElement, isValidElement, type ComponentProps, type ReactNode } from 'react';
+import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { TemplateInfo } from '@reins/server/safety-types.js';
 import type { WorkflowDraft } from '@reins/server/growth-types.js';
-import { Marketplace, ModStore } from '../src/ModStore.js';
+import { ModsView } from '../src/ModsPage.js';
+import { ModStore } from '../src/ModStore.js';
 import type { KindRow } from '../src/Providers.js';
 import type { ModsData } from '../src/settings/index.js';
 import type { ChooserEntry } from '../src/store.js';
@@ -25,42 +26,49 @@ describe('ModStore (the Marketplace list)', () => {
   ];
   const kinds = [{ id: 'provider', label: 'Providers', glyph: 'M1 1h2', group: 'models' }, { id: 'block', label: 'Blocks', glyph: 'M2 2h3', group: 'playbooks' }, { id: 'check' as string, label: 'Checks', group: 'playbooks' }];
   const mods = (over: Partial<ModsData> = {}): ModsData => ({ rows, kinds, secretsPath: '', chooser: [card('a')], served: {}, defaultProvider: 'one', loaded: true, reload: async () => undefined, ...over });
-  const store = (m: ModsData, p: Partial<ComponentProps<typeof ModStore>> = {}) => html(createElement(ModStore, { mods: m, ...p }));
+  const store = (m: ModsData) => html(createElement(ModStore, { mods: m, welcome: true }));
 
-  it('opens on Installed and the providers: compact rows with a name and a description, no button on a row, a search box, counts on the tabs', () => {
-    const out = store(mods());
+  const page = (m: ModsData, detail: string | null = null) => html(createElement(ModsView, { mods: m, detail, onDetail: () => undefined }));
+
+  it('the Mods page opens on Installed with all kinds: a row per mod, a switch, a built-in that is off still there', () => {
+    const out = page(mods());
+    expect(out).toContain('<h1>Mods</h1>');
     expect(out).toContain('aria-label="Search mods"');
-    expect(out).toMatch(/aria-selected="true"[^>]*>Installed<span class="n">3<\/span>/);
-    expect(out).toMatch(/>Browse<span class="n">2<\/span>/);
-    expect(out).toContain('data-id="one"');
+    expect(out).toMatch(/aria-selected="true"[^>]*>Installed<span class="n">4<\/span>/);
+    expect(out).toMatch(/>Browse<span class="n">1<\/span>/);
+    for (const id of ['one', 'gone', 'beep', 'plain']) expect(out).toContain(`data-id="${id}"`);
+    expect(out).not.toContain('data-id="a"');
     expect(out).toContain('The first.');
-    for (const gone of ['data-id="gone"', 'data-id="a"', 'data-id="beep"', 'data-id="plain"']) expect(out).not.toContain(gone);
+    expect(out.match(/role="switch"/g)).toHaveLength(4);
+    expect(out).toMatch(/role="switch"[^>]*aria-label="Gone"(?![^>]*checked)/);
     expect(out).not.toContain('>Add<');
-    expect(out).not.toContain('>Remove<');
-    expect(out).toContain('<nav aria-label="Kinds">');
+    expect(out).not.toContain('<nav');
+    expect(out).not.toContain('<aside');
   });
-  it('the detail of an installed mod: the big tile, what it is, and one Remove', () => {
-    const out = store(mods(), { open: 'one' });
+  it('the detail of an installed mod: Back, the big tile, what it is, and one Remove', () => {
+    const out = page(mods(), 'one');
+    expect(out).toContain('>Back<');
+    expect(out).toContain('<h1>One</h1>');
     const pane = out.slice(out.indexOf('<aside'));
-    expect(pane).toContain('<h3>One</h3>');
     expect(pane).toContain('Providers · Ships with Reins');
     expect(pane).toContain('class="tile big logo"');
     expect(pane.match(/>Remove</g)).toHaveLength(1);
     expect(pane).not.toContain('>Add<');
+    expect(out).not.toContain('class="lrow');
   });
   it('the detail of a removed mod or a catalog mod has Add and no Remove; a catalog mod shows its address and key', () => {
-    const gone = store(mods(), { open: 'gone' });
+    const gone = page(mods(), 'gone');
     const goneBox = gone.slice(gone.indexOf('<aside'));
     expect(goneBox).toContain('>Add<');
     expect(goneBox).not.toContain('>Remove<');
-    const cat = store(mods(), { open: 'a' });
+    const cat = page(mods(), 'a');
     const box = cat.slice(cat.indexOf('<aside'));
     expect(box).toContain('>Add<');
     expect(box).toContain('h.test');
     expect(box).toContain('none needed');
   });
   it('the welcome: no tabs and no kind list, providers only, the installed first and marked Added, the others with Add', () => {
-    const out = store(mods({ rows: rows.map((r) => (r.id === 'gone' ? { ...r, enabled: true } : r)) }), { welcome: true });
+    const out = store(mods({ rows: rows.map((r) => (r.id === 'gone' ? { ...r, enabled: true } : r)) }));
     expect(out).not.toContain('role="tablist"');
     expect(out).not.toContain('<nav');
     expect(out).not.toContain('data-id="beep"');
@@ -69,21 +77,11 @@ describe('ModStore (the Marketplace list)', () => {
     expect(out.slice(out.indexOf('data-id="a"')).match(/>Add</g)).toHaveLength(1);
   });
   it('a tile is a logo plate for a logo file, the code point of the mod, the line icon of its kind, or the first letter', () => {
-    const all = (r: KindRow[]) => store(mods({ rows: r, chooser: [] }), { welcome: true });
+    const all = (r: KindRow[]) => store(mods({ rows: r, chooser: [] }));
     expect(all([rows[0]!])).toMatch(/class="tile logo"/);
     expect(all([{ ...rows[0]!, icon: '\u{1F680}' }])).toMatch(/class="tile code"[^>]*><span>\u{1F680}<\/span>/u);
     expect(all([{ ...rows[0]!, icon: undefined }])).toMatch(/class="tile g"[^>]*><svg[^>]*><path d="M1 1h2"><\/path>/);
-    expect(store(mods({ rows: [{ ...rows[3]!, kind: 'provider', icon: undefined }], chooser: [], kinds: [] }), { welcome: true })).toMatch(/class="tile"[^>]*><b>P<\/b>/);
-  });
-  it('inline (no close button) it carries the inline class; in a dialog it does not', () => {
-    expect(store(mods())).toContain('class="mstore inline"');
-    expect(store(mods(), { onClose: () => undefined })).not.toContain('inline');
-  });
-  it('the Marketplace dialog carries its title and words', () => {
-    const out = html(createElement(Marketplace, { open: true, onClose: () => undefined }));
-    expect(out).toMatch(/<dialog[^>]*aria-label="Mods"/);
-    expect(html(createElement(Marketplace, { open: true, title: 'Welcome to Reins', onClose: () => undefined }))).toMatch(/aria-label="Welcome to Reins"/);
-    expect(html(createElement(Marketplace, { open: false, onClose: () => undefined }))).not.toContain('<section');
+    expect(store(mods({ rows: [{ ...rows[3]!, kind: 'provider', icon: undefined }], chooser: [], kinds: [] }))).toMatch(/class="tile"[^>]*><b>P<\/b>/);
   });
 });
 describe('RestoreSettings', () => {
