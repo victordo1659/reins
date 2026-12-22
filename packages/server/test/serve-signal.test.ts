@@ -3,10 +3,20 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { signalStop } from '../src/cli/serve.js';
 
-const settled = async (p: Promise<void>) => Promise.race([p.then(() => 'stopped'), new Promise((r) => setTimeout(() => r('waiting'), 50))]);
+const settled = async (p: Promise<string | void>) => Promise.race([p.then(() => 'stopped'), new Promise((r) => setTimeout(() => r('waiting'), 50))]);
 
 describe('signalStop', () => {
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  // W58: the reason goes into last-run.json. Ctrl-C has none: the person asked for it.
+  for (const [sig, why] of [['SIGINT', undefined], ['SIGTERM', 'it was told to stop'], ['SIGHUP', 'the console window was closed'], ['SIGBREAK', 'Ctrl-Break']] as const) {
+    it(`${sig} resolves with ${why ?? 'no reason'}`, async () => {
+      const proc = new EventEmitter();
+      const stop = signalStop(proc, () => {});
+      proc.emit(sig);
+      expect(await Promise.race([stop, new Promise((r) => setTimeout(() => r('waiting'), 50))])).toBe(why);
+    });
+  }
+
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
     it(`${sig} stops the server (it parks first)`, async () => {
       const proc = new EventEmitter();
       const said: string[] = [];

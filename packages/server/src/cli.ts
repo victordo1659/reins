@@ -94,6 +94,7 @@ export function ignoreEpipe(out: NodeJS.WritableStream): void {
 
 if (isEntry()) {
   ignoreEpipe(process.stdout);
+  ignoreEpipe(process.stderr);   // W58: the parent that held the pipe ended; the next line must not stop the server
   main(process.argv.slice(2), { stdout: process.stdout, stderr: process.stderr, stdin: process.stdin, env: process.env, fetch: globalThis.fetch, tty: process.stdin.isTTY === true }).then(
     (code) => { process.exitCode = code; },
     (e) => { process.stderr.write(`reins: ${e?.message ?? e}\n`); process.exitCode = 1; }

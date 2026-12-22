@@ -208,6 +208,26 @@ describe('park', () => {
     expect(fake.requests).toHaveLength(0);
   });
 
+  it('W58: a stale lock with no cut chat gives `stopped` from last-run.json; Dismiss all clears it; no file gives none', async () => {
+    const stale = (dir: string) => {
+      const lockFile = path.join(dir, 'serve.lock');
+      fs.writeFileSync(lockFile, JSON.stringify({ pid: 999_999, port: 1, token: 't', boot: 0 }));
+      return lockFile;
+    };
+    const dir = tmpDir();
+    const alive = Date.now() - 60_000;
+    fs.writeFileSync(path.join(dir, 'last-run.json'), JSON.stringify({ pid: 999_999, start: alive, alive, heapMb: 100, limitMb: 4200 }));
+    const w = await bootLoop([], { dir, lockFile: stale(dir) });
+    const st = await parkOf(w);
+    expect(st.items).toEqual([]);
+    expect(st.stopped).toEqual({ at: alive, words: 'no reason was written', about: true });
+    expect((await w.api('POST', '/api/park/dismiss-all', { body: {} })).json.stopped).toBeUndefined();
+    // The first start after the update has no last-run.json: the stale lock alone says nothing.
+    const fresh = tmpDir();
+    const w2 = await bootLoop([], { dir: fresh, lockFile: stale(fresh) });
+    expect((await parkOf(w2)).stopped).toBeUndefined();
+  });
+
   it('(f) a key in a cut background command shows hidden ([key NAME]) in GET /api/park and park.json', async () => {
     const KEY = 'sk-park-0123456789abcdefXYZ';
     const redactor = new Redactor({ home: tmpDir(), env: { P_API_KEY: KEY }, keyEnvNames: () => ['P_API_KEY'] });

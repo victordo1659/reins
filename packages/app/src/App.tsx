@@ -354,7 +354,7 @@ export function App() {
   useEffect(() => { window.addEventListener(PARK_ASK, askPark); return () => window.removeEventListener(PARK_ASK, askPark); }, []);
   // The card sits above the panes; with no open item the main area is as it was (no wrapper in the shell grid).
   const card = <ResumeCard view={parked} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
-  const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length ? <div className="parkwrap">{card}{main}</div> : main);
+  const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length || parked.stopped ?<div className="parkwrap">{card}{main}</div> : main);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
     const r = await resumeAll(id);

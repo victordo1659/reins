@@ -14,17 +14,23 @@ const HOW: Record<ParkItemView['how'], string> = { parked: 'Parked', sudden: 'St
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+/** W58: "Reins stopped at 17:12: the console window was closed." With no written reason the time is the last one known. */
+function stoppedLine({ at, words, about }: NonNullable<ParkView['stopped']>): string {
+  const day = new Date(at).toDateString() === new Date().toDateString() ? '' : `on ${new Date(at).toLocaleDateString()} `;
+  return `Reins stopped ${day}at ${about ? 'about ' : ''}${clock(at)}: ${words.replace(/\.$/, '')}.`;
+}
+
 export function ResumeCard({ view, onResume, onDismiss, onDismissAll }: { view: ParkView; onResume(key: string): void; onDismiss(key: string): void; onDismissAll(): void }) {
-  const { items, missed } = view;
-  if (items.length === 0 && missed.length === 0) return null;
+  const { items, missed, stopped } = view;
+  if (items.length === 0 && missed.length === 0 && !stopped) return null;
   const at = view.at ?? items[0]?.at;
   const how = (view.how ?? items[0]?.how) === 'sudden' ? 'Reins stopped suddenly' : 'Reins was parked';
   return (
     <section aria-label="Resume work" className="resume-card">
       <div className="rc-head">
-        <span className="rc-title">{at === undefined ? how : `${how} at ${clock(at)}`}</span>
+        <span className="rc-title">{stopped ? stoppedLine(stopped) : at === undefined ? how : `${how} at ${clock(at)}`}</span>
         {/* Missed jobs have no Dismiss of their own: Dismiss all clears them (final review non-blocking 7). */}
-        {(items.length >= 2 || missed.length > 0) && <button className="rc-all" onClick={() => onDismissAll()}>Dismiss all</button>}
+        {(items.length >= 2 || missed.length > 0 || stopped) &&<button className="rc-all" onClick={() => onDismissAll()}>Dismiss all</button>}
       </div>
       {items.length > 0 && (
         <ul className="rc-list">

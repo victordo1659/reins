@@ -75,6 +75,14 @@ describe('reins cron', () => {
     });
   }, T);
 
+  it('W58: with no server, `reins cron list` hosts its own and leaves no last-run.json', async () => {
+    const home = tmpDir();
+    const r = reins(['cron', 'list'], { home, cwd: tmpDir() });
+    expect(await r.done, r.said.err).toBe(0);
+    expect(fs.existsSync(path.join(home, '.reins', 'reins.db'))).toBe(true);
+    expect(fs.existsSync(path.join(home, '.reins', 'last-run.json'))).toBe(false);
+  }, T);
+
   it('`reins cron install` is not a command: the usage words, and no server started', async () => {
     const home = tmpDir();
     const r = reins(['cron', 'install'], { home, cwd: tmpDir() });

@@ -88,6 +88,19 @@ describe('the Resume card', () => {
     expect(t).toContain('Backup: skipped');
     expect(t).toContain(time(AT));
   });
+  it('W58: draws with only `stopped`: the reason is the title, with Dismiss all', () => {
+    const at = Date.now();
+    const calls: string[] = [];
+    const v = viewOf([], [], { stopped: { at, words: 'the console window was closed', about: false } });
+    expect(text(html(v))).toContain(`Reins stopped at ${time(at)}: the console window was closed.`);
+    named(ResumeCard(card(v, calls)), 'Dismiss all')[0]!.props.onClick!();
+    expect(calls).toEqual(['all']);
+  });
+  it('W58: with no written reason the time is "about", and another day has its date', () => {
+    const t = text(html(viewOf([item('a', { how: 'sudden' })], [], { stopped: { at: AT, words: 'no reason was written', about: true } })));
+    expect(t).toContain(`Reins stopped on ${new Date(AT).toLocaleDateString()} at about ${time(AT)}: no reason was written.`);
+    expect(t).not.toContain('Reins stopped suddenly at');
+  });
   it('has no em dash anywhere', () => {
     const h = html(viewOf([item('a', { how: 'sudden' }), item('b', { what: 'background', bg: { command: 'x', cwd: '/', name: 'x' } })], [{ job: 'j', name: 'J', at: AT, done: 'skipped' }]));
     expect(h).not.toContain('\u2014');
