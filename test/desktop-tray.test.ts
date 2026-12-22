@@ -219,6 +219,11 @@ describe('a second window (W59)', () => {
     expect(sameOrigin('http://127.0.0.1:4310/', undefined)).toBe(false);
     expect(main).toMatch(/const external = [^\n]*!sameOrigin\(url, address\)/);
   });
+  it('a failed load of either window never prints the address', () => {
+    const loads = main.split('\n').filter((l) => l.includes('.loadURL(url)'));
+    expect(loads).toHaveLength(2);
+    for (const l of loads) expect(l).toMatch(/\.catch\(\(\) => console\.error\('[^'$]*'\)\)/);
+  });
   // a guard, not fail-first: it held before
   it('never lets Electron open a child window itself', () => expect(main).not.toMatch(/action: 'allow'/));
 });

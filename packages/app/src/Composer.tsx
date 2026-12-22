@@ -6,7 +6,7 @@ import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
 import { EDIT_MESSAGE } from './appEvents.js';
-import { clearUnsent, flushUnsent, onUnsent, readUnsent, writeUnsent } from './unsent.js';
+import { clearUnsent, flushUnsent, onUnsent, readUnsent, takesUnsent, writeUnsent } from './unsent.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { askPark } from './parkState.js';
@@ -58,10 +58,10 @@ export function editOf(ev: Event, id: string): EditMessage | undefined {
 
 type Template = { id: string; label: string };
 /** An edit in the box: the message it replaces, and what the box held before it (it comes back after Send or Cancel). */
-interface Editing { seq: number; keep: { text: string; chips: Chip[]; media: Media[]; template?: Template | undefined } }
+interface Editing { seq: number; keep: { chips: Chip[]; media: Media[]; template?: Template | undefined } }
 // An edit goes on while the box is away (another tab or chat). In memory only: a reload gives back the person's own unsent text, never a half edit.
-// An entry with no `editing` is the draft of an edit that was sent while the box was away.
-const edits = new Map<string, Editing['keep'] & { editing?: Editing }>();
+// An entry with no `editing` is the draft of an edit that was sent while the box was away. `text` is the edit's text; the draft's own text is in unsent.ts.
+const edits = new Map<string, Editing['keep'] & { text?: string; editing?: Editing }>();
 // The mounted box of each chat: an edit sent by a box that is gone ends the edit in the one that is there now.
 const boxes = new Map<string, (seq: number) => void>();
 function editSent(id: string, seq: number) {
@@ -83,7 +83,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
   template?: Template; onTemplate?: (t: Template | undefined) => void; placeholder?: string; focusAsk?: number }) {
   const [editing, setEditing] = useState(() => edits.get(id)?.editing);
-  const [text, setText] = useState(() => edits.get(id)?.text ?? readUnsent(id));
+  const [text, setText] = useState(() => { const e = edits.get(id); return e?.editing ? e.text ?? '' : readUnsent(id); });
   const [chips, setChips] = useState<Chip[]>(() => edits.get(id)?.chips ?? []);
   const [caret, setCaret] = useState(0);
   const [idx, setIdx] = useState(0);
@@ -129,15 +129,17 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     const { editing: e, ...box } = now.current;
     if (e) edits.set(id, { editing: e, ...box }); else edits.delete(id);
   }, [id]);
-  // W59: another window typed or sent: its text is taken over while this one has no focus. Writing the same value back sends no event, so no loop.
-  useEffect(() => onUnsent(id, (t) => { if (!document.hasFocus() && !now.current.editing) setText(t); }), [id]);
+  // W59: another window typed or sent: its text is taken over (takesUnsent). Writing the same value back sends no event, so no loop.
+  useEffect(() => onUnsent(id, (t, old) => { if (takesUnsent({ box: now.current.text, old, focused: document.hasFocus(), editing: !!now.current.editing })) setText(t); }), [id]);
   /** Ends the edit: what the box held before comes back. */
   const endEdit = () => {
     const keep = now.current.editing?.keep;
     if (!keep) return;
     setEditing(undefined);
-    setText(keep.text);
-    setCaret(keep.text.length);
+    // the draft as it is now, not as it was when the edit began: another window may have typed or sent it since
+    const draft = readUnsent(id);
+    setText(draft);
+    setCaret(draft.length);
     setChips(keep.chips);
     setMedia(keep.media);
     onTemplate?.(keep.template);
@@ -156,7 +158,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (uploading || sending || rec !== undefined || transcribing) return flash('Wait until the file, the recording or the message is done, then edit.');
     if (m.seq === undefined) { endEdit(); } else {
       flushUnsent(id);
-      setEditing({ seq: m.seq, keep: editing?.keep ?? { text, chips, media, template } });
+      setEditing({ seq: m.seq, keep: editing?.keep ?? { chips, media, template } });
       setChips([...(m.tags ?? []).map((t): Chip => ({ name: t.tag, kind: 'tags', ...(t.arg !== undefined ? { arg: t.arg } : {}) })), ...(m.skills ?? []).map((name): Chip => ({ name, kind: 'skills' }))]);
       setMedia(m.media ?? []);
       onTemplate?.(undefined);

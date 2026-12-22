@@ -138,4 +138,109 @@ describe.skipIf(skip)('two windows (W59 T2)', () => {
     await b.getByRole('main', { name: 'Front door' }).waitFor();
     expect(errors).toEqual([]);
   }, T);
+
+  it('never loses typed text or brings it back, between two windows and in one; alerts off in one is off in both', async () => {
+    const elsewhere = path.join(tmpDir(), 'upload.mjs');
+    fs.writeFileSync(elsewhere, 'one\n');
+    const edit = { name: 'Edit', input: { file_path: elsewhere, old_string: 'one', new_string: 'two' } };
+    const w = await browserLoop([{ on: 'first words', text: 'ok' }, { on: 'send me', text: 'sent' }, { on: 'third ask', tools: [edit] }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog') } });
+    const srv = w.srv;
+    await request(srv, 'POST', '/api/mods/first-run/done');
+    const id = (await request(srv, 'POST', '/api/sessions', { body: { cwd: w.cwd } })).json.id as string;
+    await request(srv, 'POST', `/api/sessions/${id}/settings`, { body: { title: 'Delta chat' } });
+    await request(srv, 'POST', `/api/sessions/${id}/message`, { body: { text: 'first words' } });
+
+    const own = await chromium.launch();
+    try {
+      const context = await own.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addInitScript(STUB);
+      const errors: string[] = [];
+      const open = async () => {
+        const p = await context.newPage();
+        p.setDefaultTimeout(W);
+        p.on('pageerror', (e) => errors.push(e.message));
+        await p.goto(srv.url);
+        await p.getByRole('contentinfo').waitFor();
+        await p.evaluate(`location.hash = 's=${id}&v=sessions'`);
+        await p.reload();
+        await p.getByRole('textbox', { name: 'Message' }).waitFor();
+        await p.getByText('ok', { exact: true }).waitFor();
+        return p;
+      };
+      const box = (p: Page) => p.getByRole('textbox', { name: 'Message' });
+      const text = (p: Page) => expect.poll(() => box(p).inputValue(), { timeout: W });
+      const kept = (p: Page) => p.evaluate(`localStorage.getItem('reins-unsent:${id}')`);
+      const switchTo = async (from: Page, to: Page) => { await blur(from); await focus(to); };
+
+      // one window: a draft is there after a reload, and fast typing in the middle keeps the caret and every letter
+      const a = await open();
+      await focus(a);
+      await box(a).fill('hello world');
+      await a.reload();
+      await text(a).toBe('hello world');
+      await focus(a);
+      await box(a).press('Home');
+      for (let i = 0; i < 5; i++) await box(a).press('ArrowRight');
+      await box(a).pressSequentially('abcdefghijklmnop');
+      await a.waitForTimeout(600);
+      expect(await box(a).inputValue()).toBe('helloabcdefghijklmnop world');
+      expect(await a.evaluate(`document.querySelector('textarea[aria-label="Message"]').selectionStart`)).toBe(21);
+
+      const b = await open();
+      // 1a. an edit is open in A, B types on, A cancels: B's text stays
+      await switchTo(b, a);
+      await box(a).fill('abc');
+      await text(b).toBe('abc');
+      await a.locator('.msg.user', { hasText: 'first words' }).getByRole('button', { name: 'Edit' }).click();
+      const bar = a.getByRole('group', { name: 'Editing an earlier message' });
+      await bar.waitFor();
+      await switchTo(a, b);
+      await box(b).fill('abc and more');
+      await expect.poll(() => kept(b)).toBe('abc and more');
+      await switchTo(b, a);
+      await bar.getByRole('button', { name: 'Cancel' }).click();
+      await text(a).toBe('abc and more');
+      await a.waitForTimeout(600);
+      expect(await box(b).inputValue()).toBe('abc and more');
+      expect(await kept(a)).toBe('abc and more');
+
+      // 1b. typed in A, switched at once, typed in B
+      await box(a).fill('');
+      await text(b).toBe('');
+      await box(a).pressSequentially('from A');
+      await switchTo(a, b);
+      await text(b).toBe('from A');
+      await box(b).press('End');
+      await box(b).pressSequentially(' and B');
+      await text(a).toBe('from A and B');
+      expect(await box(b).inputValue()).toBe('from A and B');
+
+      // 1b. sent in A, switched while it was still on its way
+      await switchTo(b, a);
+      await box(a).fill('send me');
+      await text(b).toBe('send me');
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      await a.route('**/message', async (route) => { await held; await route.continue(); });
+      await box(a).press('Enter');
+      await switchTo(a, b);
+      release();
+      await text(a).toBe('');
+      await text(b).toBe('');
+      await b.getByText('sent', { exact: true }).waitFor();
+
+      // alerts turned off (by the other window): none, with no reload
+      await blur(b);
+      await a.evaluate(`localStorage.setItem('reins-notify', '0')`);
+      await request(srv, 'POST', `/api/sessions/${id}/message`, { body: { text: 'third ask' } });
+      await b.locator('section.qcard').first().waitFor();
+      await a.waitForTimeout(500);
+      expect(await a.evaluate('window.__notes.filter((n) => n.body === "Needs you").length')).toBe(0);
+      expect(await b.evaluate('window.__notes.filter((n) => n.body === "Needs you").length')).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await own.close();
+      await w.close();
+    }
+  }, T);
 });

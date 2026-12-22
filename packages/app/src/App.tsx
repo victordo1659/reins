@@ -46,7 +46,7 @@ import { pruneUnsent } from './unsent.js';
 import { next, nth } from './tabs.js';
 import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, windowStore, writeLayout, type Layout } from './layout.js';
 import { Panes } from './Panes.js';
-import { changes, failedNotes, holdFocus, isDesktop, NOTIFY_KEY, otherFocused, shouldNotify, type Note } from './notify.js';
+import { changes, failedNotes, holdFocus, isDesktop, noteTag, NOTIFY_KEY, notifyChosen, otherFocused, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, shownTheme, THEME_EVENT, type Theme } from './theme.js';
 import { rect } from './zoom.js';
 import { newEntry, readView, writeView } from './viewHash.js';
@@ -137,21 +137,21 @@ export function App() {
   // Notifications: opt-in, asked for on the click only. Where the browser has none, or the page is not a secure context, the bell is not drawn.
   const canNotify = typeof Notification !== 'undefined' && window.isSecureContext;
   // On when chosen; the desktop app is on by default (stored is null) once the permission is granted.
-  const [notifyOn, setNotifyOn] = useState(() => { const stored = canNotify ? localStorage.getItem(NOTIFY_KEY) : null; return canNotify && Notification.permission === 'granted' && (stored === '1' || (stored === null && isDesktop(navigator.userAgent))); });
+  const chosen = () => canNotify && Notification.permission === 'granted' && notifyChosen(localStorage.getItem(NOTIFY_KEY), navigator.userAgent);
+  const [notifyOn, setNotifyOn] = useState(chosen);
   const [offer, setOffer] = useState(false);   // the one-line ask for the browser, shown at the first send
   const offered = useRef(false);
-  const notifyRef = useRef(notifyOn);
-  notifyRef.current = notifyOn;
   const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
   const showRef = useRef<(id: string) => void>(() => {});     // the latest show, for the effects that were set up once
   const tell = (notes: () => Note[]) => {
-    if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
+    // the choice is read now, not at load: another window may have changed it
+    if (!shouldNotify({ enabled: chosen(), supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
     const list = notes(); // read now: the caller changes the state right after
     if (!list.length) return;
     void otherFocused().then((other) => {
       if (other) return; // the person looks at another window of Reins
       for (const n of list) {
-        const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true });
+        const note = new Notification(n.title, { body: n.body, tag: noteTag(n), silent: true });
         note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
       }
     });

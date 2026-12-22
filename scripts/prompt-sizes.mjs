@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** The only lines this script prints. Everything else, the reply too, is dropped. */
-export const SIZE_LINE = /^size [a-z0-9 .,:/%()-]+$/i;
+export const SIZE_LINE = /^size [a-z0-9 ()-]+: (\d+ (chars|bytes|tokens)[a-z0-9 .,/]*|unknown)$/i;
 
 export function run(cli, io) {
   const reins = (args, env) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });

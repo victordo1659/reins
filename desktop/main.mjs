@@ -207,7 +207,8 @@ async function start() {
   }
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
-    open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
+    // the server does not wait for this load, and its error's text holds the address with the token: it is not logged
+    open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url).catch(() => console.error('The window did not load.')); }, stop: stopped,
     onPark: (park) => { parkHook = park; },
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.

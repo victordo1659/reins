@@ -143,7 +143,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       if (label === 'Roles') await sec.getByRole('combobox', { name: /provider$/ }).first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
-      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual((label === 'Memory' ? 3 : label === 'Safety' || label === 'Roles' || label === 'Limits' ? 2 : 1) * s.ch);   // Memory grows with the memory files group and Learning; Safety and Roles scroll since the W53 type and page header; Limits has six boxes before More
+      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual((label === 'Memory' ? 3 : label === 'Safety' || label === 'Roles' || label === 'Limits' ? 2 : 1) * s.ch);   // Memory grows with the memory files group and Learning; Safety and Roles scroll since the W53 type and page header; Limits has four boxes before More
     }
     await openSection(page, 'Memory');
     await page.reload();

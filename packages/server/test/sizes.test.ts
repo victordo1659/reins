@@ -155,7 +155,7 @@ describe('scripts/prompt-sizes.mjs', () => {
   });
 
   it('prints only the size lines of stderr', async () => {
-    const f = fakeCli('Reins is not running, so nothing is running.', 'a warning\r\nsize first line: 10 chars, 3 chars/4\r\nsize my_secret: 1\nsize tool 1: 5 chars, 2 chars/4\n  size indented: 1\n');
+    const f = fakeCli('Reins is not running, so nothing is running.', 'a warning\r\nsize first line: 10 chars, 3 chars/4\r\nsize my_secret: 1\nsize tool 1: 5 chars, 2 chars/4\n  size indented: 1\nsize of the reply is all plain words\n');
     const got = await go(f.cli);
     expect(got.code).toBe(0);
     expect(got.out).toEqual(['size first line: 10 chars, 3 chars/4', 'size tool 1: 5 chars, 2 chars/4']);

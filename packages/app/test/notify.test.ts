@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { changes, holdFocus, isDesktop, otherFocused, shouldNotify } from '../src/notify.js';
+import { changes, holdFocus, isDesktop, noteTag, notifyChosen, otherFocused, shouldNotify } from '../src/notify.js';
 import { finishReplay, initial, reduceAll } from '../src/state.js';
 
 let seq = 0;
@@ -137,6 +137,25 @@ describe('otherFocused (W59)', () => {
     vi.stubGlobal('navigator', {});
     holdFocus()();
     expect(await otherFocused()).toBe(false);
+  });
+});
+
+describe('the choice and the tag (W59)', () => {
+  it('on when chosen; the desktop app is on with no choice', () => {
+    const desktop = 'x Electron/45.0.0 y';
+    expect(notifyChosen('1', 'Chrome')).toBe(true);
+    expect(notifyChosen('0', desktop)).toBe(false);
+    expect(notifyChosen(null, desktop)).toBe(true);
+    expect(notifyChosen(null, 'Chrome')).toBe(false);
+  });
+  it('an alert with no chat has a tag too, so two windows show it once', () => {
+    expect(noteTag({ sessionId: 's1', title: 'Run', body: 'Task A failed' })).toBe('s1');
+    expect(noteTag({ sessionId: '', title: 'Run', body: 'Task A failed' })).toBe('RunTask A failed');
+  });
+  it('a failed lock check counts as no other window with the focus', async () => {
+    vi.stubGlobal('navigator', { locks: { query: async () => { throw new Error('no'); } } });
+    await expect(otherFocused()).resolves.toBe(false);
+    vi.unstubAllGlobals();
   });
 });
 

@@ -84,6 +84,29 @@ describe('Settings > Limits', () => {
     expect(box('Fix tries per task').props.value).toBe('0');
   });
 
+  it('a typed 0 in fix rounds is no limit, and the hint says so', async () => {
+    const hints = flat(await open()).filter((e) => e.type === 'p').map((e) => e.props.children);
+    expect(hints).toContain('3 unless you change it. Takes 1 to 10. Empty or 0 is no limit.');
+    await type('Fix rounds per parallel copy', '0');
+    expect(put).toHaveBeenCalledWith('/api/restore/settings', { key: 'parallel.fixRounds', value: 0 });
+    expect(box('Fix rounds per parallel copy').props.value).toBe('');
+  });
+
+  it('the main view has the limits a person thinks of first; the two retry limits wait under More', async () => {
+    const t = (await open()) as unknown as El;
+    const labels = (n: ReactNode) => flat(n).filter((e) => e.type === 'input').map((e) => e.props['aria-label']);
+    expect(labels(t.props.children as ReactNode)).toEqual(['Dollars per chat', 'Model calls per reply', 'Goal rounds', 'Fix rounds per parallel copy']);
+    expect(labels(t.props.more as ReactNode).slice(0, 2)).toEqual(['Fix tries per task', 'New directions per failed task']);
+  });
+
+  it('the mouse wheel over a box takes the focus away first, so it changes nothing', async () => {
+    for (const e of inputs(await open())) {
+      const blur = vi.fn();
+      e.props.onWheel?.({ currentTarget: { blur } });
+      expect(blur, e.props['aria-label']).toHaveBeenCalled();
+    }
+  });
+
   it('a box holding text that is no number saves nothing', async () => {
     stored = { ...NONE, chatCapUsd: 2 };
     await open();

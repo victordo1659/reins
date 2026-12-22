@@ -24,7 +24,7 @@ export interface ParallelView {
     words: string; merged: string[]; notMerged: Array<{ name: string; why: string }>;
     conflict?: { task: string; files: string[]; why: string }; gateResult: 'pass' | 'fail' | 'not run';
     runBranch?: { branch: string }; checking?: { task: string };
-    fix?: Record<string, { tries: number; redirects: number; limit: { tries: number; redirects: number }; state?: string }>;
+    fix?: Record<string, { tries: number; redirects: number; limit: { tries: number | null; redirects: number | null }; state?: string }>;
     flaky?: Record<string, string[]>;
   };
 }
@@ -40,6 +40,8 @@ export const taskState = (s: Sess): TaskState =>
 export const busyPhase = (run: ParallelView): boolean =>
   run.phase === 'setup' || run.phase === 'merging' || run.phase === 'gating' || (run.phase === 'running' && !!run.job?.runBranch);
 
+const ofLimit = (n: number | null) => (n === null ? '' : ` of ${n}`);
+
 /** One line per task of a wave run; none for a run with no run branch. */
 export const waveLines = (run: ParallelView): string[] => {
   const job = run.job;
@@ -50,7 +52,7 @@ export const waveLines = (run: ParallelView): string[] => {
     const fix = job.fix?.[name], flaky = job.flaky?.[name];
     return `${name}: ${
       job.checking?.task === name ? 'merged, check running' : job.merged.includes(name) ? `merged${flaky?.length ? `, flaky: ${flaky.join(', ')}` : ''}`
-        : fix?.state === 'fixing' ? (fix.tries > 0 ? `fixing (try ${fix.tries} of ${fix.limit.tries})` : `redirected (${fix.redirects} of ${fix.limit.redirects})`)
+        : fix?.state === 'fixing' ? (fix.tries > 0 ? `fixing (try ${fix.tries}${ofLimit(fix.limit.tries)})` : `redirected (${fix.redirects}${ofLimit(fix.limit.redirects)})`)
         : fix?.state === 'planning' ? 'redirecting' : fix?.state === 'asking' ? 'redirected, waits for your answer' : out ? out.why
         : run.unstarted?.includes(name) ? 'not started' : waits?.length ? `waiting on ${waits.join(', ')}` : 'running'}`;
   });

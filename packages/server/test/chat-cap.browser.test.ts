@@ -84,6 +84,12 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     await box.waitFor();
     expect(await box.inputValue()).toBe('0.3');
     await limits.getByText('Reins asks before it spends more.').waitFor();
+    // the mouse wheel over a focused box changes nothing
+    await box.focus();
+    await box.hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(300);
+    expect(await box.inputValue()).toBe('0.3');
     await box.fill('0.75');
     await box.blur();
     await vi.waitFor(async () => expect((await api('/api/restore/settings')).chatCapUsd).toBe(0.75));

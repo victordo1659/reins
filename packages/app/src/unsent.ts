@@ -36,12 +36,16 @@ export const clearUnsent = (id: string): void => {
   put(id, '');
 };
 
-/** W59: calls `f` when another window changes this chat's text (empty once it is removed). Returns the function that stops it. */
-export const onUnsent = (id: string, f: (text: string) => void): (() => void) => {
-  const on = (e: StorageEvent) => { if (e.key === KEY + id) f(e.newValue ?? ''); };
+/** W59: calls `f` when another window changes this chat's text (empty once it is removed), with the text before. Returns the function that stops it. */
+export const onUnsent = (id: string, f: (text: string, old: string) => void): (() => void) => {
+  const on = (e: StorageEvent) => { if (e.key === KEY + id) f(e.newValue ?? '', e.oldValue ?? ''); };
   window.addEventListener('storage', on);
   return () => window.removeEventListener('storage', on);
 };
+
+/** Whether the box takes another window's text: never during an edit; else when this window has no focus, or the box still holds the text
+ *  from before (a window that was just left saves late, after this one has the focus). */
+export const takesUnsent = (o: { box: string; old: string; focused: boolean; editing: boolean }): boolean => !o.editing && (o.box === o.old || !o.focused);
 
 /** Drops the text of chats that are no longer in the state. */
 export const pruneUnsent = (ids: readonly string[]): void => {
@@ -56,4 +60,5 @@ export const pruneUnsent = (ids: readonly string[]): void => {
   } catch { /* storage is off */ }
 };
 
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { for (const id of [...pending.keys()]) flushUnsent(id); });
+// `blur` too: the person may go straight on in another window.
+if (typeof window !== 'undefined') for (const ev of ['pagehide', 'blur']) window.addEventListener(ev, () => { for (const id of [...pending.keys()]) flushUnsent(id); });

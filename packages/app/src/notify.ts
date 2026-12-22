@@ -32,6 +32,10 @@ export function changes(prev: State, next: State): Note[] {
 }
 
 export const isDesktop = (ua: string): boolean => / Electron\//.test(ua);
+/** `stored` is the text at NOTIFY_KEY. With no choice made, the desktop app is on. */
+export const notifyChosen = (stored: string | null, ua: string): boolean => stored === '1' || (stored === null && isDesktop(ua));
+/** One tag for one thing, so two windows of a browser show it once, also when it has no chat. */
+export const noteTag = (n: Note): string => n.sessionId || n.title + n.body;
 /** One note per task that now reads failed and did not before. A first read (`prev` empty) says nothing. */
 export const failedNotes = (prev: ParallelView[], next: ParallelView[]): Note[] => {
   if (!prev.length) return [];
@@ -62,11 +66,13 @@ export function holdFocus(): () => void {
   return () => { window.removeEventListener('focus', hold); window.removeEventListener('blur', drop); drop(); };
 }
 
-/** Whether another window of this browser has the focus. False where the browser has no locks. */
+/** Whether another window of this browser has the focus. False where the browser has no locks or cannot say: better one alert too many. */
 export async function otherFocused(): Promise<boolean> {
   if (!navigator.locks) return false;
-  const { held = [] } = await navigator.locks.query();
-  return held.filter((l) => l.name === FOCUS_LOCK).length > (release ? 1 : 0);
+  try {
+    const { held = [] } = await navigator.locks.query();
+    return held.filter((l) => l.name === FOCUS_LOCK).length > (release ? 1 : 0);
+  } catch { return false; }
 }
 
 /** A visible window behind another is not focused, so `focused` is `document.hasFocus()`, not visibility. */

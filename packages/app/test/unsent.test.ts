@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { readUnsent, writeUnsent, clearUnsent, flushUnsent, onUnsent, pruneUnsent } from '../src/unsent.js';
+import { readUnsent, writeUnsent, clearUnsent, flushUnsent, onUnsent, pruneUnsent, takesUnsent } from '../src/unsent.js';
 
 const mem = () => {
   const m = new Map<string, string>();
@@ -47,16 +47,33 @@ describe('unsent text', () => {
   it('onUnsent hears another window, for its own chat only, with the text and with empty', () => {
     const on = new Set<(e: unknown) => void>();
     vi.stubGlobal('window', { addEventListener: (k: string, f: (e: unknown) => void) => { if (k === 'storage') on.add(f); }, removeEventListener: (_k: string, f: (e: unknown) => void) => { on.delete(f); } });
-    const storage = (key: string, newValue: string | null) => { for (const f of on) f({ key, newValue }); };
-    const got: string[] = [];
-    const stop = onUnsent('a', (t) => got.push(t));
+    const storage = (key: string, newValue: string | null, oldValue: string | null = null) => { for (const f of on) f({ key, newValue, oldValue }); };
+    const got: string[][] = [];
+    const stop = onUnsent('a', (t, old) => got.push([t, old]));
     storage('reins-unsent:b', 'no');
     storage('reins-unsent:a', 'hi');
-    storage('reins-unsent:a', null);
-    expect(got).toEqual(['hi', '']);
+    storage('reins-unsent:a', null, 'hi');
+    expect(got).toEqual([['hi', ''], ['', 'hi']]);
     stop();
     storage('reins-unsent:a', 'late');
-    expect(got).toEqual(['hi', '']);
+    expect(got).toHaveLength(2);
+  });
+
+  it('the box takes another window\'s text when it has no focus or holds the text from before, never during an edit', () => {
+    expect(takesUnsent({ box: 'abc', old: 'abc', focused: true, editing: false })).toBe(true);    // switched at once: the save came late
+    expect(takesUnsent({ box: 'typed here', old: 'abc', focused: true, editing: false })).toBe(false);
+    expect(takesUnsent({ box: 'typed here', old: 'abc', focused: false, editing: false })).toBe(true);
+    expect(takesUnsent({ box: 'abc', old: 'abc', focused: false, editing: true })).toBe(false);
+  });
+
+  it('a pending write goes out when the window loses the focus', async () => {
+    const on: Record<string, () => void> = {};
+    vi.stubGlobal('window', { addEventListener: (k: string, f: () => void) => { on[k] = f; }, removeEventListener: () => {} });
+    vi.resetModules();
+    const fresh = await import('../src/unsent.js');
+    fresh.writeUnsent('a', 'typed');
+    on.blur!();
+    expect(localStorage.getItem('reins-unsent:a')).toBe('typed');
   });
 
   it('prune keeps only the chats named', () => {
