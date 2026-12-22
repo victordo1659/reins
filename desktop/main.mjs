@@ -2,6 +2,7 @@
 // so this file only decides what "open the app" means (load it in a window) and when to stop (window closed).
 import { app, BrowserWindow, dialog, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { URL } from 'node:url';
 import { pathToFileURL } from 'node:url';
@@ -9,11 +10,20 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkByHand, quitWords, readBackground, readStart, seedLogin, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkByHand, quitWords, readBackground, readStart, seedLogin, showAtStart, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
 const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) console.error(String(chunk).trimEnd()); done(); } });
+
+// The smoke run takes its own home and userData before the lock, which lives in userData: else it shares the lock of a
+// running Reins, quits, and that Reins shows its window. A REINS_HOME already set is replaced: it may be the real one.
+// resolve: setPath wants an absolute path, TMPDIR may be relative. The timer: a hidden window nobody can close must not stay.
+if (smoke) {
+  process.env.REINS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'));
+  app.setPath('userData', path.resolve(process.env.REINS_HOME, 'electron'));
+  setTimeout(() => { console.log('SMOKE FAIL: timed out'); app.exit(1); }, 80_000);
+}
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -26,7 +36,7 @@ let address; // the server's address with its token, from the first open
 let parkHook; // the server's in-process auto park (main's io.onPark); none when the window opened a server already running
 let quitting = false;
 
-const show = () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
+const show = () => { if (!smoke && win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
 
 // Read desktop.tray and start.atLogin from the server and set the login item to match start.atLogin; returns the tray value.
 // The first time, start.atLogin is saved from desktop.tray so a person who had the tray on keeps starting at login.
@@ -113,7 +123,7 @@ async function start() {
     icon: path.join(here, 'build', 'icon.png'),
   });
   win.once('ready-to-show', () => {
-    if (smoke || !process.argv.includes('--hidden')) win.show();
+    if (showAtStart(process.argv)) win.show();
     if (!smoke && process.env.REINS_NO_UPDATE_CHECK !== '1') setTimeout(check, 10_000);
   });
   // Links to other sites go to the user's browser; the window only ever shows the local server.
@@ -156,8 +166,9 @@ async function start() {
       await new Promise((r) => setTimeout(r, 500));
       keys = keys && !!win && !win.isDestroyed();
     }
-    console.log(!ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : !web ? 'SMOKE FAIL: web deps' : keys ? 'SMOKE OK' : 'SMOKE FAIL: keys');
-    app.exit(ok && memory && web && keys ? 0 : 1);
+    const shown = !!win && !win.isDestroyed() && win.isVisible();
+    console.log(shown ? 'SMOKE FAIL: the window was shown' : !ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : !web ? 'SMOKE FAIL: web deps' : keys ? 'SMOKE OK' : 'SMOKE FAIL: keys');
+    app.exit(!shown && ok && memory && web && keys ? 0 : 1);
   });
   // Not the smoke run: it exits by itself. The close button hides the window to the tray when the setting says so.
   if (!smoke) win.on('close', (e) => {

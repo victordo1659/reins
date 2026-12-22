@@ -114,12 +114,14 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       let know = p.skill ? await ctx.readSkill(p.id) : undefined;
       if (know !== undefined && know.includes('\n\nFiles in ')) know = know.slice(0, know.lastIndexOf('\n\nFiles in '));
       const have = new Set(ctx.skills().map((s) => s.name));
+      const steps = know === undefined ? p.steps : undefined;
       return [
         `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`,
         ...(p.skills?.length ? [`Skills its steps use: ${usesOf(p.skills, have)}. Load each with reins_load before its step.`] : []),
-        ...(know !== undefined ? ['', `Know-how of ${p.id} (follow it in this chat, or run it as a run):`, know] : p.steps ? ['', `Steps of ${p.id} (follow them in this chat, or run it as a run):`, p.steps] : []),
+        ...(know !== undefined ? ['', `Know-how of ${p.id} (follow it in this chat):`, know] : steps ? ['', `Steps of ${p.id} (follow them in this chat):`, steps] : []),
         ...(p.files?.length ? [filesNote(p.files).trimStart()] : []),
-        '', `Run it with reins_call { id: "${item.id}", input: {} }.`,
+        // With nothing to follow here, running it is the only way to do it.
+        '', `${know !== undefined || steps ? 'Only when the user asks for a watched run:' : 'Run it with'} reins_call { id: "${item.id}", input: {} }.`,
       ].join('\n');
     },
     call: (item, input) => ({ name: 'reins_run_playbook', input: { ...input, name: item.name } }),
@@ -400,7 +402,7 @@ export function namesBlock(list: Item[]): string {
   const rows = SOURCES.map((r) => ({ group: r.group, names: list.filter((i) => i.kind === r.kind).map((i) => i.name).sort() })).filter((r) => r.names.length);
   if (!rows.length) return '';
   return [
-    'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
+    'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Naming one is not using it: load it before you start, also when you only plan. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
     '<installed>', ...rows.map((r) => `${r.group}: ${r.names.join(', ')}`), '</installed>',
   ].join('\n');
 }
@@ -424,5 +426,5 @@ export function countsLine(ctx: FindCtx, count: Record<string, number | string[]
   const parts = SOURCES.map((r) => ({ c: count[r.kind] ?? r.list(ctx).length, label: r.label }))
     .map(({ c, label }) => ({ n: Array.isArray(c) ? c.length : c, names: Array.isArray(c) ? c : [], label }))
     .filter((c) => c.n > 0).map((c) => `${c.n} ${c.n === 1 ? c.label[0] : c.label[1]}${c.names.length ? ` (${listed(c.names)})` : ''}`);
-  return parts.length ? `Installed here: ${parts.join(', ')}. None is loaded. Find one with reins_find (a few words, a kind if you know it), load it with reins_load, call a loaded tool with reins_call.` : '';
+  return parts.length ? `Installed here: ${parts.join(', ')}. None is loaded.` : '';
 }

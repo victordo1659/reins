@@ -13,6 +13,7 @@ import { watch } from '../src/cli-terminal.js';
 import type { LogRow } from '../src/store.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
+import type { Skill } from '../src/skills.js';
 import { usePack } from './pack-helper.js';
 
 usePack();
@@ -28,7 +29,7 @@ const TASKS = [
   { name: 'scan', prompt: 'Look around.' },
 ];
 
-interface Opts { knowl?: boolean; cap?: number; childCost?: number | null; parentCosts?: Array<number | null>; subagentApprovals?: 'ask' | 'deny' }
+interface Opts { knowl?: boolean; cap?: number; childCost?: number | null; parentCosts?: Array<number | null>; subagentApprovals?: 'ask' | 'deny'; skills?: Skill[] }
 
 async function setup(o: Opts = {}) {
   const store = openStore(':memory:');
@@ -75,7 +76,7 @@ async function setup(o: Opts = {}) {
       repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
       stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
       templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-      skills: () => [], mcpLabels: () => [], blocks: () => [],
+      skills: () => o.skills ?? [], mcpLabels: () => [], blocks: () => [],
     },
     // a stand-in memory backend whose only tool is knowl_store, as the engine's hostConfig asks for it
     ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_store' }] }), noteTool: () => {} } as unknown as SessionDeps['memory'] } : {}),
@@ -108,6 +109,30 @@ describe('reins_helpers', () => {
     expect(text).toContain('done 3');
     expect(endedInside).toBe(0);   // the answer came inside the parent's turn
     expect(w.turnEnded()).toHaveLength(1);   // and the turn went on and ended once
+  });
+
+  it('puts a task\'s skill texts before its prompt; a missing or user-only one gives the sentence; the note names what was sent', async () => {
+    const skill = (name: string, more: Partial<Skill> = {}): Skill => {
+      const dir = path.join(tmp(), name);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\nBODY-OF-${name}\n`);
+      return { name, description: 'd', dir, source: 'home', read: true, ...more };
+    };
+    const w = await setup({ skills: [skill('tdd'), skill('secret', { userOnly: true })] });
+    await w.message(async () => {
+      await w.helpers({ tasks: [{ name: 'a', prompt: 'Do a.', skills: ['skill:tdd', 'nope', 'secret'] }, { name: 'b', prompt: 'Do b.' }, { name: 'c', prompt: 'Do c.' }] });
+    });
+    const of = (n: string) => w.childPrompts.find((p) => p.includes(`Your part (${n})`))!;
+    const a = of('a');
+    expect(a).toContain('BODY-OF-tdd');
+    expect(a.indexOf('BODY-OF-tdd')).toBeLessThan(a.indexOf('You are helper 1 of'));
+    expect(a).toContain('The skill nope is not installed here.');
+    expect(a).toContain('The skill secret is not installed here.');
+    expect(a).not.toContain('BODY-OF-secret');
+    expect(of('b')).not.toContain('BODY-OF');
+    const notes = w.store.readLog('s1').filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text);
+    expect(notes).toContain('Helper 1 (a) started. Skills sent (tdd).');
+    expect(notes).toContain('Helper 2 (b) started.');
   });
 
   it('the old wrapped call, reins_call { id: tool:reins_helpers }, still runs the same', async () => {
