@@ -110,7 +110,7 @@ describe('roles: an empty map is today', () => {
     const w = setup();
     let text = '';
     await w.message(async () => { text = await w.helpers({ tasks: [{ ...TASKS[0], role: 'plan' }, TASKS[1]] }); });
-    expect(text).toContain('"role" is not a task field. Use name, prompt and files.');
+    expect(text).toContain('"role" is not a task field. Use name, prompt, files and skills.');
   });
 
   it('the goal judge and the review stay on the chat model', async () => {
@@ -193,7 +193,7 @@ describe('roles: the tool specs', () => {
     const spec = (n: string) => w.opens[0]!.agentTools!.find((t) => t.name === n)!;
     expect(spec('reins_helpers').description).toContain('Roles: plan (');
     const props = ((spec('reins_helpers').schema.properties as { tasks: { items: { properties: Record<string, unknown> } } }).tasks.items.properties);
-    expect(Object.keys(props)).toEqual(['name', 'prompt', 'files', 'role', 'model', 'why']);
+    expect(Object.keys(props)).toEqual(['name', 'prompt', 'files', 'skills', 'role', 'model', 'why']);
     expect(spec('reins_skill').description).toContain('`role:`');
     expect(spec('reins_find').description).toBe(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_find')!.description);
   });

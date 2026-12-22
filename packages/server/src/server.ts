@@ -692,8 +692,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!s || s.status() === 'closed') { pendingWakes.delete(id); if (s) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. This chat is closed, so it was not woken.` }); return; }
     if (s.status() !== 'idle' || s.open().length) return;
     pendingWakes.delete(id);
-    const ack = s.message(redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } })), [], 'reins');
+    const ack = s.message(wakeWords(list), [], 'reins');
     if (!ack.ok) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended, but the chat could not take the message: ${ack.error}` });
+  };
+  const wakeWords = (list: BgItem[]) => redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } }));
+  /** W56: what ended while this chat is in a turn, taken off the wake queue and handed to that turn after its tool round. */
+  const endedWork = (id: string): string[] => {
+    const list = pendingWakes.get(id);
+    if (!list?.length || closingNow || park.parked() || park.cut(id)) return [];
+    pendingWakes.delete(id);
+    chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. ${list.length === 1 ? 'Its result' : 'Their results'} went to the agent in this turn.` });
+    return [wakeWords(list)];
   };
   /** The notes of copies the fix loop gave up on, per owner chat. Sent as one message when the chat is idle, like a background wake. */
   const pendingCaps = new Map<string, string[]>();
@@ -718,7 +727,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -910,9 +919,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const usd = 'text' in text ? usdIn(text.text) : undefined;
       const purpose = t.description.replace(/\s+/g, ' ').trim().slice(0, 160);
       const raw = mods.registry.get<LoadedMod>('template', t.id)?.manifest;
-      const steps = 'text' in text ? stepsIn(text.text) : undefined;
       const skills = 'text' in text ? skillsIn(text.text) : [];
-      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(skills.length ? { skills } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
+      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), get steps() { return 'text' in text ? stepsIn(text.text) : undefined; }, ...(skills.length ? { skills } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
     skills: (cwd) => findSkills({ ...skillAsk(cwd), ttl: 1000 }),
@@ -922,12 +930,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const mine = list.map((w) => {
         let usd: number | undefined;
         let purpose: string | undefined;
-        let steps: string | undefined;
+        let text = '';
         let skills: string[] = [];
-        try { const text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); steps = stepsIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
+        try { text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(w.path);
-        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
       const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {

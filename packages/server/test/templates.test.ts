@@ -90,6 +90,37 @@ describe('the template mods', () => {
       for (const n of names) expect(n).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
     }
   });
+
+  it('the milestone and the build task parse cleanly, hold the same five rules, and name each skill in its step', () => {
+    const [a, b] = ['template-milestone', 'template-build-task'].map((id) => {
+      const p = parseWorkflow(text(id));
+      expect(p.diagnostics.filter((d) => d.severity === 'error'), id).toEqual([]);
+      for (const s of p.workflow!.steps as Array<{ attrs?: { skills?: string } }>) {
+        const prompt = JSON.stringify(s);
+        for (const n of (s.attrs?.skills ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+          expect(prompt.includes(`skill:${n}`) || prompt.includes(`\\"${n}\\"`), `${id}: ${n}`).toBe(true);
+        }
+      }
+      return p.workflow!.always;
+    });
+    expect(a).toHaveLength(5);
+    expect(b).toEqual(a);
+  });
+
+  it('the milestone commits work the lead does itself, and cleans up its worktrees', () => {
+    const t = text('template-milestone').replace(/\r\n/g, '\n');
+    const step = (n: number) => t.split('\n').find((l) => l.startsWith(`> ${n}. `))!;
+    expect(step(3)).toContain('Build a wave of one task yourself, and commit it on your branch.');
+    expect(step(3)).toContain('build the tasks here one at a time and commit each on your branch');
+    expect(step(2)).toMatch(/Fix the plan and commit it\.\r?$/);
+    expect(step(4)).toContain('Remove each worktree right after its merge');
+    expect(step(4).indexOf('Commit every change you made here yourself.')).toBeGreaterThan(0);
+    expect(step(4).indexOf('Commit every change you made here yourself.')).toBeLessThan(step(4).indexOf('Start the next wave'));
+    expect(step(5)).toContain('Make the .worktrees folder if it is missing');
+    expect(step(6).indexOf('Commit the fixes')).toBeGreaterThan(0);
+    expect(step(6).indexOf('Commit the fixes')).toBeLessThan(step(6).indexOf('Report'));
+    expect(step(6)).toContain('delete .worktrees/review.diff');
+  });
 });
 
 describe('fillTemplate', () => {

@@ -57,6 +57,17 @@ describe('checkTasks', () => {
     expect(h([task('a', []), { name: 'b', prompt: 'p' }])).toEqual({ refused: noFilesWords('a') });
   });
 
+  it('keeps a helper task\'s skills, without a leading skill: and without doubles; refuses them for parallel and when not a list of texts', () => {
+    const two = (skills: unknown) => [{ name: 'a', prompt: 'p', skills }, { name: 'b', prompt: 'p' }];
+    const h = (s: unknown, roles?: string[]) => checkTasks(two(s), at, HELPERS_LIMITS, roles);
+    const kept = ok(h(['skill:test-driven-development', 'test-driven-development', ' x ']));
+    expect(kept[0]!.skills).toEqual(['test-driven-development', 'x']);
+    expect(kept[1]).not.toHaveProperty('skills');
+    expect(ok(h(['x'], ['plan']))[0]!.skills).toEqual(['x']);
+    for (const bad of ['x', [1], [''], {}]) expect(h(bad), JSON.stringify(bad)).toEqual({ refused: 'Not started: "a" has skills that are not a list of names.' });
+    expect(checkTasks([{ ...task('a', ['a/**']), skills: ['x'] }, task('b', ['b/**']), task('c', ['c/**'])], at)).toEqual({ refused: expect.stringContaining('"skills" is not a task field') });
+  });
+
   it('parallel keeps 3 to 8 and needs files', () => {
     expect(checkTasks(three(['a/**'], ['b/**']), at, PARALLEL_LIMITS)).toEqual({ refused: countWords(2) });
     expect(countWords(2)).toContain('parallel takes 3 to 8');
@@ -213,10 +224,18 @@ describe('saveCheck', () => {
 });
 
 describe('playbook steps', () => {
-  it('stepsIn reads the prompt lines and cuts them to 2,000 characters', () => {
+  it('stepsIn reads the prompt lines and cuts them to 8,000 characters', () => {
     const file = '---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> 1. Route in src/app.js.\n';
     expect(stepsIn(file)).toBe('Add a REST endpoint.\n\n1. Route in src/app.js.');
-    expect(stepsIn('> ' + 'x'.repeat(2100))!.endsWith(' (cut)')).toBe(true);
+    expect(stepsIn('> ' + 'x'.repeat(7900))!.endsWith(' (cut)')).toBe(false);
+    expect(stepsIn('> ' + 'x'.repeat(8100))!.endsWith(' (cut)')).toBe(true);
+  });
+
+  it('stepsIn puts the always rules in front, and gives nothing without a > line', () => {
+    const file = '---\nreins: 1\nname: a\nalways:\n  - Rule one.\n  - Rule two.\n---\n\n## phase do\n> Go.\n';
+    expect(stepsIn(file)).toBe('Rules for every step:\n- Rule one.\n- Rule two.\n\nGo.');
+    expect(stepsIn(file.replace(/\n/g, '\r\n'))).toBe('Rules for every step:\n- Rule one.\n- Rule two.\n\nGo.');
+    expect(stepsIn('---\nreins: 1\nname: a\nalways:\n  - Rule one.\n---\n\n## phase do\n')).toBeUndefined();
   });
 
   it('skillsIn reads every skills: line once, in order', () => {
@@ -264,7 +283,8 @@ describe('W34 O3a: the tool specs with roles', () => {
   const at = { repo: '/r', cwd: '/r' };
   const two = (extra: object) => [{ name: 'a', prompt: 'x', ...extra }, { name: 'b', prompt: 'y' }];
   it('checkTasks takes the three fields only when the roles are given', () => {
-    expect(checkTasks(two({ role: 'plan' }), at, HELPERS_LIMITS)).toEqual({ refused: expect.stringContaining('"role" is not a task field. Use name, prompt and files.') });
+    expect(checkTasks(two({ role: 'plan' }), at, HELPERS_LIMITS)).toEqual({ refused: expect.stringContaining('"role" is not a task field. Use name, prompt, files and skills.') });
+    expect(checkTasks(two({ needs: 'a' }), at, HELPERS_LIMITS, IDS)).toEqual({ refused: expect.stringContaining('Use name, prompt, files, role, model, why and skills.') });
     const ok = checkTasks(two({ role: 'plan', model: ' m-1 ', why: ' hard ' }), at, HELPERS_LIMITS, IDS) as unknown as { tasks: Array<Record<string, unknown>> };
     expect(ok.tasks[0]).toMatchObject({ role: 'plan', model: 'm-1', why: 'hard' });
     expect(ok.tasks[1]).not.toHaveProperty('role');

@@ -115,6 +115,9 @@ export function loginItem(atLogin, platform) {
   return platform === 'win32' || platform === 'darwin' ? { openAtLogin: atLogin, args: ['--hidden'] } : undefined;
 }
 
+// Whether the window is shown once its page is ready: never for the smoke run, nor when started hidden at login.
+export const showAtStart = (argv) => !argv.includes('--smoke') && !argv.includes('--hidden');
+
 // What a click on the window's close button does: hide it to the tray, or really close it (which stops the server).
 export function onClose(tray, quitting) {
   return tray && !quitting ? 'hide' : 'close';

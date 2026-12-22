@@ -943,7 +943,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered(signal);
           return finish('');
         }
-        const ctx: ToolCtx = { reads, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
+        const seenLater = new Map<string, number>();
+        const ctx: ToolCtx = { reads, seenLater, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
@@ -1155,6 +1156,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           stubUnanswered(signal);
           return finish('');
         }
+        for (const [abs, at] of seenLater) reads.set(abs, at);
         // Spec 4.5 step 6: the cards queued while the tools ran go in the same user message as the results, after them. An aborted batch leaves them queued.
         // A host that throws, or answers with anything but a list of texts, delivers no card.
         // A card is its text, or its text and the media that ride with it (a steer with attachments).
