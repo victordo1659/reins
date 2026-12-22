@@ -376,11 +376,14 @@
       "packages/server/src/usage-backfill.ts": [
         "done: finished,"
       ],
-      "packages/app/src/RunStrip.tsx": [
-        "<span className=\"strip-state\">{over === undefined ? i.state : over ? 'failed' : 'done'}</span>"
-      ],
       "packages/app/src/FeedView.tsx": [
         "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "const DONE: Ended = { word: 'done', mark: 'ok' };",
+        "const runEnd = (run: RunView): Ended => end(run.phase === 'done' || run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'paused' ? run.phase : 'ended');",
+        "const end = (word: string): Ended => (word === 'done' ? DONE : { word, mark: word === 'failed' || word === 'interrupted' ? 'bad' : 'idle' });",
+        "return end(phase === 'done' || phase === 'failed' || phase === 'interrupted' ? phase : 'ended');"
       ]
     }
   },
@@ -1264,7 +1267,7 @@
       "packages/app/src/runningHere.ts": [
         "export interface RunningItem { key: string; id: string; source: 'playbook' | 'helper' | 'parallel' | 'background' | 'computer'; name: string; state: string; since?: number }",
         "out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'needs you' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });",
-        "if (item.source === 'playbook') return BAD.has(run.phase);"
+        "if (item.source === 'playbook') return runEnd(run);"
       ],
       "packages/app/src/RunStrip.tsx": [
         "playbook: onPlaybook, helper: onPlaybook,",
@@ -1599,10 +1602,11 @@
       ],
       "packages/app/src/runningHere.ts": [
         "export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held: boolean): RunningItem[] {",
-        "export function endedBadly(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): boolean {"
+        "export function endOf(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): Ended {",
+        "const runEnd = (run: RunView): Ended => end(run.phase === 'done' || run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'paused' ? run.phase : 'ended');"
       ],
       "packages/app/src/RunStrip.tsx": [
-        "export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; onPlaybook: () => void }) {"
+        "export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: RunView; runs: ParallelView[]; onPlaybook: () => void }) {"
       ]
     }
   },
