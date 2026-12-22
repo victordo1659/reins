@@ -213,10 +213,18 @@ describe('saveCheck', () => {
 });
 
 describe('playbook steps', () => {
-  it('stepsIn reads the prompt lines and cuts them to 2,000 characters', () => {
+  it('stepsIn reads the prompt lines and cuts them to 8,000 characters', () => {
     const file = '---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> 1. Route in src/app.js.\n';
     expect(stepsIn(file)).toBe('Add a REST endpoint.\n\n1. Route in src/app.js.');
-    expect(stepsIn('> ' + 'x'.repeat(2100))!.endsWith(' (cut)')).toBe(true);
+    expect(stepsIn('> ' + 'x'.repeat(7900))!.endsWith(' (cut)')).toBe(false);
+    expect(stepsIn('> ' + 'x'.repeat(8100))!.endsWith(' (cut)')).toBe(true);
+  });
+
+  it('stepsIn puts the always rules in front, and gives nothing without a > line', () => {
+    const file = '---\nreins: 1\nname: a\nalways:\n  - Rule one.\n  - Rule two.\n---\n\n## phase do\n> Go.\n';
+    expect(stepsIn(file)).toBe('Rules for every step:\n- Rule one.\n- Rule two.\n\nGo.');
+    expect(stepsIn(file.replace(/\n/g, '\r\n'))).toBe('Rules for every step:\n- Rule one.\n- Rule two.\n\nGo.');
+    expect(stepsIn('---\nreins: 1\nname: a\nalways:\n  - Rule one.\n---\n\n## phase do\n')).toBeUndefined();
   });
 
   it('skillsIn reads every skills: line once, in order', () => {

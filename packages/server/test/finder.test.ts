@@ -568,6 +568,7 @@ describe('W52 fits, stem, names, other kinds, playbook skills', () => {
     });
     const out = namesBlock(items(c));
     expect(out).toContain('Before you reply, scan the installed names below.');
+    expect(out).toContain('Naming one is not using it');
     expect(out).toContain('<installed>\nSkills: chart, deploy, pdf\nPlaybooks: fix-tests\nReins tools: reins_parallel\n</installed>');
     expect(out).not.toContain('Blocks:');
     expect(out).not.toContain('MCP tools:');

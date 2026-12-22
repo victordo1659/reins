@@ -400,7 +400,7 @@ export function namesBlock(list: Item[]): string {
   const rows = SOURCES.map((r) => ({ group: r.group, names: list.filter((i) => i.kind === r.kind).map((i) => i.name).sort() })).filter((r) => r.names.length);
   if (!rows.length) return '';
   return [
-    'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
+    'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Naming one is not using it: load it before you start, also when you only plan. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
     '<installed>', ...rows.map((r) => `${r.group}: ${r.names.join(', ')}`), '</installed>',
   ].join('\n');
 }
