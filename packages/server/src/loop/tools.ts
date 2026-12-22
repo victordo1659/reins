@@ -41,6 +41,8 @@ export interface ToolCtx {
   now?: () => number;
   /** This chat's file reads: real path to the mtime (ms) Read saw. Write and Edit refuse an existing file that is not here or has changed. Undefined: nothing is enforced. */
   reads?: Map<string, number>;
+  /** Reads that count only after this reply's calls: the engine moves them into `reads`. Undefined: they go into `reads` at once. */
+  seenLater?: Map<string, number>;
   /** This chat's background registry (the host's `background`): the shell moves a command there. Undefined: no registry. */
   background?: BgChat | undefined;
   /** The chat's spill folder, where a background command's log goes. */
@@ -320,6 +322,38 @@ const count = (text: string, find: string) => {
   return n;
 };
 
+const EDIT_AROUND = 60;
+// Under the engine's SPILL_AT, so these lines are never cut.
+const EDIT_SHOWN_MAX = 12_000;
+
+/**
+ * A refused Edit of a file not read (or changed since) answers with the lines around `old`, and they count as a read, so the same call can be
+ * sent again. Undefined (the plain refusal, nothing marked): not UTF-8, `old` not found exactly once, or too long to show.
+ * The mark waits for the end of the reply, so a later Write or Edit in the same reply is still refused. Known limit: a user rule that blocks only
+ * Read does not see these lines, as with Grep.
+ */
+function editLines(ctx: ToolCtx, t: Target, shown: string, got: Bounded, old: string): string | undefined {
+  const text = got.buf.toString('utf8');
+  if (isBinary(got.buf) || !Buffer.from(text, 'utf8').equals(got.buf)) return undefined;
+  const lf = (s: string) => s.replace(/\r\n/g, '\n');
+  const all = lf(text);
+  const want = lf(old);
+  if (count(all, want) !== 1) return undefined;
+  const first = all.slice(0, all.indexOf(want)).split('\n').length - 1;
+  const size = want.replace(/\n$/, '').split('\n').length;
+  const lines = all.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const from = Math.max(0, first - EDIT_AROUND);
+  const why = ctx.reads!.has(t.abs) ? 'changed since you read it' : 'has not been read in this chat';
+  const out = ctx.redactAll(
+    `${shown} ${why}, so nothing was changed. The lines around old_string are below and count as a read. If the edit is still right, send the same call again.\n` +
+      lines.slice(from, first + size + EDIT_AROUND).map((l, i) => `${String(from + i + 1).padStart(6)}\t${l}`).join('\n'),
+  );
+  if (out.length > EDIT_SHOWN_MAX) return undefined;
+  (ctx.seenLater ?? ctx.reads!).set(t.abs, ms(got.st.mtimeMs));
+  return out;
+}
+
 /**
  * The one place `old` matches when each line is compared without its indentation and trailing whitespace, or undefined (no place, or more than one:
  * a guess is never made). The span is whole lines. It is taken only when every non-blank line differs in indentation by the same text, made of one
@@ -405,7 +439,7 @@ const edit: Tool = {
       if (got.over) return fail(overWords(shown, ', too big to edit.'));
       if (got.st.nlink > 1n) return fail(HARD_LINK_WORDS);
       const unread = mustRead(ctx, t, shown);
-      if (unread) return fail(unread);
+      if (unread) return fail(editLines(ctx, t, shown, got, old) ?? unread);
       const buf = got.buf;
       const text = buf.toString('utf8');
       // Text that does not survive a round trip through UTF-8 would be damaged by the write.
