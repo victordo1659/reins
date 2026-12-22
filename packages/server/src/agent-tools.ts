@@ -1,7 +1,7 @@
 // The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_skill, reins_memory). The calls live in `session.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentToolSpec } from '@reins/core';
+import { parseWorkflow, type AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
 import { loadWorkflowText } from './run-cli.js';
@@ -318,11 +318,14 @@ export function filesCheck(files: unknown, redactor: { has(s: string): boolean }
 }
 
 /** A saved playbook's prompt text, so the agent can follow it in the chat like a skill (W15 benchmark: a playbook that only runs as a separate run was never used for a small job). */
-export const STEPS_MAX = 2000;
+export const STEPS_MAX = 8000;
 export const stepsIn = (text: string): string | undefined => {
   const lines = text.split(/\r?\n/).filter((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, ''));
-  const s = lines.join('\n').trim();
-  return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
+  const body = lines.join('\n').trim();
+  if (!body) return undefined;   // skill-save relies on this: the rules alone are no steps
+  const always = parseWorkflow(text).workflow?.always ?? [];
+  const s = always.length ? `Rules for every step:\n${always.map((r) => `- ${r}`).join('\n')}\n\n${body}` : body;
+  return s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s;
 };
 /** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
 export const skillsIn = (text: string): string[] => {

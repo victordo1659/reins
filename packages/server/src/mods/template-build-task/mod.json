@@ -4,7 +4,7 @@
   "kind": "template",
   "version": "1.0.0",
   "label": "Build a task",
-  "description": "Builds one task: tests first, then the code, then the affected tests and the typecheck, then a short report.",
+  "description": "Builds one task or a list of separate fixes: a failing test first, the smallest change, the affected tests, a short report.",
   "order": 35,
   "file": "build-task.reins.md"
 }
