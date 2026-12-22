@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openChat, skipWelcome } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { tmpDir, request, cleanup } from './http-helpers.js';
 
@@ -86,7 +86,7 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     // a plain ask with the trigger word: the chat shows what Reins suggested, then the fake model loads the skill and the row says so
     await box.fill('zorblax the notes again');
     await box.press('Enter');
-    await page.getByText('Suggested: skill:release-notes.').waitFor();
+    await page.getByText('Suggested skill: release-notes.').waitFor();
     await page.locator('details.tool summary', { hasText: 'Load skill:release-notes' }).waitFor();
     await idle();
 
@@ -94,9 +94,9 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     await box.fill('/mods');
     await box.press('Enter');   // the first Enter picks the item
     await box.press('Enter');   // the second sends it: the view opens
-    await page.getByRole('dialog', { name: 'Mods' }).waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: 'Mods' }).waitFor({ state: 'hidden' });
+    await page.getByRole('main', { name: 'Mods' }).waitFor();
+    await openChat(page, /./);
+    await box.waitFor();
     expect(await page.locator('.msg.user', { hasText: '/mods' }).count()).toBe(0);   // no message row holds it
 
     expect(errors).toEqual([]);

@@ -1,5 +1,5 @@
 // What the Marketplace shows (spec 4.1), from `GET /api/mods`. Pure: no network, no React.
-import { isProvider, rowInfo, type ModRow, type Served } from './providersStatus.js';
+import { canLogIn, isProvider, isWire, nextDefault, rowInfo, usesKey, type ModRow, type Served } from './providersStatus.js';
 
 /** A catalog provider that is not installed yet, as the server sends it in `chooser`. */
 export interface ChooserEntry {
@@ -66,8 +66,24 @@ export type Tab = 'installed' | 'browse';
 /** A mod's `icon` that names a logo file in its folder (the server serves it at `/api/mods/<id>/icon`); anything else is a code point. */
 export const isLogo = (icon: string | undefined): icon is string => icon !== undefined && /^[A-Za-z0-9][A-Za-z0-9_-]*\.svg$/.test(icon);
 
-/** Installed is the first tab, Browse the second. */
-export const inTab = (c: Pick<Card, 'installed'>, tab: Tab): boolean => c.installed === (tab === 'installed');
+/** A mod Reins ships, with no copy in its place. Turning it off keeps everything, so only these have a switch. */
+const shipped = (c: Pick<Card, 'row' | 'replaces'>): boolean => c.row?.bundled === true && c.replaces === undefined;
+
+/** Installed is the first tab, Browse the second. A built-in that is off stays in Installed, where its switch is. */
+export const inTab = (c: Pick<Card, 'installed' | 'row' | 'replaces'>, tab: Tab): boolean => (c.installed || shipped(c)) === (tab === 'installed');
+
+/** `why`: the switch is grey, and this is the reason. `ask`: the words to confirm before turning it off. */
+export interface Switch { on: boolean; why?: string; ask?: string }
+export function switchOf(c: Card, rows: ModRow[], defaultProvider: string): Switch | undefined {
+  if (!shipped(c)) return undefined;
+  if (!c.installed) return { on: false };
+  if (c.row!.required) return { on: true, why: 'Reins cannot run without it.' };
+  // The server's rule (mods/actions.ts neededBy): any mod that is on and requires this one.
+  const users = rows.filter((r) => r.enabled && r.id !== c.id && r.requires?.includes(c.id)).map((r) => r.label);
+  if (users.length) return { on: true, why: `Needed by ${users.join(', ')}.` };
+  const next = nextDefault(rows, c.id, defaultProvider);
+  return next ? { on: true, ask: `New chats will use ${next}.` } : { on: true };
+}
 
 /** The groups the cards hold, in the order of GROUPS, each with its label and how many cards it has. A group with no card is left out. */
 export function kindNav(pool: Card[], kinds: ServedKind[]): Array<{ id: string; label: string; count: number }> {
@@ -79,6 +95,21 @@ export function grouped<C extends Card>(cards: C[], kinds: ServedKind[], group?:
   const pool = group === undefined ? cards : cards.filter((c) => groupOf(c.kind, kinds) === group);
   const ids = [...new Set(byKind(pool, kinds).map((c) => c.kind))];
   return ids.map((id) => ({ id, label: kinds.find((k) => k.id === id)?.label ?? id, cards: pool.filter((c) => c.kind === id) }));
+}
+
+/** A part a person does not think about: Reins cannot run without it (the manifest's `required`), or it is a wire other mods talk through. */
+const isPart = (c: Card): boolean => c.row !== undefined && (c.row.required === true || isWire(c.row));
+/** Something the person added, or can log in to or give a key. */
+const isMine = (c: Card): boolean => c.row !== undefined && (!c.row.bundled || canLogIn(c.row) || usesKey(c.row));
+
+/** `grouped` for Installed: the person's own things first (in a section, and the sections that hold them), the parts last under their own title. */
+export function installedSections<C extends Card>(cards: C[], kinds: ServedKind[], group?: string): Array<{ id: string; label: string; cards: C[] }> {
+  const mineFirst = [...cards].sort((a, b) => Number(isMine(b)) - Number(isMine(a)));
+  const all = grouped(mineFirst, kinds, group);
+  const rest = all.map((s) => ({ ...s, cards: s.cards.filter((c) => !isPart(c)) })).filter((s) => s.cards.length)
+    .sort((a, b) => Number(b.cards.some(isMine)) - Number(a.cards.some(isMine)));
+  const parts = all.flatMap((s) => s.cards.filter(isPart));
+  return parts.length ? [...rest, { id: 'parts', label: 'Needed by Reins', cards: parts }] : rest;
 }
 
 export interface Pill { text: string; tone: 'ok' | 'warn' }

@@ -47,8 +47,6 @@ export const BUDGET_ERRORS: Record<BudgetKey, string> = {
   usd: USD_ERROR,
 };
 export const BUDGET_BOTH = 'Fill in both Turns and Minutes.';
-// The over-sum error of core's validate (what the hat says under its pills).
-export const BUDGET_OVER = /^The blocks' budgets add up to /;
 export const BUDGET_HINT = 'Turns stop the run when used up. USD pauses it before the next step once a reply reaches it: allow more or stop. Minutes are shown, not enforced.';
 
 // What one budget field's commit writes. While either of Turns and Minutes is 0 ("not set") the pair is written together,

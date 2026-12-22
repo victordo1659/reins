@@ -9,7 +9,7 @@ import type { Server } from '../src/server.js';
 import { browserLoop } from './browser-loop.js';
 import type { LoopTurn } from './helpers.js';
 import { tmpDir, cleanup } from './http-helpers.js';
-import { choose as chooseOption, chosen, optionTexts, skipWelcome, toBoard } from './browser-start.js';
+import { choose as chooseOption, chosen, optionTexts, skipWelcome, toBoard, toChat, toPlaybook } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -77,7 +77,6 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // 1. the token is gone from the address bar
     await page.goto(srv.url);
     await toBoard(page);   // no chat in the address: the front door, then the board once a chat exists
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await rail.waitFor();
     expect(page.url()).not.toContain('token');
     expect(page.url()).not.toContain(srv.token);
@@ -129,11 +128,12 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.waitFor();
     await tool.getByRole('textbox').fill('no way');
     await tool.getByRole('button', { name: 'Deny' }).click();
+    await idle();
+    await page.getByRole('button', { name: /^Worked for / }).last().click();   // W53: the finished turn's work is behind one button
     await page.getByText('you said no: no way').waitFor();
     const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     await edit.locator('summary').click();
     await edit.locator('pre.result').getByText('The user said no: no way', { exact: false }).waitFor();
-    await idle();
 
     // 5. #gate from the tag picker, then Approve; the receipt appears
     await box.fill('#ga');
@@ -172,7 +172,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     // The Playbook is one tab with Visual and Code inside it; its list of playbooks is the sidebar's Playbooks view.
     const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     const pbView = (name: 'Visual' | 'Code') => ({
-      click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
+      click: async () => { await toPlaybook(page); await page.getByRole('tab', { name, exact: true }).click(); },
       getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
     });
     const blocksTab = pbView('Visual');
@@ -218,8 +218,8 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.locator('.ebar b', { hasText: 'smoke.reins.md' }).waitFor();
     expect(await textTab.getAttribute('aria-selected')).toBe('true');
 
-    // 8c.0. the tabs are Chat and Playbook, with Visual and Code inside; unsaved text survives Code <-> Visual
-    expect(await page.locator('[role="tab"]:not([aria-label="Open chats"] *)').allInnerTexts()).toEqual(['Chat', 'Playbook', 'Visual', 'Code']);
+    // 8c.0. the Playbook view has one tab list, Visual and Code; unsaved text survives Code <-> Visual
+    expect(await page.locator('[role="tab"]:not([aria-label="Open chats"] *)').allInnerTexts()).toEqual(['Visual', 'Code']);
     const row = (id: string) => page.locator(`.blk[data-id="${id}"]`);
     const start = page.locator('.cv-start');
     // the first point on a 24 px grid where the pointer is over the bare surface: not a node, a wire, the toolbar or a menu
@@ -560,7 +560,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await page.keyboard.press('ControlOrMeta+S');
     await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':disabled')).waitFor();
 
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
 
     // 9. a reload brings the same session and its history back
     const before = page.url();
@@ -568,6 +568,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await rail.waitFor();
     expect(page.url()).toBe(before);
     await log.getByText('what does upload.mjs do?').waitFor();
+    for (const fold of await log.getByRole('button', { name: /^Worked for / }).all()) await fold.click();
     await log.getByText('you said no: no way').waitFor();
     await log.getByText('delivered during the reply').waitFor();
     expect(page.url()).not.toContain('token');

@@ -56,7 +56,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    const dialog = page.getByRole('dialog', { name: 'Mods' });
+    const dialog = page.getByRole('main', { name: 'Mods' });   // W53: Mods is a page
     const open = async () => {
       // The welcome (no provider is ready here) can come up and be dismissed at the same moment: ask again until the Marketplace shows.
       for (let i = 0; ; i++) {
@@ -64,8 +64,8 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
         try { await dialog.waitFor({ timeout: 2000 }); return; } catch (e) { if (i >= 9) throw e; }
       }
     };
-    const close = async () => { await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' }); };
-    const rowOf = () => dialog.locator('li.mrow[data-id="fake"]');
+    const close = async () => { await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click(); await dialog.waitFor({ state: 'hidden' }); };
+    const rowOf = () => dialog.locator('li.lrow[data-id="fake"]');
 
     await page.goto(srv.url);
 
@@ -91,14 +91,14 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const box = page.getByRole('textbox', { name: 'Message' });
     await box.fill('call the echo tool with hi');
     await box.press('Enter');
+    await page.getByRole('button', { name: /^Worked for / }).first().click();   // W53: a finished turn folds its work
     await page.locator('details.tool summary').first().waitFor();
 
     // 3. the row now says it runs, and the detail lists the server
     await open();
-    await dialog.getByRole('button', { name: /^Tools/ }).click(); // the Marketplace opens on its first group; MCP servers sit in Tools
     await rowOf().locator('.mpill', { hasText: /^Running/ }).waitFor();
     expect(await rowOf().locator('.mpill').innerText()).toMatch(/Running · 6 tools/);
-    await rowOf().locator('button.mpick').click();
+    await rowOf().locator('.ropen').click();
     await dialog.getByRole('complementary', { name: 'Fake details' }).waitFor();
     const detail = await dialog.getByRole('complementary', { name: 'Fake details' }).innerText();
     expect(detail).toMatch(/Tools\s+echo, /); // the detail names the offered tools
@@ -107,7 +107,8 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     // 4. Remove: the confirm, then the row is gone
     await dialog.getByRole('complementary', { name: 'Fake details' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await dialog.getByRole('button', { name: 'Remove Fake' }).click();
-    await rowOf().waitFor({ state: 'detached' });
+    await dialog.getByRole('tab', { name: /^Installed/ }).waitFor(); // the list again
+    expect(await rowOf().count()).toBe(0);
 
     expect(errors).toEqual([]);
   }, T);

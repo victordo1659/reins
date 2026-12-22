@@ -1,10 +1,4 @@
-/* The content page: 880 wide at most, from the page edge. `main.providers` outranks providers.css's `.providers`. */
-main.providers { background: var(--main); padding: var(--s5) var(--s6); gap: var(--s3); }
-main.providers > * { max-width: 880px; }
-.sidehead h2 { flex: 1; font-size: var(--fs-ui); line-height: var(--lh-ui); }
-.snav { display: flex; flex-direction: column; gap: var(--s1); }
-.snav .item { flex: none; height: var(--row); font-weight: 400; }
-.snav .item[aria-current] { font-weight: 500; background: var(--sel); color: var(--t1); }
+.ssearch { width: 100%; }
 /* Details and More: a chevron row between hairlines. Two in a row share one line (the negative margin takes back the parent's --s3 gap). */
 .sdetails, .smore { border-block: 1px solid var(--line); }
 :is(.sdetails, .smore) + :is(.sdetails, .smore), .mset:has(> :is(.sdetails, .smore):last-child) + .sdetails { border-top: 0; margin-top: calc(-1 * var(--s3)); }
@@ -13,15 +7,14 @@ main.providers > * { max-width: 880px; }
 .sdetails > summary::-webkit-details-marker, .smore > summary::-webkit-details-marker { display: none; }
 .sdetails > summary::before, .smore > summary::before { content: ''; width: 6px; height: 6px; margin: 0 4px; border: solid var(--t3); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform var(--fast) var(--ease); }
 .sdetails[open] > summary::before, .smore[open] > summary::before { transform: rotate(45deg); }
-.sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
-.sgroup, .sprog { margin-top: 8px; }
+.sprog > summary { cursor: pointer; padding: 4px 0; }
+.sprog { margin-top: 8px; }
 /* "Saved." sits at the right of the title and takes no line of its own. */
 .mset { position: relative; }
 .ssaved { position: absolute; top: var(--s1); right: 0; margin: 0; }
 .sdetails .ssaved { position: static; }   /* inside Speech and Discord: next to their own field, not at the top of the Mods section */
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
-.sgroup > .plist { margin-top: 4px; }
 /* Rules page: a plain list, one rule a line that wraps; the forms are a column. */
 .rules-list { list-style: none; margin: 0; padding: 0; }
 .rules-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }

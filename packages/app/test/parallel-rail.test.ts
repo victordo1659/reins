@@ -24,15 +24,17 @@ describe('ParallelGroup', () => {
 
   it('shows counts, cost against the cap, and the over class', () => {
     expect(html).toContain('2 running · 1 waiting');
-    expect(html).toContain('$5.0000 of $5.00');
-    expect(html).toMatch(/class="[^"]*\bover\b[^"]*"[^>]*>[^<]*\$5\.0000 of \$5\.00/);
+    expect(html).toContain('$5.00 of $5.00');
+    expect(html).toMatch(/class="[^"]*\bover\b[^"]*"[^>]*>[^<]*\$5\.00 of \$5\.00/);
     expect(html).toContain('Big run');
   });
 
   it('keeps a grouped session out of its folder group', () => {
     expect(html.split('title-a').length - 1).toBe(1);   // in the parallel group
     expect(rail).not.toContain('title-a');              // and not in the Sessions list
-    expect(rail).not.toContain('title="/w"');            // no folder group for /w
+    expect(rail).toContain('title="/w"');                // W53: /w has a group while its task c waits
+    expect(rail).toContain('title-c');
+    expect(rail).toContain('Needs you');
     expect(rail).toContain('title-z');
   });
 

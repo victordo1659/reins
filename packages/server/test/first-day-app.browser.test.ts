@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page, type Route } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -37,7 +37,7 @@ describe.skipIf(skip)('the app shows what you did at once (W49 T3)', () => {
     await page.goto(w.srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     return { page, release: async () => { hold = false; for (const r of held.splice(0)) await r.continue(); }, hold: () => { hold = true; } };
   }
   const yos = (page: Page) => page.locator('.msg.user .txt', { hasText: /^yo$/ });

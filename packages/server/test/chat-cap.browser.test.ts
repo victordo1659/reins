@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Locator, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { startMods } from '../src/engines.js';
 import { startServer } from '../src/server.js';
 import { openStore } from '../src/store.js';
@@ -83,11 +83,8 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     await page.getByText('answered: allow $1').waitFor();
 
     // Settings > Safety: the field is under More, shows the saved value, saves, and reads back after a reload
-    const views = page.getByRole('navigation', { name: 'Views' });
-    await views.getByRole('button', { name: 'Settings', exact: true }).click();
+    await openSetting(page, 'Safety');
     const main = page.getByRole('main', { name: 'Settings' });
-    await main.waitFor();
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Safety', exact: true }).click();
     const safety = main.locator('section.mset[aria-label="Safety"]');
     await safety.waitFor();
     expect(await safety.getByRole('spinbutton').first().isVisible()).toBe(false);   // nothing numeric before More is unfolded

@@ -2,7 +2,7 @@ import { createContext } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { Sess } from './state.js';
 import { thinkingWords } from './runState.js';
-import { money } from './unknown.js';
+import { brief } from './unknown.js';
 import { STATE_WORDS, type StepInfo, type StepMap, type StepState } from './stepStatus.js';
 
 // What the running block's log draws: the rows of the live run, the open questions, the step they are about, and the two things a card on the canvas calls.
@@ -31,7 +31,7 @@ export function StepChips({ i, thinking, badged }: { i: StepInfo; thinking?: num
   const think = thinking === undefined ? undefined : thinkingWords(thinking);
   const st = base && i.why ? { text: `${base.text} (${i.why})`, words: `${base.words} (${i.why})` } : base;
   const tries = i.attempts === undefined ? undefined : i.state === 'stuck' ? `${i.attempts} tries used` : `attempt ${i.attempts + 1}`;
-  const cost = i.cost > 0 ? money(i.cost) : undefined;
+  const cost = i.cost > 0 ? brief(i.cost) : undefined;
   // The chip is short: the state and the cost. The model is in the words (the tooltip and the reader's label).
   const short = cost;
   const on = i.model && `on ${i.model}`;

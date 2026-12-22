@@ -57,6 +57,8 @@
 .diags button { background: none; border: 0; padding: 1px 0; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .turn { white-space: pre-wrap; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 8px; color: var(--t2); }
 
+/* The canvas draws blocks of a fixed size (graph.ts: 252 x 80), so it keeps the type sizes they were drawn for. */
+.canvaswrap { --fs-meta: 12px; --lh-meta: 16px; --fs-sm: 13px; --lh-sm: 20px; --fs-ui: 14px; --lh-ui: 20px; --fs-read: 15px; --lh-read: 24px; --fs-title: 20px; --lh-title: 28px; font-size: var(--fs-ui); line-height: var(--lh-ui); }
 .canvaswrap { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 420px; border-top: 1px solid var(--line); overflow: hidden; }
 .canvaswrap:focus { outline: none; }
 .canvaswrap > .ptoggle { position: absolute; top: var(--s2); right: var(--s2); z-index: 2; width: var(--ctl-sm); height: var(--ctl-sm); }
@@ -219,9 +221,6 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
   @keyframes sx-wire { to { stroke-dashoffset: -11; } }
 }
 .sx-links .sx-went > path:first-child, .sx-links path.sx-went { stroke-width: 3; }
-.blk.mark-error { outline: 2px solid var(--bad); outline-offset: 1px; }
-.blk.mark-warning { outline: none; }
-.sx-blk.mark-warning > .sx-row::after, .sx-c.mark-warning > .sx-chead > .sx-row::after { content: '⚠'; font-size: var(--fs-meta); color: inherit; }
 .blk:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .always { display: grid; gap: 2px; color: var(--t2); }
 .always textarea { resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); }
@@ -229,7 +228,8 @@ input.sx-pill::placeholder, input.sx-code::placeholder { color: var(--t3); }
 .bpanel { position: relative; z-index: 1; }
 .editor { container-type: inline-size; }
 @container (max-width: 700px) {
-  .canvaswrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 1fr) 220px; min-height: 564px; }
+  .canvaswrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 1fr); min-height: 340px; }
+  .canvaswrap:has(> .bpanel) { grid-template-rows: minmax(340px, 1fr) 220px; min-height: 564px; }
   .bpanel { width: auto; max-height: none; border-left: 0; border-top: 1px solid var(--line2); }
   .canvaswrap > .bpanel ~ .ptoggle { right: var(--s2); }
   .editor .canvaswrap > .bpanel ~ .igrip { display: none; }

@@ -6,7 +6,7 @@ import { duration } from './elapsed.js';
 import { holds, statusOf } from './viewEvents.js';
 import type { RunView } from './runState.js';
 import { STATE_WORDS } from './stepStatus.js';
-import { money } from './unknown.js';
+import { brief, money } from './unknown.js';
 
 export type KnotState = 'running' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped' | 'paused';
 export interface Knot {
@@ -58,8 +58,8 @@ export const KNOT: Record<KnotState, { words: string; open: boolean; mark: 'dot'
   paused: { words: STATE_WORDS.paused, open: true, mark: 'hollow' },
 };
 
-/** A plain turn is never collapsed; a knot holding an open question is always open; else the user's choice, else its state's default. */
-export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.type === 'turn' || k.asking || (choice ?? KNOT[k.state].open);
+/** A knot holding an open question is always open. A plain turn folds its work only when it is done and not opened by the user; a step takes the user's choice, else its state's default. */
+export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.asking || (k.type === 'turn' ? k.state !== 'done' || choice === true : choice ?? KNOT[k.state].open);
 
 export function ordinal(n: number): string {
   const t = n % 100;
@@ -72,7 +72,7 @@ export function knotParts(k: Knot, at?: number): { title: string; state: string;
   const words = KNOT[k.state].words + (k.why ? ` (${k.why})` : '');
   if (k.type === 'turn') {
     const span = k.end ?? (k.state === 'running' ? at : undefined);
-    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · ${money(k.cost)}` : '' };
+    return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · ${brief(k.cost)}` : '' };
   }
   const dur = k.end !== undefined ? duration(k.end - k.start) : undefined;
   const worked = k.cost > 0 || k.tools.count > 0;

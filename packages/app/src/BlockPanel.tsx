@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useState, type JSX, type KeyboardEvent } from 'react';
 import type { Step, Workflow } from '@reins/core';
 import { CARD_KINDS, CARD_LABEL, viewOf, type Field } from './canvasKinds.js';
-import { commitBudget, setAlways } from './blocks.js';
+import { commitBudget } from './blocks.js';
 import { editStep, removeLinks } from './canvas.js';
 import { applyField, applyLinkMax, budgetCount, BUDGET_HINT, fieldValue, MODES, type BudgetKey } from './panelEdit.js';
 import { Dropdown, type DropOption } from './Dropdown.js';
@@ -189,17 +189,6 @@ export function BlockPanel({ step, all, cond, turn, rev, models, efforts, sessio
   );
 }
 
-export function WorkflowPanel({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => void }) {
-  return (
-    <aside className="bpanel" aria-label="Playbook panel">
-      <h3>{w.name}</h3>
-      {w.task && <div className="bfield">Task<span className="sx-faint">{w.task}</span></div>}
-      {!w.block && <BudgetFields w={w} rev={rev} onEdit={onEdit} />}
-      <Always w={w} rev={rev} onEdit={onEdit} />
-    </aside>
-  );
-}
-
 // ponytail: the budget form edits through the model, so the file is reprinted as in Visual (comments and custom order go,
 // after the existing confirm); a line edit of the front-matter would keep them in Code.
 export function BudgetFields({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => void }) {
@@ -228,20 +217,6 @@ export function BudgetFields({ w, rev, onEdit }: { w: Workflow; rev: unknown; on
       {bad && <div className="bad" role="alert">{bad}</div>}
       <p className="hint">{BUDGET_HINT}</p>
     </section>
-  );
-}
-
-function Always({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: (fn: (w: Workflow) => Workflow) => void }) {
-  const value = w.always.join('\n');
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const dirty = useRef(false);
-  // Held while focused (a preview landing must not wipe the typing); re-synced on blur when nothing was typed.
-  const [v, setV] = useDraft(value, rev, () => document.activeElement === ref.current);
-  return (
-    <label className="always">Always
-      <textarea ref={ref} rows={Math.max(2, w.always.length + 1)} value={v} onChange={(e) => { dirty.current = true; setV(e.target.value); }}
-        onBlur={() => { if (dirty.current && v !== value) onEdit((m) => setAlways(m, v)); else setV(value); dirty.current = false; }} />
-    </label>
   );
 }
 

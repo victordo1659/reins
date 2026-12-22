@@ -67,8 +67,8 @@ describe.skipIf(skip)('the plain run form (W11 item 2)', () => {
 
     await page.goto(srv.url);
     await toBoard(page);
-    const side = page.getByRole('complementary', { name: 'Agents' });
-    await side.getByRole('button', { name: 'Run in parallel' }).click();
+    const board = page.getByRole('main', { name: 'Agents' });
+    await board.getByRole('button', { name: 'Run in parallel' }).click();
     const form = page.getByRole('dialog', { name: 'Run in parallel' });
     const tasks = form.getByRole('textbox', { name: 'One task per line' });
     const folder = form.getByRole('textbox', { name: 'Project folder' });
@@ -120,9 +120,8 @@ describe.skipIf(skip)('the plain run form (W11 item 2)', () => {
     await disabled(start).toBe(false);
     await start.click();
     await form.waitFor({ state: 'detached' });
-    const group = side.getByRole('button', { name: /2 tasks at once/ });
-    await group.waitFor();
-    await group.click();
+    await board.getByRole('combobox', { name: 'Parallel run' }).click();
+    await page.getByRole('option', { name: /2 tasks at once/ }).click();
     const panel = page.locator('.agwrap .group.parallel', { hasText: '2 tasks at once' });
     await panel.waitFor();
     await expect.poll(() => page.locator('.agents .ag').count(), { timeout: W }).toBe(2);

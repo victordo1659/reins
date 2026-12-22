@@ -1,35 +1,51 @@
-import { Icon } from '../icons.js';
+import { useEffect, useRef, useState } from 'react';
 import { useModsData } from '../ModStore.js';
-import { SECTIONS } from './index.js';
+import { Card, Empty, ListRow, Page, PageHeader, PageSection } from '../parts.js';
+import { findSections, SECTIONS, type SettingsSection } from './index.js';
 import './settings.css';
 
-/** The open section: `open` is the id from the address, and an unknown one is the first. */
-const current = (open: string | null) => SECTIONS.find((s) => s.id === open) ?? SECTIONS[0]!;
+// Usage is a page of its own, so this component is gone while it shows: kept here to put the focus back on its row
+let leftForUsage = false;
 
-/** The side panel while Settings is open: Close, then the list of sections. */
-export function SettingsSide({ open, onOpen, onClose }: { open: string | null; onOpen: (id: string) => void; onClose: () => void }) {
-  const cur = current(open);
+/** The Settings page: the list of sections with a search box (`open` is `all`, or an id nothing has), or one section with Back. */
+export function Settings({ open, onOpen, onUsage, folders }: { open: string; onOpen: (id: string) => void; onUsage: () => void; folders: string[] }) {
+  const cur = SECTIONS.find((s) => s.id === open);
+  const [text, setText] = useState('');
+  const from = useRef<string | null>(leftForUsage ? 'usage' : null);
+  useEffect(() => {
+    leftForUsage = false;
+    if (cur) { from.current = cur.id; setText(''); }
+    else if (from.current) document.querySelector<HTMLElement>(`.page li[data-id="${from.current}"] .ropen`)?.focus();
+  }, [cur]);
+  if (cur) return <SectionPage cur={cur} onOpen={onOpen} folders={folders} />;
+  const hits = findSections(text);
+  const openRow = (id: string) => { if (id === 'usage') { leftForUsage = true; onUsage(); } else onOpen(id); };
   return (
-    <aside className="rail">
-      <div className="sidehead">
-        <h2>Settings</h2>
-        <button type="button" className="ibtn" aria-label="Close settings" title="Close settings" onClick={onClose}><Icon name="x" /></button>
-      </div>
-      <nav className="snav" aria-label="Settings sections">
-        {SECTIONS.map((s) => <button key={s.id} type="button" className="item" aria-current={s.id === cur.id ? 'page' : undefined} onClick={() => onOpen(s.id)}>{s.label}</button>)}
-      </nav>
-    </aside>
+    <Page label="Settings">
+      <PageHeader title="Settings" line="How Reins works for you." />
+      <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim() && hits[0]) openRow(hits[0].id); }}>
+        <input type="search" className="ssearch" aria-label="Search settings" placeholder="Search settings" value={text} onChange={(e) => setText(e.target.value)} />
+      </form>
+      {hits.length === 0 && <Empty words="No setting matches." />}
+      {[...new Set(hits.map((s) => s.group))].map((g) => (
+        <PageSection key={g} title={g}>
+          <Card list>{hits.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => openRow(s.id)} />)}</Card>
+        </PageSection>
+      ))}
+    </Page>
   );
 }
 
-/** The Settings page: the open section. */
-export function Settings({ open, folders }: { open: string | null; folders: string[] }) {
+// its own component: what GET /api/mods says is read only while a section shows
+function SectionPage({ cur, onOpen, folders }: { cur: SettingsSection; onOpen: (id: string) => void; folders: string[] }) {
   const { problem, ...mods } = useModsData();
-  const cur = current(open);
+  // as Mods, Schedule and Memory do: the focus goes to Back
+  useEffect(() => { document.querySelector<HTMLElement>('.page .pback button')?.focus(); }, [cur.id]);
   return (
-    <main className="providers" aria-label="Settings">
+    <Page label="Settings">
+      <PageHeader title={cur.label} back={{ label: 'Settings', onBack: () => onOpen('all') }} />
       {problem && <p className="ferr" role="alert">{problem}</p>}
       <cur.Body mods={mods} folders={folders} />
-    </main>
+    </Page>
   );
 }

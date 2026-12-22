@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { UsageReport } from '@reins/server/usage-types.js';
 import { get } from './api.js';
-import { Card, Page, Section } from './PageParts.js';
+import { Card, Page, PageHeader, PageSection } from './parts.js';
 import { title as chatTitle, type Sess } from './state.js';
 import { axisWords, byModel, columns, costText, noteLines, shortDay, sumOf, tokensOf, tokenText } from './usageReport.js';
-import './schedule-page.css';
 import './usage-page.css';
 
 const RANGES = [7, 30, 90] as const;
@@ -37,7 +36,7 @@ export function makeLoader(set: (s: UsageState) => void) {
   return { load, stop };
 }
 
-interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void }
+interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void; onBack: () => void }
 
 const Th = ({ names }: { names: string[] }) => <thead><tr>{names.map((n) => <th key={n} scope="col">{n}</th>)}</tr></thead>;
 
@@ -82,16 +81,16 @@ function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<
         {([['Tokens', tokenText(all)], ['Cost at API prices', costText(all)], ['Calls', String(all.calls)], ['Chats', String(report.chatCount)]] as const).map(([name, value]) => <div key={name} className="pp-card"><dt>{name}</dt><dd>{value}</dd></div>)}
       </dl>
       <p className="hint">Cost is what the tokens would cost at API prices. With a subscription you do not pay this amount.</p>
-      <Section title="Who used it">
+      <PageSection title="Who used it">
         <Card>
           <table>
             <Th names={['Who', 'Calls', 'Tokens', 'Cost']} />
             <tbody>{report.who.filter((w) => w.calls > 0).map((w) => <tr key={w.who}><td>{w.label}</td><td>{w.calls}</td><td>{tokenText(w)}</td><td>{costText(w)}</td></tr>)}</tbody>
           </table>
         </Card>
-      </Section>
-      <Section title="Per day"><Graph report={report} /></Section>
-      <Section title="By model">
+      </PageSection>
+      <PageSection title="Per day"><Graph report={report} /></PageSection>
+      <PageSection title="By model">
         <Card>
           <div className="usage-wide">
             <table>
@@ -100,8 +99,8 @@ function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<
             </table>
           </div>
         </Card>
-      </Section>
-      <Section title="By chat">
+      </PageSection>
+      <PageSection title="By chat">
         <Card>
           <table>
             <Th names={['Chat', 'Calls', 'Tokens', 'Cost']} />
@@ -118,20 +117,21 @@ function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<
             </tbody>
           </table>
         </Card>
-      </Section>
+      </PageSection>
       {noteLines(report, now).map((l) => <p key={l} className="hint">{l}</p>)}
     </>
   );
 }
 
 /** The page as drawn. No hooks: the state comes in. */
-export function UsageView({ state, days, chats, now, onDays, onRetry, onOpen }: ViewProps) {
+export function UsageView({ state, days, chats, now, onDays, onRetry, onOpen, onBack }: ViewProps) {
   const current = state.days === days ? state : { days };
   const { report, failed } = current;
   const filling = counting(report);
   const retry = <button onClick={onRetry}>Try again</button>;
   return (
-    <Page title="Usage">
+    <Page label="Usage">
+      <PageHeader title="Usage" line="What your chats used." back={{ label: 'Settings', onBack }} />
       <div className="seg usage-ranges">{RANGES.map((d) => <button key={d} aria-pressed={days === d} onClick={() => onDays(d)}>{d} days</button>)}</div>
       {failed && <div className="usage-failed" role="alert"><p>{report ? 'These numbers may be old. Reins could not read the new ones.' : 'Reins could not read your usage.'}</p>{retry}</div>}
       {!report && !failed && <p className="hint">Loading…</p>}
@@ -147,7 +147,7 @@ export function UsageView({ state, days, chats, now, onDays, onRetry, onOpen }: 
 }
 
 /** Usage: the model calls of the last 7, 30 or 90 days. */
-export function UsagePage({ chats, onOpen }: { chats: Record<string, Sess>; onOpen: (id: string) => void }) {
+export function UsagePage({ chats, onOpen, onBack }: { chats: Record<string, Sess>; onOpen: (id: string) => void; onBack: () => void }) {
   const [days, setDays] = useState<Days>(30);
   const [state, setState] = useState<UsageState>({ days: 30 });
   const loader = useRef<ReturnType<typeof makeLoader>>(undefined);
@@ -157,5 +157,5 @@ export function UsagePage({ chats, onOpen }: { chats: Record<string, Sess>; onOp
     return l.stop;
   }, []);
   useEffect(() => { loader.current!.load(days); }, [days]);
-  return <UsageView state={state} days={days} chats={chats} now={Date.now()} onDays={setDays} onRetry={() => loader.current!.load(days)} onOpen={onOpen} />;
+  return <UsageView state={state} days={days} chats={chats} now={Date.now()} onDays={setDays} onRetry={() => loader.current!.load(days)} onOpen={onOpen} onBack={onBack} />;
 }

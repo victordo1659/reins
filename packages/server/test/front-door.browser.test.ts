@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -94,30 +94,26 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.reload();
     await door.waitFor();
     const recent = door.getByRole('region', { name: 'Recent folders' });
-    const item = recent.getByRole('button').filter({ hasText: path.basename(work) });
-    await item.waitFor();
+    const item = recent.getByRole('listitem').filter({ hasText: path.basename(work) });
+    await item.getByRole('button', { name: path.basename(work), exact: true }).waitFor();
     await item.getByText('1 chat . today', { exact: true }).waitFor();
     await item.getByText(work, { exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-03-recent.png') });
 
-    // 5. Settings > Providers points to the Marketplace (no chooser of its own); Settings > Mods lists the catalog, alpha available
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    // 5. Settings > Providers points to the Mods page (no chooser of its own); what that page lists is in mods-page.browser.test.ts
+    await openSetting(page, 'Providers');
     const main = page.getByRole('main', { name: 'Settings' });
-    await main.waitFor();
     await main.getByText('More providers: Settings > Mods.', { exact: false }).waitFor();
     expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
-    await main.getByRole('tab', { name: /^Browse/ }).click();
-    await main.locator('li.mrow[data-id="alpha"]').getByRole('button', { name: 'Add', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
 
-    // 6. pair: with a chat in the list the Agents view has its sidebar again
+    // 6. pair: with a chat in the list Agents is its page again, not the front door
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
-    await page.getByRole('complementary', { name: 'Agents' }).waitFor();
+    await page.getByRole('main', { name: 'Agents' }).waitFor();
 
     // the front door and the first chat made no console error and no 4xx answer, except the browser's note on the refused path of step 2 (none: it never left the page)
-    expect(errors).toEqual([]);
     expect(bad).toEqual([]);
+    expect(errors).toEqual([]);
   }, T);
 
   it('Claude has no login and an API-key provider is ready: the door and Settings say the same, Use it moves the default, and Settings starts with Providers', async () => {
@@ -160,18 +156,16 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Log in', exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-05-no-ai-api-key.png') });
 
-    // 2. Settings: the same words for the same provider, and Providers comes first, then Safety, Memory and Mods
+    // 2. Settings: the door's button opens Providers, with the same words for the same provider
     await door.getByRole('button', { name: 'Open Settings' }).click();
     const main = page.getByRole('main', { name: 'Settings' });
     await main.waitFor();
     await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
-    const list = page.getByRole('navigation', { name: 'Settings sections' });
-    expect(await list.getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
-    await list.getByRole('button', { name: 'Memory', exact: true }).click();
-    await main.getByRole('region', { name: 'Memory' }).waitFor();
+    await main.getByRole('button', { name: 'Back', exact: true }).click();
+    expect((await main.locator('.lrow .ropen').allInnerTexts())[0]).toBe('Providers');
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
-    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();   // no chat yet: the door again
 
     // 3. Use Shown for new chats: the server's default moves, and the door has no No-AI line any more
     await door.getByRole('button', { name: 'Use Shown for new chats' }).click();
@@ -182,6 +176,42 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     expect(await door.getByRole('button', { name: 'Open Settings' }).count()).toBe(0);
     expect(errors).toEqual([]);
+  }, T);
+
+  it('at 1100x760 the folder button and the first recent folder show with no scrolling, also under the No AI line', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door4-')));
+    const { srv, close } = await browserLoop([], { claudeSub: 'none', dir: path.join(root, '.reins'), server: { appDir: APP, catalogDir: path.join(root, 'no-catalog') } });
+    const browser: Browser = await chromium.launch();
+    opened.push(async () => {
+      await browser.close();
+      await close();
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
+    });
+    for (const name of ['one', 'two', 'three', 'four', 'five']) {
+      fs.mkdirSync(path.join(root, name));
+      const r = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: path.join(root, name), engine: 'claude-sub' }) });
+      expect(r.ok).toBe(true);
+    }
+    const page: Page = await (await browser.newContext({ viewport: { width: 1100, height: 760 } })).newPage();
+    await skipWelcome(page);
+    page.setDefaultTimeout(W);
+    await page.goto(srv.url);
+    await page.evaluate('location.hash = "v=start"');
+    await page.reload();
+    const door = page.getByRole('main', { name: 'Front door' });
+    await door.getByText(NO_LOGIN, { exact: false }).waitFor();
+    await door.getByRole('heading', { level: 1, name: 'Let the AI code without fear', exact: true }).waitFor();
+    const recent = door.getByRole('region', { name: 'Recent folders' });
+    expect(await recent.locator('ul.card.list').count()).toBe(1);
+    expect(await recent.getByRole('listitem').count()).toBe(5);
+    const frame = (await door.boundingBox())!;
+    for (const el of [door.getByRole('button', { name: 'Open a project folder' }), recent.getByRole('listitem').first()]) {
+      const box = (await el.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(frame.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+    }
+    expect(await page.evaluate(`(() => { const e = document.querySelector('.page'); return [e.scrollTop, e.scrollWidth > e.clientWidth]; })()`)).toEqual([0, false]);
+    await page.screenshot({ path: path.join(SHOTS, 'front-door-07-1100.png') });
   }, T);
 
   it('no Claude login: the door and the status bar say so with a Log in button, and a sent message gets the same line in the chat with the button; nothing is sent', async () => {

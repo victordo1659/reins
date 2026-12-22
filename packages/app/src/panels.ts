@@ -44,7 +44,7 @@ export function usePanel(name: PanelName): [boolean, () => void] {
 export type SizeName = 'side' | 'insp';
 export const SIZES_KEY = 'reins-sizes';
 export const SIZE: Record<SizeName, { min: number; max: number; def: number; prop: string }> = {
-  side: { min: 160, max: 480, def: 256, prop: '--w-side' },
+  side: { min: 160, max: 480, def: 272, prop: '--w-side' },
   insp: { min: 240, max: 560, def: 300, prop: '--w-pb' },
 };
 type SizeRoot = Root & { style: { setProperty: (k: string, v: string) => void } };

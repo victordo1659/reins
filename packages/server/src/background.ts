@@ -24,7 +24,7 @@ export interface BgItem {
   why?: string;
   cost?: number;
   unknown?: boolean;
-  /** W49 T9: a helpers set in which a helper failed (why says which and why). */
+  /** W49 T9: a helpers set in which a helper failed (why says which and why). W53: also a command that could not run or ran over its limit. */
   failed?: boolean;
   lastLine: string;
   log: string;
@@ -120,14 +120,14 @@ export function createBackground(o: BackgroundOptions) {
         live.timers.push(setTimeout(() => live.finish(exited !== undefined ? { exit: exited } : {}), DRAIN_MS));
       });
       child.on('close', () => live.finish(exited !== undefined ? { exit: exited } : {}));
-      child.on('error', (e: Error) => live.finish({ why: `could not run: ${e.message}` }));
+      child.on('error', (e: Error) => live.finish({ why: `could not run: ${e.message}`, failed: true }));
       // Stopping ends the item at once (the exit code is not wanted); the holder then ends the tree.
       live.kill = () => { const cancel = kill(); child.once('close', cancel); };
     }
     const mins = o.maxMinutes?.() ?? 0;
     if (mins > 0) {
       live.timers.push(setTimeout(() => {
-        live.finish({ why: `ran over ${mins} minutes` });
+        live.finish({ why: `ran over ${mins} minutes`, failed: true });
         stopLive(live);
       }, mins * 60_000));
     }

@@ -47,6 +47,33 @@ export async function skipWelcome(page: Page): Promise<void> {
   });
 }
 
+/** Click a chat in the sidebar's list, by (part of) its name. */
+export async function openChat(page: Page, name: string | RegExp): Promise<void> {
+  await page.getByRole('navigation', { name: 'Chats' }).locator('button.item', { hasText: name }).first().click();
+}
+
+/** The Settings place, then the row `label` of its list. */
+export async function openSetting(page: Page, label: string): Promise<void> {
+  await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('main', { name: 'Settings' }).getByRole('button', { name: label, exact: true }).click();
+}
+
+/** The chat's title bar has one button: "Playbook", or "Back to chat" while the playbook shows. Press it only if the other side shows. */
+async function flip(page: Page, name: 'Playbook' | 'Back to chat'): Promise<void> {
+  const bar = page.locator('header.titlebar');
+  await bar.first().waitFor();
+  const button = bar.getByRole('button', { name, exact: true });
+  if (await button.count()) await button.first().click();
+}
+export const toChat = (page: Page): Promise<void> => flip(page, 'Back to chat');
+export const toPlaybook = (page: Page): Promise<void> => flip(page, 'Playbook');
+
+/** Running is a tab of the Agents place. */
+export async function openRunning(page: Page): Promise<void> {
+  await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.getByRole('tab', { name: 'Running now' }).click();
+}
+
 /** Wait for the first screen. The front door shows while no chat is open; there, open the Agents view with its icon (the board shows once a chat exists). */
 export async function toBoard(page: Page): Promise<void> {
   const board = page.getByRole('main', { name: 'Agents' });

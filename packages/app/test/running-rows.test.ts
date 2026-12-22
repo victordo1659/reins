@@ -12,8 +12,12 @@ const menu = (r: { menu: string[] }) => r.menu;
 describe('runningRows', () => {
   it('a chat turn: title, elapsed, cost, Open as tab and Stop', () => {
     const [r] = runningRows(body({ chats: [chat('a')] })).now;
-    expect(r).toMatchObject({ kind: 'chat', title: 'Chat a', words: 'working 2m 10s', meta: ['$0.04'], chat: 'a' });
+    expect(r).toMatchObject({ kind: 'chat', title: 'Chat a', words: 'working 2m 10s', meta: ['$0.040'], chat: 'a' });
     expect(menu(r!)).toEqual(['open', 'stop']);
+  });
+  it('a cost of nothing is not said, a tiny one is not rounded to nothing', () => {
+    const of = (usd: number) => runningRows(body({ chats: [chat('a', { cost: { usd, unknown: false } })] })).now[0]!.meta;
+    expect([of(0), of(0.0001)]).toEqual([[], ['<$0.001']]);
   });
   it('a chat with a question says it needs you', () => {
     expect(runningRows(body({ chats: [chat('a', { status: 'waiting' })] })).now[0]!.words).toBe('needs you');
@@ -34,7 +38,7 @@ describe('runningRows', () => {
       parallel: [{ id: 'r', title: 'Big job', tasks: [{ name: 'one', sessionId: 't1' }, { name: 'two', sessionId: 't2' }] }],
     })).now;
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ kind: 'parallel', title: 'Big job', words: '1 of 2 tasks running', id: 'r', meta: ['$0.14'] });
+    expect(out[0]).toMatchObject({ kind: 'parallel', title: 'Big job', words: '1 of 2 tasks running', id: 'r', meta: ['$0.140'] });
     expect(menu(out[0]!)).toEqual(['agents', 'stopAll']);
   });
   it('a queued job says why it waits and how long; an ask carries its words', () => {
@@ -45,18 +49,11 @@ describe('runningRows', () => {
   });
   it('a live background job: elapsed, last line, cost, log and stop', () => {
     const [r] = runningRows(body({ background: [{ id: 'b1', sessionId: 'a', kind: 'shell', name: 'watch', state: 'running', startedAt: NOW - 12 * 60_000, lastLine: 'ready', cost: 0.5 }] as RunningBody['background'] })).now;
-    expect(r).toMatchObject({ kind: 'background', title: 'watch', words: 'running 12m', detail: 'ready', meta: ['$0.50'], id: 'b1', chat: 'a' });
+    expect(r).toMatchObject({ kind: 'background', title: 'watch', words: 'running 12m', detail: 'ready', meta: ['$0.500'], id: 'b1', chat: 'a' });
     expect(menu(r!)).toEqual(['log', 'open', 'stop']);
   });
-  it('a finished background job: exit, duration, start time, newest first', () => {
-    const mk = (id: string, endedAt: number, o = {}) => ({ id, sessionId: 'a', kind: 'shell', name: `job ${id}`, state: 'ended', startedAt: endedAt - 90_000, endedAt, exit: 0, lastLine: '', ...o });
-    const { now, finished } = runningRows(body({ background: [mk('b1', NOW - 1000), mk('b2', NOW - 500, { exit: undefined, why: 'Reins stopped' })] as RunningBody['background'] }));
-    expect(now).toEqual([]);
-    expect(finished.map((r) => r.id)).toEqual(['b2', 'b1']);
-    expect(finished[0]).toMatchObject({ words: 'Reins stopped' });
-    expect(finished[1]).toMatchObject({ kind: 'finished', words: 'ended, exit 0', menu: ['log', 'open'] });
-    expect(finished[1]!.meta[0]).toBe('1m 30s');
-    expect(finished[1]!.meta[1]).toMatch(/^\d\d:\d\d$/);
+  it('a background job that ended is not on this page (the Inbox has it)', () => {
+    expect(runningRows(body({ background: [{ id: 'b1', sessionId: 'a', kind: 'shell', name: 'x', state: 'ended', startedAt: NOW - 5000, endedAt: NOW, exit: 0, lastLine: '' }] as RunningBody['background'] }))).toEqual({ now: [] });
   });
   it('a hold shows its own words and Take back control', () => {
     const [r] = runningRows(body({ holds: [{ name: 'computer', sessionId: 'a', title: 'Chat a', words: 'Using the computer', since: NOW - 300_000 }] })).now;
@@ -71,10 +68,10 @@ describe('runningRows', () => {
     const all = runningRows(body({
       chats: [chat('a'), chat('b', { status: 'waiting', playbook: true }), chat('c', { job: { id: 'j', name: 'N' } })],
       queue: { slots: 1, running: [], waiting: [{ id: 'q', name: 'Q', weight: 1, since: NOW - 5000, why: 'machine busy (CPU 92 %, 1.2 GB free)' }] },
-      background: [{ id: 'b1', sessionId: 'a', kind: 'shell', name: 'x', state: 'ended', startedAt: NOW - 5000, endedAt: NOW, exit: 1, lastLine: '' }] as RunningBody['background'],
+      background: [{ id: 'b1', sessionId: 'a', kind: 'shell', name: 'x', state: 'running', startedAt: NOW - 5000, lastLine: '' }] as RunningBody['background'],
       holds: [{ name: 'computer', sessionId: 'a', title: 'T', words: 'controlling the computer', since: NOW }],
     }));
-    const text = JSON.stringify([...all.now, ...all.finished].map((r) => [r.title, r.words, r.detail, r.meta, r.menu]));
+    const text = JSON.stringify(all.now.map((r) => [r.title, r.words, r.detail, r.meta, r.menu]));
     expect(text).not.toMatch(/session/i);
     expect(text).not.toContain('\u2014');
   });

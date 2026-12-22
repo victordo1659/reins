@@ -97,7 +97,7 @@ describe.skipIf(skip)('split from the menu and the bar (W45 T5)', () => {
     expect(await panes.first().locator('.ctabs [role=tab]').count()).toBe(4);
 
     // 5. a narrow window: no room to split right
-    await page.setViewportSize({ width: 800, height: 900 });
+    await page.setViewportSize({ width: 600, height: 900 });   // W53: under 880 the sidebar is a 56 px strip, so 800 has room
     await tab('Charlie chat').click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Split right' }).click();
     await page.getByText('No room for another pane here.').waitFor();

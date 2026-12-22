@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
@@ -86,10 +86,7 @@ describe.skipIf(skip)('goal chip, rows and settings (W34 U1)', () => {
     await page.getByText('Goal check: done.', { exact: true }).waitFor();
 
     // 3. the settings
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('main', { name: 'Settings' }).waitFor();
-    const nav = page.getByRole('navigation', { name: 'Settings sections' });
-    await nav.getByRole('button', { name: 'Providers', exact: true }).click();
+    await openSetting(page, 'Providers');
     await page.getByRole('region', { name: 'Providers' }).locator('details.smore > summary').click();
     const box = page.getByRole('group', { name: 'Fallback and goal' });
     await box.waitFor();
@@ -126,7 +123,7 @@ describe.skipIf(skip)('goal chip, rows and settings (W34 U1)', () => {
     expect(puts.map((p) => p.key)).toEqual(['fallback.models', 'fallback.models', 'fallback.models', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds']);
 
     // 4. the sandbox line
-    await nav.getByRole('button', { name: 'Safety', exact: true }).click();
+    await openSetting(page, 'Safety');
     await page.locator('details.sdetails > summary', { hasText: 'Auto-approve' }).click();
     await page.getByText("With auto-approve on, a parallel task's commands are not limited to its copy (it is not a sandbox); git commands that could change your branches are still refused.", { exact: true }).waitFor();
     expect(errors).toEqual([]);

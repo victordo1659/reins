@@ -110,7 +110,8 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
     const callsShow = (n: number) => expect.poll(() => figure('Calls').innerText(), { timeout: W }).toBe(String(n));
 
     // 1. opened during the backfill: what it has, the words, and then all of it with no click
-    await nav('Usage');
+    await nav('Settings');
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
     await range(90);
     await usage.getByText(`Still counting older chats: ${HELD} of ${FILES}. The numbers will go up.`).waitFor();
     await callsShow(within(90, HELD));
@@ -122,7 +123,7 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
     // 2. within 300 ms of the click, median of 5
     const times: number[] = [];
     for (let i = 0; i < 5; i++) {
-      await nav('Running');
+      await nav('Settings');
       await usage.waitFor({ state: 'detached' });
       times.push(await page.evaluate<number>(`new Promise((done) => {
         const at = performance.now();
@@ -132,7 +133,7 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
           requestAnimationFrame(() => setTimeout(() => done(performance.now() - at)));
         });
         seen.observe(document.body, { childList: true, subtree: true });
-        document.querySelector('nav[aria-label="Views"] button[aria-label="Usage"]').click();
+        document.querySelector('[data-id="usage"] .ropen').click();
       })`));
     }
     process.stdout.write(`W55 T8: ms from the click to the totals: ${times.map((t) => t.toFixed(0)).join(', ')}\n`);
@@ -151,7 +152,7 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
     // 4. Tab reaches every control, and the graph's table
     const controls = usage.locator('button, summary');
     const count = await controls.count();
-    expect(count).toBe(3 + 1 + 10);
+    expect(count).toBe(1 + 3 + 1 + 10);   // Back, the ranges, the table's fold, the chats
     await controls.first().focus();
     const reached = new Set<number>();
     for (let i = 0; i < count + 5; i++) {
@@ -184,8 +185,8 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
     // 6. a 500 from the server: the words and Try again, which then works
     const sums = store.usageSums.bind(store);
     store.usageSums = () => { throw new Error('disk gone'); };
-    await nav('Running');
-    await nav('Usage');
+    await nav('Settings');
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
     await usage.getByText('Reins could not read your usage.').waitFor();
     expect(await usage.locator('.usage-totals').count()).toBe(0);
     expect(await usage.innerText()).not.toContain('disk gone');

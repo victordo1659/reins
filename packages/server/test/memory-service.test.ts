@@ -54,6 +54,13 @@ describe('turns', () => {
     expect(fake.calls.map((c) => c.fn).filter((f) => f !== 'check')).toEqual(['configure']);
   });
 
+  it('no lookup asked for and no standing note: no row, so the chat does not say "No notes for this"', async () => {
+    const { mem } = make(fakeMemory({ packText: '' }));
+    store.putSetting('memory.turnTokens', 0);
+    expect(await mem.beforeTurn(turn())).toBe(TEXT);
+    expect(memRows()).toEqual([]);
+  });
+
   it('2: no backend: text unchanged, no row, view says why', async () => {
     const mem = createMemory({ store, found: { words: 'No memory mod is installed.' }, host: host(), openCwds: () => [cwd] });
     expect(await mem.beforeTurn(turn())).toBe(TEXT);

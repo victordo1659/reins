@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { shellToolName } from '../src/loop/tools.js';
 import type { LogRow } from '../src/store.js';
-import { skipWelcome, toBoard } from './browser-start.js';
+import { skipWelcome, toBoard, toChat } from './browser-start.js';
 import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -23,10 +23,10 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
   afterAll(async () => { await browser?.close(); }, T);
 
   /** A chat whose model starts `wait.mjs` (prints `waiting`, then idles) in the background. */
-  async function boot() {
+  async function boot(code = `console.log('waiting'); setInterval(() => {}, 1000);`) {
     const script = path.join(tmpDir(), 'wait.mjs');
-    fs.writeFileSync(script, `console.log('waiting'); setInterval(() => {}, 1000);`);
-    const w = await bootLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: `${win ? '& ' : ''}'${process.execPath}' '${script}'`, background: true } }], text: 'started' }]);
+    fs.writeFileSync(script, code);
+    const w = await bootLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: `${win ? '& ' : ''}'${process.execPath}' '${script}'${win ? '; exit $LASTEXITCODE' : ''}`, background: true } }], text: 'started' }]);
     w.store.putSetting('autoApprove', true);
     const id = await w.session();
     await w.say(id, 'go');
@@ -51,22 +51,45 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
     return page;
   }
 
-  it('shows the chip with the last line, the sidebar mark, and Stop ends it', async () => {
+  it('shows the strip above the text box, its log, the sidebar mark, and Stop ends it', async () => {
     const { w, id } = await boot();
     const page = await open(w, `s=${id}`);
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
-    const chip = page.getByRole('button', { name: /^1 in background · / });
+    await toChat(page);
+    const strip = page.getByRole('region', { name: 'Running in this chat' });
+    const chip = strip.locator('.strip-open');
     await chip.waitFor();
+    expect(await chip.innerText()).toMatch(/node[\s\S]*\d+\s?s[\s\S]*running/i);
+    expect((await strip.boundingBox())!.y).toBeLessThan((await page.locator('.composer').boundingBox())!.y);
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor();
     await chip.click();
-    const list = page.getByRole('dialog', { name: 'Background work' });
-    await list.getByText('waiting', { exact: true }).waitFor();
-    await list.getByRole('button', { name: /^Stop / }).click();
-    await chip.waitFor({ state: 'detached' });
+    const log = page.getByRole('dialog', { name: /^Log of / });
+    await log.getByText('waiting', { exact: true }).waitFor();
+    await expect.poll(() => chip.getAttribute('title'), { timeout: W }).toContain('\nwaiting');   // the last output line
+    await strip.getByRole('button', { name: /^Stop / }).click();
+    const mark = strip.locator('[data-mark]');
+    await mark.waitFor();   // a finished one stays a moment with its mark
+    expect(await mark.getAttribute('data-mark')).toBe('idle');   // stopped by the person: no tick, no cross
+    expect(await mark.locator('.strip-state').innerText()).toBe('stopped');
+    await mark.waitFor({ state: 'detached' });
+    expect(await log.count(), 'an open log stays after its job ended').toBe(1);
+    await log.getByRole('button', { name: 'Close log' }).click();
+    await strip.waitFor({ state: 'detached' });
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor({ state: 'detached' });
     expect((await w.api('GET', `/api/background?session=${id}`)).json.items[0].state).toBe('ended');
     await page.context().close();
   }, T);
+
+  for (const [exit, mark, sign] of [[0, 'ok', '✓'], [1, 'bad', '✗']] as const) {
+    it(`a job that ends by itself with exit ${exit} shows ${sign}`, async () => {
+      const { w, id } = await boot(`setTimeout(() => process.exit(${exit}), 10_000);`);
+      const page = await open(w, `s=${id}`);
+      await toChat(page);
+      const done = page.getByRole('region', { name: 'Running in this chat' }).locator(`[data-mark="${mark}"]`);
+      await done.waitFor({ timeout: 30_000 });
+      expect(await done.locator('.strip-dot').innerText()).toBe(sign);
+      await page.context().close();
+    }, T);
+  }
 
   it('puts one row per live item on the Agents board and its Stop ends the item', async () => {
     const { w, id } = await boot();

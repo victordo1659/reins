@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -59,7 +59,7 @@ describe.skipIf(skip)('the server link bar (W49 T9)', () => {
     await page.goto(w.srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     const line = page.locator('[data-watch="silent"]');
     await line.waitFor({ timeout: 30_000 });
     expect(await line.innerText()).toMatch(/^No output for \d+ s\s+Stop$/);

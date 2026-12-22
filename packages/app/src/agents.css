@@ -1,17 +1,18 @@
 /* agents board */
-/* One left edge at --s6: the title, the line, the summary and the list. */
-main[aria-label='Agents'] > .titlebar { padding-left: var(--s6); }
-main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(--t2); font-size: var(--fs-ui); line-height: var(--lh-ui); }
-.agboard { flex: 1; overflow: auto; }
-.agwrap { max-width: calc(880px + 2 * var(--s6)); padding: var(--s2) var(--s6) var(--s6); }
-.agsum { display: flex; gap: var(--s6); padding: var(--s2) 0 var(--s4); }
+.agwrap { display: flex; flex-direction: column; gap: var(--s3); }
+.agsum { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.agsum > * { display: flex; flex-direction: column; align-items: flex-start; min-width: 104px; height: auto; padding: var(--s2) var(--s3); border: 1px solid transparent; border-radius: var(--r-card); }
+.agsum > button { background: var(--raised); border-color: var(--line); text-align: left; }
+.agsum > button:hover { background: var(--hover); }
+.agsum > button[aria-pressed='true'] { background: var(--sel); border-color: var(--t2); }
+.agpick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .agsum .n { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
-.agsum .l { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); }
+.agsum .l { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t2); }
 .agsum .need .l::before, .agsum .runn .l::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: middle; background: var(--need); }
 .agsum .runn .l::before { background: var(--run); }
 .agents { display: flex; flex-direction: column; gap: var(--s2); }
 .aggroup { display: flex; align-items: center; gap: 10px; padding: var(--s4) 0 var(--s2); color: var(--t2); font-size: var(--fs-sm); font-weight: 500; }
-.ag { display: grid; grid-template-columns: 18px minmax(0, 1.3fr) minmax(0, 1.6fr) 150px auto; align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); cursor: pointer; transition: box-shadow var(--fast) var(--ease); }
+.ag { display: grid; grid-template-columns: var(--ctl) minmax(0, 1.3fr) minmax(0, 1.6fr) auto 150px;align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); cursor: pointer; transition: box-shadow var(--fast) var(--ease); }
 .ag:hover { box-shadow: var(--hi), 0 0 0 0.5px var(--line2); }
 .ag .who { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .ag .agname { max-width: 100%; padding: 0; border: 0; background: none; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -25,6 +26,7 @@ main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(
 .agsteps i[data-at='past'] { background: color-mix(in srgb, var(--c) 75%, transparent); }
 .agsteps i[data-at='live'] { background: var(--c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent); }
 .agmeter { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); font-variant-numeric: tabular-nums; }
+.ag > .agmeter { text-align: right; }   /* the last column, so the cost has one place on every kind of row */
 .agmeter .bar { height: 2px; border-radius: 1px; background: var(--hover); margin-top: 6px; overflow: hidden; }
 .agmeter .bar i { display: block; height: 100%; background: var(--t3); border-radius: 1px; }
 .agmeter .bar i.warn { background: var(--need); }
@@ -42,11 +44,17 @@ main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(
 .agwrap .group.parallel .counts, .agwrap .group.parallel .cost, .agwrap .group.parallel .actions { margin-left: 0; margin-right: 0; }
 .agwrap .group.parallel .actions { gap: 6px; font-size: var(--fs-sm); }
 .agwrap .group.parallel .actions input { width: 7em; }
+/* a narrow page (a small window, or the panel open): the row's line and cost go under the name */
+@container page (max-width: 720px) {
+  .ag { grid-template-columns: var(--ctl) minmax(0, 1fr) auto; }
+  .ag .now, .ag .agmeter { grid-column: 2 / -1; }
+  .ag > .agmeter { text-align: left; }
+  .ag .acts { grid-column: 3; grid-row: 1; }
+}
 .agsub { margin: -2px 0 0 var(--s6); }
 .agsub .ag { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .agsplit { flex: 1; min-height: 0; display: flex; }
 .ag[aria-current='true'] { box-shadow: var(--hi), 0 0 0 1px var(--line2); }
-.ag .acts .rlbtn { width: var(--ctl-sm); padding: 0; justify-content: center; }
 .agpanel { width: var(--w-insp); box-sizing: border-box; flex: none; overflow-y: auto; background: var(--main); box-shadow: inset 1px 0 0 var(--line); padding: 0 var(--s4) var(--s4); font-size: var(--fs-sm); animation: slide var(--slow) var(--ease) both; }
 .agpanel header { height: var(--h-title); display: flex; align-items: center; gap: 10px; margin-right: -8px; }
 .agpanel header b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -68,7 +76,6 @@ main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(
 .agpanel .agmeter .bad { color: var(--bad); }
 .agpanel .steer > div { display: flex; gap: 6px; }
 .agpanel .steer input { flex: 1; min-width: 0; }
-.ag .acts .rlbtn.txt { width: auto; padding: 0 var(--s2); }
 .files { display: flex; flex-direction: column; }
 .file { display: flex; align-items: center; gap: var(--s2); height: var(--ctl-sm); padding: 0 6px; margin: 0 -6px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--t1); font-size: var(--fs-sm); text-align: left; }
 .file:hover { background: var(--hover); }

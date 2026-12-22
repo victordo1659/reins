@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
 import { testEngine } from './test-engine.js';
 
@@ -137,7 +137,7 @@ describe.skipIf(skip)('panes (W45 T4)', () => {
     await editor.click();
     expect(await page.getByRole('tab', { name: 'Code', exact: true }).getAttribute('aria-selected')).toBe('true');
     expect(await hash()).toContain('t=text');
-    await page.getByRole('tab', { name: 'Bravo chat', exact: true }).click();   // back to the chat
+    await toChat(page);   // back to the chat (W53: the Playbook view has no chat tabs)
     await page.locator('.composer textarea').first().waitFor();
 
     // 3. the preview: the right half at the right edge, the whole pane in the middle; Esc and a release cancel

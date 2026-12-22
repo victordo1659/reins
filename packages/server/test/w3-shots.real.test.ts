@@ -166,7 +166,7 @@ describe.skipIf(skip)('W3 shots', () => {
 
     // 05 to 07: Settings > Memory (off is shot now while the switch is off)
     await openSettings();
-    await page.getByRole('region', { name: 'Memory' }).getByText('Off', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Memory' }).getByRole('checkbox', { name: 'Remember and recall for me', checked: false }).waitFor();
     await shoot('06-settings-memory-off');
     await putOn(true);
     await gotoSession(chat);

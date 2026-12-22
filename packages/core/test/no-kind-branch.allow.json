@@ -184,7 +184,7 @@
       ],
       "packages/app/src/AgentBoard.tsx": [
         "const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };",
-        "{runs.length > 0 && <section className=\"group\"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}"
+        "options={[{ value: '', label: 'All runs' }, ...runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return { value: r.id, label: `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`, short: r.title }; })]} />}"
       ],
       "packages/app/src/AgentPanel.tsx": [
         "const WORDS = { need: 'needs you', running: 'running', over: 'done' } as const;"
@@ -201,7 +201,8 @@
         "const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;",
         "run_finished: endOf('done'),",
         "else k.state = next ? 'done' : live ? 'running' : 'stopped';",
-        "closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');"
+        "closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');",
+        "export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.asking || (k.type === 'turn' ? k.state !== 'done' || choice === true : choice ?? KNOT[k.state].open);"
       ],
       "packages/app/src/history.ts": [
         "export type History = { done: Entry[]; undone: Entry[] };",
@@ -374,6 +375,15 @@
       ],
       "packages/server/src/usage-backfill.ts": [
         "done: finished,"
+      ],
+      "packages/app/src/FeedView.tsx": [
+        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "const DONE: Ended = { word: 'done', mark: 'ok' };",
+        "const runEnd = (run: RunView): Ended => end(run.phase === 'done' || run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'paused' ? run.phase : 'ended');",
+        "const end = (word: string): Ended => (word === 'done' ? DONE : { word, mark: word === 'failed' || word === 'interrupted' ? 'bad' : 'idle' });",
+        "return end(phase === 'done' || phase === 'failed' || phase === 'interrupted' ? phase : 'ended');"
       ]
     }
   },
@@ -452,6 +462,9 @@
       ],
       "packages/server/src/recover.ts": [
         "const pair = (start: LogRow, end: { ts: number; d: Record<string, any> }) => {"
+      ],
+      "packages/app/src/parts.tsx": [
+        "label: string; line?: ReactNode; lead?: ReactNode; end?: ReactNode; actions?: ReactNode;"
       ]
     }
   },
@@ -1061,10 +1074,6 @@
       "packages/server/src/running.ts": [
         "export function rollUp(i: RunningInput, now: number) {"
       ],
-      "packages/app/src/runningRows.ts": [
-        "return { now: rows.sort(newest), finished: finished.sort(newest) };",
-        "export function runningRows(b: RunningBody): { now: Row[]; finished: Row[] } {"
-      ],
       "packages/app/src/rows.tsx": [
         "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;"
       ],
@@ -1072,11 +1081,21 @@
         "{ days, now, labelOf }: { days: number; now: number; labelOf: (model: string) => string },"
       ],
       "packages/app/src/UsagePage.tsx": [
-        "interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void }",
-        "function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<ViewProps, 'chats' | 'now' | 'onOpen'>) {"
+        "function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<ViewProps, 'chats' | 'now' | 'onOpen'>) {",
+        "interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void; onBack: () => void }"
       ],
       "packages/app/src/usageReport.ts": [
         "export function noteLines(r: UsageReport, now: number): string[] {"
+      ],
+      "packages/app/src/runningRows.ts": [
+        "return { now: rows.sort(newest) };",
+        "export function runningRows(b: RunningBody): { now: Row[] } {"
+      ],
+      "packages/app/src/inboxRows.ts": [
+        "export function inboxRows(background: RunningBody['background'], jobs: CronJob[] | undefined, now: number): Done[] {"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "if (held) out.push({ key: 'computer', id: 'computer', source: 'computer', name: 'Reins is using the computer', state: 'now' });"
       ]
     }
   },
@@ -1150,6 +1169,9 @@
       ],
       "packages/server/src/trace.ts": [
         "export function mark(phase: string): void {"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "const GOING: Partial<Record<NonNullable<ParallelView['phase']>, string>> = { setup: 'setting up', running: 'running', merging: 'merging', gating: 'checking' };"
       ]
     }
   },
@@ -1235,12 +1257,21 @@
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: unknown };"
       ],
       "packages/app/src/runningRows.ts": [
-        "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'finished' | 'hold';",
         "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
-        "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';"
+        "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';",
+        "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'hold';"
       ],
       "packages/server/src/finder.ts": [
         "kind: 'playbook', group: 'Playbooks', label: ['playbook', 'playbooks'],"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "export interface RunningItem { key: string; id: string; source: 'playbook' | 'helper' | 'parallel' | 'background' | 'computer'; name: string; state: string; since?: number }",
+        "out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'needs you' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });",
+        "if (item.source === 'playbook') return runEnd(run);"
+      ],
+      "packages/app/src/RunStrip.tsx": [
+        "playbook: onPlaybook, helper: onPlaybook,",
+        "helper: undefined, playbook: undefined,   // the run line above has the one Stop"
       ]
     }
   },
@@ -1398,9 +1429,6 @@
       "packages/app/src/TextTab.tsx": [
         "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;"
       ],
-      "packages/app/src/TitleBar.tsx": [
-        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
-      ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",
         "{ words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },",
@@ -1469,11 +1497,12 @@
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
-        "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>",
-        "<Dropdown label=\"If missed while Reins is off\" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />",
-        "function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu, onMissed }: { j: CronJob; started?: string; onMissed: (catchUp: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
         "const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
-        "{ label: 'Run now', go: () => doAct(j.id, 'run') },"
+        "{ label: 'Run now', go: () => doAct(j.id, 'run') },",
+        "actions={<button type=\"button\" onClick={() => doAct(j.id, 'run')}>Run now</button>}>",
+        "s === 'failed' ? 'bad' : s === 'stopped' || s === 'needs-you' || s === 'missed' ? 'need' : s === 'running' ? 'run' : undefined;",
+        "return <Dropdown label=\"If missed while Reins is off\" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />;",
+        "export const toneOf = (s: Run['status'] | undefined): 'need' | 'bad' | 'run' | undefined =>"
       ],
       "packages/server/src/cli/cron.ts": [
         "const ACTS = ['pause', 'resume', 'remove', 'run'];"
@@ -1548,6 +1577,36 @@
       ],
       "packages/app/src/ResumeCard.tsx": [
         "run: () => 'A playbook run',"
+      ],
+      "packages/app/src/parts.tsx": [
+        "onOpen?: () => void; onMenu?: (e: MouseEvent<HTMLElement>) => void; tone?: 'need' | 'bad' | 'run'; id?: string; children?: ReactNode;"
+      ],
+      "packages/app/src/TitleBar.tsx": [
+        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; files?: { open: boolean; toggle: () => void }; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
+      ],
+      "packages/app/src/Rail.tsx": [
+        "const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
+      ],
+      "packages/app/src/ScheduleJob.tsx": [
+        "<button type=\"button\" className=\"primary\" onClick={() => onAct('run')}>Run now</button>",
+        "onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void;"
+      ],
+      "packages/app/src/InboxPage.tsx": [
+        "{r.job && <button type=\"button\" onClick={() => { act(r.job!, 'run').then(() => { say('Started.', { calm: true }); read(); }, fail); }}>Run again</button>}"
+      ],
+      "packages/app/src/RunningPage.tsx": [
+        "<RunRow key={r.key} id={r.key} title={r.title} words={r.words} tone=\"run\" meta={r.detail ? [...r.meta, r.detail] : r.meta} log={log} onCloseLog={() => setLog(undefined)}"
+      ],
+      "packages/app/src/RunRow.tsx": [
+        "id: string; title: string; words: string; tone?: 'need' | 'bad' | 'run'; why?: string; meta: string[]; lead?: ReactNode; actions?: ReactNode;"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held: boolean): RunningItem[] {",
+        "export function endOf(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): Ended {",
+        "const runEnd = (run: RunView): Ended => end(run.phase === 'done' || run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'paused' ? run.phase : 'ended');"
+      ],
+      "packages/app/src/RunStrip.tsx": [
+        "export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: RunView; runs: ParallelView[]; onPlaybook: () => void }) {"
       ]
     }
   },
@@ -1621,7 +1680,6 @@
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
       "packages/app/src/AgentBoard.tsx": [
-        "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
       ],
       "packages/app/src/Composer.tsx": [
@@ -1832,7 +1890,7 @@
         "export type Act = 'open' | 'stop' | 'agents' | 'stopAll' | 'log' | 'takeBack';",
         "export const LABEL: Record<Act, string> = { open: 'Open as tab', stop: 'Stop', agents: 'Open in Agents', stopAll: 'Stop all…', log: 'Open log', takeBack: 'Take back control' };",
         "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
-        "background: ['log', 'open', 'stop'], finished: ['log', 'open'], hold: ['takeBack', 'open'], queued: [],"
+        "background: ['log', 'open', 'stop'], hold: ['takeBack', 'open'], queued: [],"
       ],
       "packages/app/src/RunningPage.tsx": [
         "stop: () => act(r.kind === 'background' ? stopBackground(r.id!) : sendCard(r.chat!, 'stop')),",

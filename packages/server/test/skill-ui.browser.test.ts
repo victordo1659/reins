@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { shaOf } from '../src/skill-undo.js';
 import { cleanup, request } from './http-helpers.js';
@@ -157,7 +157,8 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await expect.poll(() => inspector.getByRole('listitem').count()).toBe(2);
     const code = async () => { await page.getByRole('tab', { name: 'Code', exact: true }).click(); const t = await page.getByRole('textbox', { name: 'Playbook text' }).inputValue(); await page.getByRole('tab', { name: 'Visual', exact: true }).click(); await page.locator('.cv-start').waitFor(); return t; };
     expect(await code()).toMatch(/skills: csv-report, zeta/);
-    await page.locator('.blk[data-id="fix"]').click();
+    // W53: the playbook list sits inside the frame, so at 1280 the inspector can lie over the selected block; it is already open then
+    if (!(await inspector.isVisible())) await page.locator('.blk[data-id="fix"]').click();
     await inspector.getByRole('button', { name: 'Remove csv-report' }).click();
     await expect.poll(() => inspector.getByRole('listitem').count()).toBe(1);
     expect(await code()).toMatch(/skills: zeta\b/);
@@ -166,8 +167,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
 
   it('the chat shows a save as one line with Open, See changes and Undo; the review is one quiet line with the same buttons', async () => {
     const { page, errors } = await open();
-    const chatTab = page.getByRole('tab', { name: 'Chat', exact: true });   // the editor the last test left open comes back with the page: go to the chat
-    if (await chatTab.count()) await chatTab.click();
+    await toChat(page);   // the editor the last test left open comes back with the page: go to the chat
     const line = page.locator('.skline', { hasText: 'Fixed skill csv-report (SKILL.md)' });
     await line.waitFor();
     await page.locator('.sx-review', { hasText: 'Reins reviewed this chat' }).waitFor();

@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 
 const calls: Array<[string, string]> = [];
 let reply: (method: string, path: string) => unknown = () => ({});
@@ -10,7 +10,9 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, RunsFold, ScheduleForm, scheduleWords, setCatchUp, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
+import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, ScheduleForm, scheduleWords, setCatchUp, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
+import { jobFacts, RunHistory } from '../src/ScheduleJob.js';
+import { Facts } from '../src/parts.js';
 import { isScheduled, Rail } from '../src/Rail.js';
 import type { Sess, State } from '../src/state.js';
 
@@ -32,14 +34,15 @@ describe('the edit form clears a field', () => {
 
 describe('the schedule page words', () => {
   it('says the schedule in words', () => {
-    expect(scheduleWords('every 30m')).toBe('every 30 minutes');
-    expect(scheduleWords('every 1h')).toBe('every 1 hour');
-    expect(scheduleWords('0 9 * * 1-5')).toBe('at 09:00 on weekdays');
+    expect(scheduleWords('every 30m')).toBe('Every 30 minutes');
+    expect(scheduleWords('every 1h')).toBe('Every hour');
+    expect(scheduleWords('0 9 * * 1-5')).toBe('At 09:00 on weekdays');
     expect(scheduleWords('*/5 * * * *')).toBe('*/5 * * * *');
   });
   it('shows a missed row with its count and a done row with its cost', () => {
     expect(lastWords(job({ last: { at: 1, status: 'missed', count: 3 } }))).toBe('missed x3');
-    expect(lastWords(job({ last: { at: 1, status: 'done', costUsd: 0.02 } }))).toBe('done, $0.02');
+    expect(lastWords(job({ last: { at: 1, status: 'done', costUsd: 0.02 } }))).toBe('done, $0.020');
+    expect(lastWords(job({ last: { at: 1, status: 'done', costUsd: 0 } }))).toBe('done');
     expect(lastWords(job())).toBe('not run yet');
   });
   it('the mode line follows tray and where the page runs', () => {
@@ -66,7 +69,36 @@ describe('the schedule page words', () => {
   });
 });
 
-describe('the runs fold', () => {
+describe('the facts of a job', () => {
+  const read = (j: CronJob) => {
+    const h = renderToStaticMarkup(createElement(Facts, { items: jobFacts(j, [{ id: 'delivery-file', label: 'In a file' }], () => {}) }));
+    const text = (s: string) => s.replace(/<[^>]*>/g, '');
+    return Object.fromEntries([...h.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map((m) => [m[1]!, text(m[2]!)]));
+  };
+  const NAMES = ['Repeats', 'Last ran', 'Next run', 'Send results to', 'Folder', 'Model and reasoning', 'Approvals', 'Most to spend', 'If missed'];
+  it('a job with every field', () => {
+    vi.setSystemTime(new Date(2026, 11, 22, 12, 0));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const at = new Date(2026, 11, 22, 9, 0).getTime();
+    const f = read(job({ schedule: '0 9 * * 1-5', nextAt: at + 86_400_000, deliver: ['delivery-file', 'delivery-x:room 1'], provider: 'p', model: 'm1', effort: 'high', autoApprove: true, capUsd: 0.5, catchUp: false, last: { at, status: 'done', costUsd: 0.02 } }));
+    expect(Object.keys(f)).toEqual(NAMES);
+    expect(f).toEqual({
+      Repeats: 'At 09:00 on weekdays', 'Last ran': 'today 09:00, done, $0.020', 'Next run': 'tomorrow 09:00', 'Send results to': 'In a file, delivery-x (room 1)',
+      Folder: '/w', 'Model and reasoning': 'm1, high', Approvals: 'Approve all', 'Most to spend': '$0.50 per run', 'If missed': 'Skip',
+    });
+  });
+  it('a job with none', () => {
+    const f = read(job({ nextAt: new Date(2026, 11, 23, 9, 0).getTime() }));
+    expect(Object.keys(f)).toEqual(NAMES);
+    expect(f).toMatchObject({ 'Last ran': 'not run yet', 'Send results to': 'Nowhere', 'Model and reasoning': 'Chat default', Approvals: 'Follow Auto-approve', 'Most to spend': 'No limit', 'If missed': 'Run once now' });
+  });
+  it('a paused or ended job has no next run', () => {
+    expect(read(job({ paused: true }))['Next run']).toBe('paused');
+    expect(read(job({ ended: true }))['Next run']).toBe('ended');
+  });
+});
+
+describe('the run history', () => {
   // the server keeps them oldest first
   const runs: CronRun[] = [
     { at: 1, status: 'failed', why: 'The folder is gone.' },
@@ -74,11 +106,14 @@ describe('the runs fold', () => {
     { at: 3, status: 'stopped', sessionId: 'c3', endedAt: 4 },
     { at: 4, status: 'running', sessionId: 'c4' },
   ];
-  const html = renderToStaticMarkup(createElement(RunsFold, { runs, onOpen: () => {} }));
-  it('lists newest first with a count', () => {
-    expect(html).toContain('Runs (4)');
-    expect(html.indexOf('running')).toBeLessThan(html.indexOf('done'));
-    expect(html).toContain('$0.05');
+  const html = renderToStaticMarkup(createElement(RunHistory, { runs, onOpen: () => {} }));
+  it('lists newest first with a count and the reason', () => {
+    expect(html).toContain('Run history');
+    expect(html).toContain('<span class="pcount">4</span>');
+    expect(html.indexOf('running')).toBeLessThan(html.indexOf('stopped'));
+    expect(html.indexOf('stopped')).toBeLessThan(html.indexOf('done'));
+    expect(html.indexOf('done')).toBeLessThan(html.indexOf('failed'));
+    expect(html).toContain('$0.050');
     expect(html).toContain('2 min');
     expect(html).toContain('The folder is gone.');
   });
@@ -114,6 +149,10 @@ describe('the missed choice', () => {
 });
 
 describe('the form and its calls', () => {
+  it('has the approval line by the Approvals field', () => {
+    expect(form({ autoApprove: true })).toContain('Jobs that follow Auto-approve: now on.');
+    expect(form()).toContain('now off, so a run waits for you');
+  });
   it('has an Approvals picker that starts on following the setting, and the cap may stay empty', () => {
     const h = form();
     expect(h).toContain('Approvals');

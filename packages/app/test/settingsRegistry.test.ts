@@ -1,13 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { SECTIONS } from '../src/settings/index.js';
+import { findSections, SECTIONS } from '../src/settings/index.js';
 
 describe('the Settings sections', () => {
   it('have unique ids', () => {
     const ids = SECTIONS.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
+  it('each have a group, a plain sentence and words to search', () => {
+    for (const s of SECTIONS) {
+      expect(['AI', 'Safety', 'Memory', 'Voice and alerts'], s.id).toContain(s.group);
+      expect(s.line, s.id).toMatch(/^[A-Z][^—]*\.$/);
+      expect((s.words ?? '').split(/\s+/).filter(Boolean).length, s.id).toBeGreaterThan(1);
+    }
+  });
+  it('are found by name, line or other words', () => {
+    const ids = (text: string) => findSections(text).map((s) => s.id);
+    expect(ids('key')).toEqual(['providers']);
+    expect(ids('Speech')).toEqual(['voice']);
+    for (const w of ['learning', 'lessons', 'corrections']) expect(ids(w), w).toEqual(['memory']);
+    expect(ids('tokens cost spent money')).toEqual(['usage']);
+    expect(ids('spent')).toEqual(['usage']);
+    expect(ids('zzz')).toEqual([]);
+    expect(ids('  ')).toEqual([...SECTIONS.map((s) => s.id), 'usage']);
+  });
   it('are in the order a person needs them', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'mods']);
-    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps']);
+    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps']);
   });
 });

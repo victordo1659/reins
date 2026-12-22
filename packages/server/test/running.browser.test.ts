@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { hashFiles, readFolder } from '../src/mods/loader.js';
 import { shellToolName } from '../src/loop/tools.js';
-import { skipWelcome } from './browser-start.js';
+import { openRunning, skipWelcome } from './browser-start.js';
 import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -62,17 +62,16 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     let polls = 0;
     await page.route('**/api/running', (route) => { polls++; return route.continue(); });
     await page.goto(w.srv.url);
-    const nav = (name: string) => page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: new RegExp(`^${name}(,|$)`) }).click();
-    await nav('Running');
+    await openRunning(page);
     const now = page.getByRole('main', { name: 'Running' });
-    const chatRow = now.locator('.runp-row', { hasText: 'working' });
-    const bgRow = now.locator('.runp-row', { hasText: 'waiting' });
-    const holdRow = now.locator('.runp-row', { hasText: 'Using the computer' });
+    const chatRow = now.locator('.lrow', { hasText: 'working' });
+    const bgRow = now.locator('.lrow', { hasText: 'waiting' });
+    const holdRow = now.locator('.lrow', { hasText: 'Using the computer' });
 
     // 1. the three kinds show, with elapsed time and cost
     await chatRow.waitFor();
     expect(await chatRow.innerText()).toMatch(/working \d+(s|m)/);
-    expect(await chatRow.innerText()).toMatch(/\$\d/);
+    expect(await chatRow.innerText()).not.toContain('$0.00');   // a turn that has not ended has spent nothing to show
     await bgRow.waitFor();
     expect(await bgRow.innerText()).toMatch(/running \d+(s|m)/);
     await holdRow.waitFor();
@@ -86,7 +85,7 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     await bgRow.getByRole('button', { name: /^Actions for/ }).click();
     await page.getByRole('menuitem', { name: 'Open as tab', exact: true }).click();
     await page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab').first().waitFor();
-    await nav('Running');
+    await openRunning(page);
     await bgRow.waitFor();
 
     // 4. Take back control removes the hold
@@ -94,13 +93,19 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     await page.getByRole('menuitem', { name: 'Take back control', exact: true }).click();
     await holdRow.waitFor({ state: 'detached' });
 
-    // 5. Stop on the background row moves it to Finished
+    // 5. Stop on the background row takes it off this page; the Inbox lists it under Finished, with its log
     await bgRow.getByRole('button', { name: /^Actions for/ }).click();
     await page.getByRole('menuitem', { name: 'Stop', exact: true }).click();
     await bgRow.waitFor({ state: 'detached' });
-    await now.getByRole('heading', { name: 'Finished' }).waitFor();
-    await now.locator('.runp-row', { hasText: /ended|stopped/i }).first().waitFor();
+    expect(await now.getByRole('heading', { name: 'Finished' }).count()).toBe(0);
     expect((await w.api('GET', `/api/background?session=${b}`)).json.items[0].state).toBe('ended');
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Inbox/ }).click();
+    const ended = page.getByRole('main', { name: 'Inbox' }).getByRole('region', { name: 'Finished' }).locator('.lrow', { hasText: /ended/i }).first();
+    await ended.getByRole('button', { name: 'Open log', exact: true }).click();
+    await ended.locator('pre', { hasText: 'waiting' }).waitFor();
+    await ended.getByRole('button', { name: 'Close log', exact: true }).click();
+    await ended.locator('pre').waitFor({ state: 'detached' });
+    await openRunning(page);
 
     // 6. Stop on the running chat takes it off Now
     await chatRow.getByRole('button', { name: /^Actions for/ }).click();

@@ -47,6 +47,7 @@ export function rollUp(i: RunningInput, now: number) {
       id: b.id, sessionId: b.sessionId, kind: b.kind, name: b.name, ...(b.command !== undefined ? { command: b.command } : {}),
       state: b.endedAt === undefined ? 'running' : 'ended', startedAt: b.startedAt, ...(b.endedAt !== undefined ? { endedAt: b.endedAt } : {}),
       ...(b.exit !== undefined ? { exit: b.exit } : {}), ...(b.why ? { why: b.why } : {}), ...(b.cost !== undefined ? { cost: b.cost } : {}), ...(b.unknown ? { unknown: true } : {}), lastLine: b.lastLine,
+      ...(b.failed || (b.exit !== undefined && b.exit !== 0 && !b.stoppedBy) ? { failed: true } : {}),
     })),
     holds: i.holds.map((h) => ({ name: h.name, sessionId: h.sessionId, title: h.title, words: h.words, since: h.since })),
     scheduled: i.scheduled.flatMap((j) => j.runs.filter((r) => r.status === 'running').map((r) => ({ id: j.id, name: j.name, ...(r.sessionId ? { sessionId: r.sessionId } : {}), at: r.at }))),

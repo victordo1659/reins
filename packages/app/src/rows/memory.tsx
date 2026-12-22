@@ -57,13 +57,14 @@ export const render = (row: LogRow, ctx: Ctx) => {
   if (d.op === 'file') return <div className="row mem-row">{fileLines(d).map((l, i) => <div key={i}>{l}</div>)}</div>;
   const notes = d.items ?? [];
   const prefs = d.prefItems ?? [];
+  const short = d.op === 'recall' && notes.length > 0 && d.error === undefined && d.skipped === undefined ? `Memory: ${notes.length} note${notes.length === 1 ? '' : 's'}` : undefined;
   return (
     <div className="row mem-row">
       {notes.length === 0 && prefs.length === 0 && memoryText(d)}
       {(notes.length > 0 || prefs.length > 0) && (
         <details>
-          <summary>{d.op === 'recall' && notes.length > 0 && d.error === undefined && d.skipped === undefined ? `Memory: ${notes.length} note${notes.length === 1 ? '' : 's'}` : memoryText(d)}</summary>
-          <div>{memoryText(d)}</div>
+          <summary>{short ?? memoryText(d)}</summary>
+          {short !== undefined && <div>{memoryText(d)}</div>}
           {prefs.length > 0 && <ul className="mem-list">{prefs.map((p) => <li key={p.id}>{p.title}</li>)}</ul>}
           {notes.length > 0 && (
             <ul className="mem-list">

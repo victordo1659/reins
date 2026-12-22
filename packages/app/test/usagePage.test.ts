@@ -22,7 +22,7 @@ const report = (o: Partial<UsageReport> = {}): UsageReport => ({
   chatCount: 2, unsure: 0, unread: 0, ...o,
 });
 const chats = { c1: { id: 'c1', rows: [], explicitTitle: 'Fix the shop' } as unknown as Sess };
-const props = (state: UsageState, o: Record<string, unknown> = {}) => ({ state, days: state.days, chats, now: 0, onDays: () => {}, onRetry: () => {}, onOpen: () => {}, ...o });
+const props = (state: UsageState, o: Record<string, unknown> = {}) => ({ state, days: state.days, chats, now: 0, onDays: () => {}, onRetry: () => {}, onOpen: () => {}, onBack: () => {}, ...o });
 const draw = (state: UsageState) => renderToStaticMarkup(createElement(UsageView, props(state)));
 const words = (h: string) => h.replace(/<button[^>]*aria-pressed[^>]*>[^<]*<\/button>/g, '').replace(/<[^>]+>/g, ' ');
 

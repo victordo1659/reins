@@ -145,9 +145,8 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
           <div className="mset-fields">{TIDY.map(numberField)}</div>
         </>
       )}>
-      <div className="mset-head">
+      <div className="memp-card">
         <label><input type="checkbox" checked={view.on} onChange={(e) => void save('memory.on', e.target.checked)} /> Remember and recall for me</label>
-        {!view.on && <span className="hint">Off</span>}
       </div>
       {problem && <p className="ferr" role="alert">{problem}</p>}
       {view.on && (

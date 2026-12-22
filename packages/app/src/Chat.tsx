@@ -17,8 +17,11 @@ import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
 import { RunLine, stopSession } from './RunLine.js';
+import { RunStrip } from './RunStrip.js';
 import { EDIT_MESSAGE, say } from './appEvents.js';
-import { didNotStart, runView, thinkingHeads, thinkingNow } from './runState.js';
+import { didNotStart, thinkingHeads, thinkingNow } from './runState.js';
+import { runOf } from './agents.js';
+import type { ParallelView } from './parallel.js';
 import { TextTab } from './TextTab.js';
 import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
 import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
@@ -66,11 +69,15 @@ function FileView({ sess, file, onBack }: { sess: Sess; file: string; onBack: ()
 /** The Edit event: the text goes to the box of chat `id` only. */
 export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
 
-export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, focused = true, jump }: {
+export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, files, focused = true, jump }: {
+  /** The title bar's Files button (the folder's tree beside the chat). */
+  files?: { open: boolean; toggle: () => void };
   /** A search hit to show: the row `seq` comes into view and takes the focus; `n` changes on every ask, so the same row shows again. */
   jump?: { seq: number; n: number };
   /** Only the focused pane's chat stops on Esc and takes the focus. */
   focused?: boolean;
+  /** The parallel runs the app has read; the strip lists the ones this chat started. */
+  runs?: ParallelView[];
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
@@ -86,7 +93,11 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
 }) {
   const base = `/api/sessions/${sess.id}`;
   const log = useRef<HTMLDivElement>(null);
-  const [stick, setStick] = useState(true);
+  // Live: the log follows its end. Only the person leaves it (a scroll up, a jump elsewhere in the log), never a height that changes by itself.
+  // A ref, not state: the size observer must see the newest value in the same frame.
+  const stick = useRef(true);
+  const lastTop = useRef(0);
+  const lastHeight = useRef(0);
   const [fresh, setFresh] = useState(false);
   // the Playbook tab comes back to the view it was left on: Visual or Code
   const lastView = useRef<Exclude<Tab, 'chat'>>(restore?.tab && restore.tab !== 'chat' ? restore.tab : 'blocks');
@@ -136,7 +147,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)),
     replied: hasReplied(sess.rows),
   });
-  const run = useMemo(() => runView(sess), [sess]);
+  const run = runOf(sess);
   const f = useMemo(() => feed(rows, run, new Set(sess.open), busy), [rows, run, sess.open, busy]);
   // Send was pressed and nothing has come back yet: the working line shows now. ponytail: a 10 s cap, not a request id; fine while one Send is in flight (Composer `sending`).
   const [sent, setSent] = useState<{ seq: number; at: number }>();
@@ -152,7 +163,9 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   // the Auto-approve switch shows the wanted value until the server says otherwise (any change of the server value, or a failed save, clears it)
   const [want, setWant] = useState<boolean>();
   useEffect(() => setWant(undefined), [autoApprove]);
-  const sentAt = pending.length && !run.live ? pending[0]!.at : sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
+  // worked out in this draw too: the effect above runs after the paint, which would show a message both as its row and as "Sending"
+  const waiting = settle(pending, sess.rows, sess.lastSeq, !busy);
+  const sentAt = waiting.length && !run.live ? waiting[0]!.at :sent && sess.lastSeq === sent.seq && !run.live ? sent.at : undefined;
   // only the head of a thinking burst draws; it says "thinking…" while it is the newest engine row of a busy session
   const thinking = useMemo(() => { const now = thinkingNow(sess.rows); return { heads: thinkingHeads(sess.rows), ...(busy && now ? { now: now.seq } : {}) }; }, [sess]);
 
@@ -221,7 +234,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   };
   // Show in Chat: the newest run's last knot of that step opens and takes the focus
   const onChat = (step?: string) => {
-    if (step === undefined) { setStick(true); setFresh(false); }
+    if (step === undefined) setStick(true);
     const strand = f.pieces.find((p) => p.type === 'run' && p.newest);
     const k = step === undefined || strand?.type !== 'run' ? undefined : strand.items.flatMap((i) => ('knot' in i ? [i.knot] : [])).filter((x) => x.step === step).at(-1);
     if (k) {
@@ -235,7 +248,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   useEffect(() => {
     if (!focus || tab !== 'chat') return;
     const el = log.current?.querySelector<HTMLElement>(`[data-knot="${CSS.escape(focus.key)}"] .sx-kbtn`);
-    el?.scrollIntoView({ block: 'start' });
+    showAt(el, 'start');
     el?.focus({ preventScroll: true });
     setFocus(undefined);
   }, [focus?.n, tab]);
@@ -245,77 +258,139 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     if (!asked || tab !== 'chat') return;
     const q = run.open[0]?.data as { id?: string } | undefined;
     const el = q?.id === undefined ? undefined : log.current?.querySelector<HTMLElement>(`[data-qid="${CSS.escape(q.id)}"] button`);
-    el?.scrollIntoView({ block: 'nearest' });
+    showAt(el, 'nearest');
     el?.focus({ preventScroll: true });
     setAsked(0);
   }, [asked, tab]);
 
-  // A search hit: its knot opens, then on the next frame the row comes to the middle, takes the focus and shows the outline for 2 s.
+  // A search hit: its knot or folded turn opens; once that is drawn, on the next frame the row comes to the middle, takes the focus and shows the outline for 2 s.
+  const [hit, setHit] = useState<{ seq: number }>(); // set with `open`, so its effect runs with the row already in the page
   useEffect(() => {
     if (!jump || tab !== 'chat') return;
     const k = knotOf(f, jump.seq);
     if (k) setOpen((o) => ({ ...o, [k.key]: true }));
+    setHit({ seq: jump.seq });
+  }, [jump?.n, tab]);
+  useEffect(() => {
+    if (!hit) return;
     let off: ReturnType<typeof setTimeout> | undefined;
     let el: HTMLElement | null | undefined;
     const frame = requestAnimationFrame(() => {
-      el = log.current?.querySelector<HTMLElement>(`[data-seq="${jump.seq}"]`);
+      el = log.current?.querySelector<HTMLElement>(`[data-seq="${hit.seq}"]`);
       if (!el) return;
-      el.scrollIntoView({ block: 'center' });
+      showAt(el, 'center');
       el.tabIndex = -1;
       el.focus({ preventScroll: true });
       el.classList.add('sx-hit');
       off = setTimeout(() => el?.classList.remove('sx-hit'), 2000);
     });
     return () => { cancelAnimationFrame(frame); clearTimeout(off); };
-  }, [jump?.n, tab]);
+  }, [hit]);
 
-  const lastTop = useRef(0);
-  useLayoutEffect(() => {
+  // While live the browser's scroll anchoring is off: it would move the log up when a block above takes its real size
+  // (`content-visibility` guesses 120 px until a turn is drawn), and the log would no longer be at its end.
+  function setStick(on: boolean) {
+    stick.current = on;
+    if (log.current) log.current.style.overflowAnchor = on ? 'none' : '';
+    if (on) setFresh(false);
+  }
+  function toEnd() {
     const el = log.current;
     if (!el) return;
-    if (stick) el.scrollTop = el.scrollHeight;
+    setStick(true);
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+    lastHeight.current = el.scrollHeight;
+  }
+  /** A row the person asked for comes into view: that leaves live, unless it is at the very end. */
+  function showAt(row: HTMLElement | null | undefined, block: ScrollLogicalPosition) {
+    const el = log.current;
+    if (!el || !row) return;
+    setStick(false);
+    hand.current = false;
+    row.scrollIntoView({ block });
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 2) setStick(true);
+  }
+  const inLog = tab === 'chat' && changes == null && shownFile == null;
+  useLayoutEffect(() => {
+    if (stick.current) toEnd();
     else setFresh(true);
-  }, [sess.rows.length, tab]);
+  }, [sess.rows.length, inLog]);
+
+  // A scroll position can rise without the person: a turn above takes its real size. So a rise counts as "scrolled down" only after
+  // their own move down: the wheel, a key, a finger, or a press on the scroll bar.
+  const hand = useRef(false);
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    let y = 0;
+    const wheel = (e: WheelEvent) => { if (e.deltaY) hand.current = e.deltaY > 0; };
+    const key = (e: KeyboardEvent) => {
+      if (e.target !== document.body && !el.contains(e.target as Node)) return;
+      if (['ArrowDown', 'PageDown', 'End'].includes(e.key) || (e.key === ' ' && !e.shiftKey)) hand.current = true;
+      else if (['ArrowUp', 'PageUp', 'Home', ' '].includes(e.key)) hand.current = false;
+    };
+    const touch = (e: TouchEvent) => { y = e.touches[0]!.clientY; };
+    const drag = (e: TouchEvent) => { const at = e.touches[0]!.clientY; if (at !== y) hand.current = at < y; y = at; };
+    const bar = (e: PointerEvent) => { if (e.target === el && e.offsetX >= el.clientWidth) hand.current = true; };
+    el.addEventListener('wheel', wheel, { passive: true });
+    el.addEventListener('touchstart', touch, { passive: true });
+    el.addEventListener('touchmove', drag, { passive: true });
+    el.addEventListener('pointerdown', bar);
+    window.addEventListener('keydown', key);
+    return () => {
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('touchstart', touch);
+      el.removeEventListener('touchmove', drag);
+      el.removeEventListener('pointerdown', bar);
+      window.removeEventListener('keydown', key);
+    };
+  }, [inLog, tab]);
+
+  // A fold the person opened may fit at the end: then the log stays live.
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (el && !stick.current && el.scrollHeight - el.scrollTop - el.clientHeight < 2) setStick(true);
+  }, [open]);
 
   useLayoutEffect(() => {
     const el = log.current;
     const content = el?.querySelector('.sx-rein');
     if (!el || !content) return;
-    // Follow growth when the log was at the bottom just before it (the old height against the scroll now), not by the stick flag: a scroll
-    // event fired while content grows can clear that flag with the log still at the bottom (seen on Linux CI under load).
-    let height = el.scrollHeight;
-    const observer = new ResizeObserver(() => {
-      if (height - el.scrollTop - el.clientHeight < 40) el.scrollTop = el.scrollHeight;
-      height = el.scrollHeight;
-    });
+    const observer = new ResizeObserver(() => { if (stick.current) toEnd(); });
     for (const c of el.children) observer.observe(c);   // the content and the now bar above it: either one changing moves the bottom
     observer.observe(el);
     return () => observer.disconnect();
-  }, [tab, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
+  }, [inLog, sess.rows.length]);   // the content node may not exist until the rows arrive (a reload), so look again when they do
 
   if (changes != null && tab === 'chat') return <ChangesView sess={sess} jobs={jobs} pick={changes} onPick={(c) => onChanges?.(c)} onBack={() => onChanges?.(null)} />;
   if (shownFile != null && tab === 'chat') return <FileView sess={sess} file={shownFile} onBack={() => onFile?.(null)} />;
   return (
     <main className="chat">
-      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
+      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} {...(files ? { files } : {})} run={runFile} compress={cb} onRename={onRename}
         onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed pending={pending} {...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
-            onToggle={(key, next) => setOpen((o) => ({ ...o, [key]: next }))} onBlock={toBlock}
+          <Feed pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+            onToggle={(key, next) => { if (next) setStick(false); setOpen((o) => ({ ...o, [key]: next })); }} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
-              const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-              // Only a scroll up leaves live: content that grows (a tool opened, a row above taking its real size) also fires scroll events, away from the bottom.
-              const up = el.scrollTop < lastTop.current - 1;
+              const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+              const up = el.scrollTop < lastTop.current - 1, down = el.scrollTop > lastTop.current;
+              // A scroll down also reaches live at the end as it was at the last scroll: while text grows, the end runs away from the hand.
+              const reached = down && hand.current && (gap < 40|| el.scrollTop + el.clientHeight >= lastHeight.current - 40);
               lastTop.current = el.scrollTop;
-              if (bottom) { setStick(true); setFresh(false); } else if (up) setStick(false);
+              lastHeight.current = el.scrollHeight;
+              if (gap < 2) setStick(true);
+              else if (reached) toEnd();
+              else if (up) setStick(false);
             }} />
-          {fresh && <button className="pill" onClick={() => { setStick(true); setFresh(false); log.current!.scrollTop = log.current!.scrollHeight; }}>Jump to live ↓</button>}
+          {fresh && <button className="pill" onClick={toEnd}>Jump to live ↓</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {untouched && pending.length === 0 && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
+          <RunStrip sess={sess} run={run} runs={runs}onPlaybook={() => onTab(lastView.current)} />
           <Composer key={sess.id} id={sess.id} focused={focused} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
             onSend={(text, media) => {

@@ -19,6 +19,9 @@ export const brief = (usd: number, unknown?: boolean): string =>
 /** `costWords` on `brief`. */
 export const briefWords = (usd: number, unknown?: boolean): string => (unknown && usd !== 0 ? `about ${brief(usd)} so far, final cost unknown` : brief(usd, unknown));
 
+/** `briefWords` for a list row or a head line, where nothing spent is not worth saying. */
+export const spentWords = (usd: number, unknown?: boolean): string => (usd === 0 && !unknown ? '' : briefWords(usd, unknown));
+
 /** What a row says where a reply's cost is not known and there is no figure at all. */
 export const UNKNOWN_COST = 'cost not reported';
 

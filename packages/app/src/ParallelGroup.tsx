@@ -5,7 +5,7 @@ import { get } from './api.js';
 import { clock } from './liveLog.js';
 import { PHASE_BADGE, canRerun, countWords, rerunTask, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
-import { money } from './unknown.js';
+import { brief } from './unknown.js';
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
@@ -62,7 +62,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
               const note = taskNote(g.run.job!.tasks[i]!);
               return <p key={l} className="counts">{showText(l)}{note && <span className="trole"> {showText(note)}</span>}{canRerun(g.run, name, g.sessions) && <RerunButton runId={g.run.id} name={name} />}</p>;
             })}
-            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${money(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
+            <p className={g.over ? 'cost over' : 'cost'}>{`${g.costUnknown ? 'at least ' : ''}${brief(g.cost)}${g.cap !== undefined ? ` of ${usd(g.cap)}` : ''}`}</p>
             {Object.values(c).some(Boolean) && (
               <div className="actions">
                 {c.stop && <button onClick={() => { if (window.confirm(`Stop all ${g.sessions.length} tasks? Their worktrees are kept.`)) onStopAll(g.run.id); }}>Stop all</button>}

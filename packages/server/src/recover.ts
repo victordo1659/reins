@@ -52,11 +52,11 @@ export function recover(store: Store, past?: BgItem[], cut?: Cut[]): number {
     const open = new Map<unknown, LogRow>();
     const pair = (start: LogRow, end: { ts: number; d: Record<string, any> }) => {
       const s = data(start);
-      const { exit, why, cost, unknown } = end.d;
+      const { exit, why, cost, unknown, failed } = end.d;
       found.push({
         id: String(s.bg), sessionId: start.sessionId, kind: s.kind === 'helpers' ? 'helpers' : 'shell', name: String(s.name ?? ''),
         ...(s.command !== undefined ? { command: String(s.command) } : {}), cwd: String(s.cwd ?? ''), startedAt: start.ts, endedAt: end.ts,
-        ...(typeof exit === 'number' ? { exit } : {}), ...(why ? { why: String(why) } : {}), ...(typeof cost === 'number' ? { cost } : {}), ...(unknown ? { unknown: true } : {}),
+        ...(typeof exit === 'number' ? { exit } : {}), ...(why ? { why: String(why) } : {}), ...(typeof cost === 'number' ? { cost } : {}), ...(unknown ? { unknown: true } : {}), ...(failed ? { failed: true } : {}),
         lastLine: '', log: String(s.log ?? ''),
       });
     };

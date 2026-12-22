@@ -47,12 +47,12 @@ describe('app grouping of a parallel run', () => {
     expect(gs[1]!.sessions.map((s) => s.id)).toEqual(['c', 'a']);
   });
 
-  it('railGroups leaves grouped sessions out of folder groups and keeps a waiting one waiting', () => {
+  it('railGroups leaves grouped sessions out of folder groups, except while one waits (W53)', () => {
     const st = stateOf(sess('a', { cwd: '/w' }), sess('b', { cwd: '/w', status: 'waiting' }), sess('z', { cwd: '/w' }));
     const grouped = groupedIds([run({ tasks: [{ name: 'a', sessionId: 'a' }, { name: 'b', sessionId: 'b' }] })]);
     const r = railGroups(st, grouped);
-    expect(r.groups.flatMap((g) => g.sessions.map((s) => s.id))).toEqual(['z']);
+    expect(r.groups.flatMap((g) => g.sessions.map((s) => s.id)).sort()).toEqual(['b', 'z']);
     expect(r.waiting.map((s) => s.id)).toEqual(['b']);
-    expect(railGroups(st).groups[0]!.sessions).toHaveLength(2);
+    expect(railGroups(st).groups[0]!.sessions).toHaveLength(3);
   });
 });

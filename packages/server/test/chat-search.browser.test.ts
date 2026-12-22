@@ -50,14 +50,24 @@ describe.skipIf(skip)('search hits in the command bar (W46 T6)', () => {
     store.appendLog(b, { type: 'engine', data: { type: 'text', text: 'otters are fine' } });
     store.appendLog(b, { type: 'engine', data: { type: 'tool_call', text: 'otter', input: { cmd: 'otter' } } });
 
+    // a finished turn whose early words are folded with its work; written before the page loads (the store does not push)
+    const c = (await call('POST', '/api/sessions', { cwd, engine: 'claude-sub' })).id;
+    await call('POST', `/api/sessions/${c}/settings`, { title: 'Charlie chat' });
+    const add = (type: string, data: unknown) => store!.appendLog(c, { type, data }).seq;
+    add('message', { role: 'user', text: 'look around' });
+    const hidden = add('engine', { type: 'text', text: 'a quiet heron' });
+    add('engine', { type: 'tool_call', id: 't1', tool: 'Read', input: { path: 'x' } });
+    add('engine', { type: 'tool_result', id: 't1', tool: 'Read', output: 'ok' });
+    add('engine', { type: 'text', text: 'all done' });
+    add('turn_ended', {});
+
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     const asked: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('request', (r) => { if (r.url().includes('/api/search')) asked.push(r.url()); });
+    page.on('pageerror', (e) => errors.push(e.message));    page.on('request', (r) => { if (r.url().includes('/api/search')) asked.push(r.url()); });
     await page.goto(srv.url);
     await page.evaluate(`location.hash = 's=${b}&v=sessions'`);
     await page.reload();
@@ -74,6 +84,16 @@ describe.skipIf(skip)('search hits in the command bar (W46 T6)', () => {
     await search.fill('otter');
     await expect.poll(() => lines.count()).toBe(2);
     expect(await lines.allInnerTexts()).toEqual(expect.arrayContaining([expect.stringContaining('Alpha chat . you'), expect.stringContaining('Bravo chat . AI')]));
+
+    // 1b. W53: a hit among a finished turn's folded work opens the fold and takes the focus
+    await search.fill('heron');
+    await expect.poll(() => lines.count()).toBe(1);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('data-seq') ?? ''`)).toBe(String(hidden));
+    expect(await page.getByRole('button', { name: /^Worked for / }).getAttribute('aria-expanded')).toBe('true');
+    await page.keyboard.press('Control+k');
+    await search.fill('otter');
+    await expect.poll(() => lines.count()).toBe(2);
 
     // 2. Enter on A's line: A opens, the row is in view, outlined and focused
     const mine = lines.filter({ hasText: 'Alpha chat' });

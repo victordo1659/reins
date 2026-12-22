@@ -9,12 +9,16 @@ export type ParallelPhase = 'setup' | 'running' | 'merging' | 'gating' | 'done' 
 export interface ParallelView {
   id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: Array<{ name: string; sessionId: string }>;
   phase?: ParallelPhase;
+  /** Every task's chat is done and no merge goes. */
+  ended?: boolean;
   /** Names of tasks that never started (D26); Resume all re-runs them. */
   unstarted?: string[];
   /** Wave runs: task name to the names it waits on. */
   waits?: Record<string, string[]>;
   job?: {
     repo: string; branch: string; head: string; folder: string;
+    /** The chat that started the run, when a chat did. */
+    owner?: string;
     install?: string; gate?: string; gateRetry?: string; reports?: string;
     tasks: Array<{ name: string; branch: string; dir: string; playbook: string; model?: string; effort?: string }>;
     words: string; merged: string[]; notMerged: Array<{ name: string; why: string }>;

@@ -282,9 +282,10 @@ describe('selectors', () => {
     const st = fold([...mk('a', 'D:\\p\\one', 10), ...mk('b', 'D:\\p\\two', 30), ...mk('c', '/x/one', 20), ...mk('d', 'D:\\p\\one', 40, 'waiting')]);
     const g = railGroups(st);
     expect(g.waiting.map((s) => s.id)).toEqual(['d']);
-    expect(g.groups.map((x) => x.name)).toEqual(['two', 'one', 'one']);
-    expect(g.groups.map((x) => x.cwd)).toEqual(['D:\\p\\two', '/x/one', 'D:\\p\\one']);
-    expect(g.groups[2]!.sessions.map((s) => s.id)).toEqual(['a']);
+    // W53: a waiting chat stays in its folder
+    expect(g.groups.map((x) => x.name)).toEqual(['one', 'two', 'one']);
+    expect(g.groups.map((x) => x.cwd)).toEqual(['D:\\p\\one', 'D:\\p\\two', '/x/one']);
+    expect(g.groups[0]!.sessions.map((s) => s.id)).toEqual(['d', 'a']);
     expect(pageTitle(st)).toBe('(1) waiting · Reins');
   });
 

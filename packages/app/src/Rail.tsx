@@ -1,6 +1,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { chatItems, useRowMenu } from './ContextMenu.js';
 import type { Recent } from './FrontDoor.js';
+import { Face } from './Face.js';
 import { Icon } from './icons.js';
 import { groupedIds, type ParallelView } from './parallel.js';
 import { railGroups, title, type Sess, type State } from './state.js';
@@ -23,29 +24,34 @@ function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) =>
 }
 
 function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu, onDrag }: { onDrag?: (id: string, e: PointerEvent) => void; s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
+  const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];
   return (
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
         <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
-          <span className={`dot ${s.status}`} title={s.status} role="img" aria-label={s.status} />
+          <Face id={s.id} dot={`dot ${s.status}`} label={s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
           {Object.keys(s.bg ?? {}).length > 0 && <span className="bgmark" title="Background work running">{Object.keys(s.bg!).length} bg</span>}
-          <span className="ago">{ago(s.lastTs)}</span>
+          <span className={tone ? `ago ${tone}` : 'ago'}>{state}</span>
         </button>
       )}
     </li>
   );
 }
 
-export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [], onDrag }: {
+export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [], onDrag, onStartPage }: {
+  /** The front door, from the menu beside New chat. */
+  onStartPage?: () => void;
   /** Called on a left-button press on a chat; the caller tracks the drag into a pane. */
   onDrag?: (id: string, e: PointerEvent) => void;
   state: State; selected: string | null; onSelect: (id: string) => void; onNew: () => void; onPlus: (cwd: string) => void; onSearch?: () => void;
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[]; recent?: Recent[];
 }) {
-  const { waiting, groups, archived } = railGroups(state, groupedIds(parallel));
+  const { groups, archived } = railGroups(state, groupedIds(parallel));
+  // a scheduled chat that waits for you is not tucked into the closed fold
+  const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
   const menu = useRowMenu();
   // Right-click, Shift+F10 or the menu key on a row. After a delete the focus goes to the next visible row, else the one before, else New chat.
   const onMenu = (s: Sess) => (e: MouseEvent<HTMLElement>) => {
@@ -53,20 +59,21 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
     const after = () => { const rows = [...nav.querySelectorAll<HTMLElement>('.item')].filter((b) => b.offsetParent), i = rows.findIndex((b) => b === mine); return rows[i + 1] ?? rows[i - 1] ?? nav.querySelector<HTMLElement>('button[aria-label="New chat"]'); };
     menu.open(e, chatItems(s, [{ label: 'Rename', go: () => onRenaming(s.id) }], after));
   };
-  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting'} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} {...(onDrag ? { onDrag } : {})} />;
+  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting' && s.open.length > 1} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} {...(onDrag ? { onDrag } : {})} />;
   return (
     <nav className="rail" aria-label="Chats">
       {menu.node}
-      <div className="sidehead"><b>Chats</b><span className="grow" /><button className="ibtn" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }])}><Icon name="down" /></button></div>
-      {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
+      <div className="railhead">
+        <div className="sidehead"><button className="newchat" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /><span>New chat</span></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }, ...(onStartPage ? [{ label: 'Start page', go: onStartPage }] : [])])}><Icon name="down" /></button></div>
+        {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
+      </div>
       {pathBox}
-      {waiting.length === 0 && groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
-      {waiting.length > 0 && <ul className="waiting" aria-label="Waiting for you">{waiting.map(item)}</ul>}
+      {groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
           <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>
-          <ul>{g.sessions.filter((s) => !isScheduled(s)).map(item)}</ul>
-          {g.sessions.some(isScheduled) && <details className="sched"><summary>Scheduled ({g.sessions.filter(isScheduled).length})</summary><ul>{g.sessions.filter(isScheduled).map(item)}</ul></details>}
+          <ul>{g.sessions.filter((s) => !folded(s)).map(item)}</ul>
+          {g.sessions.some(folded) && <details className="sched"><summary>Scheduled ({g.sessions.filter(folded).length})</summary><ul>{g.sessions.filter(folded).map(item)}</ul></details>}
         </section>
       ))}
       {archived.length > 0 && <section className="group"><details className="sched"><summary>Archived ({archived.length})</summary><ul>{archived.map(item)}</ul></details></section>}

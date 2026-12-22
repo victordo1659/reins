@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HEAD, REIN } from './Horse.js';
 import { LogIn } from './LogIn.js';
+import { Card, ListRow, Page, PageHeader, PageSection } from './parts.js';
 import { folderName } from './state.js';
 import './front-door.css';
 
@@ -71,7 +72,7 @@ export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, 
   // The newest answer wins: a slow one for an older text is dropped. A refusal (not a folder yet) just shows nothing.
   useEffect(() => {
     let live = true;
-    if (!suggest || !path.trim()) { setSeen([]); return; }
+    if (!suggest || !path.trim() || typedPathRefusal(path)) { setSeen([]); return; }   // a share is never asked about
     suggest(path).then((r) => { if (live) setSeen(r); }, () => { if (live) setSeen([]); });
     return () => { live = false; };
   }, [path]);
@@ -85,43 +86,41 @@ export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, 
     try { await onUse(p.id); setChose(`New chats use ${p.label}.`); } catch (e) { setProblem((e as Error).message); }
   };
   return (
-    <main className="chat fdoor" aria-label="Front door">
-      <svg className="logo" viewBox="0 0 1024 1024" aria-hidden="true">
-        <path className="head" fillRule="evenodd" d={HEAD} />
-        <path className="rein" fillRule="evenodd" d={REIN} />
-      </svg>
-      <p className="fd-lead">Let the AI code without fear</p>
-      <ul className="fd-proofs">
-        <li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li>
-        <li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li>
-        <li>It asks you before it runs a command.</li>
-      </ul>
-      {(ai || chose) && (
-        <p className="fd-ai" role="status">
-          {chose || ai?.words}
-          {!chose && ai?.login && <LogIn id={ai.login} />}
-          {!chose && <button onClick={onSettings}>Open Settings</button>}
-          {!chose && ai?.use && <button onClick={() => void use(ai.use!)}>Use {ai.use.label} for new chats</button>}
-        </p>
-      )}
-      <button className="primary fd-open" onClick={onOpen}>Open a project folder</button>
-      {line}
-      <form className="fd-path" onSubmit={(e) => { e.preventDefault(); void open(path.trim()); }}>
-        <label>or type a path <input ref={boxRef} aria-label="Folder path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="D:\work\shop" /></label>
-        <button type="submit" disabled={!path.trim()}>Open</button>
-      </form>
-      {seen.length > 0 && <ul className="fd-suggest" aria-label="Folder suggestions">{seen.map((f) => <li key={f}><button type="button" onClick={() => { setPath(f + (f.includes('\\') ? '\\' : '/')); boxRef.current?.focus(); }}>{f}</button></li>)}</ul>}
-      {problem && <p className="fd-bad" role="alert">{problem}</p>}
-      {recent.length > 0 && (
-        <section aria-label="Recent folders">
-          <h2>Recent folders</h2>
-          <ul>
-            {recent.map((r) => (
-              <li key={r.cwd}><button className="fd-recent" onClick={() => void open(r.cwd)}><b>{r.name}</b><span>{r.cwd}</span><span>{r.words}</span></button></li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </main>
+    <Page label="Front door">
+      <div className="fdoor">
+        <svg className="logo" viewBox="0 0 1024 1024" aria-hidden="true">
+          <path className="head" fillRule="evenodd" d={HEAD} />
+          <path className="rein" fillRule="evenodd" d={REIN} />
+        </svg>
+        <PageHeader title="Let the AI code without fear" actions={<button className="primary fd-open" onClick={onOpen}>Open a project folder</button>} />
+        <ul className="fd-proofs">
+          <li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li>
+          <li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li>
+          <li>It asks you before it runs a command.</li>
+        </ul>
+        {(ai || chose) && (
+          <p className="fd-ai" role="status">
+            {chose || ai?.words}
+            {!chose && ai?.login && <LogIn id={ai.login} />}
+            {!chose && <button onClick={onSettings}>Open Settings</button>}
+            {!chose && ai?.use && <button onClick={() => void use(ai.use!)}>Use {ai.use.label} for new chats</button>}
+          </p>
+        )}
+        {line}
+        <form className="fd-path" onSubmit={(e) => { e.preventDefault(); void open(path.trim()); }}>
+          <label>or type a path <input ref={boxRef} aria-label="Folder path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="D:\work\shop" /></label>
+          <button type="submit" disabled={!path.trim()}>Open</button>
+        </form>
+        {seen.length > 0 && <ul className="fd-suggest" aria-label="Folder suggestions">{seen.map((f) => <li key={f}><button type="button" onClick={() => { setPath(f + (f.includes('\\') ? '\\' : '/')); boxRef.current?.focus(); }}>{f}</button></li>)}</ul>}
+        {problem && <p className="fd-bad" role="alert">{problem}</p>}
+        {recent.length > 0 && (
+          <PageSection title="Recent folders">
+            <Card list>
+              {recent.map((r) => <ListRow key={r.cwd} label={r.name} line={r.cwd} end={r.words} onOpen={() => void open(r.cwd)} />)}
+            </Card>
+          </PageSection>
+        )}
+      </div>
+    </Page>
   );
 }

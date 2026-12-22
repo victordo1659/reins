@@ -90,7 +90,6 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     await shot('03-board-money');
 
     // 4. a new chat in the same folder, from the Chats list, keeps Haiku and Low; the page and the server agree
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Chats', exact: true }).click();
     const before = store.listSessions().length;
     await page.getByRole('button', { name: `New chat in ${path.basename(dir)}`, exact: true }).click();
     await expect.poll(() => store!.listSessions().length).toBe(before + 1);

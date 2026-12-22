@@ -5,6 +5,8 @@ export const SAY = 'reins:say';
 export const EDIT_MESSAGE = 'reins:edit-message';
 /** A `CustomEvent<string>`: the id of a chat that was archived or deleted. */
 export const CHAT_GONE = 'reins:chat-gone';
+/** A `CustomEvent<string>`: show this parallel run on the Agents board. */
+export const OPEN_RUN = 'reins:open-run';
 
 export interface Say { text: string; calm?: boolean; action?: { label: string; run: () => void } }
 

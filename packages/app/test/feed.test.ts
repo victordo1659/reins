@@ -49,7 +49,7 @@ describe('feed: plain thread', () => {
     ]);
     const k = (f.pieces[1] as Extract<Piece, { type: 'turn' }>).knot;
     expect(k.start).toBe(21_030);
-    expect(knotLine(k)).toBe('Reply 1 · done · 10 s · $0.0100');
+    expect(knotLine(k)).toBe('Reply 1 · done · 10 s · $0.010');
   });
 
   it('counts turns, and an engine row with no message before it opens one', () => {
@@ -232,7 +232,8 @@ describe('feed: strands and knots', () => {
     expect(k2.asking).toBe(false);
     expect(isOpen(k2, false)).toBe(false);
     expect(isOpen(knots(lone(answered))[0]!, undefined)).toBe(false);
-    expect(isOpen(knot({ type: 'turn', state: 'done' }), false)).toBe(true);
+    expect(isOpen(knot({ type: 'turn', state: 'done' }), false)).toBe(false);   // a finished turn folds its work
+    expect(isOpen(knot({ type: 'turn', state: 'stopped' }), false)).toBe(true);
     expect(isOpen(knot({ state: 'failed' }), undefined)).toBe(true);
     expect(isOpen(knot({ state: 'done' }), true)).toBe(true);
   });
@@ -316,7 +317,7 @@ describe('feed: words', () => {
     expect(knotLine(knot({ end: 65_000, cost: 0, tools: { count: 0 }, state: 'failed' }))).toBe('plan · failed · 1m 05s');
     expect(knotLine(knot({ pass: 2 }))).toBe('plan · done in 12 s · $0.0641 · used Read · 2nd time');
     expect(knotLine(knot({ state: 'running', end: undefined, cost: 0, tools: { count: 0 } }))).toBe('plan · running');
-    expect(knotLine(knot({ type: 'turn', title: 'Reply 1', step: undefined, cost: 0.0641 }))).toBe('Reply 1 · done · 12 s · $0.0641');
+    expect(knotLine(knot({ type: 'turn', title: 'Reply 1', step: undefined, cost: 0.0641 }))).toBe('Reply 1 · done · 12 s · $0.064');
   });
 
   it('knotName carries the id when the title differs, the earlier-run suffix, and is unique inside a strand', () => {
@@ -473,7 +474,7 @@ describe('W50: tool answers, stop, pending, restore wait', () => {
     const f = run([msg(0), call('c1', 1000), at(8000, plain('turn_ended', { text: '', cost: 0.01, stopped: true })), at(9000, plain('status', { status: 'idle' })), at(9500, plain('turn_ended', { text: '', by: 'review', unknown: true }))]);
     expect(f.pieces.map((p) => p.type)).toEqual(['note', 'turn']);
     expect(turn(f).state).toBe('stopped');
-    expect(knotLine(turn(f))).toBe('Reply 1 · stopped · 8 s · $0.0100');
+    expect(knotLine(turn(f))).toBe('Reply 1 · stopped · 8 s · $0.010');
   });
   it('the review\'s own engine rows (a step, no run) open no turn that its cost row could never close', () => {
     reset();

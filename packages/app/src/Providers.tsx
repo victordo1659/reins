@@ -176,7 +176,7 @@ const removeWords = (row: KindRow) => `Remove ${row.label}? ${!row.bundled && ro
  * One row of either list: a provider, or a protocol and other mods. `used` = labels of the installed providers that need this mod; `next` = the provider new chats will use if this one is removed. Edit shows only when `edit` is given.
  * `pane`: only the actions and their answers, with no row around them (the Marketplace's detail pane draws the rest).
  */
-export function Row({ row, used, reload, edit, customize, served, pane, next }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; pane?: boolean; next?: string }) {
+export function Row({ row, used, reload, edit, customize, served, pane, next, noRemove }: { row: KindRow; used: string[]; reload: () => Promise<void>; edit?: (r: ModRow) => void; customize?: (file: string) => void; served?: Served; pane?: boolean; next?: string; noRemove?: boolean }) {
   const info = rowInfo(row, served, used);
   const provider = isProvider(row);
   const [msg, setMsg] = useState('');
@@ -232,7 +232,7 @@ export function Row({ row, used, reload, edit, customize, served, pane, next }: 
     !row.bundled && ['Export', () => void exportIt()],
     info.canReinstall && ['Re-install', () => void run(() => post(url(row.id, '/reinstall')))],
   ] as const).filter((x) => !!x) as Array<[string, () => unknown]>;
-  const removable = info.canRemove && !sure;
+  const removable = info.canRemove && !sure && !noRemove;
   const removeLabel = row.replaces === 'bundled' ? 'Remove my copy' : 'Remove';
   const hints = (
     <>

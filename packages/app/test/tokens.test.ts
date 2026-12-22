@@ -67,8 +67,8 @@ describe('themes', () => {
   it('--ink is button ink, never text: no rule colours text with it', () => {
     expect(css).not.toMatch(/[^-]color:\s*var\(--ink\)/);
   });
-  it('the accent has an allowed set: the logo, the rein bar, the context meter, a learned line, the horse, the canvas start', () => {
-    const allowed = [/(^| )\.logo\b/, /^\.activity \.ibtn\[aria-pressed='true'\]::before$/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/];
+  it('the accent has an allowed set: the logo, the rein bar, the context meter, a learned line, the horse, the canvas start, the chosen tab and place', () => {
+    const allowed = [/(^| )\.logo\b/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/, /^\.emptyhorse \.rein$/, /^\.ptabs button\[aria-selected='true'\]$/, /^\.side \.places \.item\[aria-pressed='true'\] \.ico$/];
     const users = Object.entries(sheets()).flatMap(([file, text]) => rules(bare(text)).filter((r) => !isToken(file, r) && /var\(--(accent|brand)\s*[),]/.test(r.body)).map((r) => r.sel));
     expect(users.length).toBeGreaterThan(0);
     expect(users.filter((sel) => !allowed.some((a) => a.test(sel)))).toEqual([]);
@@ -101,6 +101,41 @@ describe('contrast', () => {
       for (const k of ['--soft', '--hard', '--gate', '--loop', '--verify', '--mem', '--hand', '--mine']) expect(ratio(t.get(k)!, t.get('--main')!), k).toBeGreaterThanOrEqual(3);
     });
   }
+});
+
+describe('W53 sizes', () => {
+  const sheet = bare(read('tokens.css')), at = sheet.indexOf('@media (min-width: 1500px)'), end = sheet.indexOf(":root, [data-theme='dark']");
+  const tokens = (text: string) => new Map([...rules(text).filter((r) => r.sel === ':root').map((r) => r.body).join(';').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((d) => [d[1]!, d[2]!.trim()] as const));
+  const root = tokens(sheet.slice(0, at)), big = tokens(sheet.slice(at, end));
+  it('are the bigger ones', () => {
+    const want: Record<string, string> = {
+      '--fs-meta': '13px', '--lh-meta': '18px', '--fs-sm': '14px', '--lh-sm': '20px', '--fs-ui': '15px', '--lh-ui': '22px', '--fs-read': '16px', '--lh-read': '26px',
+      '--fs-title': '22px', '--lh-title': '30px', '--fs-page': '38px', '--lh-page': '46px', '--row': '36px', '--ctl': '36px', '--ctl-sm': '32px',
+      '--r-key': '6px', '--r-ctl': '10px', '--r-card': '16px', '--r-panel': '20px', '--w-col': '880px', '--w-wide': '1200px', '--w-list': '240px',
+      '--w-side': '272px', '--w-bar': '56px',
+    };
+    for (const [k, v] of Object.entries(want)) expect(root.get(k), k).toBe(v);
+  });
+  it('a big window gets bigger text, rows, corners and pages', () => {
+    expect(big.size).toBeGreaterThan(20);
+    for (const [k, v] of big) expect(parseFloat(v), k).toBeGreaterThan(parseFloat(root.get(k)!));
+    expect(parseFloat(big.get('--fs-ui')!)).toBeGreaterThanOrEqual(18);
+  });
+  // The blocks of the canvas are a fixed 252 x 80, so the canvas keeps the sizes they were drawn for.
+  it('the canvas keeps the five old type sizes', () => {
+    const body = rules(bare(read('playbook.css'))).filter((r) => r.sel === '.canvaswrap').map((r) => r.body).join(';');
+    for (const d of ['--fs-meta: 12px', '--lh-meta: 16px', '--fs-sm: 13px', '--lh-sm: 20px', '--fs-ui: 14px', '--lh-ui: 20px', '--fs-read: 15px', '--lh-read: 24px', '--fs-title: 20px', '--lh-title: 28px']) expect(body, d).toContain(`${d};`);
+    expect(body).toContain('font-size: var(--fs-ui)');   // what inherits from body is re-read here
+    expect(body).toContain('line-height: var(--lh-ui)');
+  });
+  // The sidebar sits on --bg, where light --t3 is under 4.5: its small text is --t2.
+  it('no sidebar rule in app.css colours text with --t3', () => {
+    const side = /(^|[\s,>+~(])\.(rail|sidehead|search|group|plus|item|ago|dim|side|places|brand|strip|newchat|pathbox|parallelstart)(?![\w-])/;
+    const mine = rules(bare(read('app.css'))).filter((r) => side.test(r.sel));
+    expect(mine.length).toBeGreaterThan(10);
+    expect(mine.filter((r) => /(^|[;{\s])color:\s*var\(--t3\)/.test(r.body)).map((r) => r.sel)).toEqual([]);
+    expect(mine.find((r) => r.sel === '.search kbd')?.body).toMatch(/color:\s*var\(--t2\)/);   // the key hint would take kbd's --t3
+  });
 });
 
 // Every stylesheet of the app, not only app.css: a new component brings its own .css (plan D22). Raw text, so the marker can be read.
