@@ -1,0 +1,13 @@
+{
+  "reins": 1,
+  "id": "cua-driver",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Computer (Cua Driver)",
+  "description": "Use the apps on this computer (Windows) through Cua Driver, made by Cua (MIT). Adding it downloads 33 MB from GitHub. While it is on it replaces the built-in computer tool",
+  "main": "index.js",
+  "optIn": true,
+  "order": 112,
+  "provides": { "tools": ["computer"] },
+  "triggers": { "computer": ["computer", "desktop", "mouse", "click on", "notepad", "open the app", "screenshot of my screen"] }
+}

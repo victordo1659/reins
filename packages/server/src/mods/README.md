@@ -576,6 +576,13 @@ The owner's rules live in `rules.json` in the Reins home and are edited on Setti
 - Playbook command steps and conditions are not tool calls, so no rule checks them. `reins run` gets no rule words in its prompt.
 - A path rule does not read paths inside a shell command, and does not see files under a folder that Glob or Grep is given.
 
+### Opt-in mods and the Reins home
+
+| Name | Rule |
+|---|---|
+| `optIn` | Manifest field, `true` or left out. Bundled mods only, never with `required`. The mod is off until Add (Settings > Mods, or `reins mods add <id>`), which writes `+<id>` to `disabled-mods.json`; Remove takes it out. While on, it may cover a bundled mod's tool that its own `provides.tools` lists. Remove it, or let it fail to load, and that tool is back. |
+| `api.home` | The Reins folder (`~/.reins`), given to `activate(api)` for what a mod keeps between starts, such as a download. |
+
 ## Search mods
 
 A `search` mod is data only: one backend for `web_search`. The agent never picks the address, so it is not under the private-address rule below.
