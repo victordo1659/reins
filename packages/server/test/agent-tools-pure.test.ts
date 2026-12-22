@@ -310,6 +310,11 @@ describe('the agent tool specs', () => {
   it('readOnly is data on the three tools that only read or only write memory', () => {
     expect(AGENT_TOOL_SPECS.filter((t) => t.readOnly).map((t) => t.name).sort()).toEqual(['reins_find', 'reins_load', 'reins_memory']);
   });
+  it('the helper and parallel tools say what the guidance no longer says', () => {
+    expect(spec('reins_helpers').description).toContain('runs no commands');
+    expect(spec('reins_helpers').description).toContain('build files, module lists');
+    expect(spec('reins_parallel').description).toContain('Do not ask the user in the chat first');
+  });
   it('reins_skill is fixed, asks a card (not readOnly), and its description and schema stay within 1,500 characters', () => {
     const s = spec('reins_skill');
     expect(s.readOnly).toBeUndefined();

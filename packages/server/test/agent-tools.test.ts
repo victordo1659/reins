@@ -140,7 +140,7 @@ describe('the agent tools', () => {
     const w = await world([[turn(par())]], { auto: true });
     await w.say('go');
     expect(w.engines[0]!.opens[0]!.onAgentTool).toBeTypeOf('function');
-    expect(w.engines[0]!.opens[0]!.guidance).toContain('Do not ask the user in the chat');
+    expect(w.engines[0]!.opens[0]!.guidance).toContain('before you change any file');
     const fenced = await world([[turn(par())]]);
     await fenced.set({ approve: 'fence' });
     await fenced.say('go');
