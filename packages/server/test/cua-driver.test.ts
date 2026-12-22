@@ -240,7 +240,7 @@ describe('reading', () => {
   }, 30_000);
 
   it('keeps wide spaces in a title from looking like a new line', () => {
-    const card = words({ action: 'do', window: 1, steps: [{ tool: 'click', name: 'OK' }], foreground: false }, `Note　　   9. Click "Pay"`);
+    const card = words({ action: 'do', window: 1, steps: [{ tool: 'click', name: 'OK' }], foreground: false }, ['Note', String.fromCharCode(0x3000, 0x3000, 0xa0, 0x2003), ' 9. Click "Pay"'].join(''));
     expect(card.split('\n')[0]).toBe('In "Note 9. Click "Pay"", in the background:');
   });
 

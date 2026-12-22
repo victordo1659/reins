@@ -37,7 +37,7 @@ interface Watch { ready: Promise<void>; quit(): void }
 const chats = new Map<string, Chat>();
 // The driver's zoom is shared by every chat, so a `zoomed` point is only sent when this chat's zoom was the last one.
 // Kept by app (pid), which may be wider than the driver needs: it never lets another window's zoom through.
-const zooms = new Map<number, { chat: Chat; window: number; done: boolean }>();
+const zooms = new Map<number, { chat: Chat; window: number; ok: boolean }>();
 let driver: Driver | undefined;
 let watch: Watch | undefined;
 let holder: Chat | undefined;
@@ -152,7 +152,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     const mine: Chat = (c = { windows: new Map(), halts: 0, busy: 0 });
     chats.set(ctx.sessionId, mine);
     ctx.onClose(() => {
-      freeHold(mine);
+      if (mine.busy) halt(mine); else freeHold(mine);
       if (chats.get(ctx.sessionId) === mine) chats.delete(ctx.sessionId);
       if (chats.size === 0) { endDriver(); watch?.quit(); }
     });
@@ -233,7 +233,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     const ownZoom = () => {
       if (!zoomed) return;
       const z = zooms.get(win!.pid);
-      if (!z?.done || z.chat !== c || z.window !== call.window) throw new Error('Zoom this window again first: the last zoom of this app is not this chat\'s own zoom of it.');
+      if (!z?.ok || z.chat !== c || z.window !== call.window) throw new Error('Zoom this window again first: the last zoom of this app is not this chat\'s own zoom of it.');
     };
     ownZoom(); // before the hold is taken; again at the send, for a zoom that came in between
     const was = c.halts;
@@ -260,10 +260,10 @@ export default function activate(api: ModApi, o: Options = {}): void {
       }
       if (call.action === 'read') args.include_screenshot = call.image && ctx.accepts('image/png');
       if (call.action === 'read') args.max_image_dimension = Number(ctx.setting('computer.maxWidth')) || 1366;
-      let mine: { chat: Chat; window: number; done: boolean } | undefined;
-      const atSend = call.action === 'zoom' ? () => { zooms.set(win!.pid, (mine = { chat: c, window: call.window, done: false })); } : ownZoom;
+      let mine: { chat: Chat; window: number; ok: boolean } | undefined;
+      const atSend = call.action === 'zoom' ? () => { zooms.set(win!.pid, (mine = { chat: c, window: call.window, ok: false })); } : ownZoom;
       const r = await drive(ctx, c, was, tool, args, atSend);
-      if (mine && !r.isError) mine.done = true;
+      if (mine && !r.isError) mine.ok = true;
       if (call.action === 'read' && !r.isError && !textOf(r)) throw new Error('Cua Driver gave no text for this window.');
       const out = await answer(ctx, r);
       const found = (r.structuredContent ?? {}) as { windows?: unknown };

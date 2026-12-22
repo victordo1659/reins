@@ -116,11 +116,13 @@ A mod puts another `computer` tool in place of the one above. It runs on [Cua Dr
 
 **Add it:** Settings > Mods, under Browse, press Add on `Computer (Cua Driver)`, or run `reins mods add cua-driver`.
 
-**The download:** Reins downloads 33 MB from github.com as soon as the mod is on, checks its size and SHA-256 before unpacking, and keeps it in `<home>/tools/cua-driver-0.76.3/` (about 85 MB). It is not part of the npm package, and a Cua Driver you already have is not used. If the download fails, the answer says why and where to put the file yourself; the next call tries again.
+**The download:** Reins downloads 33 MB from github.com. It starts as soon as the mod is on, and the first call of the tool waits for it. A short `reins` command does not wait for it: a download that is not done when the command ends is dropped. Reins checks its size and SHA-256 before unpacking, and keeps it in `<home>/tools/cua-driver-0.76.3/` (about 85 MB). It is not part of the npm package, and a Cua Driver you already have is not used. If the download fails, the answer says why and where to put the file yourself; the next call tries again.
 
 **Telemetry and settings:** telemetry and the update check are off for the copy Reins runs, and its data is in `<home>/tools/cua-driver-home`. One file cannot be moved: `~/.cua-driver/config.json`, shared with any other Cua Driver on this computer. Reins does not change it.
 
-**What asks:** listing windows, reading a window and zooming do not ask. Opening an app and each list of steps ask once, and the card names every step. A card that says `with your real mouse and keys` takes them over while it runs; the agent asks for that when an app ignores background input. A list too long for one card (1,000 characters) is refused. Reins does not stop typing into password boxes: read the card. A saved key is never typed, and a fenced chat with auto-approve off cannot act.
+**What asks:** listing windows, reading a window and zooming do not ask. Opening an app and each list of steps ask once, and the card names every step. A card that says `with your real mouse and keys` takes them over while it runs; the agent asks for that when an app ignores background input. A list too long for one card (1,000 characters) is refused. Reins does not stop typing into password boxes: read the card. Text the agent types, a password too, shows on the approval card and in the chat log. A saved key is never typed, and a fenced chat with auto-approve off cannot act. A click or drag at a point in a zoomed picture is refused unless this chat made the last zoom of that app, so zoom again after another chat has zoomed it.
+
+**Limits:** Windows x64 only. One call takes up to 20 steps and has 90 seconds; after that Reins ends the driver. Windows without a title are not listed. `computer.maxWidth` applies here too. `computer.cursor` applies the next time the driver starts.
 
 **Stop:** the Stop button, the tray's Stop and Esc end Reins' own Cua Driver, so no later step starts. Apps it opened stay open. One click or key already on its way may still land, and a stop in the middle of a key chord may leave Ctrl, Alt or Shift down (press it once). The next call starts the driver again, and the agent has to read the window again first. After Esc the agent cannot act until you write a new message. If the Esc watch cannot start, Reins does not act.
 
@@ -128,7 +130,9 @@ A mod puts another `computer` tool in place of the one above. It runs on [Cua Dr
 
 **Go back:** press Remove on the mod (or `reins mods remove cua-driver`) and the built-in tool is back. It is also back if the mod fails to load. The downloaded folder is kept so that Add is quick; you can delete it.
 
-Not checked yet, taken from reading the driver's source or from estimates: that it ignores a cancel request (the reason Stop ends it), that `--direct` keeps it from sharing a running Cua Driver, and that the agent is sent about 580 tokens for this tool.
+Checked on the real 0.76.3 driver on 2026-12-22, with calls that only read: the list of windows gives each window a number for its id and its process; reading a window gives one block of text with the control tree and one PNG picture; a wrong window id comes back as an error; and the `.cua-driver` folder of another Cua Driver on that computer (Hermes') did not change.
+
+Not checked yet: sending a list of steps (`run_steps`), what reading shows of a password box, the Esc watch (`esc.ps1`, never run), and that `config.json` stays unchanged when the driver acts. Taken from reading the driver's source or from estimates: that it ignores a cancel request (the reason Stop ends it), that `--direct` keeps it from sharing a running Cua Driver, and that the agent is sent about 580 tokens for this tool.
 
 ## Images, speech and transcripts
 
