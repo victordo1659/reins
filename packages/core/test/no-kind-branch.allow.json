@@ -184,7 +184,7 @@
       ],
       "packages/app/src/AgentBoard.tsx": [
         "const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };",
-        "{runs.length > 0 && <section className=\"group\"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}"
+        "options={[{ value: '', label: 'All runs' }, ...runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return { value: r.id, label: `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`, short: r.title }; })]} />}"
       ],
       "packages/app/src/AgentPanel.tsx": [
         "const WORDS = { need: 'needs you', running: 'running', over: 'done' } as const;"
