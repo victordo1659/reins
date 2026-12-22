@@ -8,6 +8,8 @@ import { openSession, type MakeEngine } from '../src/session.js';
 import { openStore, type LogRow } from '../src/store.js';
 import { testEngine } from './test-engine.js';
 import { usePack } from './pack-helper.js';
+import { bootLoop, cleanup, openStream } from './http-helpers.js';
+import { until } from './helpers.js';
 
 usePack();
 
@@ -23,6 +25,24 @@ const fill = (file: string) => {
 };
 
 describe('a failed chat-log write is not fatal', () => {
+  it('W58: the chat gets one red row per server run', async () => {
+    const file = path.join(tmp(), 'r.db');
+    const store = openStore(file);
+    const w = await bootLoop([{ text: 'one' }, { text: 'two' }], { store });
+    const id = await w.session();
+    const stream = openStream(w.srv);
+    await stream.ready;
+    fill(file);
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const ended = () => stream.rows.filter((r) => r.type === 'turn_ended').length;
+    for (const n of [1, 2]) {
+      await w.say(id, 'go');
+      await until(() => ended() === n && (stream.rows.filter((r) => r.type === 'status').at(-1)?.data as { status: string }).status === 'idle', 30_000);
+    }
+    expect(stream.rows.filter((r) => r.type === 'watch').map((r) => (r.data as { words: string }).words)).toEqual(["This chat's history cannot be saved. The work goes on, but these rows will be gone after a restart."]);
+    await cleanup();
+  });
+
   it('the store returns the row, warns once per session, and counts what it dropped', () => {
     const file = path.join(tmp(), 'r.db');
     const s = openStore(file);

@@ -26,6 +26,7 @@ import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
 import { findByCode, listChanges, matchCode, NO_CHANGE, undoChange } from './learn-log.js';
 import { learnedList, unknownCode, TWO_CODES } from './learn-words.js';
 import { readSecrets, type Redactor } from './secrets.js';
+import { logLine } from './server-log.js';
 import { hookListOf, type Hook } from './hooks.js';
 import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
@@ -161,6 +162,8 @@ export interface SessionProviderState {
 }
 
 const MAX_BODY = 1024 * 1024;
+/** The words of a parallel run the person stopped during its setup: not a failure. */
+const STOPPED_BEFORE = 'Stopped before the tasks started.';
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
 const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
@@ -176,7 +179,7 @@ export function wakeText(items: BgItem[], tail: (i: BgItem) => string, whole: (i
     const how = i.exit !== undefined ? `exit ${i.exit}` : i.why ?? 'ended';
     const head = i.kind === 'helpers' ? `[Reins: background helpers ${i.id} ${i.failed ? 'failed' : 'ended'} after ${spanOf(secs)}.${i.failed && i.why ? ` ${i.why}.` : ''}${batch ? '' : ` ${i.name}`}]` : `[Reins: background job ${i.id} ended: ${how} after ${spanOf(secs)}. ${i.command ?? i.name}]`;
     const body = i.kind === 'helpers' ? whole(i) : tail(i);
-    return `${head}${body ? `\n${body}` : ''}${i.kind === 'helpers' ? '' : `\nFull output: ${i.log}`}`;
+    return `${head}${body ? `\n${body}` : ''}${i.kind === 'helpers' ? '' : `\nFull output: ${i.log}${i.lost ? ' (not complete)' : ''}`}`;
   };
   if (items.length === 1) return one(items[0]!, false);
   return `[Reins: ${items.length} background jobs ended. Give one answer that covers ${items.length === 2 ? 'both' : 'all'}.]\n\n${items.map((i) => one(i, true)).join('\n\n')}`;
@@ -485,6 +488,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
   const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); }, get silenceShowSecs() { return readSetting(o.store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(o.store, 'silence.stopSecs') as number; } };
+  /** W58: why each chat channel did not start, for its Mods row. */
+  const channelFailed = new Map<string, string>();
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
   const modEnv = () => ({
     home: o.dir, catalogDir: o.catalogDir ?? CATALOG_DIR, mods, consent: consentStore, send: o.send ?? sender.send!, env: o.env ?? process.env, redact: sender.redact!,
@@ -507,9 +512,22 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   } });
   drafts.boot();
   const redact = (s: string) => (o.redactor ? o.redactor.redact(s) : s);
+  const INTERNAL = 'Internal error. The reason is in server.log in the Reins home folder.';
+  /** W58: why a request failed, kept where a person can read it. */
+  const lost = (what: string, e: unknown) => logLine(o.dir, redact(`${what} failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
   // W24 MCP servers: one pool for the process, kept in step with the mods that are on and trusted (the registry holds only those) at every reload. Its keys are
   // the saved ones, `<mod id>:<VARIABLE>`; its children get `children` (no key, no REINS_* var) plus what the mod names.
-  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact), cacheDir: path.join(o.dir, 'mcp-cache') });
+  const mcpPool = createMcpPool({ env: children, key: (id, name) => readSecrets(o.dir).get(`${id}:${name}`), redact, putMedia: (buf, name) => putMedia(o.dir, Readable.from([buf]), name, redact), cacheDir: path.join(o.dir, 'mcp-cache'),
+    // W58: the open chats of that folder that called one of its tools hear that it stopped.
+    onDied: (cwd, id, words, last) => {
+      for (const s of sessions.values()) {
+        if (s.status() === 'closed' || norm(s.info().cwd) !== norm(cwd)) continue;
+        const used = o.store.readLog(s.id).some((r) => { const d = r.type === 'engine' ? r.data as { type?: unknown } | null : null; return d?.type === 'tool_call' && JSON.stringify(d).includes(`mcp__${id}__`); });
+        const label = mcpServers().find((x) => x.id === id)?.label ?? id;
+        if (used) chatRow(s.id, 'watch', watchRow('died', `mcp:${id}`, `MCP server ${label}`, redact(words), last ? { last } : {}) as unknown as Record<string, unknown>);
+      }
+    },
+  });
   const labelOf = (m: LoadedMod, raw: Record<string, unknown>) => (typeof raw.label === 'string' ? raw.label : m.id);
   /** The `triggers` of a data mod's manifest (`validate` keeps them to 1 to 20 short lines); none when absent. */
   const triggersOf = (raw: Record<string, unknown>) => (Array.isArray(raw.triggers) ? { triggers: raw.triggers.filter((w): w is string => typeof w === 'string') } : {});
@@ -534,13 +552,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // The state words of a row (`ModEnv.status`): a server from the pool, a hook by its count. Any other mod has none.
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
+    const noStart = channelFailed.get(m.id);
+    if (noStart !== undefined) return { text: `The chat channel did not start: ${noStart}.`, tone: 'warn' };
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
     if (m.kind !== 'mcp-server' || (isObject(m.manifest) && m.manifest.paths !== undefined)) return undefined; // a finder (`paths`) is never started
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
     if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
-    if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
+    if (s.state === 'failed') return { text: `${s.ran ? 'Stopped' : 'Failed to start'}: ${s.words}`, tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
   }
@@ -606,10 +626,33 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const stopJobs = new AbortController();
   // A fence run, or auto-approve on, answers Start / Wait itself: its installs and gates do not ask (a lane job has no single owner session).
   const runDeps = (id: string): RunDeps => ({
-    env: children, signal: stopJobs.signal, save: (p) => o.store.patchParallel(id, p),
+    env: children, signal: stopJobs.signal, save: (p) => { o.store.patchParallel(id, p); if (p.phase === 'done' || p.phase === 'failed') parallelEnded(id); },
     job: (j) => queue.add({ ...j, signal: stopJobs.signal, auto: () => { const r = o.store.listParallel().find((x) => x.id === id); return r?.approve === 'fence' || readSetting(o.store, 'autoApprove'); } }),
     runner: (rid) => mods.registry.get<Runner>('runner-impl', rid),
   });
+  /**
+   * W58: the chat that started a run hears how it ended. A failure is a red row and, once the chat is idle, a message to the agent; a run that is done
+   * is a row only. Every end goes through `save` (`startJob` too); `interrupted` stays with the Resume card.
+   */
+  const parallelEnded = (id: string) => {
+    const run = o.store.listParallel().find((x) => x.id === id);
+    const job = run?.job;
+    const owner = job?.owner;
+    if (!run || !job || !owner || closingNow || !sessions.has(owner)) return;
+    const name = `The parallel run "${run.title}"`;
+    if (run.phase === 'done') {
+      const not = job.notMerged.map((x) => x.name);
+      chatRow(owner, 'note', { text: redact(`${name} is done: ${job.merged.length} merged.${not.length ? ` Not merged: ${not.join(', ')}.` : ''}`) });
+      return;
+    }
+    const unstartedEnd = job.words === STOPPED_BEFORE;   // the person stopped it: nothing to tell the agent
+    const first = (job.words ?? '').split('\n')[0]!;
+    const words = redact(unstartedEnd ? `${name} was stopped before the tasks started.` : `${name} failed.${first ? ` ${first}` : ''}`);
+    chatRow(owner, 'watch', watchRow('died', `run:${id}`, name, words) as unknown as Record<string, unknown>);
+    if (unstartedEnd) return;
+    pendingCaps.set(owner, [...(pendingCaps.get(owner) ?? []), words]);
+    flushCaps(owner);
+  };
   /** Claims the repo in this tick, or undefined when it is taken. The returned function releases it; `close()` waits for the promise. */
   const claim = (repo: string) => {
     const k = norm(repo);
@@ -686,6 +729,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (catalog && man?.catalog && unknownModel(man, c.model, catalog.models(man.catalog))) void catalog.refresh(3_600_000);
   };
   let backfill: ReturnType<typeof startBackfill> | undefined = undefined;   // set once the server listens; `close` may run before
+  /** W58: a row the store dropped (a full disk) is said once per server run, in the chat that lost it. */
+  let diskSaid = false;
+  const diskFull = (id: string) => {
+    if (diskSaid || !o.store.droppedLogs()) return;
+    diskSaid = true;
+    deps.onRow?.(o.store.appendLog(id, { type: 'watch', data: watchRow('died', 'history', 'Chat history', "This chat's history cannot be saved. The work goes on, but these rows will be gone after a restart.") }));
+  };
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
   const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
   /** W34 D8: the role's words once per chat (the chat's own role and the job's can say the same thing). */
@@ -742,7 +792,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (left.length) pendingWakes.set(id, left);
     else pendingWakes.delete(id);
   };
-  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -1356,7 +1406,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const early = isRun ? tasks.filter((t) => !t.needs?.length && !tasks.some((s) => s !== t && t.files && s.files && filesOverlap(t.files, s.files))) : tasks;
     // A stop lands on the saved row, so the row is read again after each await (the `job` read before them misses it).
     const halted = () => !!o.store.listParallel().find((x) => x.id === id)?.job?.halted;
-    const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };
+    const stopped = () => { d.save({ phase: 'failed', job: { words: STOPPED_BEFORE } }); };
     if (halted()) return stopped();
     const job = o.store.listParallel().find((x) => x.id === id)!.job!;
     await installAll({ ...job, tasks: isRun ? [...early, made0.at(-1)!] : tasks }, d);
@@ -2366,10 +2416,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (mm) return serveMedia(res, mm[1]!);
       send(res, await dispatch(req, res, url));
     } catch (e) {
-      // A fixed message: the text of an error can carry paths. ponytail: nothing is logged; add a logger when there is one.
+      // A fixed message: the text of an error can carry paths. The reason goes to server.log.
+      if (!(e instanceof KeyInIdentity)) lost(`${req.method} ${(req.url ?? '').split('?')[0]}`, e);
       if (res.headersSent) res.end();
       else if (e instanceof KeyInIdentity) send(res, fail(400, KEY_IN_IDENTITY)); // the caller's own text, refused: a plain answer, never repeated
-      else send(res, fail(500, 'Internal error.'));
+      else send(res, fail(500, INTERNAL));
     }
   }
 
@@ -2539,7 +2590,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       try { r = await actions[action]!(s, body as Body, ctx); } finally { subs.delete(watch); }
       return r.status === 200 ? { ok: true, seqs } : no(r);
     } catch (e) {
-      return no(e instanceof KeyInIdentity ? fail(400, KEY_IN_IDENTITY) : fail(500, 'Internal error.'));
+      if (!(e instanceof KeyInIdentity)) lost(`channel action ${action}`, e);
+      return no(e instanceof KeyInIdentity ? fail(400, KEY_IN_IDENTITY) : fail(500, INTERNAL));
     }
   };
   const channelHost = (id: string, live: Running): ChannelHost => {
@@ -2745,10 +2797,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       channels.set(c.id, run);
       run.running = true;
       run.channel.start();
-    } catch {
+    } catch (e) {
       run.running = false;
       for (const f of run.subs) subs.delete(f);
       run.subs.clear();
+      const why = redact(e instanceof Error ? e.message : String(e)).split('\n')[0]!.slice(0, 300).replace(/\.$/, '');
+      channelFailed.set(c.id, why);
+      logLine(o.dir, `The chat channel ${c.id} did not start: ${why}`);
       mods.problems.push(`The chat channel \`${c.id}\` could not start.`);
     }
   }

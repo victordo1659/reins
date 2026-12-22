@@ -42,6 +42,8 @@ export interface PoolDeps {
   spawn?: typeof spawnHeld;
   /** Where each server's last tool list is kept (<id>.json). None: no cache. */
   cacheDir?: string;
+  /** W58: a server that was ready stopped with no call open (a death under a call is told by the call). Never for a `url` server: a session that ends is normal there. */
+  onDied?: (cwd: string, id: string, words: string, last: string) => void;
 }
 /** A tool as the agent sees it. */
 export interface Offered { name: string; server: string; tool: string; description: string; inputSchema: Record<string, unknown>; triggers?: string[] }
@@ -53,6 +55,8 @@ export interface McpStatus {
   /** `waiting`: nothing started yet (it starts with a chat). */
   state: 'running' | 'failed' | 'needs-key' | 'waiting';
   words?: string;
+  /** W58: a `failed` one that had been running: it stopped, it did not fail to start. */
+  ran?: boolean;
   tools: number;
   /** The names of the offered tools, as the server lists them. */
   names: string[];
@@ -84,6 +88,14 @@ interface Slot {
   tokens: number;
   /** The list of its last run, while it starts. */
   cached?: Offered[];
+  /** W58: it got ready once. A failed slot with `ran` starts again at the next use. */
+  ran?: boolean;
+  /** This slot replaces one that ran: a call waits for it, and the first result says so. */
+  again?: boolean;
+  /** The first result after a restart still has to say it. ponytail: one chat of the folder hears it (the first to call); per chat when it matters. */
+  tell?: boolean;
+  /** A call already told of the death. */
+  told?: boolean;
 }
 
 const STOP_WAIT_MS = 3000;
@@ -147,7 +159,7 @@ export function createMcpPool(deps: PoolDeps) {
     s.words = words;
     s.client = undefined;
     s.cached = undefined;
-    dropCache(s);
+    if (!s.ran) dropCache(s);   // a server that ran keeps its list: the next start shows it
     s.offered = [];
     s.notOffered = [];
     void kill(s);
@@ -221,7 +233,16 @@ export function createMcpPool(deps: PoolDeps) {
       offer(s, client.tools);
       writeCache(s, client.tools);
       s.state = 'ready';
-      void client.exited.then(() => { if (s.state === 'ready' && !s.stopping) fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail })); });
+      s.ran = true;
+      s.tell = s.again;
+      void client.exited.then(() => {
+        if (s.state !== 'ready' || s.stopping) return;
+        fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail }));
+        // A call that was open has run its `catch` by now (the client rejects it before `exited` resolves) and marked the slot.
+        if (s.told || s.server.url) return;
+        const last = redact(lastLine(client.stderrTail));
+        deps.onDied?.(s.cwd, s.server.id, `${WATCH.died(`MCP server ${label}`, last)} Reins starts it again with the next message.`, last);
+      });
     } catch (e) {
       fail(s, said(e));
     } finally {
@@ -266,9 +287,11 @@ export function createMcpPool(deps: PoolDeps) {
   function ensure(cwd: string, retry: boolean): void {
     for (const server of servers) {
       const old = slots.get(keyOf(cwd, server.id));
-      if (old && !((retry || server.url) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old && !((retry || server.url || old.ran) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
       if (old) void halt(old);
-      begin(cwd, server);
+      // The new slot has no `ran` until it is ready, so a server that cannot start is not tried each turn.
+      const s = begin(cwd, server);
+      if (old?.ran && !server.url) s.again = true;
     }
   }
   const inFolder = (cwd: string) => servers.flatMap((sv) => slots.get(keyOf(cwd, sv.id)) ?? []);
@@ -324,6 +347,12 @@ export function createMcpPool(deps: PoolDeps) {
     },
     /** One tool call, as the model named it. Returns the text and the media; an error throws. */
     async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; media: Media[] }> {
+      // W58: a server that ran and died is started again, and only such a restart is waited for: one that hangs at its first start answers "not available" at once.
+      const mineOf = inFolder(cwd).filter((x) => name.startsWith(toolName(x.server.id, '')));
+      if (mineOf.some((x) => x.again || (x.ran && x.state === 'failed'))) {
+        ensure(cwd, false);
+        await settle(inFolder(cwd).filter((x) => x.again && name.startsWith(toolName(x.server.id, ''))), signal);
+      }
       const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));
       const tool = s?.offered.find((o) => o.name === name);
       if (!s || !tool) throw new Error(`The MCP tool ${name} is not available.`);
@@ -334,10 +363,13 @@ export function createMcpPool(deps: PoolDeps) {
       const timer = timeout ? setTimeout(() => ac.abort(new Error(`MCP server ${label} did not answer within ${timeout} s.`)), timeout * 1000) : undefined;
       try {
         const { text, media } = await answerParts(await s.client!.call(tool.tool, input, ac.signal), deps.putMedia);
-        return { text: redact(text), media };
+        const first = s.tell ? `[Reins: MCP server ${label} had stopped and was started again. What it held in memory is gone.]\n` : '';
+        s.tell = false;
+        return { text: first + redact(text), media };
       } catch (e) {
         // W49 T9: the server's process closed under this call (the client's stop error carries its stderr): say what died and its last line, once, for the row and the result.
         if (e instanceof ToolError && 'stderrTail' in e) {
+          s.told = true;
           const what = `MCP server ${label}`;
           const last = redact(lastLine((e as { stderrTail?: string }).stderrTail));
           throw Object.assign(new Error(WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
@@ -359,7 +391,7 @@ export function createMcpPool(deps: PoolDeps) {
       if (server && keysOf(server).some((k) => !k.value)) return { ...base, state: 'needs-key' };
       if (ready) return { state: 'running', tools: ready.offered.length + ready.notOffered.length, names: ready.offered.map((o) => o.tool), offered: ready.offered.length, tokens: ready.tokens, notOffered: ready.notOffered };
       const failed = mine.find((s) => s.state === 'failed');
-      if (failed) return { ...base, state: 'failed', words: failed.words };
+      if (failed) return { ...base, state: 'failed', words: failed.words, ...(failed.ran ? { ran: true } : {}) };
       return { ...base, state: 'waiting' };
     },
     /** No open chat is in the folder: stop its servers. */

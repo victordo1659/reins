@@ -295,6 +295,8 @@ describe('the agent tools', () => {
     await until(() => s.rows('turn_ended').length + s.rows('turn_failed').length >= 1 || s.rows().at(-1)?.type === 'status', 30_000);
     await new Promise((r) => setTimeout(r, 300));
     expect(s.rows('run_started')).toEqual([]);
+    // W58: the promise that was dropped is said.
+    await until(() => s.rows('note').some((r) => /^The playbook "small" did not start, because the reply /.test((r.data as { text: string }).text)), 30_000);
   });
 
   it('8b: a saved playbook asks to trust its commands with auto-approve off, and is answered with it on', async () => {

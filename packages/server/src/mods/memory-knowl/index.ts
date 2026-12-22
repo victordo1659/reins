@@ -310,7 +310,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       h.opening.catch(() => { if (hub === h) void stopHub(); });
       void h.exited.then(() => {
         if (hub === h) hub = undefined;
-        for (const s of pool.values()) if (s.hub === h && s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped while answering.');
+        for (const s of pool.values()) if (s.hub === h && s.state === 'ready' && !s.stopping) fail(s, 'Memory stopped.');
       });
       hub = h;
     }
@@ -630,7 +630,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
           await start(scope, stop.signal).catch(() => undefined);
           clearTimeout(timer);
           slot = key ? pool.get(key) : undefined;
-          if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: PENDING_NOTE } : undefined);
+          // A slot that failed says why; only one still on its way is "still starting".
+          if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: (slot?.state === 'error' || slot?.state === 'unsupported' ? slot.words : undefined) ?? PENDING_NOTE } : undefined);
         }
         touch(slot);
         const note = modJson().knowl.agentNote ?? {};
@@ -646,13 +647,24 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       if (values.tools === 'off') return 'The Knowl tools are off in Settings.';
       if (!modJson().knowl.agent.includes(name)) return `${name} is not a tool of this chat.`;
       if (!input || typeof input !== 'object' || Array.isArray(input)) return 'The input must be an object.';
+      // W58: a call that fails because Knowl is down throws, marked `down`. `callText` answers a death as text, so the slot is looked at after it too.
+      // A folder with no git repository has no slot and keeps its text.
+      let slot: Slot | undefined;
+      const down = () => { if (slot?.state === 'error') throw Object.assign(new Error(slot.words ?? 'Memory stopped.'), { down: true }); };
+      let answer: string;
       try {
-        const { c } = await ready(scope, signal);
-        return await callText(c, name, asAgent(input as Record<string, unknown>), signal);
+        const { s, c } = await ready(scope, signal);
+        slot = s;
+        answer = await callText(c, name, asAgent(input as Record<string, unknown>), signal);
       } catch (e) {
         if (signal.aborted) throw e;
+        const r = resolve(scope.cwd);
+        slot ??= 'key' in r ? pool.get(r.key) : undefined;
+        down();
         return said(e);
       }
+      down();
+      return answer;
     },
     actions: () => ACTIONS,
     async act(id, scope) {

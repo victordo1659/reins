@@ -156,6 +156,21 @@ describe('3 kinds and statuses come from the live enums', () => {
 });
 
 describe('4 a child that exits', () => {
+  it('W58: a death in the middle of an agent tool call is thrown as down, and so is a call while it stays down', async () => {
+    const w = world({ exitAfter: 1 });
+    const cwd = project();
+    await ready(w, cwd);
+    const call = () => w.backend.callTool!({ cwd }, 'knowl_query', { query: 'x' }, new AbortController().signal);
+    await expect(call()).rejects.toMatchObject({ down: true, message: expect.stringMatching(/^Memory stopped\./) });
+    await expect(call()).rejects.toMatchObject({ down: true });
+  });
+  it('W58: a Knowl that failed to start gives its words, not "still starting"', async () => {
+    const w = world();
+    fs.writeFileSync(w.file, '{ not json');
+    const c = await w.backend.hostConfig!('reins', { cwd: project() });
+    expect(c?.pending).toBeTruthy();
+    expect(c?.pending).not.toMatch(/still starting/);
+  });
   it('rejects a call in flight at once; start waits 1 s, then 5 s, then needs Restart', async () => {
     const w = world({ exitAfter: 1 });
     const cwd = project();
