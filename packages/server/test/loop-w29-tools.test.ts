@@ -214,7 +214,8 @@ describe('7. read before write', () => {
     expect(w.isError).toBe(true);
     expect(w.text).toContain('Read it first');
     const e = await run('Edit', { file_path: 'old.txt', old_string: 'one', new_string: 'two' }, ctx);
-    expect(e.text).toContain('Read it first');
+    expect(e.isError).toBe(true);
+    expect(e.text).toContain('old.txt has not been read in this chat, so nothing was changed.');
     expect(fs.readFileSync(path.join(cwd, 'old.txt'), 'utf8')).toBe('one\n');
     expect((await run('Write', { file_path: 'new.txt', content: 'n' }, ctx)).isError).toBeUndefined();
   });
@@ -239,9 +240,72 @@ describe('7. read before write', () => {
     fs.writeFileSync(abs, 'changed\n');
     fs.utimesSync(abs, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
     const out = await run('Edit', { file_path: 'old.txt', old_string: 'changed', new_string: 'x' }, ctx);
-    expect(out.text).toContain('changed since you read it. Read it first');
+    expect(out.text).toContain('old.txt changed since you read it, so nothing was changed.');
     await run('Read', { file_path: 'old.txt' }, ctx);
     expect((await run('Edit', { file_path: 'old.txt', old_string: 'changed', new_string: 'x' }, ctx)).isError).toBeUndefined();
+  });
+
+  const TAIL = ' The lines around old_string are below and count as a read. If the edit is still right, send the same call again.';
+  const numbered = (n: number, text: string) => `${String(n).padStart(6)}\t${text}`;
+
+  it('a refused Edit of an unread file shows 60 lines each side, changes nothing, and the same Edit then works', async () => {
+    const ctx = ctxOf(reads());
+    const body = Array.from({ length: 200 }, (_, i) => `line ${i + 1};`).join('\n') + '\n';
+    const abs = put('big.txt', body);
+    const input = { file_path: 'big.txt', old_string: 'line 100;', new_string: 'changed;' };
+    const out = await run('Edit', input, ctx);
+    expect(out.isError).toBe(true);
+    const [head, ...lines] = out.text.split('\n');
+    expect(head).toBe(`big.txt has not been read in this chat, so nothing was changed.${TAIL}`);
+    expect(lines).toHaveLength(121);
+    expect(lines[0]).toBe(numbered(40, 'line 40;'));
+    expect(lines.at(-1)).toBe(numbered(160, 'line 160;'));
+    expect(fs.readFileSync(abs, 'utf8')).toBe(body);
+    expect((await run('Edit', input, ctx)).isError).toBeUndefined();
+    expect(fs.readFileSync(abs, 'utf8')).toContain('changed;');
+  });
+
+  it('the same for a file changed after the read', async () => {
+    const ctx = ctxOf(reads());
+    const abs = put('old.txt', 'one\n');
+    await run('Read', { file_path: 'old.txt' }, ctx);
+    fs.writeFileSync(abs, 'two\n');
+    fs.utimesSync(abs, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    const input = { file_path: 'old.txt', old_string: 'two', new_string: '3' };
+    expect((await run('Edit', input, ctx)).text).toBe(`old.txt changed since you read it, so nothing was changed.${TAIL}\n${numbered(1, 'two')}`);
+    expect((await run('Edit', input, ctx)).isError).toBeUndefined();
+    expect(fs.readFileSync(abs, 'utf8')).toBe('3\n');
+  });
+
+  it('CRLF: old_string with plain line breaks finds its lines, and the same Edit works', async () => {
+    const ctx = ctxOf(reads());
+    const abs = put('w.txt', 'a\r\nb\r\nc\r\n');
+    const input = { file_path: 'w.txt', old_string: 'a\nb', new_string: 'x\ny' };
+    expect((await run('Edit', input, ctx)).text.split('\n').slice(1)).toEqual([numbered(1, 'a'), numbered(2, 'b'), numbered(3, 'c')]);
+    expect((await run('Edit', input, ctx)).isError).toBeUndefined();
+    expect(fs.readFileSync(abs, 'utf8')).toBe('x\r\ny\r\nc\r\n');
+  });
+
+  it.each([
+    ['no match', 'one\n', 'zzz'],
+    ['two matches', 'one\none\n', 'one'],
+    ['lines too long to show', `one ${'x'.repeat(13_000)}\n`, 'one'],
+    ['not UTF-8', Buffer.from([0x6f, 0x6e, 0x65, 0xff, 0x0a]), 'one'],
+  ])('%s: today\'s refusal, and the file stays unread', async (_name, body, old) => {
+    const ctx = ctxOf(reads());
+    fs.writeFileSync(path.join(cwd, 'f.txt'), body);
+    const out = await run('Edit', { file_path: 'f.txt', old_string: old, new_string: 'q' }, ctx);
+    expect(out.text).toBe('f.txt already exists and has not been read in this chat. Read it first.');
+    expect(ctx.reads!.size).toBe(0);
+    expect((await run('Write', { file_path: 'f.txt', content: 'x' }, ctx)).text).toContain('Read it first');
+  });
+
+  it('a saved key in the shown lines is redacted', async () => {
+    const ctx = ctxOf({ ...reads(), redactAll: (t) => t.replaceAll('sk-SECRET', '[redacted]') });
+    put('k.txt', 'key = sk-SECRET\nname = a\n');
+    const out = await run('Edit', { file_path: 'k.txt', old_string: 'name = a', new_string: 'name = b' }, ctx);
+    expect(out.text).toContain('[redacted]');
+    expect(out.text).not.toContain('sk-SECRET');
   });
 
   it('a file time that a float stat rounds up to the next millisecond is the same time for Read, Edit and Write', async () => {
@@ -309,6 +373,37 @@ describe.each(WIRES)('7. through the engine, on %s', (wire) => {
     const n = r.fake.requests.length;
     expect(toolResults(r.fake.requests[n - 2]!.body).slice(-1)[0]!.content).toContain('Read it first');
     expect(toolResults(r.fake.requests[n - 1]!.body).slice(-1)[0]!.content).toMatch(/^Wrote 6 bytes/);
+    expect(fs.readFileSync(file, 'utf8')).toBe('three\n');
+  });
+
+  it('the lines of a refused Edit count as a read only after the reply\'s calls: a later Write or Edit in the same reply is still refused', async () => {
+    const r = await rig(wire, { strictPairs: true });
+    rigs.push(r);
+    const file = put('old.txt', 'one\n');
+    const fix = { file_path: 'old.txt', old_string: 'one', new_string: 'two' };
+    r.push(calls(call('c1', 'Edit', fix), call('c2', 'Write', { file_path: 'old.txt', content: 'blind' }), call('c3', 'Edit', fix)), calls(call('c4', 'Edit', fix)), { text: 'done' });
+    await (await r.open({ cwd, policy: () => WRITE_MODE })).turn('go');
+    const first = toolResults(r.fake.requests[1]!.body).map((x) => x.content);
+    expect(first[0]).toContain('count as a read');
+    expect(first[1]).toContain('Read it first');
+    expect(first[2]).toContain('count as a read');
+    expect(toolResults(r.fake.requests[2]!.body).slice(-1)[0]!.content).toMatch(/^Edited old\.txt/);
+    expect(fs.readFileSync(file, 'utf8')).toBe('two\n');
+  });
+
+  it('a refused Edit, a Read and a good Edit in one reply leave the new file time: the next Edit works', async () => {
+    const r = await rig(wire, { strictPairs: true });
+    rigs.push(r);
+    const file = put('old.txt', 'one\n');
+    fs.utimesSync(file, new Date(2000, 0, 1), new Date(2000, 0, 1));   // the Edit's write is sure to change the time
+    r.push(
+      calls(call('c1', 'Edit', { file_path: 'old.txt', old_string: 'one', new_string: 'two' }), call('c2', 'Read', { file_path: 'old.txt' }), call('c3', 'Edit', { file_path: 'old.txt', old_string: 'one', new_string: 'two' })),
+      calls(call('c4', 'Edit', { file_path: 'old.txt', old_string: 'two', new_string: 'three' })),
+      { text: 'done' },
+    );
+    await (await r.open({ cwd, policy: () => WRITE_MODE })).turn('go');
+    expect(toolResults(r.fake.requests[1]!.body).map((x) => x.content)[2]).toMatch(/^Edited old\.txt/);
+    expect(toolResults(r.fake.requests[2]!.body).slice(-1)[0]!.content).toMatch(/^Edited old\.txt/);
     expect(fs.readFileSync(file, 'utf8')).toBe('three\n');
   });
 

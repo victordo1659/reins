@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { afterMain, autoPark, loginItem, onBeforeQuit, onClose, parkByHand, parkNow, quitWords, readBackground, readTray, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
+import { afterMain, autoPark, loginItem, onBeforeQuit, onClose, parkByHand, parkNow, quitWords, readBackground, readTray, showAtStart, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const url = 'http://127.0.0.1:4310/#token=abc123';
@@ -161,6 +161,44 @@ describe('quitting', () => {
     handlers['before-quit']!();
     expect(quitting).toBe(true);
     expect(onClose(true, quitting)).toBe('close');
+  });
+});
+
+// main.mjs needs Electron, so the smoke run's promises are read from its text: nothing here starts it.
+describe('the smoke run never shows a window', () => {
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8');
+  it('shows the window at start only without --smoke and --hidden', () => {
+    expect(showAtStart(['reins', '--smoke'])).toBe(false);
+    expect(showAtStart(['reins', '--hidden'])).toBe(false);
+    expect(showAtStart(['reins', '--smoke', '--hidden'])).toBe(false);
+    expect(showAtStart(['reins'])).toBe(true);
+  });
+  it('has no other way to show it: show() does nothing in smoke, the start asks showAtStart', () => {
+    expect(main.match(/win\.show\(\)/g)).toHaveLength(2);
+    expect(main).toMatch(/const show = \(\) => \{ if \(!smoke && win\) \{[^\n]*win\.show\(\);/);
+    expect(main).toMatch(/if \(showAtStart\(process\.argv\)\) win\.show\(\);/);
+  });
+  it('takes its own home and userData before asking for the single instance lock', () => {
+    const lock = main.indexOf('requestSingleInstanceLock');
+    const home = main.indexOf("process.env.REINS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'))");
+    const data = main.indexOf("app.setPath('userData', path.resolve(process.env.REINS_HOME, 'electron'))");
+    expect(home).toBeGreaterThan(-1);
+    expect(data).toBeGreaterThan(home);
+    expect(lock).toBeGreaterThan(data);
+  });
+  it('leaves the temp home to main.mjs: smoke.mjs sets none', () => {
+    const smoke = readFileSync(new URL('../desktop/smoke.mjs', import.meta.url), 'utf8');
+    expect(smoke).not.toMatch(/REINS_HOME|mkdtemp/);
+  });
+  it('a smoke run that hangs says so and exits 1, before smoke.mjs gives up', () => {
+    const timer = /setTimeout\(\(\) => \{ console\.log\('SMOKE FAIL: timed out'\); app\.exit\(1\); \}, ([\d_]+)\);/.exec(main);
+    expect(timer).not.toBeNull();
+    expect(Number(timer![1]!.replace(/_/g, ''))).toBeLessThan(90_000);
+    expect(timer!.index).toBeLessThan(main.indexOf('requestSingleInstanceLock'));
+  });
+  it('fails when the window was shown', () => {
+    expect(main).toContain('win.isVisible()');
+    expect(main).toContain('SMOKE FAIL: the window was shown');
   });
 });
 

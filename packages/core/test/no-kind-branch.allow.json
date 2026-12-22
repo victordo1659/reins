@@ -840,11 +840,11 @@
         "onChange={(v) => onChange({ provider: entry.provider, model: entry.model, ...(v ? { effort: v } : {}) })} />"
       ],
       "packages/server/src/agent-tools.ts": [
-        "export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string }",
         "model: { type: 'string', description: 'A model, only when no role fits. Give why.' },",
-        "const fields = roles ? ['name', 'prompt', 'files', 'role', 'model', 'why'] : ['name', 'prompt', 'files'];",
-        "for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown }>) {",
-        "tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}) });"
+        "tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}), ...(skills.length ? { skills } : {}) });",
+        "const fields = ['name', 'prompt', 'files', ...(roles ? ['role', 'model', 'why'] : []), ...(limits === HELPERS_LIMITS ? ['skills'] : [])];",
+        "for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown; skills?: unknown }>) {",
+        "export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string; skills?: string[] }"
       ],
       "packages/server/src/cli/roles.ts": [
         "map[role!] = { provider: p.provider, model: p.model, ...(effort ? { effort } : {}) };"

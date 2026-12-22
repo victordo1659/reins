@@ -1,7 +1,7 @@
 // The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_skill, reins_memory). The calls live in `session.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentToolSpec } from '@reins/core';
+import { parseWorkflow, type AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
 import { loadWorkflowText } from './run-cli.js';
@@ -19,7 +19,7 @@ export const HELPERS_LIMITS: TaskLimits = { min: 2, max: 6, filesOptional: true 
 export const countWords = (n: number, l: TaskLimits = PARALLEL_LIMITS) => no(`${l === HELPERS_LIMITS ? 'helpers take' : 'parallel takes'} ${l.min} to ${l.max} tasks, this has ${n}. Do the job in this chat.`);
 export const noFilesWords = (name: string) => no(`"${name}" lists no folders. Name the folders each task changes, like lib/**.`);
 export const manyStarsWords = (e: string) => no(`"${e}" has more than two **. Name the folders, like lib/**.`);
-export const unknownFieldWords = (f: string, roles = false) => no(`"${f}" is not a task field. Use ${roles ? 'name, prompt, files, role, model and why' : 'name, prompt and files'}.`);
+export const unknownFieldWords = (f: string, fields: string[]) => no(`"${f}" is not a task field. Use ${fields.slice(0, -1).join(', ')} and ${fields.at(-1)}.`);
 const WHY_MAX = 120;
 export const outsideWords = (e: string) => no(`"${e}" is not inside this project. Name the folders each task changes, like lib/**.`);
 export const taskWords = no('each task needs a name, a prompt and a files list.');
@@ -74,6 +74,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
           name: { type: 'string', description: 'A short name for this part.' },
           prompt: { type: 'string', description: 'What to do in this part, in full: the helper sees nothing else of this chat.' },
           files: { type: 'array', items: { type: 'string' }, description: 'The files or folders this helper may write, like src/cmd/sort.rs or lib/**. Leave out for a helper that only reads.' },
+          skills: { type: 'array', items: { type: 'string' }, description: 'Skills whose text this helper gets, like test-driven-development. It cannot load one itself.' },
         }, ['name', 'prompt']),
       },
       background: { type: 'boolean', description: 'Return at once; their answers come as a message when all end.' },
@@ -145,7 +146,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
 /** The tools a chat is sent in its tool list, whatever is installed (the loader, the memory tool and the sub-agent tool); every other spec is loadable. */
 export const FIXED_TOOLS: ReadonlySet<string> = new Set(['reins_memory', 'reins_skill', 'reins_helpers', 'reins_find', 'reins_load', 'reins_call']);
 
-export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string }
+export interface AgentTask { name: string; prompt: string; files: string[]; role?: string; model?: string; why?: string; skills?: string[] }
 
 /**
  * W34 roles (spec D8): with a role map set, `reins_helpers` and `reins_parallel` take `role`, `model` and `why` on each task and say which roles have a model;
@@ -189,18 +190,20 @@ function under(repo: string, p: string): string | undefined {
 export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limits: TaskLimits = PARALLEL_LIMITS, roles?: string[]): { tasks: AgentTask[] } | { refused: string } {
   const list = Array.isArray(raw) ? raw : [];
   if (list.length < limits.min || list.length > limits.max) return { refused: countWords(list.length, limits) };
-  const fields = roles ? ['name', 'prompt', 'files', 'role', 'model', 'why'] : ['name', 'prompt', 'files'];
+  const fields = ['name', 'prompt', 'files', ...(roles ? ['role', 'model', 'why'] : []), ...(limits === HELPERS_LIMITS ? ['skills'] : [])];
   for (const t of list) {
     const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !fields.includes(k)) : undefined;
-    if (extra !== undefined) return { refused: unknownFieldWords(extra, roles !== undefined) };
+    if (extra !== undefined) return { refused: unknownFieldWords(extra, fields) };
   }
   const sub = under(at.repo, at.cwd);
   const tasks: AgentTask[] = [];
-  for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown }>) {
+  for (const t of list as Array<{ name?: unknown; prompt?: unknown; files?: unknown; role?: unknown; model?: unknown; why?: unknown; skills?: unknown }>) {
     if (typeof t?.name !== 'string' || !t.name.trim() || typeof t.prompt !== 'string' || !t.prompt.trim()) return { refused: taskWords };
     if (t.role !== undefined && (typeof t.role !== 'string' || !roles!.includes(t.role))) return { refused: no(`"${t.name}" has a role that is not one of: ${roles!.join(', ')}.`) };
     if (t.model !== undefined && (typeof t.model !== 'string' || !t.model.trim())) return { refused: no(`"${t.name}" has a model that is not a name.`) };
     if (t.why !== undefined && (typeof t.why !== 'string' || /[\r\n]/.test(t.why) || t.why.length > WHY_MAX)) return { refused: no(`"${t.name}" has a why that is not one line of at most ${WHY_MAX} characters.`) };
+    if (t.skills !== undefined && (!Array.isArray(t.skills) || !t.skills.every((s) => typeof s === 'string' && s.trim()))) return { refused: no(`"${t.name}" has skills that are not a list of names.`) };
+    const skills = [...new Set((t.skills as string[] | undefined)?.map((s) => s.trim().replace(/^skill:/, '')))];
     const none = limits.filesOptional && t.files === undefined;
     if (!none && (!Array.isArray(t.files) || !t.files.length || !t.files.every((f) => typeof f === 'string'))) return { refused: noFilesWords(t.name) };
     const files: string[] = [];
@@ -219,7 +222,7 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limi
       if ((f.match(/\*\*/g) ?? []).length > MAX_STARS) return { refused: manyStarsWords(f) };
       files.push(f);
     }
-    tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}) });
+    tasks.push({ name: t.name, prompt: sub ? `Work in the folder ${sub}.\n${t.prompt}` : t.prompt, files, ...(t.role ? { role: t.role } : {}), ...(t.model ? { model: t.model.trim() } : {}), ...(t.why?.trim() ? { why: t.why.trim() } : {}), ...(skills.length ? { skills } : {}) });
   }
   const checked = tasks.map((t) => t.files.flatMap(forms));
   for (let i = 0; i < tasks.length; i++) {
@@ -257,7 +260,7 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
 
 const SKILL_PLAYBOOK = 'playbook.reins.md';
 /** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */
@@ -318,11 +321,14 @@ export function filesCheck(files: unknown, redactor: { has(s: string): boolean }
 }
 
 /** A saved playbook's prompt text, so the agent can follow it in the chat like a skill (W15 benchmark: a playbook that only runs as a separate run was never used for a small job). */
-export const STEPS_MAX = 2000;
+export const STEPS_MAX = 8000;
 export const stepsIn = (text: string): string | undefined => {
   const lines = text.split(/\r?\n/).filter((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, ''));
-  const s = lines.join('\n').trim();
-  return s ? (s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s) : undefined;
+  const body = lines.join('\n').trim();
+  if (!body) return undefined;   // skill-save relies on this: the rules alone are no steps
+  const always = parseWorkflow(text).workflow?.always ?? [];
+  const s = always.length ? `Rules for every step:\n${always.map((r) => `- ${r}`).join('\n')}\n\n${body}` : body;
+  return s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s;
 };
 /** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
 export const skillsIn = (text: string): string[] => {

@@ -103,7 +103,7 @@ describe('find', () => {
 describe('the table', () => {
   it('counts words are right and a kind with 0 items is left out', () => {
     const c = ctxOf({ skills: [skill('a', 'x'), skill('b', 'y')], playbooks: [{ id: 'p', purpose: 'z' }], specs: [spec('reins_parallel', 'd')] });
-    expect(countsLine(c, { mcp: 8 })).toBe('Installed here: 2 skills, 1 playbook, 8 MCP servers, 1 Reins tool. None is loaded. Find one with reins_find (a few words, a kind if you know it), load it with reins_load, call a loaded tool with reins_call.');
+    expect(countsLine(c, { mcp: 8 })).toBe('Installed here: 2 skills, 1 playbook, 8 MCP servers, 1 Reins tool. None is loaded.');
     expect(countsLine(c)).not.toContain('MCP');
     expect(countsLine(ctxOf())).toBe('');
   });
@@ -460,12 +460,22 @@ describe('a skill folder that is also a playbook (W31)', () => {
     expect(r.text.length).toBeGreaterThan(3000);
     expect(r.text).not.toContain('Files in /home');
     expect(r.text).toContain('/tmp/p/csv-report/scripts/run.py');
-    expect(r.text).toContain('Run it with reins_call { id: "playbook:csv-report", input: {} }.');
+    expect(r.text).toContain('Only when the user asks for a watched run: reins_call { id: "playbook:csv-report", input: {} }.');
+    expect(r.text).toContain('Know-how of csv-report (follow it in this chat):\n');
+    expect(r.text).not.toContain('or run it as a run');
   });
 
   it('a plain playbook still shows its steps, cut as before', async () => {
     const c = ctxOf({ playbooks: [{ id: 'plain', purpose: 'Do it.', steps: 'Step one.' }] });
-    expect((await loadItem(c, 'playbook:plain')).text).toContain('Steps of plain (follow them in this chat, or run it as a run):\nStep one.');
+    const text = (await loadItem(c, 'playbook:plain')).text;
+    expect(text).toContain('Steps of plain (follow them in this chat):\nStep one.');
+    expect(text).toContain('Only when the user asks for a watched run: reins_call { id: "playbook:plain", input: {} }.');
+  });
+
+  it('a playbook with no steps to follow still says to run it', async () => {
+    const c = ctxOf({ playbooks: [{ id: 'bare', purpose: 'Do it.' }] });
+    const text = (await loadItem(c, 'playbook:bare')).text;
+    expect(text).toContain('\nRun it with reins_call { id: "playbook:bare", input: {} }.');
   });
 
   it('a broken playbook.reins.md keeps the skill item', async () => {
@@ -568,6 +578,7 @@ describe('W52 fits, stem, names, other kinds, playbook skills', () => {
     });
     const out = namesBlock(items(c));
     expect(out).toContain('Before you reply, scan the installed names below.');
+    expect(out).toContain('Naming one is not using it');
     expect(out).toContain('<installed>\nSkills: chart, deploy, pdf\nPlaybooks: fix-tests\nReins tools: reins_parallel\n</installed>');
     expect(out).not.toContain('Blocks:');
     expect(out).not.toContain('MCP tools:');
