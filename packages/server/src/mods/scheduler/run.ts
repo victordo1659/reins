@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { SchedulerHost } from '../../scheduler-host.js';
 import type { JobBook } from './api.js';
 import { deliver } from './deliver.js';
-import { addRun, decide, type Job, type Run } from './jobs.js';
+import { addRun, decide, setTickProblem, type Job, type Run } from './jobs.js';
 
 const CLOSED = 'Reins closed during the run';
 const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
@@ -124,7 +124,11 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     }
   }
 
-  const tick = (): Promise<void> => (busy ??= (async () => { watch(); await fire(); })().catch(() => undefined).finally(() => { busy = undefined; }));
+  const failed = (e: unknown) => {
+    const words = `Jobs are not running: ${e instanceof Error ? e.message : String(e)}`;
+    setTickProblem(host.dir, host.redact?.(words) ?? words);
+  };
+  const tick = (): Promise<void> => (busy ??= (async () => { watch(); await fire(); })().then(() => setTickProblem(host.dir, undefined), failed).finally(() => { busy = undefined; }));
 
   return {
     tick,

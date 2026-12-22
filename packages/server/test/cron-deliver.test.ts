@@ -57,6 +57,32 @@ const done: Run = { at: AT, endedAt: AT + 4000, sessionId: 's1', status: 'done',
 const outFiles = () => (fs.existsSync(path.join(dir, 'cron', 'output', 'j1')) ? fs.readdirSync(path.join(dir, 'cron', 'output', 'j1')) : []);
 
 describe('deliveries', () => {
+  it('a failed job writes a red row in the chat that made it, once for a streak, and not in the run\'s own chat', async () => {
+    const watched: Array<[string, string]> = [];
+    const h2 = { ...host(), watch: (id: string, text: string) => { watched.push([id, text]); } };
+    const bad = (at: number, o: Partial<Run> = {}): Run => ({ at, sessionId: 's1', status: 'failed', why: 'The folder is gone.\nmore', ...o });
+    const first = { ...job([], [bad(AT)]), from: 'maker' };
+    save(first);
+    await deliver(first, bad(AT), h2, { mods });
+    const second = { ...first, runs: [bad(AT), bad(AT + 1)] };
+    save(second);
+    await deliver(second, bad(AT + 1), h2, { mods });
+    expect(watched).toEqual([['maker', 'The scheduled job "probe" failed: The folder is gone.']]);
+    for (const status of ['stopped', 'skipped', 'missed'] as const) {
+      const j = { ...first, runs: [bad(AT, { status })] };
+      save(j);
+      watched.length = 0;
+      await deliver(j, bad(AT, { status, why: status === 'missed' ? undefined : 'w' }), h2, { mods });
+      expect(watched).toEqual([['maker', `The scheduled job "probe" failed: ${status === 'missed' ? 'its time passed while Reins was off' : 'w'}.`]]);
+    }
+    watched.length = 0;
+    const own = { ...first, from: 's1' };
+    save(own);
+    await deliver(own, bad(AT), h2, { mods });
+    await deliver({ ...first, runs: [done] }, done, h2, { mods });
+    expect(watched).toEqual([]);
+  });
+
   it('the bundled rows load', () => {
     expect(mods.mods.filter((m) => m.kind === 'delivery').map((m) => [m.id, m.problems])).toEqual(expect.arrayContaining([['delivery-app', []], ['delivery-file', []], ['toy-delivery', []]]));
   });

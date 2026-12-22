@@ -26,7 +26,7 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
   async function boot(code = `console.log('waiting'); setInterval(() => {}, 1000);`) {
     const script = path.join(tmpDir(), 'wait.mjs');
     fs.writeFileSync(script, code);
-    const w = await bootLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: `${win ? '& ' : ''}'${process.execPath}' '${script}'${win ? '; exit $LASTEXITCODE' : ''}`, background: true } }], text: 'started' }]);
+    const w = await bootLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: `${win ? '& ' : ''}'${process.execPath}' '${script}'`, background: true } }], text: 'started' }]);
     w.store.putSetting('autoApprove', true);
     const id = await w.session();
     await w.say(id, 'go');

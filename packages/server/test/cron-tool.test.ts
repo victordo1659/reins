@@ -100,6 +100,15 @@ async function inTurn(o: Opts, calls: unknown[]) {
 const make = { action: 'create', name: 'probe', schedule: 'every 1d', prompt: 'say hello' };
 
 describe('reins_cron in a chat', () => {
+  it('a job the agent makes keeps the chat it was made in, and list says why the last run failed', async () => {
+    const { w, out } = await inTurn({ auto: true }, [make]);
+    expect(out[0]).toMatch(/^Saved /);
+    expect(w.jobs()[0]!.from).toBe('s1');
+    const seed = (cwd: string): Job[] => [{ id: 'j1', name: 'probe', schedule: 'every 1d', prompt: 'p', cwd, deliver: [], paused: false, by: 'agent', nextAt: 0, runs: [{ at: 1, status: 'failed', why: 'The folder is gone.\nmore' }] }];
+    const two = await inTurn({ auto: true, seed }, [{ action: 'list' }]);
+    expect(two.out[0]).toMatch(/last: failed \(The folder is gone\.\)$/);
+  });
+
   it('a new chat has no reins_cron in its tool list, and a message about the morning suggests it', async () => {
     const w = await setup();
     await first(w, 'every morning check the build');

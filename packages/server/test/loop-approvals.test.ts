@@ -621,7 +621,7 @@ describe('the system prompt', () => {
     await (await start(r)).turn('go');
     const sys: string = r.fake.requests[0]!.body.messages[0].content;
     expect(sys).toContain(`on ${name}.`);
-    expect(sys).toContain(`You have these tools: ${tools.join(', ')}.`);
+    expect(sys).not.toContain('You have these tools'); // W58: the tool list has them
     const offered = (r.fake.requests[0]!.body.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
     expect(offered).toEqual([...tools]);
     for (const other of ['Bash', 'PowerShell'].filter((n) => !tools.includes(n as never))) expect(sys).not.toContain(other);

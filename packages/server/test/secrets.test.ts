@@ -77,6 +77,27 @@ describe('1. the secrets file', () => {
     }
   });
 
+  it('a broken keys file is still there after setKey, and server.log says where; a good one is not copied', () => {
+    const t = tempHome();
+    try {
+      const file = path.join(t.home, 'secrets.json');
+      const broken = `{"providers":{"old":{"key":"${KEY}"}},`;
+      fs.writeFileSync(file, broken);
+      setKey(t.home, 'p', KEY + '2');
+      const kept = fs.readdirSync(t.home).filter((n) => /^secrets\.json\.bad-\d+$/.test(n));
+      expect(kept).toHaveLength(1);
+      expect(fs.readFileSync(path.join(t.home, kept[0]!), 'utf8')).toBe(broken);
+      const log = fs.readFileSync(path.join(t.home, 'server.log'), 'utf8');
+      expect(log).toContain(kept[0]);
+      expect(log).not.toContain(KEY);
+      setKey(t.home, 'q', KEY);
+      expect(fs.readdirSync(t.home).filter((n) => n.includes('.bad-'))).toHaveLength(1);
+      expect([...readSecrets(t.home).keys()]).toEqual(['p', 'q']);
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it('a corrupt, missing or oddly shaped file reads as empty and never throws; setKey then repairs it', () => {
     const t = tempHome();
     try {

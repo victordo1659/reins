@@ -14,8 +14,8 @@ import { dropWebPins, WEB_PINS } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import type { RegisteredTool } from '../src/mods/types.js';
 
-/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). */
-const BUDGET = 8941;
+/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). W58 dropped the tool names from the first line (48). */
+const BUDGET = 8893;
 
 const rigs: Rig[] = [];
 afterEach(async () => { for (const r of rigs.splice(0)) await r.cleanup(); });

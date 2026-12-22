@@ -17,7 +17,7 @@ import './schedule-page.css';
 /** `gone`: the server says the run's chat was deleted. */
 export type CronRun = Run & { gone?: boolean };
 export type CronJob = Job & { runs: CronRun[]; last?: CronRun };
-export type CronList = { jobs: CronJob[]; tray: boolean; autoApprove: boolean };
+export type CronList = { jobs: CronJob[]; tray: boolean; autoApprove: boolean; /** The jobs file was broken, or the tick fails. */ problem?: string };
 type Delivery = { id: string; label: string };
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -232,7 +232,8 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
 
   const startedLine = (id: string) => started[id] && <p className="hint" role="status">Started. <button type="button" className="link" onClick={() => onOpen(started[id]!)}>Open the chat</button></p>;
   const notes = <>
-    {note && <p className="schp-error" role="alert">{note}</p>}
+    {list?.problem && <p className="schp-error" role="alert">{list.problem}</p>}
+    {note &&<p className="schp-error" role="alert">{note}</p>}
     {saved && <p className="hint" role="status">Saved.</p>}
   </>;
 

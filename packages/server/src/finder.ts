@@ -399,11 +399,24 @@ export const hintOf = (list: Item[], installed?: ReadonlySet<string>): string =>
 
 /** The names block of the system prompt: the rule, then every name by row (table order, sorted), none cut. Empty when there is no item. */
 export function namesBlock(list: Item[]): string {
-  const rows = SOURCES.map((r) => ({ group: r.group, names: list.filter((i) => i.kind === r.kind).map((i) => i.name).sort() })).filter((r) => r.names.length);
+  const rows = SOURCES.flatMap((r) => {
+    const mine = list.filter((i) => i.kind === r.kind).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    if (!mine.length) return [];
+    // A server's items (named `mcp__<server>__<tool>`) are listed by server, the prefix written once.
+    const groups = new Map<string, string[]>();
+    const plainNames: string[] = [];
+    for (const i of mine) {
+      const prefix = `mcp__${i.server}__`;
+      if (!i.server || !i.name.startsWith(prefix)) { plainNames.push(i.name); continue; }
+      groups.set(prefix, [...(groups.get(prefix) ?? []), i.name.slice(prefix.length)]);
+    }
+    if (!groups.size) return [`${r.group}: ${plainNames.join(', ')}`];
+    return [`${r.group} (put the prefix in front of the name):`, ...[...groups].map(([prefix, names]) => `${prefix}: ${names.join(', ')}`), ...(plainNames.length ? [plainNames.join(', ')] : [])];
+  });
   if (!rows.length) return '';
   return [
     'Before you reply, scan the installed names below. If a skill, playbook, tool or mod fits the job even in part, load it with reins_load and use it: follow a skill, follow or run a playbook, call a tool with reins_call. Naming one is not using it: load it before you start, also when you only plan. Lean toward using one, even for a job you already know how to do: it holds how the owner wants that job done. Go on without one only when nothing here fits. Load by the name shown, or kind:name when two share a name.',
-    '<installed>', ...rows.map((r) => `${r.group}: ${r.names.join(', ')}`), '</installed>',
+    '<installed>', ...rows, '</installed>',
   ].join('\n');
 }
 

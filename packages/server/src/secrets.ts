@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { freshen, isOwn, loginPath, LOGIN_SOURCE, markDead, ownDir, readFilePair, readLogin, type FreshenOptions } from './login.js';
 import type { LoginSpec } from './mods/types.js';
+import { logLine } from './server-log.js';
 
 /** Provider id to key. A Map, so an id like `__proto__` or `constructor` is just an id (spec 8.1). */
 export type Secrets = Map<string, string>;
@@ -46,6 +47,23 @@ export function readSecrets(home: string): Secrets {
   return out;
 }
 
+/** A keys file that reads as "no keys" because it is broken is kept beside the new one: a save must not destroy it. The log line holds no text of the file. */
+function keepBroken(home: string) {
+  const file = secretsFile(home);
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw e; // there, and it cannot be read: do not replace it
+  }
+  try {
+    const providers = (JSON.parse(text) as { providers?: unknown } | null)?.providers;
+    if (providers && typeof providers === 'object' && !Array.isArray(providers)) return;
+  } catch { /* broken */ }
+  const kept = `${file}.bad-${Date.now()}`;
+  fs.copyFileSync(file, kept);
+  logLine(home, `The keys file could not be read. It was kept as ${kept}.`);
+}
+
 /**
  * Temp file in the same folder (mode 0o600), then a rename over the target: a reader sees the old file or the new one, never half.
  * Windows ignores the mode. Known limits: two processes that edit the file at once can lose one update (read, change, rename is not
@@ -55,6 +73,7 @@ function writeSecrets(home: string, secrets: Secrets) {
   fs.mkdirSync(home, { recursive: true });
   // fromEntries defines own properties, so an id `__proto__` is written as a key, not as a prototype.
   const text = JSON.stringify({ providers: Object.fromEntries([...secrets].map(([id, key]) => [id, { key }])) }, null, 2) + '\n';
+  keepBroken(home);
   const tmp = path.join(home, `.secrets-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });

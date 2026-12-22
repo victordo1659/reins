@@ -274,6 +274,14 @@ describe('threads are chats (D4, D6)', () => {
     expect(written).toBe(true);
   });
 
+  it('a message Reins fails to take is said in the thread', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.h.onAct = () => { throw new Error('boom'); };
+    w.send('x');
+    await w.waitPost('Reins could not take this message. Send it again.');
+  });
+
   it('a gone chat is said once; a refused open and a refused message give the words', async () => {
     const w = await live({ links: bound() });
     w.send('x');
