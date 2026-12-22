@@ -953,7 +953,7 @@
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
         "sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));",
-        "{busy && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
+        "{busy && !editing && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {",
