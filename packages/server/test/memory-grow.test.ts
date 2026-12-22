@@ -193,6 +193,7 @@ describe('usage', () => {
   });
 
   it('12a: a recalling turn records used; health is 1 call, then none', async () => {
+    store.putSetting('memory.turnTokens', 2000);   // off by default
     const { mem, fake } = make(fakeMemory(), () => 5000);
     fake.items = [item('k_1', 'One')];
     await mem.beforeTurn(turn());
@@ -242,6 +243,7 @@ describe('usage', () => {
   });
 
   it('12f: item carries usage when a row exists, none otherwise', async () => {
+    store.putSetting('memory.turnTokens', 2000);   // off by default
     const { mem, fake } = make(fakeMemory(), () => 5000);
     fake.items = [item('k_1', 'One')];
     await mem.beforeTurn(turn());
