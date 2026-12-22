@@ -228,7 +228,8 @@ input.sx-pill::placeholder, input.sx-code::placeholder { color: var(--t3); }
 .bpanel { position: relative; z-index: 1; }
 .editor { container-type: inline-size; }
 @container (max-width: 700px) {
-  .canvaswrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 1fr) 220px; min-height: 564px; }
+  .canvaswrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(340px, 1fr); min-height: 340px; }
+  .canvaswrap:has(> .bpanel) { grid-template-rows: minmax(340px, 1fr) 220px; min-height: 564px; }
   .bpanel { width: auto; max-height: none; border-left: 0; border-top: 1px solid var(--line2); }
   .canvaswrap > .bpanel ~ .ptoggle { right: var(--s2); }
   .editor .canvaswrap > .bpanel ~ .igrip { display: none; }

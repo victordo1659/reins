@@ -38,7 +38,7 @@ import { NEW_CHAT } from './palette.js';
 import { Welcome } from './Welcome.js';
 import { appCommands, type Cmd } from './commandBar.js';
 import { hitCmds, searchChats } from './find.js';
-import { CHAT_GONE, say, SAY, type Say } from './appEvents.js';
+import { CHAT_GONE, OPEN_RUN, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
 import { archiveWithUndo, type MenuItem } from './ContextMenu.js';
@@ -48,7 +48,7 @@ import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, p
 import { Panes } from './Panes.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, type Theme } from './theme.js';
-import { newEntry, readView, withoutSet, writeView } from './viewHash.js';
+import { newEntry, readView, writeView } from './viewHash.js';
 import './folder-wait.css';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
 import { KeysDialog } from './KeysDialog.js';
@@ -404,7 +404,7 @@ export function App() {
     refocus(a); // the pressed tab was redrawn elsewhere: the keyboard follows it
   };
 
-  // The address follows the side and the session. A new side is a new history entry (Back returns to the one before); the first write, a change of session and Settings alone only replace. Leaving Settings by a new entry first cleans set out of the entry it leaves, so Back never reopens it.
+  // The address follows the side and the session. A new side or Settings section is a new history entry (Back returns to the one before); the first write and a change of session only replace.
   const wrote = useRef(false);
   useEffect(() => {
     const first = !wrote.current;
@@ -415,10 +415,7 @@ export function App() {
     const to = readView(`#${next}`);
     const url = `${location.pathname}${location.search}#${next}`;
     if (first || !newEntry(at, to)) history.replaceState(null, '', url);
-    else {
-      if (at.set !== null) history.replaceState(null, '', `${location.pathname}${location.search}#${withoutSet(location.hash)}`);
-      history.pushState(null, '', url);
-    }
+    else history.pushState(null, '', url);
   }, [side, selected, door, changed, file, tab, settings, detail]);
   // Back and Forward: the side and the session come from the address again. Unsaved changes ask first, and a refusal puts the address back.
   const here = useRef({ side, selected, door, changed, file, tab, settings, detail });
@@ -654,6 +651,15 @@ export function App() {
     return () => window.removeEventListener(OPEN_MARKETPLACE, on);
   }, []);
 
+  // A parallel run's chip above the message box shows that run on the Agents board.
+  useEffect(() => {
+    const on = (e: Event) => { goRef.current('agents'); setAgentFilter({ group: (e as CustomEvent<string>).detail }); };
+    window.addEventListener(OPEN_RUN, on);
+    return () => window.removeEventListener(OPEN_RUN, on);
+  }, []);
+  // The job queue's open question (JobPrompt polls it): the sidebar's badge and the Inbox count it.
+  const [queueAsk, setQueueAsk] = useState(false);
+
   // A chat row's button opens one draft in the editor on the Playbooks side; `n` makes the same draft open again.
   const [draftAsk, setDraftAsk] = useState<{ id: string; n: number }>();
 
@@ -691,7 +697,7 @@ export function App() {
     split: (side) => { if (selected) splitChat(selected, side); }, moveTo: (n) => { if (selected) moveChat(selected, n); }, nextPane, join: joinAll,
   });
 
-  const needs = Object.values(st.sessions).filter((s) => !s.archived && stateOf(s) === 'need').length;
+  const needs = Object.values(st.sessions).filter((s) => !s.archived && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   // the chat the frame shows: none while a page or Settings is open
   const chatShown = !settings && !front && (side === 'sessions' || side === 'playbooks' || side === 'files');
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
@@ -704,7 +710,7 @@ export function App() {
   return (
     <div className="shell">
       {link.text && <div className={link.gone ? 'toast linkbar' : 'toast linkbar calm'} role="status">{link.text}</div>}
-      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={pathBox} at={`${side}|${selected}|${settings}|${door}`}
+      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={pathBox || renaming !== null} at={`${side}|${selected}|${settings}|${door}`}
         onSide={goSide} onSettings={() => openSettings()} onTheme={flip} onNew={() => void newSession()} onSearch={openBar}>
         <Rail
           state={st} selected={chatShown ? selected : null} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
@@ -713,7 +719,7 @@ export function App() {
           renaming={renaming} onRenaming={setRenaming}
           parallel={parallel} onDrag={(id, e) => dragRef.current?.(id, e)}
           pathBox={pathBox && (
-            <form className="pathbox" onSubmit={(e) => { e.preventDefault(); void start(path.trim()).then(() => setPath('')); }}>
+            <form className="pathbox" onSubmit={(e) => { e.preventDefault(); void start(path.trim()).then((failed) => { if (failed === undefined) { setPath(''); setPathBox(false); } }); }}>
               <label>No folder picker here. Absolute folder path
                 <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/me/project" />
               </label>
@@ -740,7 +746,7 @@ export function App() {
       ) : side === 'running' ? (
         <RunningPage tabs={agentTabs} start={parallelStart} onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'inbox' ? (
-        <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} parked={null} />
+        <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} />
       ) : side === 'mods' ? (
         <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
       ) : side === 'usage' ? (
@@ -748,7 +754,7 @@ export function App() {
       ) : side === 'memory' ? (
         openSessions.length === 0
           ? <Page label="Memory"><PageHeader title="Memory" /><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></Page>
-          : <MemoryPage sessions={openSessions} onSettings={() => openSettings('memory')} onOpen={select} />
+          : <MemoryPage detail={detail} onDetail={setDetail} sessions={openSessions}onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? withCard(
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
@@ -766,7 +772,7 @@ export function App() {
                   onSelect={select} onClose={closeTab} onDrag={drag} more={(id) => more(p, id)} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />}
                 {cur ? (
                   <Chat
-                    key={cur.id} sess={cur} focused={on} files={{ open: side === 'files', toggle: () => goSide(side === 'files' ? 'sessions' : 'files') }} autoApprove={st.autoApprove === true} providers={providers} tab={on ? tab : 'chat'} onRename={() => { setSide('sessions'); setRenaming(cur.id); }}
+                    key={cur.id} sess={cur} runs={parallel} focused={on}files={{ open: side === 'files', toggle: () => goSide(side === 'files' ? 'sessions' : 'files') }} autoApprove={st.autoApprove === true} providers={providers} tab={on ? tab : 'chat'} onRename={() => { setSide('sessions'); setRenaming(cur.id); }}
                     onTab={toTab} slot={on ? slot : null} problems={on ? probSlot : null} changes={on ? changed : null} onChanges={setChanged} file={on ? file : null} onFile={setFile}
                     start={(o) => <StartPanel cwd={cur.cwd} sessionId={cur.id} pick={o.pick} />}
                     restore={on ? editor[cur.cwd] : undefined} onState={(patch) => { if (on) onState(cur.cwd, patch); }}
@@ -792,7 +798,7 @@ export function App() {
       {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}
       {toast && <div className={toast.calm ? 'toast calm' : 'toast'} role={toast.calm ? 'status' : 'alert'} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>{toast.text}{toast.action && <button type="button" onClick={() => { toast.action!.run(); setToast(null); }}>{toast.action.label}</button>}</div>}
       {welcome && <Welcome onDone={welcomed} onChanged={marketChanged} />}
-      <JobPrompt />
+      <JobPrompt onAsk={setQueueAsk} />
     </div>
   );
 }

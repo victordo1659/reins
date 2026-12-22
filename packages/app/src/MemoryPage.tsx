@@ -56,8 +56,10 @@ const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen }: {
+export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
   sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
+  /** The open note, held in the address (d=), so a reload and Back keep it. */
+  detail: string | null; onDetail: (id: string | null) => void;
 }) {
   const folders = [...new Set(sessions.map((s) => s.cwd))];  const [picked, setPicked] = useState('');
   const cwd = folders.includes(picked) ? picked : folders[0] ?? '';
@@ -73,8 +75,8 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
   const [listWords, setListWords] = useState('');
   const [only, setOnly] = useState<Set<string>>(new Set());   // ids that only the hidden-too list holds: the hidden ones
   const [moved, setMoved] = useState<Record<string, boolean>>({});   // hidden or shown on this page since the list was read
-  const [sel, setSel] = useState<string>();
-  const [item, setItem] = useState<Detail>();
+  const sel = detail ?? undefined;
+  const [item,setItem] = useState<Detail>();
   const [again, setAgain] = useState(0);
   const [edit, setEdit] = useState<{ title: string; text: string; kind: string }>();
   const [words, setWords] = useState('');
@@ -97,10 +99,15 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
     if (el) el.focus();
     if (el || (to === 'row' && listRef.current)) back.current = undefined;   // a row that left the list is not waited for
   });
-  const openNote = (id: string) => { back.current = 'note'; setSel(id); };
-  const closeNote = () => { back.current = 'row'; lastOpen.current = sel; setSel(undefined); };
+  const openNote = (id: string) => { back.current = 'note'; onDetail(id); };
+  const closeNote = () => { back.current = 'row'; lastOpen.current = sel; onDetail(null); };
 
-  useEffect(() => { polls.current = 0; setView(undefined); setRows(undefined); setSel(undefined); }, [cwd]);
+  const was = useRef(cwd);
+  useEffect(() => {
+    polls.current = 0; setView(undefined); setRows(undefined);
+    if (was.current !== cwd) onDetail(null);   // another folder: its notes are others. The first draw keeps the address's note.
+    was.current = cwd;
+  }, [cwd]);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;

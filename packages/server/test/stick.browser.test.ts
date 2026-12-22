@@ -76,11 +76,45 @@ describe.skipIf(skip)('the bottom is reached by hand, and the text box is small 
       await expect.poll(() => gap(page), { timeout: 10_000 }).toBeLessThanOrEqual(2);
       const tool = logOf(page).locator('.sx-turn').last().locator('details.tool');
       await logOf(page).locator('.sx-turn').last().locator('.sx-worked button').click();   // a finished turn is folded
+      await logOf(page).evaluate((el: any) => { el.scrollTop = el.scrollHeight; });   // opening it left live: back to the end
+      await expect.poll(() => gap(page), { timeout: 10_000 }).toBeLessThanOrEqual(2);
+      await page.waitForTimeout(200);
       await tool.locator('summary').click();
       await tool.locator('pre.result').waitFor();
       await page.waitForTimeout(500);
       expect(await gap(page), `round ${round}`).toBeLessThanOrEqual(2);
     }
+    await page.context().close();
+  }, T);
+
+  it('opening "Worked for ..." on the last turn keeps its button on screen', async () => {
+    const { id, add } = await chat();
+    add('message', { role: 'user', text: 'Long work' });
+    for (let i = 0; i < 40; i++) { add('engine', { type: 'tool_call', tool: 'Bash', input: { command: `echo ${i}` } }); add('engine', { type: 'tool_result', tool: 'Bash', output: 'ok' }); }   // commands, not reads: reads pack into one line
+    add('engine', { type: 'text', text: 'DONE-NOW' });
+    add('turn_ended', { cost: 0.01 });
+    const page = await open(id);
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
+    const fold = logOf(page).locator('.sx-turn').last().locator('.sx-worked button');
+    await fold.click();
+    await page.waitForTimeout(500);
+    const box = (await logOf(page).boundingBox())!;
+    expect((await fold.boundingBox())!.y).toBeGreaterThanOrEqual(box.y - 2);
+    await page.context().close();
+  }, T);
+
+  // The browser holds the view still by moving the scroll position down the page when a turn above takes its real size.
+  it('scrolled up, a turn above that grows does not throw you back to live', async () => {
+    const { id } = await chat();
+    const page = await open(id);
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
+    await over(page);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(() => gap(page)).toBeGreaterThan(200);
+    await page.waitForTimeout(300);
+    await logOf(page).evaluate((el: any) => { el.querySelector('.sx-rein > li').style.minHeight = '1500px'; });
+    await page.waitForTimeout(500);
+    expect(await gap(page)).toBeGreaterThan(200);
     await page.context().close();
   }, T);
 

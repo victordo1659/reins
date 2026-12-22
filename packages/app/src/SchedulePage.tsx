@@ -9,6 +9,7 @@ import type { Provider } from './Chat.js';
 import { modelGroups } from './usage.js';
 import { whenWords } from './elapsed.js';
 import { spentWords } from './unknown.js';
+import { plural } from './feedGroups.js';
 import { Card, Empty, ListRow, Page, PageHeader } from './parts.js';
 import { ScheduleJob } from './ScheduleJob.js';
 import './schedule-page.css';
@@ -21,7 +22,6 @@ type Delivery = { id: string; label: string };
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const say = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** The mode line: where the jobs run (spec D2). */
 export const modeLine = (tray: boolean, desktop: boolean): string =>

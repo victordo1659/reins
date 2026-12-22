@@ -8,7 +8,6 @@ import type { Sess } from './state.js';
 export interface RunningItem { key: string; id: string; source: 'playbook' | 'helper' | 'parallel' | 'background' | 'computer'; name: string; state: string; since?: number }
 
 const GOING: Partial<Record<NonNullable<ParallelView['phase']>, string>> = { setup: 'setting up', running: 'running', merging: 'merging', gating: 'checking' };
-const BAD = new Set(['failed', 'stopped', 'interrupted']);
 
 export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held: boolean): RunningItem[] {
   const out: RunningItem[] = [];
@@ -29,11 +28,25 @@ export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held
   return out;
 }
 
-/** How an item that left the list ended: true for a cross, false for a tick. */
-export function endedBadly(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): boolean {
-  if (item.source === 'playbook') return BAD.has(run.phase);
-  if (item.source === 'parallel') return BAD.has(runs.find((r) => r.id === item.id)?.phase ?? '');
-  if (item.source !== 'background') return false;
-  const end = [...sess.rows].reverse().find((r) => r.type === 'bg_ended' && (r.data as { bg?: string }).bg === item.id)?.data as { exit?: number; failed?: boolean } | undefined;
-  return end?.failed === true || (end?.exit !== undefined && end.exit !== 0);
+/** How an item that left the list ended: the word, and its mark (a tick, a cross, or neither). */
+export interface Ended { word: string; mark: 'ok' | 'bad' | 'idle' }
+const DONE: Ended = { word: 'done', mark: 'ok' };
+const end = (word: string): Ended => (word === 'done' ? DONE : { word, mark: word === 'failed' || word === 'interrupted' ? 'bad' : 'idle' });
+/** A run that already made way for another says no more than "ended". */
+const runEnd = (run: RunView): Ended => end(run.phase === 'done' || run.phase === 'failed' || run.phase === 'stopped' || run.phase === 'paused' ? run.phase : 'ended');
+
+export function endOf(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): Ended {
+  if (item.source === 'playbook') return runEnd(run);
+  if (item.source === 'parallel') {
+    const phase = runs.find((r) => r.id === item.id)?.phase;
+    return end(phase === 'done' || phase === 'failed' || phase === 'interrupted' ? phase : 'ended');
+  }
+  const newest = (type: string, is: (d: { bg?: string; step?: string }) => boolean) => [...sess.rows].reverse().find((r) => r.type === type && is(r.data as { bg?: string; step?: string }));
+  if (item.source === 'helper') return newest('subagent_result', (d) => d.step === item.id.slice(sess.id.length + 1)) ? DONE : runEnd(run);
+  if (item.source !== 'background') return DONE;
+  const last = newest('bg_ended', (d) => d.bg === item.id)?.data as { exit?: number; failed?: boolean } | undefined;
+  if (last?.failed || (last?.exit !== undefined && last.exit !== 0)) return end('failed');
+  // a shell command with no exit code was stopped before it ended by itself
+  const shell = (newest('bg_started', (d) => d.bg === item.id)?.data as { kind?: string } | undefined)?.kind === 'shell';
+  return shell && last?.exit === undefined ? end('stopped') : DONE;
 }

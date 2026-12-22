@@ -4,9 +4,7 @@ import { archiveWithUndo } from './ContextMenu.js';
 import type { Tab } from './editorState.js';
 import { Icon } from './icons.js';
 import { Pop } from './Pop.js';
-import { title, type Sess } from './state.js';
-
-const project = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
+import { folderName, title, type Sess } from './state.js';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -16,7 +14,7 @@ export function TitleBar({ sess, tab, onTab, files, run, compress, onCompress, o
 }) {
   return (
     <header className="titlebar">
-      <div className="crumb" title={sess.cwd}><span className="p">{project(sess.cwd)}</span><Icon name="chev" /><h2 className="s">{title(sess)}</h2></div>
+      <div className="crumb" title={sess.cwd}><span className="p">{folderName(sess.cwd)}</span><Icon name="chev" /><h2 className="s">{title(sess)}</h2></div>
       {/* the Playbook is every tab but chat (Visual and Code are its own switch) */}
       <button type="button" className="rlbtn" onClick={() => onTab(tab === 'chat' ? 'blocks' : 'chat')}>{tab === 'chat' ? 'Playbook' : 'Back to chat'}</button>
       {files && <button type="button" className="rlbtn" aria-pressed={files.open} onClick={files.toggle}>Files</button>}

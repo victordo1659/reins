@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newEntry, readView, withoutSet, writeView } from '../src/viewHash.js';
+import { newEntry, readView, writeView } from '../src/viewHash.js';
 
 describe('the address holds the session and the side', () => {
   it('reads the session and the side; a side the app does not have is no side', () => {
@@ -65,11 +65,6 @@ describe('the address holds the session and the side', () => {
   it('writeView without set drops an old one and keeps the token', () => {
     expect(writeView('#v=agents&set=memory&token=t0k', null, 'agents')).toBe('v=agents&token=t0k');
   });
-
-  it('withoutSet drops set and keeps s, v and the token', () => {
-    expect(withoutSet('#s=a&v=sessions&set=memory&token=t0k')).toBe('s=a&v=sessions&token=t0k');
-    expect(withoutSet('#v=agents')).toBe('v=agents');
-  });
 });
 
 describe('the new pages and the open detail (W53)', () => {
@@ -91,10 +86,10 @@ describe('the new pages and the open detail (W53)', () => {
 
 describe('a new history entry', () => {
   const at = (hash: string) => readView(hash);
-  it('opening Settings, switching section and Close only replace', () => {
-    expect(newEntry(at('#v=agents'), at('#v=agents&set=providers'))).toBe(false);
-    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents&set=memory'))).toBe(false);
-    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents'))).toBe(false);
+  it('opening Settings, switching section and closing are entries, so Back returns where you were', () => {
+    expect(newEntry(at('#v=agents'), at('#v=agents&set=providers'))).toBe(true);
+    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents&set=memory'))).toBe(true);
+    expect(newEntry(at('#v=agents&set=providers'), at('#v=agents'))).toBe(true);
   });
   it('leave by side pushes', () => {
     expect(newEntry(at('#v=agents&set=providers'), at('#v=sessions'))).toBe(true);

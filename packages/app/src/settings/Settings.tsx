@@ -39,6 +39,8 @@ export function Settings({ open, onOpen, onUsage, folders }: { open: string; onO
 // its own component: what GET /api/mods says is read only while a section shows
 function SectionPage({ cur, onOpen, folders }: { cur: SettingsSection; onOpen: (id: string) => void; folders: string[] }) {
   const { problem, ...mods } = useModsData();
+  // as Mods, Schedule and Memory do: the focus goes to Back
+  useEffect(() => { document.querySelector<HTMLElement>('.page .pback button')?.focus(); }, [cur.id]);
   return (
     <Page label="Settings">
       <PageHeader title={cur.label} back={{ label: 'Settings', onBack: () => onOpen('all') }} />

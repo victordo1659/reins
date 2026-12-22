@@ -84,8 +84,12 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     // 2. spec 8: a message you sent has no button under it (the receipt's button, found above, proves the selector works)
     const field = page.getByRole('textbox', { name: 'Message' });
     await field.fill('and now the totals');
+    // the message is never drawn twice, not even for one frame: the "Sending" bubble goes in the draw that brings its row
+    await page.evaluate(`window.most = 0; new MutationObserver(() => { window.most = Math.max(window.most, [...document.querySelectorAll('.msg.user')].filter((e) => e.textContent.includes('and now the totals')).length); }).observe(document.body, { childList: true, subtree: true })`);
     await field.press('Enter');
-    await page.locator('.msg.user', { hasText: 'and now the totals' }).waitFor();
+    await page.locator('.msg.user:not(.sending)', { hasText: 'and now the totals' }).waitFor();
+    await page.locator('.msg.user.sending').waitFor({ state: 'detached' });
+    expect(await page.evaluate('window.most')).toBe(1);
     expect(await page.getByRole('button', { name: 'Make this a preference' }).count()).toBe(0);
     expect(await page.locator('[data-grow="prefer"]').count()).toBe(0);
 

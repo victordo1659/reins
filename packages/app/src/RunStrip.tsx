@@ -1,43 +1,41 @@
 // W53 T10 (S8): one line above the text box: what this chat started and that still runs. Each chip opens its log or its place, and stops where it can.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { backgroundHolds, backgroundLog, parallelRuns, stopAll, stopBackground, takeBack } from './api.js';
-import { say } from './appEvents.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { backgroundHolds, backgroundItems, backgroundLog, stopAll, stopBackground, takeBack } from './api.js';
+import { OPEN_RUN, say } from './appEvents.js';
 import { duration } from './elapsed.js';
 import type { ParallelView } from './parallel.js';
-import { endedBadly, runningHere, type RunningItem } from './runningHere.js';
+import { usePoll } from './RunRow.js';
+import { endOf, runningHere, type Ended, type RunningItem } from './runningHere.js';
 import type { RunView } from './runState.js';
 import type { Sess } from './state.js';
-import { writeView } from './viewHash.js';
 import './chips.css';
 
 const KEEP_MS = 5000;
+/** "Stop all?" waits this long for the second press. */
+const ARMED_MS = 4000;
 /** A chip's widest, its gap and the room of "+N more", in px (chips.css). */
 const CHIP = 248, MORE = 90;
 const fail = (e: Error) => say(e.message);
 
-export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; onPlaybook: () => void }) {
+export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: RunView; runs: ParallelView[]; onPlaybook: () => void }) {
   const [held, setHeld] = useState(false);
-  const [runs, setRuns] = useState<ParallelView[]>([]);
-  // ponytail: each pane asks every 3 s; App's own list of parallel runs could come in as a prop instead
-  useEffect(() => {
-    const look = () => {
-      backgroundHolds().then((h) => setHeld(h.some((x) => x.name === 'computer' && x.sessionId === sess.id))).catch(() => {});
-      parallelRuns().then(setRuns).catch(() => {});
-    };
-    look();
-    const t = setInterval(look, 3000);
-    return () => clearInterval(t);
-  }, [sess.id]);
-  const items = runningHere(sess, run, runs, held);
+  const [lines, setLines] = useState<Record<string, string>>({}); // the last output line of each background job
+  const hasBg = useRef(false);
+  hasBg.current = Object.keys(sess.bg ?? {}).length > 0;
+  usePoll((alive) => {
+    backgroundHolds().then((h) => { if (alive()) setHeld(h.some((x) => x.name === 'computer' && x.sessionId === sess.id)); }).catch(() => {});
+    if (hasBg.current) backgroundItems(sess.id).then((l) => { if (alive()) setLines(Object.fromEntries(l.map((b) => [b.id, b.lastLine]))); }).catch(() => {});
+  }, 3000);
+  const items = useMemo(() => runningHere(sess, run, runs, held), [sess, run, runs, held]);
 
   // a finished one stays a moment with its mark
-  const [done, setDone] = useState<Array<RunningItem & { bad: boolean; until: number }>>([]);
+  const [done, setDone] = useState<Array<RunningItem & { ended: Ended; until: number }>>([]);
   const before = useRef<RunningItem[]>([]);
   const keys = items.map((i) => i.key).join(' ');
   useEffect(() => {
     const gone = before.current.filter((b) => b.source !== 'computer' && !items.some((i) => i.key === b.key));
     before.current = items;
-    if (gone.length) setDone((d) => [...d, ...gone.map((i) => ({ ...i, bad: endedBadly(sess, run, runs, i), until: Date.now() + KEEP_MS }))]);
+    if (gone.length) setDone((d) => [...d, ...gone.map((i) => ({ ...i, ended: endOf(sess, run, runs, i), until: Date.now() + KEEP_MS }))]);
   }, [keys]);
   const [now, setNow] = useState(Date.now);
   const busy = items.length > 0 || done.length > 0;
@@ -54,6 +52,11 @@ export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; 
   const [shown, setShown] = useState<RunningItem>();   // the background item whose log is open
   const [text, setText] = useState('');
   const [armed, setArmed] = useState('');   // Stop all asks once more
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(''), ARMED_MS);
+    return () => clearTimeout(t);
+  }, [armed]);
   const measure = useRef<ResizeObserver>(undefined);
   const box = useCallback((el: HTMLElement | null) => {
     measure.current?.disconnect();
@@ -70,7 +73,7 @@ export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; 
     return () => clearInterval(t);
   }, [shown?.id]);
 
-  if (!busy) return null;
+  if (!busy && !shown) return null;   // an open log stays after its job ended
   const list = [...items, ...done.filter((d) => !items.some((i) => i.key === d.key))];
   const fit = Math.max(1, Math.floor((width - MORE) / CHIP));
   const seen = all || list.length <= fit + (width >= (fit + 1) * CHIP ? 1 : 0) ? list : list.slice(0, fit);
@@ -78,7 +81,7 @@ export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; 
   const open: Record<RunningItem['source'], ((i: RunningItem) => void) | undefined> = {
     background: (i) => setShown((s) => (s?.id === i.id ? undefined : i)),
     playbook: onPlaybook, helper: onPlaybook,
-    parallel: () => { location.hash = writeView(location.hash, null, 'agents'); },
+    parallel: (i) => { window.dispatchEvent(new CustomEvent<string>(OPEN_RUN, { detail: i.id })); },
     computer: undefined,
   };
   const stopOf = (i: RunningItem): (() => void) | undefined => ({
@@ -98,16 +101,17 @@ export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; 
       )}
       <ul className={all ? 'all' : undefined}>
         {seen.map((i) => {
-          const over = 'bad' in i ? (i as { bad: boolean }).bad : undefined;
+          const over = 'ended' in i ? (i as { ended: Ended }).ended : undefined;
           const go = open[i.source];
           const halt = over === undefined ? stopOf(i) : undefined;
+          const line = i.source === 'background' ? lines[i.id] : undefined;
           return (
-            <li key={i.key} className="strip-chip" data-source={i.source} data-mark={over === undefined ? undefined : over ? 'bad' : 'ok'}>
-              <button type="button" className="strip-open" disabled={!go} title={i.name} onClick={() => go?.(i)}>
-                <span className="strip-dot" aria-hidden="true">{over === undefined ? '' : over ? '✗' : '✓'}</span>
+            <li key={i.key} className="strip-chip" data-source={i.source} data-mark={over?.mark}>
+              <button type="button" className="strip-open" disabled={!go} title={line ? `${i.name}\n${line}` : i.name} onClick={() => go?.(i)}>
+                <span className="strip-dot" aria-hidden="true">{over === undefined ? '' : { ok: '✓', bad: '✗', idle: '■' }[over.mark]}</span>
                 <span className="strip-name">{i.name}</span>
                 {over === undefined && i.since !== undefined && <span className="strip-time">{duration(Math.max(0, now - i.since))}</span>}
-                <span className="strip-state">{over === undefined ? i.state : over ? 'failed' : 'done'}</span>
+                <span className="strip-state">{over === undefined ? i.state : over.word}</span>
               </button>
               {halt && <button type="button" className="strip-stop" aria-label={`Stop ${i.name}`} onClick={halt}>{armed === i.key ? 'Stop all?' : 'Stop'}</button>}
             </li>

@@ -18,8 +18,10 @@ export function JobAsk({ ask, onAnswer }: { ask: { id: string; words: string }; 
 }
 
 /** Polls the queue and shows its open question. A failed read shows nothing and tries again. */
-export function JobPrompt() {
+export function JobPrompt({ onAsk }: { onAsk?: (open: boolean) => void }) {
   const [st, setSt] = useState<JobState | undefined>();
+  const open = st?.ask !== undefined;
+  useEffect(() => onAsk?.(open), [open]);
   useEffect(() => {
     const read = () => void jobState().then(setSt, () => setSt(undefined));
     read();

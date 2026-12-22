@@ -236,7 +236,7 @@ button.chip, a.chip { height: auto; }
 .chip.speaker .ico { width: 14px; height: 14px; }
 /* Copy, Edit, Resend: a small row under a message, shown on hover and focus of the row, always in the tab order */
 .msg.user { position: relative; }
-.acts { display: flex; align-items: center; gap: var(--s1); opacity: 0; }
+.msg > .acts { display: flex; align-items: center; gap: var(--s1); opacity: 0; }
 /* under the bubble, so a short message is never covered; above the next row, which comes later in the page */
 .msg.user > .acts { position: absolute; top: 100%; right: var(--s2); z-index: 1; width: max-content; background: var(--raised); border-radius: var(--r-key); }
 .acts:focus-within, .msg:hover > .acts { opacity: 1; }

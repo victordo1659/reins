@@ -1,6 +1,6 @@
 // W53: the one sidebar. Logo, the chat list (`children`), the seven places. Under 880 px, or hidden by the person, it is a 56 px strip;
 // Ctrl+B opens the full sidebar over the page there.
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { HEAD, REIN } from './Horse.js';
 import { Icon, type IconName } from './icons.js';
 import { usePanel } from './panels.js';
@@ -50,6 +50,15 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
   useEffect(() => setOver(false), [at, strip]);
   useEffect(() => { if (asking && strip) setOver(true); }, [asking]);
   const shown = strip && over;
+  // The panel takes the focus when it opens; when it closes and nothing else took it, the panel button gets it back.
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const was = useRef(false);
+  useEffect(() => {
+    if (shown && !panel.current?.contains(document.activeElement)) panel.current?.focus();
+    if (!shown && was.current && (!document.activeElement || document.activeElement === document.body)) opener.current?.focus();
+    was.current = shown;
+  }, [shown]);
   useEffect(() => {
     if (!shown) return;
     const key = (e: KeyboardEvent) => {
@@ -66,7 +75,7 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
   const themeButton = <button type="button" className="ibtn" aria-label={theming} title={theming} onClick={onTheme}><Icon name={theme === 'dark' ? 'moon' : 'sun'} /></button>;
   const panelWords = open && !narrow ? 'Hide side panel' : 'Show side panel';
   const panelButton = (
-    <button type="button" className="ibtn" aria-label={panelWords} aria-expanded={!strip || over} title={`${panelWords}. Ctrl+B`} onClick={flip}>
+    <button type="button" ref={shown ? undefined : opener} className="ibtn" aria-label={panelWords}aria-expanded={!strip || over} title={`${panelWords}. Ctrl+B`} onClick={flip}>
       <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M9.5 5v14" /></svg>
     </button>
   );
@@ -105,7 +114,7 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
         <>
           <div className="scrim" onPointerDown={() => setOver(false)} />
           {/* a pick closes it: a chat, a menu line, New chat or Search */}
-          <div className="sideover" role="dialog" aria-label="Side panel" onClick={(e) => { if ((e.target as Element).closest('button.item, [role="menuitem"], .newchat, .search')) setOver(false); }}>{full}</div>
+          <div className="sideover" role="dialog" aria-label="Side panel" ref={panel} tabIndex={-1}onClick={(e) => { if ((e.target as Element).closest('button.item, [role="menuitem"], .newchat, .search')) setOver(false); }}>{full}</div>
         </>
       ) : (
         <>

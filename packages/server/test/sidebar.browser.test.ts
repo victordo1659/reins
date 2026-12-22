@@ -24,6 +24,7 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
     const id = (made.json as { id: string }).id;
     await request(w.srv, 'POST', `/api/sessions/${id}/message`, { body: { text: 'Say hello' } });
     await until(() => w.store.readLog(id).some((r) => r.type === 'turn_ended'), 30_000);
+    await request(w.srv, 'POST', '/api/sessions', { body: { cwd: w.cwd, engine: w.engine } });   // a second chat in the same folder
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
@@ -99,6 +100,34 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
     const overlay = page.getByRole('dialog', { name: 'Side panel' });
     await page.keyboard.press('Control+b');
     await overlay.getByRole('navigation', { name: 'Chats' }).waitFor();
+    // two chats of a folder sit one above the other
+    const items = overlay.getByRole('navigation', { name: 'Chats' }).locator('.group li');
+    expect(await items.count()).toBe(2);
+    const [a, b] = [(await items.nth(0).boundingBox())!, (await items.nth(1).boundingBox())!];
+    expect(b.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
+    // the panel takes the focus, and Esc gives it back to its button
+    const focused = () => page.evaluate('document.activeElement?.getAttribute("aria-label")');
+    await expect.poll(focused).toBe('Side panel');
+    await page.keyboard.press('Escape');
+    await overlay.waitFor({ state: 'detached' });
+    await expect.poll(focused).toBe('Show side panel');
+    // Rename from the title bar opens the panel with the name box; so does Rename picked inside the panel
+    const nameBox = overlay.locator('.rename input');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await nameBox.waitFor();
+    await page.waitForTimeout(300);
+    await nameBox.press('Escape');
+    await nameBox.waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await overlay.waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+b');
+    await items.first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await nameBox.waitFor();
+    await page.waitForTimeout(300);
+    await nameBox.press('Escape');
+    await nameBox.waitFor({ state: 'detached' });
     await page.keyboard.press('Escape');
     await overlay.waitFor({ state: 'detached' });
     await page.keyboard.press('Control+b');

@@ -3,11 +3,10 @@ import { showText } from '../../core/src/display.js';
 import { say } from './appEvents.js';
 import { listFiles, type Listing } from './find.js';
 import { Icon } from './icons.js';
-import type { Sess } from './state.js';
+import { folderName, type Sess } from './state.js';
 import './files.css';
 
 const KEY_TIP = 'Reins does not open files that may hold keys.';
-const folderName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The Files side: the chat's folder as a tree. A folder lists the first time it opens (500 at most). Opening a file is the app's job (`onOpen`). */
