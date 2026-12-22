@@ -1075,8 +1075,8 @@
         "{ days, now, labelOf }: { days: number; now: number; labelOf: (model: string) => string },"
       ],
       "packages/app/src/UsagePage.tsx": [
-        "interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void }",
-        "function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<ViewProps, 'chats' | 'now' | 'onOpen'>) {"
+        "function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<ViewProps, 'chats' | 'now' | 'onOpen'>) {",
+        "interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void; onBack: () => void }"
       ],
       "packages/app/src/usageReport.ts": [
         "export function noteLines(r: UsageReport, now: number): string[] {"
