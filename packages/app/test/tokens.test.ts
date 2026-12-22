@@ -67,8 +67,8 @@ describe('themes', () => {
   it('--ink is button ink, never text: no rule colours text with it', () => {
     expect(css).not.toMatch(/[^-]color:\s*var\(--ink\)/);
   });
-  it('the accent has an allowed set: the logo, the rein bar, the context meter, a learned line, the horse, the canvas start', () => {
-    const allowed = [/(^| )\.logo\b/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/];
+  it('the accent has an allowed set: the logo, the rein bar, the context meter, a learned line, the horse, the canvas start, the chosen tab and place', () => {
+    const allowed = [/(^| )\.logo\b/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/, /^\.emptyhorse \.rein$/, /^\.ptabs button\[aria-selected='true'\]$/, /^\.side \.places \.item\[aria-pressed='true'\] \.ico$/];
     const users = Object.entries(sheets()).flatMap(([file, text]) => rules(bare(text)).filter((r) => !isToken(file, r) && /var\(--(accent|brand)\s*[),]/.test(r.body)).map((r) => r.sel));
     expect(users.length).toBeGreaterThan(0);
     expect(users.filter((sel) => !allowed.some((a) => a.test(sel)))).toEqual([]);

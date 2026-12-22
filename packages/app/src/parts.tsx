@@ -1,4 +1,6 @@
 // The parts every page is made of (W53). No page makes its own title, card or row.
+import { HEAD, REIN } from './Horse.js';
+import './face.css';
 import { Children, useId, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Icon } from './icons.js';
 
@@ -108,6 +110,7 @@ export function Facts({ items }: { items: Array<[name: string, value: ReactNode]
 export function Empty({ words, action }: { words: string; action?: { label: string; onGo: () => void } }) {
   return (
     <div className="pempty">
+      <svg className="emptyhorse" viewBox="0 0 1024 1024" aria-hidden="true"><path className="fh" fillRule="evenodd" d={HEAD} /><path className="rein" fillRule="evenodd" d={REIN} /></svg>
       <p>{words}</p>
       {action && <button type="button" onClick={action.onGo}>{action.label}</button>}
     </div>

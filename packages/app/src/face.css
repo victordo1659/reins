@@ -1,0 +1,14 @@
+/* A chat's horse (Face.tsx): a round coat, the head in ink, the rein light, the state on the corner. */
+.face { position: relative; flex: none; display: grid; place-items: center; width: var(--face); height: var(--face); border-radius: 50%; }
+.face svg { width: 68%; height: 68%; }
+.face .fh { fill: var(--coat-ink); }
+.face .fr { fill: var(--coat-rein); }
+.face > :is(.dot, .st, .runp-new) { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--side); }
+:is(.ag, .lrow) .face { width: var(--ctl); height: var(--ctl); }
+:is(.ag, .lrow) .face > :is(.st, .runp-new) { box-shadow: 0 0 0 2px var(--raised); }
+/* nothing to tell: no dot */
+.face > .dot:not(.running, .waiting) { display: none; }
+/* An empty page: the logo's horse, quiet, with its rein in colour. */
+.emptyhorse { width: 132px; height: 132px; }
+.emptyhorse .fh { fill: var(--line2); }
+.emptyhorse .rein { fill: var(--accent); }

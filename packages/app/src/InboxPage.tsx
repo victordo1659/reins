@@ -1,4 +1,5 @@
 // W53: what needs you, and what finished while you were away.
+import { Face } from './Face.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { stateOf } from './agents.js';
 import { answerJob, answerQuestion, ApiError, backgroundLog, get, runningState } from './api.js';
@@ -57,7 +58,7 @@ export function InboxPage({ st, onOpen, onSchedule, parked }: {
 
   const doneRow = (r: Done) => (
     <RunRow key={r.key} id={r.key} title={r.title} words={r.words} tone={r.failed ? 'bad' : undefined} why={r.why} meta={r.meta} log={log} onCloseLog={() => setLog(undefined)}
-      lead={r.at > seen ? <span className="runp-new" role="img" aria-label="New" title="New" /> : undefined}
+      lead={<Face id={r.chat ?? r.title} {...(r.at > seen ? { dot: 'runp-new', label: 'New' } : {})} />}
       onOpen={r.chat && st.sessions[r.chat] ? () => onOpen(r.chat!) : undefined}
       actions={<>
         {r.job && <button type="button" onClick={() => { act(r.job!, 'run').then(() => { say('Started.', { calm: true }); read(); }, fail); }}>Run again</button>}
@@ -76,7 +77,7 @@ export function InboxPage({ st, onOpen, onSchedule, parked }: {
             {waiting.map((s) => {
               const q = openQuestions(s)[0]?.data as { id: string; kind: string; plain?: string; prompt?: string } | undefined;
               return (
-                <ListRow key={s.id} id={s.id} label={title(s)} line={q?.plain ?? q?.prompt} end={folderName(s.cwd)} onOpen={() => onOpen(s.id)}
+                <ListRow key={s.id} id={s.id} lead={<Face id={s.id} />} label={title(s)} line={q?.plain ?? q?.prompt} end={folderName(s.cwd)} onOpen={() => onOpen(s.id)}
                   actions={q && quickFor(q.kind).map((a, i) => <button key={a.label} type="button" className={i === 0 ? 'primary' : undefined} disabled={busy === s.id} onClick={() => answer(s.id, q.id, a.build('')!)}>{a.label}</button>)} />
               );
             })}

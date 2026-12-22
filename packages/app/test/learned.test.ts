@@ -105,8 +105,8 @@ describe('What Reins learned', () => {
     vi.mocked(get).mockResolvedValue({ changes: [] });
     const draw = mount(LearnedList);
     draw(); await settle();
-    const out = words(draw());
-    expect(out).toContain('Nothing yet. When you correct Reins, what it learns shows here.');
+    const t = draw(), out = words(t);
+    expect(flat(t).map((e) => (e.props as { words?: string }).words)).toContain('Nothing yet. When you correct Reins, what it learns shows here.');
     expect(out).not.toContain('elsewhere');
   });
 });

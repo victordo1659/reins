@@ -3,6 +3,7 @@ html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--t1); font: 400 var(--fs-ui)/var(--lh-ui) var(--font); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 /* A one-line button is --ctl tall (22 + 4 + 4 + 2). No fixed height: a two-line row (a menu item, a store row) has to grow. */
 button { font: inherit; font-weight: 500; color: inherit; background: var(--raised); border: 1px solid var(--line2); border-radius: var(--r-ctl); line-height: 22px; padding: var(--s1) var(--s3); cursor: pointer; }
+button > .ico { vertical-align: -.15em; }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); font-weight: 500; }
 button.danger { color: var(--bad); }
@@ -45,6 +46,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .side .places > .ibtn { position: absolute; right: var(--s3); bottom: var(--s1); }
 .sched summary { min-height: var(--row); padding: 0 var(--s2); line-height: var(--row); color: var(--t2); font-size: var(--fs-sm); cursor: pointer; }
 .side .places .item[aria-pressed='true'] { background: var(--sel); color: var(--t1); font-weight: 500; }
+.side .places .item[aria-pressed='true'] .ico { color: var(--accent); }
 .side .places .plabel { flex: 1; }
 .side .ico, .sideover .places .ico { width: 18px; height: 18px; }
 .side.strip { align-items: center; gap: var(--s1); overflow-y: auto; }

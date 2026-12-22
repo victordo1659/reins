@@ -1,6 +1,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { chatItems, useRowMenu } from './ContextMenu.js';
 import type { Recent } from './FrontDoor.js';
+import { Face } from './Face.js';
 import { Icon } from './icons.js';
 import { groupedIds, type ParallelView } from './parallel.js';
 import { railGroups, title, type Sess, type State } from './state.js';
@@ -28,7 +29,7 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
         <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
-          <span className={`dot ${s.status}`} title={s.status} role="img" aria-label={s.status} />
+          <Face id={s.id} dot={`dot ${s.status}`} label={s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
           {Object.keys(s.bg ?? {}).length > 0 && <span className="bgmark" title="Background work running">{Object.keys(s.bg!).length} bg</span>}

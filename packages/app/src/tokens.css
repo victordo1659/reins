@@ -16,6 +16,8 @@
   --w-bar: 56px; --w-side: 272px; --w-insp: 300px; --w-pb: var(--w-insp);--h-title: 48px; --h-status: 28px;
   --w-chat: 720px; --w-col: 880px; --w-wide: 1200px; --w-list: 240px;
   --r-key: 6px; --r-ctl: 10px; --r-card: 16px; --r-panel: 20px;
+  --face: 24px;
+  --coat-0: #e2965a; --coat-1: #6fb58d; --coat-2: #7fa8dd; --coat-3: #d98a9c; --coat-4: #d8b850; --coat-5: #a793dc; --coat-6: #5fb3b8; --coat-7: #c9a88a; --coat-ink: #1b1613; --coat-rein: #fff6e8;
   --ease: cubic-bezier(.22, 1, .36, 1); --fast: 140ms; --slow: 240ms;
 }
 /* A big window gets big text, rows and corners: the same pages, larger. The canvas keeps its own sizes (playbook.css). */
@@ -27,6 +29,7 @@
     --fs-read: 20px; --lh-read: 32px;
     --fs-title: 28px; --lh-title: 36px;
     --fs-page: 52px; --lh-page: 60px;
+    --face: 32px;
     --s3: 14px; --s4: 20px; --s5: 30px; --s6: 44px; --s7: 60px;
     --row: 46px; --ctl: 46px; --ctl-sm: 40px;
     --w-bar: 68px; --w-side: 330px; --w-insp: 340px; --h-title: 60px; --h-status: 38px;
@@ -38,13 +41,13 @@
 }
 :root, [data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0f0f11; --side: #131315; --main: #161618; --sunk: #121214; --raised: #1c1c1f; --pop: #232326;
+  --bg: #0c0c0e; --side: #111113; --main: #141416; --sunk: #0f0f11; --raised: #1f1f23; --pop: #28282c;
   --dot: rgba(255, 255, 255, .2); --hover: rgba(236, 236, 239, .04); --sel: rgba(236, 236, 239, .07);
   --line: rgba(236, 236, 239, .08); --line2: rgba(236, 236, 239, .14);
-  --hi: inset 0 1px 0 rgba(255, 255, 255, .035);
-  --t1: #ececef; --t2: #a6a6ad; --t3: #85858c;
-  --ink: #ececef; --on-ink: #141416;
-  --run: #5fbf8a; --need: #e0a650; --bad: #e5655d;
+  --hi: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .3);
+  --t1: #ececef; --t2: #a6a6ad; --t3: #8d8d94;
+  --ink: #d99a56; --on-ink: #1a1208;
+  --run: #5fbf8a; --need: #ead04f; --bad: #e5655d;
   --accent: #d39a5a; --accent-text: #d39a5a; --logo-head: #ececef; --brand: var(--accent); --focus: #d39a5a;
   --pop-shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 8px 24px rgba(0, 0, 0, .35);
   --lift: 0 8px 24px -14px rgba(0, 0, 0, .6);
@@ -55,13 +58,13 @@
 }
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #ececee; --side: #f8f8f9; --main: #ffffff; --sunk: #f0f0f2; --raised: #f4f4f5; --pop: #ffffff;
+  --bg: #ececee; --side: #f8f8f9; --main: #ffffff; --sunk: #f0f0f2; --raised: #f7f7f8; --pop: #ffffff;
   --dot: rgba(0, 0, 0, .22); --hover: rgba(24, 24, 27, .04); --sel: rgba(24, 24, 27, .06);
   --line: rgba(24, 24, 27, .08); --line2: rgba(24, 24, 27, .14);
-  --hi: 0 1px 2px rgba(0, 0, 0, .05);
+  --hi: 0 1px 2px rgba(0, 0, 0, .06), 0 4px 14px -8px rgba(0, 0, 0, .12);
   --t1: #18181b; --t2: #55555d; --t3: #6e6e76;
-  --ink: #18181b; --on-ink: #fafafa;
-  --run: #177a48; --need: #8f5d06; --bad: #c23a31;
+  --ink: #96591c; --on-ink: #ffffff;
+  --run: #177a48; --need: #7a6200; --bad: #c23a31;
   --accent: #b87a35; --accent-text: #8a5a22; --logo-head: #18181b; --brand: var(--accent); --focus: #b87a35;
   --pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .12), 0 8px 24px rgba(0, 0, 0, .08);
   --lift: 0 8px 24px -14px rgba(20, 20, 30, .16);

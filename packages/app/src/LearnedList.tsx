@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Listed } from '@reins/server/learn-log.js';
 import { when, why } from '../../server/src/learn-words.js';
 import { get, post, put } from './api.js';
-import { Card, PageSection } from './parts.js';
+import { Card, Empty, PageSection } from './parts.js';
 import { useSaved } from './settings/Section.js';
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -22,7 +22,7 @@ export function LearnedList() {
   return (
     <PageSection title="What Reins learned">
       {problem && <p role="alert" className="bad">{problem}</p>}
-      {rows?.length === 0 && <p className="hint">Nothing yet. When you correct Reins, what it learns shows here.</p>}
+      {rows?.length === 0 && <Empty words="Nothing yet. When you correct Reins, what it learns shows here." />}
       {rows && rows.length > 0 && (
         <Card list>
           {rows.map((r) => (

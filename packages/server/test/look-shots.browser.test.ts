@@ -108,7 +108,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
           await toChat(page);
           await log.locator('.msg.user').first().waitFor();
         };
-        await step('front-door', () => home());
+        await step('front-door', async () => { await home(); await page.getByRole('button', { name: 'Recent folders', exact: true }).click(); await page.getByRole('menuitem', { name: 'Start page' }).click(); });
         for (const [name, id] of [['chat-finished', finished], ['chat-working', working]] as const) await step(name, () => chat(id));
         // the chat that has the question, whichever of the runs it went to
         await step('chat-waiting', async () => {

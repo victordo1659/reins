@@ -1,3 +1,4 @@
+import { Face } from './Face.js';
 import { useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { answerQuestion, backgroundItems, forgetRun, sendCard, stopBackground } from './api.js';
 import { say } from './appEvents.js';
@@ -76,7 +77,7 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges, onMenu }:
   const past = r.steps.filter((s) => s.at === 'past').length;
   return (
     <div className={`ag ${r.state}`} data-state={r.state} aria-current={open ? 'true' : undefined} onContextMenu={onMenu} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
-      <span className={`st ${DOT[r.state]}`} role="img" aria-label={WORDS[r.state]} />
+      <Face id={r.role === 'sub' ? r.key : r.sessionId} dot={`st ${DOT[r.state]}`} label={WORDS[r.state]} />
       <div className="who">
         <button className="agname" aria-expanded={open} onClick={onOpen}>{r.name}</button>{r.role === 'sub' && !r.bg && <span className="agtag">subagent</span>}{r.word && <span className={`agtag${r.word === 'needs you' ? ' need' : ''}`}>{r.word}</span>}
         <span>{whereOf(r)}</span>

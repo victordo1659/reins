@@ -14,7 +14,7 @@
 .ptabs { display: flex; flex-wrap: wrap; gap: var(--s1); border-bottom: 1px solid var(--line); }
 .ptabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--t2); padding: var(--s2) var(--s3); }
 .ptabs button:hover { color: var(--t1); }
-.ptabs button[aria-selected='true'] { color: var(--t1); border-bottom-color: var(--t1); }
+.ptabs button[aria-selected='true'] { color: var(--t1); border-bottom-color: var(--accent); }
 .ptabs .n { margin-left: 6px; color: var(--t2); font-size: var(--fs-meta); }
 
 .psec { display: flex; flex-direction: column; gap: var(--s2); }

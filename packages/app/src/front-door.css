@@ -1,7 +1,7 @@
 /* The front door (FrontDoor.tsx): what it adds to parts.css. Values are tokens only (tokens.css). Buttons and inputs take the global rules. */
 .fdoor { display: flex; flex-direction: column; gap: var(--s4); }
 .fdoor p { margin: 0; }
-.fdoor .logo { width: 40px; height: 40px; }
+.fdoor .logo { width: calc(var(--fs-page) * 2.2); height: calc(var(--fs-page) * 2.2); }
 .fdoor .logo .head { fill: var(--logo-head); }
 .fdoor .logo .rein { fill: var(--accent); }
 .fdoor .fd-proofs { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding-left: var(--s5); color: var(--t2); list-style: disc; }

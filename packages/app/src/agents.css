@@ -12,7 +12,7 @@
 .agsum .runn .l::before { background: var(--run); }
 .agents { display: flex; flex-direction: column; gap: var(--s2); }
 .aggroup { display: flex; align-items: center; gap: 10px; padding: var(--s4) 0 var(--s2); color: var(--t2); font-size: var(--fs-sm); font-weight: 500; }
-.ag { display: grid; grid-template-columns: 18px minmax(0, 1.3fr) minmax(0, 1.6fr) auto 150px;align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); cursor: pointer; transition: box-shadow var(--fast) var(--ease); }
+.ag { display: grid; grid-template-columns: var(--ctl) minmax(0, 1.3fr) minmax(0, 1.6fr) auto 150px;align-items: center; gap: var(--s3); min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi), 0 0 0 0.5px var(--line); cursor: pointer; transition: box-shadow var(--fast) var(--ease); }
 .ag:hover { box-shadow: var(--hi), 0 0 0 0.5px var(--line2); }
 .ag .who { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
 .ag .agname { max-width: 100%; padding: 0; border: 0; background: none; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -46,7 +46,7 @@
 .agwrap .group.parallel .actions input { width: 7em; }
 /* a narrow page (a small window, or the panel open): the row's line and cost go under the name */
 @container page (max-width: 720px) {
-  .ag { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .ag { grid-template-columns: var(--ctl) minmax(0, 1fr) auto; }
   .ag .now, .ag .agmeter { grid-column: 2 / -1; }
   .ag > .agmeter { text-align: left; }
   .ag .acts { grid-column: 3; grid-row: 1; }
