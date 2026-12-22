@@ -4,7 +4,7 @@ import type { Theme } from './theme.js';
 import { usePanel } from './panels.js';
 import { useShortcut } from './shortcuts.js';
 
-export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule' | 'running' | 'files';
+export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule' | 'running' | 'usage' | 'files';
 
 const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'sessions', label: 'Chats', icon: 'chat' },
@@ -13,6 +13,7 @@ const VIEWS: Array<{ side: Side; label: string; icon: IconName }> = [
   { side: 'memory', label: 'Memory', icon: 'mem' },
   { side: 'schedule', label: 'Schedule', icon: 'clock' },
   { side: 'running', label: 'Running', icon: 'cycle' },
+  { side: 'usage', label: 'Usage', icon: 'chart' },
   { side: 'files', label: 'Files', icon: 'folder' },
 ];
 

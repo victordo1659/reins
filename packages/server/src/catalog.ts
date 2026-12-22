@@ -85,14 +85,13 @@ export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () 
   }
 
   // Never rejects: any error (fetch, status, body, write, rename) is one failed refresh with a 5-minute back-off.
-  async function run() {
+  async function run(maxAge: number) {
     const tmp = `${o.file}.${process.pid}.tmp`;
     try {
       load();
       if (!o.fetch) return;
       const age = (() => { try { return now() - fs.statSync(o.file).mtimeMs; } catch { return Infinity; } })();
-      if (age < TTL_MS) return;
-      if (failedAt !== undefined && now() - failedAt < BACKOFF_MS) return;
+      if (age < maxAge || (failedAt !== undefined && now() - failedAt < BACKOFF_MS)) return;
       const res = await o.fetch(o.url ?? 'https://models.dev/api.json', { signal: AbortSignal.any([AbortSignal.timeout(10_000), closing.signal]) });
       if (res.status !== 200) throw new Error(`models.dev answered ${res.status}`);
       const text = await res.text();
@@ -121,8 +120,13 @@ export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () 
       }
       return out;
     },
-    refresh(): Promise<void> {
-      return (inflight ??= run().finally(() => { inflight = undefined; }));
+    /** Fetches when the saved copy is older than `maxAge` ms. A refresh already under way is shared. */
+    refresh(maxAge = TTL_MS): Promise<void> {
+      return (inflight ??= run(maxAge).finally(() => { inflight = undefined; }));
+    },
+    /** When the saved copy was last written; undefined with none. */
+    writtenAt(): number | undefined {
+      try { return fs.statSync(o.file).mtimeMs; } catch { return undefined; }
     },
     close() { closing.abort(); },
   };

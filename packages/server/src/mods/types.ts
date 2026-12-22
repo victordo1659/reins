@@ -5,6 +5,7 @@ import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { Command, Item } from '../palette.js';
 import type { KeyStatus } from '../secrets.js';
 import type { LogRow } from '../store.js';
+import type { UsageCall } from '../usage-types.js';
 import type { Registry } from './registry.js';
 
 export type ModSource = 'bundled' | 'user';
@@ -24,6 +25,8 @@ export interface EngineHost {
   effort?: string;
   onApprove(r: ToolRequest): Promise<Decision>;
   onLive(e: EngineEvent): void;
+  /** W55: one model call the engine counted, told right after it, before the turn ends. A throw is ignored. None: nothing is told. */
+  onCall?: (c: UsageCall) => void;
   /** The injected env (cli.ts `io.env`), never `process.env` directly (spec S2). */
   env: NodeJS.ProcessEnv;
   /**

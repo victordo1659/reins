@@ -26,7 +26,7 @@ export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop'
     ...(win ? { ...(warm ? { warmPicker: win.warm } : {}), stopPicker: win.stop } : {}),
     ...(io.fetch ? { fetch: io.fetch } : {}),
     env: io.env,
-    makeEngine: (consent) => makeEngineFrom(mods, host, consent, redactor),
+    makeEngine: (consent, models) => makeEngineFrom(mods, host, consent, redactor, models),
     probe: (provider) => probeFrom(mods, provider, host, redactor),
     out: c.out, err: c.err,
   };

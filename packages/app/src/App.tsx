@@ -17,6 +17,7 @@ import { loadEditorState, makeSaver, type EditorState, type Tab } from './editor
 import { MemoryPage } from './MemoryPage.js';
 import { SchedulePage } from './SchedulePage.js';
 import { RunningPage } from './RunningPage.js';
+import { UsagePage } from './UsagePage.js';
 import { Settings, SettingsSide } from './settings/Settings.js';
 import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
@@ -714,6 +715,8 @@ export function App() {
         <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} />
       ) : side === 'running' ? (
         <RunningPage onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
+      ) : side === 'usage' ? (
+        <UsagePage chats={st.sessions} onOpen={select} />
       ) : side === 'memory' ? (
         openSessions.length === 0
           ? <main className="chat" aria-label="Memory"><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></main>
