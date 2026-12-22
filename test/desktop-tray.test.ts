@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { afterMain, autoPark, loginItem, onBeforeQuit, onClose, parkByHand, parkNow, quitWords, readBackground, readTray, showAtStart, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
+import { afterMain, autoPark, loginItem, onBeforeQuit, onClose, opensWindow, parkByHand, parkNow, quitWords, readBackground, readTray, sameOrigin, showAtStart, stopHold, trayMenu, trayTip } from '../desktop/tray.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const url = 'http://127.0.0.1:4310/#token=abc123';
@@ -200,6 +200,27 @@ describe('the smoke run never shows a window', () => {
     expect(main).toContain('win.isVisible()');
     expect(main).toContain('SMOKE FAIL: the window was shown');
   });
+});
+
+describe('a second window (W59)', () => {
+  const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8');
+  it('opens one only for our own address with w=1', () => {
+    const at = 'http://127.0.0.1:4310/#token=t&s=a&v=sessions';
+    expect(opensWindow(`${at}&w=1`, url)).toBe(true);
+    expect(opensWindow(at, url)).toBe(false);
+    expect(opensWindow('http://127.0.0.1:4311/#w=1', url)).toBe(false);
+    expect(opensWindow('https://example.com/#w=1', url)).toBe(false);
+    expect(opensWindow('not an address', url)).toBe(false);
+    expect(opensWindow(`${at}&w=1`, undefined)).toBe(false);
+  });
+  it('knows our own origin, which never goes to the outside browser', () => {
+    expect(sameOrigin('http://127.0.0.1:4310/#token=t', url)).toBe(true);
+    expect(sameOrigin('https://example.com/', url)).toBe(false);
+    expect(sameOrigin('http://127.0.0.1:4310/', undefined)).toBe(false);
+    expect(main).toMatch(/const external = [^\n]*!sameOrigin\(url, address\)/);
+  });
+  // a guard, not fail-first: it held before
+  it('never lets Electron open a child window itself', () => expect(main).not.toMatch(/action: 'allow'/));
 });
 
 describe('desktop package', () => {

@@ -21,8 +21,10 @@ type Over = { pane: string; side: Side };
  * The chat panes: every pane is one flat child keyed by its id and placed by percent, so a split or a close never remounts a pane that did not move.
  * `render` draws the inside of a pane (its tab strip and its chat); `drag` is the strip's way to start a drag of a tab.
  */
-export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render, dragRef }: {
+export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne, render, dragRef }: {
   layout: Layout;
+  /** Whether the window is too small for all panes, so only the focused one shows. */
+  onOne: (small: boolean) => void;
   /** Set to `start` while mounted, so the side list and the search hits can start a drag too. */
   dragRef?: MutableRefObject<((id: string, e: PointerEvent) => void) | null>;
   title: (pane: string) => string;
@@ -112,6 +114,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
   const o = order(layout);
   const many = o.length > 1;
   const small = many && (size.w < 640 || size.h < 440);   // one pane at a time; the others stay mounted, only hidden
+  useEffect(() => onOne(small), [small]);
   const over = drag?.over;
   const px = (dir: 'row' | 'col', path: string) => {
     const e = under(nodeAt(layout.root, path)).map((p) => r.panes[p]!);

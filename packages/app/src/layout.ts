@@ -1,6 +1,6 @@
 import { close, open, readTabs } from './tabs.js';
 
-/** The chat panes: a tree of row and column splits, at most four panes. Pure; kept in localStorage `reins-layout`. */
+/** The chat panes: a tree of row and column splits, at most four panes. Pure; kept in storage under `reins-layout` (see `windowStore`). */
 export const LAYOUT_KEY = 'reins-layout';
 export const MAX_PANES = 4;
 export const MIN_AT = 15;
@@ -178,6 +178,15 @@ export const rects = (l: Layout): { panes: Record<string, Rect>; bars: Bar[] } =
 };
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+/**
+ * W59: each window keeps its own copy in `tab` (sessionStorage); `shared` (localStorage) is what a new window starts from.
+ * `own` is the chat of a window opened for one chat (`w=1`): it starts with that chat alone and never writes `shared`.
+ */
+export const windowStore = (tab: Store, shared: Store, own: string | null): Store => ({
+  getItem: (k) => tab.getItem(k) ?? (own === null ? shared.getItem(k) : k === LAYOUT_KEY ? JSON.stringify(one([own], own)) : null),
+  setItem: (k, v) => { tab.setItem(k, v); if (own === null) shared.setItem(k, v); },
+});
 
 const str = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 

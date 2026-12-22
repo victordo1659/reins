@@ -123,6 +123,16 @@ export function onClose(tray, quitting) {
   return tray && !quitting ? 'hide' : 'close';
 }
 
+// Whether `url` is on the server at `address`. Such an address can hold the token, so it never goes to the outside browser.
+export function sameOrigin(url, address) {
+  try { return new globalThis.URL(url).origin === new globalThis.URL(address).origin; } catch { return false; }
+}
+
+// A page asks for a new window: ours is made only for our own address that says w=1 (a chat in its own window).
+export function opensWindow(url, address) {
+  return sameOrigin(url, address) && new globalThis.URLSearchParams(new globalThis.URL(url).hash.slice(1)).get('w') === '1';
+}
+
 // What main does once the server's main returns: a failure exits with its code; 0 means the window was opened on a server that was already running, so wait for Quit or the window, then quit the app.
 export function afterMain(code) {
   return code !== 0 ? 'exit' : 'wait-then-quit';

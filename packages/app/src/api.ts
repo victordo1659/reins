@@ -29,6 +29,11 @@ export function initToken(): string | null {
   return token;
 }
 
+/** W59: the chat in a new window. The token goes along because `noopener` gives the window no sessionStorage; `initToken` takes it out of the address at once. */
+export function openChatWindow(id: string): void {
+  window.open(`${location.pathname}#${new URLSearchParams({ token: token ?? '', s: id, v: 'sessions', w: '1' })}`, '_blank', 'popup,noopener,width=1100,height=800');
+}
+
 async function call<T>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     method,
