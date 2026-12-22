@@ -775,8 +775,8 @@
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }",
         "const sessionColumns = { title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
         "updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {",
-        "export type UsageSum = Sums & { day: string; model: string; who: Who; chat: string | null; cwd: string | null };",
-        "addCalls: (rows) => store.addCalls(rows.flatMap((c) => (holds(c.id, c.chat) ? [] : [{ ...c, cwd: holds(c.cwd) ? undefined : c.cwd, provider: r(c.provider), model: r(c.model) }]))),"
+        "addCalls: (rows) => store.addCalls(rows.flatMap((c) => (holds(c.id, c.chat) ? [] : [{ ...c, provider: r(c.provider), model: r(c.model) }]))),",
+        "export type UsageSum = Sums & { day: string; model: string; who: Who; chat: string | null };"
       ],
       "packages/server/src/trust.ts": [
         "export interface ModelStep { step: string; switches: boolean; model?: string; reasoning?: string; usd?: string }",
