@@ -69,10 +69,10 @@ describe.skipIf(skip)('W4 D2 the tidy pass by keyboard', () => {
 
     const press = async (l: Locator) => { await l.focus(); await page.keyboard.press('Enter'); };
     const line = page.locator('.memp-tidy');
-    const tidyNow = line.getByRole('button', { name: 'Tidy now', exact: true });
+    const tidyNow = page.getByRole('main', { name: 'Memory' }).getByRole('button', { name: 'Tidy now', exact: true });
     const undo = line.getByRole('button', { name: 'Undo', exact: true });
     const lastTidy = line.getByText(/^Last tidy /);
-    const option = (title: string) => page.getByRole('listbox', { name: 'Notes' }).getByRole('option').filter({ hasText: title });
+    const option = (title: string) => page.getByRole('list', { name: 'Notes' }).getByRole('listitem').filter({ hasText: title });
     const hides = (to: boolean) => called('hide').map((c) => c.args.slice(1)).filter((a) => a[1] === to).map((a) => a[0]).sort();
 
     // 1. Memory: the notes list, no report yet, no Undo; Tidy now hides the three old notes at once (no draft, no tick list)

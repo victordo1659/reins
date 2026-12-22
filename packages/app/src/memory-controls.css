@@ -1,1 +1,1 @@
-:is(.memp, .mset) input:disabled { opacity: .45; }
+.mset input:disabled { opacity: .45; }

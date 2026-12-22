@@ -74,7 +74,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     await save.click();
     const over = page.getByRole('dialog', { name: 'Suggested playbook' });
     await over.getByRole('heading', { name: 'Draft playbook' }).waitFor();
-    expect(await page.getByRole('heading', { name: 'What Reins remembers' }).count()).toBe(0);
+    expect(await page.getByRole('heading', { name: 'Memory', exact: true, level: 1 }).count()).toBe(0);
     const drafts = (await call('GET', `/api/drafts?cwd=${encodeURIComponent(folder)}`)).json.drafts as Draft[];
     expect(drafts.length).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
