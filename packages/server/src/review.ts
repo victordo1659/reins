@@ -1,4 +1,5 @@
 // W31 T6: the background review of a chat (after Hermes's background_review): what is due, the chat as text, and the words the review agent gets. No session code here.
+import { liveRows } from './live-rows.js';
 import type { LogRow } from './store.js';
 
 /** The only Reins tools a review may call; the memory backend's chat tools join when it has some and a memory review is due. Anything else is refused. */
@@ -40,7 +41,7 @@ const cut = (t: unknown, n: number) => { const s = typeof t === 'string' ? t : J
 /** The chat as plain text: the user's words, the agent's answers, each tool call and its result in one short line. Redacted whole, then the newest `max` chars kept. */
 export function transcript(rows: LogRow[], redact: (s: string) => string, max = REVIEW_CHARS): string {
   const lines: string[] = [];
-  for (const r of rows) {
+  for (const r of liveRows(rows)) {
     const d = data(r);
     if (r.type === 'message' && d.role === 'user' && mine(r)) lines.push(`User: ${cut(d.text, 1500)}`);
     else if (r.type === 'turn_ended' && typeof d.text === 'string' && d.text) lines.push(`Agent: ${cut(d.text, 1500)}`);

@@ -20,6 +20,7 @@ import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Stor
 import { KEY_IN_WORKFLOW, StreamRedactor, type Redactor } from './secrets.js';
 import { ProviderChanged } from './send.js';
 import { JobCancelled } from './job-queue.js';
+import { cutsOf, inCut } from './live-rows.js';
 import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
@@ -166,6 +167,8 @@ export interface SessionDeps {
   onIdle?(id: string): void;
   /** W56: the background items that ended in this chat since its turn began, as the wake's text; taking them cancels their wake. None: they wait for the wake. */
   endedWork?(id: string): string[];
+  /** W57: forgets the results of these background items that still wait to wake the chat. */
+  dropWakes?(id: string, items: string[]): void;
   /** W48: while Reins is parked no new work starts; the words of the refusal. None: never parked. */
   parked?(): string | undefined;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
@@ -351,6 +354,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
   let memFresh = true;
+  // W57: the newest `message` row, which the engine writes beside what it saves; and an edit whose cuts no engine has read yet.
+  let lastMessage: number | undefined = store.readLog(id).filter((r) => r.type === 'message').at(-1)?.seq;
+  let recut = false;
   // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
   // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
   /** The restore point of a plain message, taken on first ask: a message whose turn uses no tool (a chat reply) takes none. */
@@ -399,6 +405,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const holdsKey = (...v: string[]) => !!deps.redactor && v.some((x) => deps.redactor!.has(x));
   const log = (type: string, data?: unknown, rid?: string) => {
     const r = store.appendLog(id, { type, ...(rid ? { runId: rid } : {}), ...(data !== undefined ? { data } : {}) });
+    if (type === 'message') lastMessage = r.seq;
     deps.onRow?.(r);
   };
   const memLog: MemoryLog = (type, data) => log(type, data, runId);
@@ -951,7 +958,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (live?.holdsSpend?.() && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: live.sessionId });
   }
 
-  async function openEngine(): Promise<EngineSession | undefined> {
+  /** `cut`: the first open after an edit. */
+  async function openEngine(cut = false): Promise<EngineSession | undefined> {
     cancelOpen = false;
     await allowProvider(store.getSession(id)!.engine);
     await retiring;
@@ -1018,8 +1026,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const workRules = deps.workRules?.(store.getSession(id)!.engine);
     if (moved) log('note', { text: moved });
     for (const text of block?.skipped ?? []) log('note', { text });
+    const cuts = sid ? cutsOf(store.readLog(id)) : [];
     const s = await getEngine().open({
       cwd, ...(sid ? { sessionId: sid } : {}),
+      ...(cuts.length ? { cuts } : {}),
+      mark: () => lastMessage,
       ...(guidance ? { guidance } : {}),
       ...(workRules ? { workRules } : {}),
       ...(counts || pinTexts.length ? { skills: [counts, namesBlock(catalog), ...pinTexts].filter(Boolean).join('\n\n') } : {}),
@@ -1053,7 +1064,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     });
     live = s;
     opened++;
-    memFresh = !sid;
+    memFresh = !sid || cut;   // after an edit the memory text may have been in the replaced part
     return cancelOpen || stopping ? undefined : s;
   }
   /** Retires an engine that was made for another address than the provider has now; the next use opens a new one, which asks first. */
@@ -1139,8 +1150,29 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   const ensureEngine = (warming = false): Promise<EngineSession | undefined> => {
     if (!warming) turned = true;
+    if (recut) return track(reopen());
     dropIfStale();
-    return live ? Promise.resolve(live) : (opening ??= openEngine().finally(() => { opening = undefined; }));
+    return opening ?? (live ? Promise.resolve(live) : track(openEngine()));
+  };
+  const track = (p: Promise<EngineSession | undefined>) => {
+    const mine: Promise<EngineSession | undefined> = p.finally(() => { if (opening === mine) opening = undefined; });
+    return (opening = mine);
+  };
+  /**
+   * W57: the engine that is live, or still opening, read the history from before the edit. It goes, and the next one reads the cuts. Done here,
+   * not in the edited turn, so a turn that never starts (Stop while it waits for a slot) cannot leave it in use.
+   */
+  const reopen = (): Promise<EngineSession | undefined> => {
+    recut = false;
+    cancelOpen = false;
+    const old = opening;
+    return (async () => {
+      await old?.catch(() => {});
+      if (cancelOpen || stopping) { recut = true; return undefined; }
+      dropEngine();
+      loaded.clear();
+      try { return await openEngine(true); } finally { if (!live) recut = true; }
+    })();
   };
 
   /** Spec 5: starts the engine before the first message, with no turn and no question; a skip is no error, and a failed open is left for the message to show. */
@@ -1951,13 +1983,51 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return s.status === 'ok' ? undefined : conflict(s.words);
   };
 
+  /** Why the message at `seq` cannot be replaced now (W57), or undefined when it can. */
+  function editRefusal(seq: number): Ack | undefined {
+    if (busy) return conflict('Press Stop first, then edit.');   // never a steer card
+    const rows = store.readLog(id);
+    if (detachedRuns(rows).length > 0) return conflict('A run is left paused in this session. Resume or stop it before editing.');
+    const r = rows.find((x) => x.seq === seq);
+    const d = r?.type === 'message' ? r.data as { role?: unknown; by?: unknown; fromCards?: unknown; template?: unknown; command?: unknown; mark?: unknown } : undefined;
+    if (d?.role !== 'user' || d.by || d.fromCards || d.template || d.command || inCut(cutsOf(rows), seq)) return conflict('That message was replaced already.');
+    return d.mark === true ? undefined : conflict('This message is too old to replace.');
+  }
+
+  /**
+   * The row of a message a person sends. An edit's row is read back before it is shown: a write that failed is dropped, not thrown, and the model
+   * would then be sent everything the page shows as replaced. It also ends what the replaced part started.
+   */
+  function postMessage(data: Record<string, unknown>, replaces: number | undefined): Ack | undefined {
+    if (replaces === undefined) { log('message', data); return undefined; }
+    const row = store.appendLog(id, { type: 'message', data: { ...data, replaces } });
+    const rows = store.readLog(id);
+    if (!rows.some((r) => r.seq === row.seq && r.type === 'message')) return conflict('Reins could not save the edit, so nothing was changed. Try again.');
+    lastMessage = row.seq;
+    recut = true;
+    deps.onRow?.(row);
+    const started = rows.filter((r) => r.type === 'bg_started' && r.seq >= replaces && r.seq < row.seq).map((r) => (r.data as { bg: string }).bg);
+    for (const b of started) deps.background?.forChat(id).stop(b, 'close');
+    if (started.length) deps.dropWakes?.(id, started);
+    goalReset();
+    return undefined;
+  }
+
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
-  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string): Ack {
+  function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string, skills: string[] = [], replaces?: number): Ack {
     reinsWrote = by === 'reins';
     if (!by) goalEnded = false;   // the user says go on: the goal is judged again
-    begin();
+    const row = {
+      role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}),
+      ...(skills.length ? { skills } : {}),
+      // What the person typed can be edited later (W57); a row from before that has no `mark`.
+      ...(!fromCards && !by && !command ? { mark: true } : {}),
+    };
     mark('message');
-    log('message', { role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}) });
+    // An edit's row first (it can be refused); a plain one after `begin`, as before.
+    if (replaces !== undefined) { const no = postMessage(row, replaces); if (no) return no; }
+    begin();
+    if (replaces === undefined) postMessage(row, undefined);
     start(async () => {
       await plainLoop(text, false, false, media);
       // The playbook the agent asked for runs here, in the same worker, so no idle row comes between. Only when the turn ended well and nothing asked to stop.
@@ -2004,7 +2074,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** `command`: the text is a command mod's, not the owner's own words (W40). */
-  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = [], command?: string): Ack {
+  function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = [], command?: string, replaces?: number): Ack {
     return withTurn(() => {
       if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
       const picked: Skill[] = [];
@@ -2017,7 +2087,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           picked.push(s);
         }
       }
-      if (tags.length) return tagged(text, tags, by);
+      if (replaces !== undefined) { const no = editRefusal(replaces); if (no) return no; }
+      if (tags.length) return tagged(text, tags, by, replaces);
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
@@ -2026,7 +2097,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         return OK;
       }
       attach = picked;
-      return startPlain(text, false, by, media, command);
+      return startPlain(text, false, by, media, command, picked.map((s) => s.name), replaces);
     });
   }
 
@@ -2034,7 +2105,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const withTurn = (go: () => Ack): Ack => (closingP ? closingAck() : parkedAck() ?? providerGone() ?? go());
 
   /** The text as a one-turn run, with these tags (none for a prompt task). */
-  function tagged(text: string, tags: Tag[], by?: 'reins'): Ack {
+  function tagged(text: string, tags: Tag[], by?: 'reins', replaces?: number): Ack {
     if (busy) return conflict('The session is busy; tags start a new run, so wait until it is idle.');
     const t = taggedWorkflow(text, tags);
     if (!t.ok) {
@@ -2042,8 +2113,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     // The generated workflow file would hold the key in plain text.
     if (deps.redactor?.has(t.text)) return bad(KEY_IN_WORKFLOW);
+    const row = { role: 'user', text, tags, ...(by ? { by } : { mark: true }) };
+    if (replaces !== undefined) { const no = postMessage(row, replaces); if (no) return no; }
     begin();
-    log('message', { role: 'user', text, tags, ...(by ? { by } : {}) });
+    if (replaces === undefined) postMessage(row, undefined);
     start(async () => {
       const carry = await taggedRun(t);
       if (carry) await plainLoop(carry, true);

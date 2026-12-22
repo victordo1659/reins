@@ -186,6 +186,7 @@ interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
   state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
+  replaces?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -255,6 +256,9 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
     let text = text0;
     let skills: string[] = asked;
     const hit = text.startsWith('/') ? resolveSlash(text, ctx.palette(cwd).items) : undefined;
+    const replaces = b.replaces;
+    if (replaces !== undefined && !(typeof replaces === 'number' && Number.isInteger(replaces) && replaces > 0)) return fail(400, 'replaces must be the number of a message.');
+    if (replaces !== undefined && hit) return fail(400, 'A command cannot replace a message. Cancel the edit and send it on its own.');
     if (hit && 'error' in hit) return fail(400, hit.error);
     if (hit && 'item' in hit && hit.item.call && media.length) return fail(400, `/${hit.item.name} takes no attachments.`);
     if (hit) {
@@ -278,7 +282,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
       const unknown = skills.find((n) => !known.has(n));
       if (unknown !== undefined) return fail(400, `There is no skill "${unknown.slice(0, 64)}".`);
     }
-    return fromAck(s.message(text, tags, undefined, skills, media, ctx.command));
+    return fromAck(s.message(text, tags, undefined, skills, media, ctx.command, replaces));
   },
   speak: async (s, b, { signal }) => {
     if (!str(b.text) || !b.text.trim()) return fail(400, 'text must be a non-empty string.');
@@ -727,7 +731,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
+  /** W57: an edit replaced the message that started these items, so a result still waiting to wake the chat is not sent. */
+  const dropWakes = (id: string, items: string[]) => {
+    const left = (pendingWakes.get(id) ?? []).filter((i) => !items.includes(i.id));
+    if (left.length) pendingWakes.set(id, left);
+    else pendingWakes.delete(id);
+  };
+  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.

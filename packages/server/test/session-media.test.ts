@@ -57,7 +57,7 @@ describe('attachments in the chat session', () => {
     expect(x.s.message('what is this', [], undefined, [], [shot()])).toEqual({ ok: true });
     await x.s.idle();
     expect(x.turns).toEqual([{ text: 'what is this', media: [shot()] }]);
-    expect(x.rows('message')).toEqual([{ role: 'user', text: 'what is this', media: [shot()] }]);
+    expect(x.rows('message')).toEqual([{ role: 'user', text: 'what is this', media: [shot()], mark: true }]);
   });
 
   it('a message without media calls turn with the text alone', async () => {

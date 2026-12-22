@@ -1,5 +1,6 @@
 import type { CatalogModel } from './catalog.js';
 import type { JobSettings, Limit } from './job-limits.js';
+import { cutsOf, inCut, liveRows } from './live-rows.js';
 import type { LogRow, Store } from './store.js';
 
 /** What a price lookup needs of a provider: its measured table (USD per million tokens) and its cache-write multiple. */
@@ -289,7 +290,8 @@ export const readJobSettings = (store: Store): JobSettings => ({
 const type = (r: LogRow) => (r.data as { type?: string } | null)?.type;
 
 /** The newest usage's tokens, unknown once any later engine row (other than usage) or a failed turn exists. A subagent's rows (they carry a `step`) are not the parent's. */
-export function contextSize(rows: LogRow[]): number | undefined {
+export function contextSize(all: LogRow[]): number | undefined {
+  const rows = liveRows(all);
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
     if (r.type === 'turn_failed') return undefined;
@@ -301,8 +303,15 @@ export function contextSize(rows: LogRow[]): number | undefined {
   return undefined;
 }
 
+/** The live rows, and every `settings` row: a model switch made in a replaced part still counts. */
+function liveAndSettings(rows: LogRow[]): LogRow[] {
+  const cuts = cutsOf(rows);
+  return cuts.length ? rows.filter((r) => r.type === 'settings' || !inCut(cuts, r.seq)) : rows;
+}
+
 /** The window of the newest usage row, whatever came after it; unknown once the model was changed after it. */
-export function contextWindow(rows: LogRow[]): number | undefined {
+export function contextWindow(all: LogRow[]): number | undefined {
+  const rows = liveAndSettings(all);
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
     if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;
@@ -314,7 +323,8 @@ export function contextWindow(rows: LogRow[]): number | undefined {
 }
 
 /** The model of the newest usage row when that row has no window; undefined when it has one, there is none, or the model was changed after it. */
-export function modelWithoutWindow(rows: LogRow[]): string | undefined {
+export function modelWithoutWindow(all: LogRow[]): string | undefined {
+  const rows = liveAndSettings(all);
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
     if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;
@@ -326,7 +336,8 @@ export function modelWithoutWindow(rows: LogRow[]): string | undefined {
 }
 
 /** A compaction happened and every usage row after the newest one is at or over `limit` (and one exists): compressing again would not help. */
-export function stillOverAfterCompaction(rows: LogRow[], limit: number): boolean {
+export function stillOverAfterCompaction(all: LogRow[], limit: number): boolean {
+  const rows = liveRows(all);
   let seen = false;
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i]!;
