@@ -41,7 +41,7 @@ import { hitCmds, searchChats } from './find.js';
 import { CHAT_GONE, OPEN_RUN, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
-import { archiveWithUndo, type MenuItem } from './ContextMenu.js';
+import { archiveWithUndo, togglePin, type MenuItem } from './ContextMenu.js';
 import { pruneUnsent } from './unsent.js';
 import { next, nth } from './tabs.js';
 import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
@@ -194,6 +194,7 @@ export function App() {
       flush();
       es = stream(afterOf(stRef.current));
       es.addEventListener('park', readParkNow);   // W48: the park state changed
+      es.addEventListener('chats', () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: '' })));   // W57: a pin changed, here or in another window
       es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
       es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
@@ -289,7 +290,7 @@ export function App() {
     if (saver.current?.cwd === c) saver.current.s.set(patch);
   };
 
-  // A chat was archived, unarchived or deleted (the title bar, T9, T10): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
+  // A chat was archived, unarchived or deleted (the title bar, T9, T10), or pinned (W57, no id): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
@@ -697,6 +698,7 @@ export function App() {
     sections: SECTIONS.map(({ id, label }) => ({ id, label })),
     newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => say(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
     stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },
+    pin: () => { if (sess) togglePin(sess); },
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
     compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => say(e.message)); },
     togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
@@ -704,9 +706,11 @@ export function App() {
     split: (side) => { if (selected) splitChat(selected, side); }, moveTo: (n) => { if (selected) moveChat(selected, n); }, nextPane, join: joinAll,
   });
 
-  const needs = Object.values(st.sessions).filter((s) => !s.archived && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   // the chat the frame shows: none while a page or Settings is open
   const chatShown = !settings && !front && (side === 'sessions' || side === 'playbooks' || side === 'files');
+  // the chats on screen: the one in front in each pane. The Inbox badge counts the others.
+  const onScreen = new Set(chatShown && sess ? order(layout).map((p) => (p === layout.focus ? sess.id : layout.panes[p]!.active)) : []);
+  const needs = Object.values(st.sessions).filter((s) => !s.archived && !onScreen.has(s.id) && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
   // only Playbooks and Files keep a list inside the frame
@@ -799,7 +803,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>,
       )}
       </div>
-      <StatusBar parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
+      <StatusBar onScreen={chatShown} parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}

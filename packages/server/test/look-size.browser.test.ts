@@ -302,4 +302,33 @@ describe.skipIf(skip)('W57 T2 look and size', () => {
     }
     expect(errors).toEqual([]);
   }, T);
+
+  it('at 900 px a provider that is not logged in does not push the page sideways (W57 T5)', async () => {
+    await boot();
+    const env = { ...process.env };
+    delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete env.ANTHROPIC_API_KEY;
+    const bare = openStore(':memory:');
+    const out = await startServer({ store: bare, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), probe: async () => PROBE, machine: idleMachine, pickFolder: async () => '', env, makeEngine: () => { throw new Error('this test starts no run'); } });
+    try {
+      const made = (await (await fetch(new URL('/api/sessions', out.url), { method: 'POST', headers: { Authorization: `Bearer ${out.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: tmpDir(), engine: 'claude-sub' }) })).json()) as { id: string };
+      const context = await browser!.newContext({ viewport: { width: 900, height: 900 } });
+      const page = await context.newPage();
+      await skipWelcome(page);
+      page.setDefaultTimeout(W);
+      await page.goto(out.url);
+      await page.evaluate(`location.hash = 's=${made.id}&v=sessions'`);
+      await page.reload();
+      const warning = page.locator('.statusbar [role="alert"]');
+      await warning.getByRole('button', { name: 'Log in', exact: true }).waitFor();
+      expect(await page.evaluate('document.documentElement.scrollWidth')).toBeLessThanOrEqual(900);
+      const button = await box(warning.getByRole('button', { name: 'Log in', exact: true }));
+      expect(button.x + button.width).toBeLessThanOrEqual(900); // cut in the words, never in the button
+      expect(await warning.locator('.words').evaluate((e: any) => [e.ownerDocument.defaultView.getComputedStyle(e).textOverflow,e.title === e.textContent])).toEqual(['ellipsis', true]);
+      await context.close();
+    } finally {
+      await out.close();
+      bare.close();
+    }
+  }, T);
 });

@@ -14,15 +14,14 @@ const skip = !fs.existsSync(path.join(APP, 'index.html')) && !process.env.CI;
 const T = 180_000;
 const W = 15_000;
 
-/** The words on screen that say the person is waited for, each as "where: words". Words kept for screen readers only (a 1 px box) are not on screen.
- *  The status bar is left out: it drops its words once App.tsx tells it the chat is on screen (W57 T5; shell.test.ts has the rule). */
+/** The words on screen that say the person is waited for, each as "where: words". Words kept for screen readers only (a 1 px box) are not on screen. */
 const WAITING = `(() => {
   const out = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (!/needs you|waiting for you|your answer/i.test(n.textContent)) continue;
     const el = n.parentElement;
-    if (el.closest('.statusbar') || !el.checkVisibility({ visibilityProperty: true })) continue;
+    if (!el.checkVisibility({ visibilityProperty: true })) continue;
     let hidden = false;
     for (let e = el; e && e !== document.body; e = e.parentElement) { const r = e.getBoundingClientRect(); if (r.width <= 1 && r.height <= 1 && getComputedStyle(e).position === 'absolute') hidden = true; }
     if (!hidden) out.push((el.closest('nav[aria-label="Chats"]') ? 'sidebar: ' : 'elsewhere: ') + n.textContent.trim());
