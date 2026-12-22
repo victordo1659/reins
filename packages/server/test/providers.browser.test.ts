@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -85,10 +85,9 @@ describe.skipIf(skip)('Settings > Providers (spec 7.4 to 7.6)', () => {
 
     // 1. the gear opens the page; the two fixed lines are on it
     await page.goto(srv.url);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await openSetting(page, 'Providers');
     const main = page.getByRole('main', { name: 'Settings' });
-    await main.waitFor();
-    // Providers is the first section; the two long lines sit under Details
+    // the two long lines sit under Details
     await main.getByRole('list', { name: 'Providers' }).waitFor();
     expect(await main.getByText(keysLine(path.join(dir, 'secrets.json')), { exact: true }).isVisible()).toBe(false);
     await main.locator('details.sdetails > summary').click();

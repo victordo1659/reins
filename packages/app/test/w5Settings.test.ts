@@ -106,7 +106,7 @@ describe('RestoreSettings', () => {
     expect(out).not.toContain('value="30000"');
     expect(out).not.toContain('(ms)');
     expect(out).toContain('node_modules/\ndist/');
-    expect(out).toContain('<h3>Safety</h3>');
+    expect(out).toContain('aria-label="Safety"');   // the Settings page draws the heading
   });
   it('the numbers and the skip box sit under More, the restore words under Details', () => {
     const d = out.indexOf('<details class="sdetails"');

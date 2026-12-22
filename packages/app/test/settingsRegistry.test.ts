@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SECTIONS } from '../src/settings/index.js';
+import { findSections, SECTIONS } from '../src/settings/index.js';
 
 describe('the Settings sections', () => {
   it('have unique ids', () => {
@@ -12,6 +12,15 @@ describe('the Settings sections', () => {
       expect(s.line, s.id).toMatch(/^[A-Z][^—]*\.$/);
       expect((s.words ?? '').split(/\s+/).filter(Boolean).length, s.id).toBeGreaterThan(1);
     }
+  });
+  it('are found by name, line or other words', () => {
+    const ids = (text: string) => findSections(text).map((s) => s.id);
+    expect(ids('key')).toEqual(['providers']);
+    expect(ids('Speech')).toEqual(['voice']);
+    expect(ids('tokens cost spent money')).toEqual(['usage']);
+    expect(ids('spent')).toEqual(['usage']);
+    expect(ids('zzz')).toEqual([]);
+    expect(ids('  ')).toEqual([...SECTIONS.map((s) => s.id), 'usage']);
   });
   it('are in the order a person needs them', () => {
     expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps']);
