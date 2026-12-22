@@ -105,11 +105,15 @@ describe.skipIf(skip)('plain words for tools (W5 8.1, 8.2)', () => {
     await idle();
 
     // 2. the tool rows: no fold, one line each; each tool keeps its name in the summary title beside its plain line, JSON behind Details
+    // W53: a finished turn folds its work behind one button, and the row's words are short, the full ones in its title
+    await page.getByRole('button', { name: /^Worked for / }).click();
     const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     await edit.waitFor();
-    expect(await edit.locator('summary .sx-plain').innerText()).toBe(`Change the file ${file}`);
+    expect(await edit.locator('summary .sx-plain').innerText()).toBe('Edit upload.mjs');   // outside the chat's folder: the last part
+    expect(await edit.locator('summary .sx-plain').getAttribute('title')).toBe(`Change the file ${file}`);
     const read = page.locator('details.tool', { has: page.locator('summary[title="Read"]') });
-    expect(await read.locator('summary .sx-plain').innerText()).toBe(`Read the file ${notes[0]}`);   // no table line for Read: the loop tool's own plain words
+    expect(await read.locator('summary .sx-plain').innerText()).toBe('Read notes.txt');
+    expect(await read.locator('summary .sx-plain').getAttribute('title')).toBe(`Read the file ${notes[0]}`);
     await edit.locator('summary').click();
     const inner = edit.locator('details.sx-detail');
     expect(await opened(inner)).toBe(false);

@@ -128,11 +128,12 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await tool.waitFor();
     await tool.getByRole('textbox').fill('no way');
     await tool.getByRole('button', { name: 'Deny' }).click();
+    await idle();
+    await page.getByRole('button', { name: /^Worked for / }).last().click();   // W53: the finished turn's work is behind one button
     await page.getByText('you said no: no way').waitFor();
     const edit = page.locator('details.tool', { has: page.locator('summary[title="Edit"]') });
     await edit.locator('summary').click();
     await edit.locator('pre.result').getByText('The user said no: no way', { exact: false }).waitFor();
-    await idle();
 
     // 5. #gate from the tag picker, then Approve; the receipt appears
     await box.fill('#ga');
@@ -567,6 +568,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     await rail.waitFor();
     expect(page.url()).toBe(before);
     await log.getByText('what does upload.mjs do?').waitFor();
+    for (const fold of await log.getByRole('button', { name: /^Worked for / }).all()) await fold.click();
     await log.getByText('you said no: no way').waitFor();
     await log.getByText('delivered during the reply').waitFor();
     expect(page.url()).not.toContain('token');

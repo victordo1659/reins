@@ -6,7 +6,7 @@
 
 .entry { display: flex; flex-direction: column; }
 .msg { font-size: var(--fs-read); line-height: var(--lh-read); }
-.msg.user { background: var(--raised); border: 1px solid var(--line); padding: var(--s3) var(--s4); border-radius: var(--r-card); }
+.msg.user { width: fit-content; max-width: 80%; margin-left: auto; overflow-wrap: anywhere; background: var(--raised); border: 1px solid var(--line); padding: var(--s3) var(--s4); border-radius: var(--r-panel); }
 .txt { white-space: pre-wrap; }
 .row { font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .row.pause { color: var(--t2); }
@@ -88,7 +88,7 @@ button.chip, a.chip { height: auto; }
 .sx-hit { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sx-rein > .sx-note + li { margin-top: var(--s4); }
 
-/* a message you sent: a raised card across the column */
+/* a message you sent: a raised card on the right */
 .sx-note .msg.user .txt { color: var(--t1); }
 /* loose beads inside a run sit off the rein */
 .sx-knots > .sx-bead { padding-left: var(--s5); }
@@ -154,6 +154,15 @@ button.chip, a.chip { height: auto; }
 /* Reins's own notes: small, quiet, upright */
 .sx-feed .row.sx-reins { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t3); font-style: normal; font-family: var(--font); }
 .sx-knots > .sx-bead:last-child .receipt { margin-top: 4px; }
+/* a finished turn's work behind one button; reasoning, reads and searches behind one row */
+.sx-turn > .sx-khead.sx-worked { overflow: visible; margin-bottom: var(--s2); }
+.sx-worked button { height: auto; padding: 0 var(--s2) 0 0; border-color: transparent; background: none; border-radius: var(--r-ctl); color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.sx-worked button:hover { background: var(--hover); color: var(--t1); }
+.sx-worked button[aria-expanded='true'] .sx-chev { transform: rotate(90deg); }
+.sx-pack > summary { color: var(--t2); border-radius: var(--r-ctl); }
+.sx-pack > summary:hover { background: var(--hover); }
+.sx-packed { display: grid; gap: var(--s2); margin-top: var(--s1); padding-left: var(--s3); }
+.sx-packed > .sx-bead { min-width: 0; }
 
 /* Live beads hang from the rein; motion belongs only to its working end. */
 .log.sx-feed { scroll-padding-top: 40px; }
@@ -228,7 +237,8 @@ button.chip, a.chip { height: auto; }
 /* Copy, Edit, Resend: a small row under a message, shown on hover and focus of the row, always in the tab order */
 .msg.user { position: relative; }
 .acts { display: flex; align-items: center; gap: var(--s1); opacity: 0; }
-.msg.user > .acts { position: absolute; top: var(--s2); right: var(--s2); background: var(--raised); }
+/* under the bubble, so a short message is never covered; above the next row, which comes later in the page */
+.msg.user > .acts { position: absolute; top: 100%; right: var(--s2); z-index: 1; width: max-content; background: var(--raised); border-radius: var(--r-key); }
 .acts:focus-within, .msg:hover > .acts { opacity: 1; }
 .acts .chip { margin: 0; }
 .codewrap { position: relative; }

@@ -4,6 +4,7 @@ import { KINDS } from './canvasKinds.js';
 import { Horse } from './Horse.js';
 import { isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
+import { packRows, packWords, turnParts, workedWords, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
@@ -29,9 +30,36 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
   const last = rows.at(-1);
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
-  return <>{rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}
+  const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, running: !!ctx.running });
+  return <>{items.map((it, i) => 'rows' in it
+    ? <Pack p={it} live={!!ctx.running && i === items.length - 1} ctx={ctx} key={`pack-${it.rows[0]!.seq}`} />
+    : <Bead row={it} ctx={ctx} key={it.seq} />)}
     {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
+}
+// Reasoning, reads and searches in one row: open while it is the newest thing of a running turn, then the user's choice. The rows are always inside, so a search hit can open it.
+function Pack({ p, live, ctx }: { p: Packed; live: boolean; ctx: BeadCtx }) {
+  const [mine, setMine] = useState<boolean>();
+  const open = mine ?? live;
+  return (
+    <li className="sx-bead">
+      <details className="row sx-pack" open={open} onToggle={(ev) => { if (ev.currentTarget.open !== open) setMine(ev.currentTarget.open); }}>
+        <summary>{packWords(p)}</summary>
+        <ol className="sx-packed">{p.rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol>
+      </details>
+    </li>
+  );
+}
+// Something that closes by itself (a step or a turn turned done) may take the focused row with it: the focus goes to its toggle instead of the page.
+function useKeepFocus(open: boolean) {
+  const list = useRef<HTMLOListElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const was = useRef(open);
+  const held = useRef<Element | null>(null);
+  if (was.current && !open) held.current = list.current?.contains(document.activeElement) ? document.activeElement : null;
+  was.current = open;
+  useLayoutEffect(() => { const el = held.current; held.current = null; if (el && !el.isConnected) toggle.current?.focus({ preventScroll: true }); });
+  return { list, toggle };
 }
 const newestMessage = (sess: Sess) => { for (let i = sess.rows.length - 1; i >= 0; i--) { const r = sess.rows[i]!; if (r.type === 'message' && (r.data as { role?: string }).role === 'user') return r.ts; } return undefined; };
 const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
@@ -58,14 +86,7 @@ function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
 const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, onBlock }: {
   k: Knot; newest: boolean; open: boolean; ctx: BeadCtx; note: string; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void;
 }) {
-  const track = useRef<HTMLOListElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  // A knot that collapses by itself (its state turned done) takes a focused bead with it: the focus goes to its toggle instead of the page.
-  const was = useRef(open);
-  const lost = useRef(false);
-  if (was.current && !open) lost.current = !!track.current?.contains(document.activeElement);
-  was.current = open;
-  useLayoutEffect(() => { if (lost.current) { lost.current = false; toggle.current?.focus({ preventScroll: true }); } });
+  const { list: track, toggle } = useKeepFocus(open);
 
   const p = knotParts(k);
   const named = k.step !== undefined && k.step !== p.title ? k.step : undefined;
@@ -118,12 +139,19 @@ function Strand({ s, run, ctx, open, onToggle, onBlock }: {
 }
 
 // A plain turn: its head counts the seconds while it runs (the shared tick), and keeps the duration once it ended.
-function TurnPiece({ k, ctx }: { k: Knot; ctx: BeadCtx }) {
+// Done and it used tools: the head is one button that folds the work, and the answer stays.
+function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice: boolean | undefined; onToggle(key: string, next: boolean): void }) {
   const t = knotParts(k, useTick(k.state === 'running'));
+  const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;
+  const fold = parts?.steps ? parts : undefined;
+  const open = !fold || isOpen(k, choice);
+  const { list, toggle } = useKeepFocus(open);
   return (
     <li className="sx-turn" data-knot={k.key} data-state={k.state}>
-      <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>
-      <ol className="sx-track"><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
+      {fold
+        ? <h3 className="sx-khead sx-worked"><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<span className="sx-chev" aria-hidden="true" /></button></h3>
+        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>}
+      <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
     </li>
   );
 }
@@ -133,7 +161,7 @@ interface PieceProps { ctx: BeadCtx; run: RunView; open: Record<string, boolean>
 const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceProps) => ReactNode } = {
   note: (p, c) => <li className="sx-note" key={p.row.seq} data-seq={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
   bead: (p, c) => <Bead row={p.row} ctx={c.ctx} key={p.row.seq} />,
-  turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} />,
+  turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} choice={c.open[k.key]} onToggle={c.onToggle} />,
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,
 };
 

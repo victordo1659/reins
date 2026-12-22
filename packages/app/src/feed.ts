@@ -58,8 +58,8 @@ export const KNOT: Record<KnotState, { words: string; open: boolean; mark: 'dot'
   paused: { words: STATE_WORDS.paused, open: true, mark: 'hollow' },
 };
 
-/** A plain turn is never collapsed; a knot holding an open question is always open; else the user's choice, else its state's default. */
-export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.type === 'turn' || k.asking || (choice ?? KNOT[k.state].open);
+/** A knot holding an open question is always open. A plain turn folds its work only when it is done and not opened by the user; a step takes the user's choice, else its state's default. */
+export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.asking || (k.type === 'turn' ? k.state !== 'done' || choice === true : choice ?? KNOT[k.state].open);
 
 export function ordinal(n: number): string {
   const t = n % 100;

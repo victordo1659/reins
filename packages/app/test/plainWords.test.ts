@@ -112,10 +112,10 @@ describe('agent words', () => {
     expect(whereOf(r({ branch: 'master' }))).toBe('reins · branch master');
     expect(whereOf(r({}))).toBe('reins');
   });
-  it('the reasoning row says how the AI reasoned', () => {
+  it('the reasoning row says Reasoning', () => {
     const think = { ...row('engine', { type: 'thinking', tokens: 210, text: 'x' }), seq: 99 };
     const html = renderToStaticMarkup(renderRow(think, { sess, act: { answer: async () => {}, resume: () => {} }, thinking: { heads: new Set([99]) } }) as never);
-    expect(html).toContain('<summary title="about 210 tokens">How the AI reasoned</summary>');
+    expect(html).toContain('<summary title="about 210 tokens">Reasoning</summary>');
   });
 });
 

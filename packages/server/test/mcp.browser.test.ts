@@ -91,6 +91,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const box = page.getByRole('textbox', { name: 'Message' });
     await box.fill('call the echo tool with hi');
     await box.press('Enter');
+    await page.getByRole('button', { name: /^Worked for / }).first().click();   // W53: a finished turn folds its work
     await page.locator('details.tool summary').first().waitFor();
 
     // 3. the row now says it runs, and the detail lists the server
