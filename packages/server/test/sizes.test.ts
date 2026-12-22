@@ -8,6 +8,9 @@ import { openSession, type SessionDeps } from '../src/session.js';
 import { findSkills } from '../src/skills.js';
 import { loopEngine } from '../src/loop/engine.js';
 import { openStore } from '../src/store.js';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
+import { sizeLines } from '../src/loop/sizes.js';
+import type { ToolSpec } from '../src/loop/types.js';
 
 const script = () => import(pathToFileURL(fileURLToPath(new URL('../../../scripts/prompt-sizes.mjs', import.meta.url))).href) as Promise<{
   SIZE_LINE: RegExp;
@@ -109,7 +112,28 @@ describe('REINS_SIZES=1', () => {
     for (const label of ['names counts line', 'pinned texts', 'memory block', 'trust note', 'guidance 1', 'project file 1', 'tool Read', 'all tools', 'all messages']) expect(chars(first, label)).toBeGreaterThan(0);
     expect(chars(first, 'body sent')).toBe(Buffer.byteLength(sent));
     expect(chars(first, 'provider count')).toBe(100);
+    // W60: our own tools go by name, sized as sent
+    const find = body.tools.map((t: { function: { name: string; description: string; parameters: unknown } }) => t.function).find((t: { name: string }) => t.name === 'reins_find');
+    expect(chars(first, 'tool reins_find')).toBe(JSON.stringify({ name: find.name, description: find.description, schema: find.parameters }).length);
   }, 60_000);
+
+  it('numbers every tool that is not ours, and counts only what is sent', async () => {
+    const own = AGENT_TOOL_SPECS.find((t) => t.name === 'reins_find')!;
+    const sent = { name: own.name, description: own.description, schema: own.schema };
+    const lines = sizeLines({ cwd: 'c', platform: 'win32', tools: [], nonce: 'n' }, {
+      model: 'm', system: '', messages: [],
+      tools: [
+        { ...own, words: 'x'.repeat(500), readOnly: true } as ToolSpec,
+        { name: 'zzmemtool', description: 'zzdesc', schema: {} },
+        { name: 'mcp__zzserver__zzmcptool', description: 'zzdesc', schema: {} },
+      ],
+    });
+    const { SIZE_LINE } = await script();
+    for (const l of lines) expect(l).toMatch(SIZE_LINE);
+    expect(chars(lines, 'tool reins_find')).toBe(JSON.stringify(sent).length);
+    expect(chars(lines, 'all tools')).toBe(['tool reins_find', 'tool 1', 'tool 2'].reduce((n, l) => n + chars(lines, l), 0));
+    expect(lines.join('\n')).not.toContain('zz');
+  });
 
   it('writes nothing without the variable', async () => {
     vi.stubEnv('REINS_SIZES', '');
