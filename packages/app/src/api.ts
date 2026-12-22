@@ -3,6 +3,7 @@ import type { JobState } from '@reins/server/job-queue.js';
 import type { RunningBody } from './runningRows.js';
 import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
 import type { Changes } from './changes.js';
+import { listenLive } from './live.js';
 import type { ParallelView, RunSpec } from './parallel.js';
 import type { PlainSpec } from './parallelPlain.js';
 
@@ -140,4 +141,4 @@ export const startRun = (cwd: string, spec: RunSpec | PlainSpec) => post<{ id: s
 export const saveWork = (cwd: string, files: string[]) => post<{ ok: true }>('/api/parallel/save', { cwd, files });
 export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});
 export const cleanRun = (id: string) => post<{ removed: string[]; kept: Array<{ name: string; why: string }>; forgotten: boolean }>(`/api/parallel/${id}/clean`, {});
-export const stream =(after: string) => new EventSource(`/api/stream?token=${encodeURIComponent(token ?? '')}&after=${encodeURIComponent(after)}`);
+export const stream =(after: string) => listenLive(new EventSource(`/api/stream?token=${encodeURIComponent(token ?? '')}&after=${encodeURIComponent(after)}`));
