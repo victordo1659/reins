@@ -6,6 +6,7 @@ import type { RunEventRecord, RunSnapshot } from '@reins/core';
 import type { AutoCall, Draft, DraftBody, DraftBy, DraftState, LedgerBy, LedgerRow, Preference, StoreKey, UsageRow } from './growth-types.js';
 import type { TextHit } from './mods/types.js';
 import type { Redactor } from './secrets.js';
+import type { CallRow, Sums, Who } from './usage-types.js';
 
 export const defaultStorePath = () => path.join(os.homedir(), '.reins', 'reins.db');
 
@@ -37,6 +38,9 @@ export interface ParallelJob {
   conflict?: { task: string; files: string[]; why: string }; gateResult: 'pass' | 'fail' | 'not run';
 }
 export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };
+/** W55: the calls of one local day, model, who, chat and folder, added up. */
+export type UsageSum = Sums & { day: string; model: string; who: Who; chat: string | null; cwd: string | null };
+const localDay = (at: number) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export interface ParallelRow { id: string; title: string; capUsd?: number; approve?: 'fence'; createdAt: number; tasks: ParallelTask[]; phase?: ParallelPhase; job?: ParallelJob }
 
 const toParallel = (r: any): ParallelRow => {
@@ -224,6 +228,11 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
     autoCalls: (since) => store.autoCalls(since).flatMap((c) => (holds(c.store) ? [] : [c])),
     listLedger: (key, limit, by) => store.listLedger(key, limit, by).flatMap((l) => (holds(l.id, l.draftId) ? [] : [r(l)])),
     undoLedger: (seq, at) => store.undoLedger(seq, at),
+    // A row with a key in its id or chat is left out on purpose, so it does not make the answer false.
+    addCalls: (rows) => store.addCalls(rows.flatMap((c) => (holds(c.id, c.chat) ? [] : [{ ...c, cwd: holds(c.cwd) ? undefined : c.cwd, provider: r(c.provider), model: r(c.model) }]))),
+    usageSums: (from, to) => r(store.usageSums(from, to)),
+    usageFile: (conv) => store.usageFile(conv),
+    putUsageFile: (conv, size) => { refuse(conv); store.putUsageFile(conv, size); },
   };
 }
 
@@ -290,6 +299,14 @@ export function openStore(file: string) {
     create table if not exists auto_seen (session_id text not null, lane text not null, seq integer not null, primary key (session_id, lane));
     create table if not exists auto_calls (at integer not null, store text not null, usd real, ms integer not null, ok integer not null);
     create index if not exists auto_calls_at on auto_calls(at);
+    create table if not exists usage_calls (
+      id text primary key, at integer not null, day text not null, chat text, cwd text, who text not null,
+      provider text not null, model text not null, input integer, output integer, cache_read integer, cache_write integer,
+      cost real, sure integer not null
+    );
+    create index if not exists usage_calls_read on usage_calls(day, model, who, chat, cwd, input, output, cache_read, cache_write, cost);
+    create index if not exists usage_calls_unsure on usage_calls(day) where sure = 0;
+    create table if not exists usage_files (conv text primary key, size integer not null);
   `);
   // C: the per-model running totals beside the total (a database made before C has no column).
   if (!(db.prepare('pragma table_info(engine_costs)').all() as Array<{ name: string }>).some((c) => c.name === 'by_model')) {
@@ -371,6 +388,18 @@ export function openStore(file: string) {
   const insAutoCall = db.prepare('insert into auto_calls (at, store, usd, ms, ok) values (?, ?, ?, ?, ?)');
   const listAutoCallRows = db.prepare('select * from auto_calls where at >= ? order by at, rowid');
   const undoRow = db.prepare('update memory_ledger set undone = ? where seq = ? and undone is null');
+  const insCall = db.prepare('insert or ignore into usage_calls (id, at, day, chat, cwd, who, provider, model, input, output, cache_read, cache_write, cost, sure) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  // Grouped in the covering index's order, so no temporary sort.
+  const sumCalls = db.prepare(`select day, model, who, chat, cwd, count(*) as calls,
+      coalesce(sum(input), 0) as input, coalesce(sum(output), 0) as output,
+      coalesce(sum(cache_read), 0) as cacheRead, coalesce(sum(cache_write), 0) as cacheWrite, coalesce(sum(cost), 0) as cost,
+      sum(input is null or output is null) as noTokens, sum(cost is null) as noCost
+    from usage_calls where day between ? and ? group by day, model, who, chat, cwd`);
+  // From the small index of guessed days only: without the name SQLite walks every row of the range.
+  const countUnsure = db.prepare('select count(*) as n from usage_calls indexed by usage_calls_unsure where day between ? and ? and sure = 0');
+  const getUsageFile = db.prepare('select size from usage_files where conv = ?');
+  const putUsageFileRow = db.prepare('insert or replace into usage_files (conv, size) values (?, ?)');
+  let callsWarned = false;
   const seqs = new Map<string, number>();
   let dropped = 0;
   const warned = new Set<string>();
@@ -627,6 +656,41 @@ export function openStore(file: string) {
     /** True only where `undone` was empty. */
     undoLedger(seq: number, at: number): boolean {
       return Number(undoRow.run(at, seq).changes) > 0;
+    },
+    /** W55: all the rows or none, and a known id is left as it is. False: the database could not take them (never a throw, so a full disk does not end a turn). */
+    addCalls(rows: CallRow[]): boolean {
+      try {
+        db.exec('begin');
+        for (const c of rows) {
+          insCall.run(c.id, c.at, localDay(c.at), c.chat ?? null, c.cwd ?? null, c.who, c.provider, c.model,
+            c.input ?? null, c.output ?? null, c.cacheRead ?? null, c.cacheWrite ?? null, c.cost ?? null, c.sure ? 1 : 0);
+        }
+        db.exec('commit');
+        return true;
+      } catch (e) {
+        try { db.exec('rollback'); } catch { /* SQLite has already ended the transaction, or it never began */ }
+        if ((e as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw e;
+        if (!callsWarned) {
+          callsWarned = true;
+          process.stderr.write(`reins: the usage table cannot be written (${(e as Error).message}). The work goes on.\n`);
+        }
+        return false;
+      }
+    },
+    /**
+     * The calls from local day `from` to `to`, both counted. `unsure`: how many of them have a guessed day.
+     * ponytail: adds up every row in the range on each read; over 100,000 rows that takes more than 1 s, and the fix is one summary row per finished day.
+     */
+    usageSums(from: string, to: string): { sums: UsageSum[]; unsure: number } {
+      const sums = sumCalls.all(from, to) as unknown as UsageSum[];
+      return { sums, unsure: sums.length ? (countUnsure.get(from, to) as { n: number }).n : 0 };
+    },
+    /** The size of a conversation file when its calls were last read into the table. */
+    usageFile(conv: string): number | undefined {
+      return (getUsageFile.get(conv) as { size: number } | undefined)?.size;
+    },
+    putUsageFile(conv: string, size: number) {
+      putUsageFileRow.run(conv, size);
     },
     close() {
       db.close();
