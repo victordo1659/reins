@@ -94,8 +94,8 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await page.reload();
     await door.waitFor();
     const recent = door.getByRole('region', { name: 'Recent folders' });
-    const item = recent.getByRole('button').filter({ hasText: path.basename(work) });
-    await item.waitFor();
+    const item = recent.getByRole('listitem').filter({ hasText: path.basename(work) });
+    await item.getByRole('button', { name: path.basename(work), exact: true }).waitFor();
     await item.getByText('1 chat . today', { exact: true }).waitFor();
     await item.getByText(work, { exact: true }).waitFor();
     await page.screenshot({ path: path.join(SHOTS, 'front-door-03-recent.png') });
@@ -176,6 +176,42 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await door.getByRole('button', { name: 'Open a project folder' }).waitFor();
     expect(await door.getByRole('button', { name: 'Open Settings' }).count()).toBe(0);
     expect(errors).toEqual([]);
+  }, T);
+
+  it('at 1100x760 the folder button and the first recent folder show with no scrolling, also under the No AI line', async () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-door4-')));
+    const { srv, close } = await browserLoop([], { claudeSub: 'none', dir: path.join(root, '.reins'), server: { appDir: APP, catalogDir: path.join(root, 'no-catalog') } });
+    const browser: Browser = await chromium.launch();
+    opened.push(async () => {
+      await browser.close();
+      await close();
+      try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
+    });
+    for (const name of ['one', 'two', 'three', 'four', 'five']) {
+      fs.mkdirSync(path.join(root, name));
+      const r = await fetch(new URL('/api/sessions', srv.url), { method: 'POST', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: path.join(root, name), engine: 'claude-sub' }) });
+      expect(r.ok).toBe(true);
+    }
+    const page: Page = await (await browser.newContext({ viewport: { width: 1100, height: 760 } })).newPage();
+    await skipWelcome(page);
+    page.setDefaultTimeout(W);
+    await page.goto(srv.url);
+    await page.evaluate('location.hash = "v=start"');
+    await page.reload();
+    const door = page.getByRole('main', { name: 'Front door' });
+    await door.getByText(NO_LOGIN, { exact: false }).waitFor();
+    await door.getByRole('heading', { level: 1, name: 'Let the AI code without fear', exact: true }).waitFor();
+    const recent = door.getByRole('region', { name: 'Recent folders' });
+    expect(await recent.locator('ul.card.list').count()).toBe(1);
+    expect(await recent.getByRole('listitem').count()).toBe(5);
+    const frame = (await door.boundingBox())!;
+    for (const el of [door.getByRole('button', { name: 'Open a project folder' }), recent.getByRole('listitem').first()]) {
+      const box = (await el.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(frame.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+    }
+    expect(await page.evaluate(`(() => { const e = document.querySelector('.page'); return [e.scrollTop, e.scrollWidth > e.clientWidth]; })()`)).toEqual([0, false]);
+    await page.screenshot({ path: path.join(SHOTS, 'front-door-07-1100.png') });
   }, T);
 
   it('no Claude login: the door and the status bar say so with a Log in button, and a sent message gets the same line in the chat with the button; nothing is sent', async () => {

@@ -73,7 +73,7 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     // 1. B (newer) first, then A, then Choose another folder
     await page.getByRole('button', { name: 'Recent folders', exact: true }).click();
     const items = page.getByRole('menuitem');
-    await expect.poll(async () => (await items.allInnerTexts()).map((t) => t.split('\n')[0]!.trim())).toEqual([path.basename(B), path.basename(A), 'Choose another folder']);
+    await expect.poll(async () => (await items.allInnerTexts()).map((t) => t.split('\n')[0]!.trim())).toEqual([path.basename(B), path.basename(A), 'Choose another folder', 'Start page']);
     // 2. pick A: one new chat in A, a new tab
     await items.nth(1).click();
     await expect.poll(() => posts.length).toBe(1);
