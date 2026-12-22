@@ -1064,10 +1064,6 @@
       "packages/server/src/running.ts": [
         "export function rollUp(i: RunningInput, now: number) {"
       ],
-      "packages/app/src/runningRows.ts": [
-        "return { now: rows.sort(newest), finished: finished.sort(newest) };",
-        "export function runningRows(b: RunningBody): { now: Row[]; finished: Row[] } {"
-      ],
       "packages/app/src/rows.tsx": [
         "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;"
       ],
@@ -1080,6 +1076,13 @@
       ],
       "packages/app/src/usageReport.ts": [
         "export function noteLines(r: UsageReport, now: number): string[] {"
+      ],
+      "packages/app/src/runningRows.ts": [
+        "return { now: rows.sort(newest) };",
+        "export function runningRows(b: RunningBody): { now: Row[] } {"
+      ],
+      "packages/app/src/inboxRows.ts": [
+        "export function inboxRows(background: RunningBody['background'], jobs: CronJob[] | undefined, now: number): Done[] {"
       ]
     }
   },
@@ -1238,9 +1241,9 @@
         "const job = j as { cwd: string; name: string; prompt?: string; playbook?: string; provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: unknown };"
       ],
       "packages/app/src/runningRows.ts": [
-        "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'finished' | 'hold';",
         "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
-        "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';"
+        "const kind: Kind = c.job ? 'scheduled' : c.playbook ? 'playbook' : 'chat';",
+        "export type Kind = 'chat' | 'playbook' | 'scheduled' | 'parallel' | 'queued' | 'background' | 'hold';"
       ],
       "packages/server/src/finder.ts": [
         "kind: 'playbook', group: 'Playbooks', label: ['playbook', 'playbooks'],"
@@ -1469,11 +1472,12 @@
       ],
       "packages/app/src/SchedulePage.tsx": [
         "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
-        "<button type=\"button\" onClick={() => onAct('run')}>Run now</button>",
-        "<Dropdown label=\"If missed while Reins is off\" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />",
-        "function JobRow({ j, started, onOpen, onAct, onEdit, onRemove, onMenu, onMissed }: { j: CronJob; started?: string; onMissed: (catchUp: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void; onOpen: (id: string) => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void }) {",
         "const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
-        "{ label: 'Run now', go: () => doAct(j.id, 'run') },"
+        "{ label: 'Run now', go: () => doAct(j.id, 'run') },",
+        "actions={<button type=\"button\" onClick={() => doAct(j.id, 'run')}>Run now</button>}>",
+        "s === 'failed' ? 'bad' : s === 'stopped' || s === 'needs-you' || s === 'missed' ? 'need' : s === 'running' ? 'run' : undefined;",
+        "return <Dropdown label=\"If missed while Reins is off\" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />;",
+        "export const toneOf = (s: Run['status'] | undefined): 'need' | 'bad' | 'run' | undefined =>"
       ],
       "packages/server/src/cli/cron.ts": [
         "const ACTS = ['pause', 'resume', 'remove', 'run'];"
@@ -1557,6 +1561,19 @@
       ],
       "packages/app/src/Rail.tsx": [
         "const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
+      ],
+      "packages/app/src/ScheduleJob.tsx": [
+        "<button type=\"button\" className=\"primary\" onClick={() => onAct('run')}>Run now</button>",
+        "onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void;"
+      ],
+      "packages/app/src/InboxPage.tsx": [
+        "{r.job && <button type=\"button\" onClick={() => { act(r.job!, 'run').then(() => { say('Started.', { calm: true }); read(); }, fail); }}>Run again</button>}"
+      ],
+      "packages/app/src/RunningPage.tsx": [
+        "<RunRow key={r.key} id={r.key} title={r.title} words={r.words} tone=\"run\" meta={r.detail ? [...r.meta, r.detail] : r.meta} log={log} onCloseLog={() => setLog(undefined)}"
+      ],
+      "packages/app/src/RunRow.tsx": [
+        "id: string; title: string; words: string; tone?: 'need' | 'bad' | 'run'; why?: string; meta: string[]; lead?: ReactNode; actions?: ReactNode;"
       ]
     }
   },
@@ -1841,7 +1858,7 @@
         "export type Act = 'open' | 'stop' | 'agents' | 'stopAll' | 'log' | 'takeBack';",
         "export const LABEL: Record<Act, string> = { open: 'Open as tab', stop: 'Stop', agents: 'Open in Agents', stopAll: 'Stop all…', log: 'Open log', takeBack: 'Take back control' };",
         "chat: ['open', 'stop'], playbook: ['open', 'stop'], scheduled: ['open', 'stop'], parallel: ['agents', 'stopAll'],",
-        "background: ['log', 'open', 'stop'], finished: ['log', 'open'], hold: ['takeBack', 'open'], queued: [],"
+        "background: ['log', 'open', 'stop'], hold: ['takeBack', 'open'], queued: [],"
       ],
       "packages/app/src/RunningPage.tsx": [
         "stop: () => act(r.kind === 'background' ? stopBackground(r.id!) : sendCard(r.chat!, 'stop')),",
