@@ -440,7 +440,6 @@ export function createMemory(o: {
         const l0Items: NonNullable<MemoryRow['items']> = [];
         const l0Titles = new Set<string>();
         if (t.fresh && c.alwaysTokens > 0 && can.has('pack')) {
-          tried = true;
           const p = await within((s) => backend.pack(scope, { tokens: c.alwaysTokens }, s), left(), t.signal);
           const room = (lookup ? Math.min(c.alwaysTokens, budget) : c.alwaysTokens) * 4;
           const titles = p.titles.map(safe);

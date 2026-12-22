@@ -33,6 +33,7 @@ describe.skipIf(skip)('W3 G1 the memory line of a chat reply', () => {
     // No standing note: the line counts the one recalled note only.
     const fake = fakeMemory({ packText: '', items: [{ id: 'n_1', kind: 'alpha', title: TITLE, text: 'Retry a failed upload with backoff.', own: true }] });
     store = openStore(':memory:');
+    store.putSetting('memory.turnTokens', 1000);   // off by default: the agent looks notes up itself
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
       probe: async () => PROBE, makeEngine: testEngine().makeEngine, memory: fake.factory, machine: idleMachine, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token' },   // logged in: no login alert (the engine is the test's)
@@ -60,7 +61,7 @@ describe.skipIf(skip)('W3 G1 the memory line of a chat reply', () => {
     await line.first().waitFor();
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     expect(await line.count()).toBe(1);
-    expect(await line.textContent()).toMatch(/^Recalled 1 note, \d+ tokens, \d+ ms/);
+    expect(await line.textContent()).toMatch(/^Memory: 1 noteRecalled 1 note, \d+ tokens, \d+ ms/);
 
     // 2. open the line: the note is listed; Useful reaches the backend, the log and the chat
     await line.locator('summary').click();
