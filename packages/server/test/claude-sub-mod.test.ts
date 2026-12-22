@@ -47,16 +47,18 @@ describe('the claude-sub mod', () => {
     expect(c.efforts.map((e: any) => [e.id, e.body.output_config.effort])).toEqual(['low', 'medium', 'high', 'xhigh', 'max'].map((x) => [x, x]));
     // the default model is listed, and every model has a full price
     expect(c.models.map((x: any) => x.id)).toContain(c.defaultModel);
-    for (const x of c.models) expect(x.price, x.id).toEqual({ input: expect.any(Number), output: x.price.input * 5, cacheRead: x.price.input / 10, cacheWrite: x.price.input * 1.25 });
+    // Cache reads are 0.05x the input price on Opus 5.5 and Sonnet 5.5 (provider price page, 2026-12-22), 0.1x on the others.
+    const share: Record<string, number> = { 'claude-opus-5-5': 20, 'claude-sonnet-5-5': 20 };
+    for (const x of c.models) expect(x.price, x.id).toEqual({ input: expect.any(Number), output: x.price.input * 5, cacheRead: x.price.input / (share[x.id] ?? 10), cacheWrite: x.price.input * 1.25 });
   });
 });
 
 describe('the catalog entry for the same API', () => {
-  it('caches by manifest and has the measured cache read prices', () => {
+  it("caches by manifest and has the price page's cache read prices", () => {
     const a = json('catalog/anthropic/mod.json');
     expect(a.body).toEqual({ cache_control: { type: 'ephemeral' } });
     expect(a.instructions).toEqual(['AGENTS.md', 'CLAUDE.md']);
     const read = Object.fromEntries(a.models.map((x: any) => [x.id, x.price?.cacheRead]));
-    expect(read).toMatchObject({ 'claude-sonnet-5-5': 0.2, 'claude-opus-5-5': 0.4, 'claude-fable-5-1': 1 });
+    expect(read).toMatchObject({ 'claude-sonnet-5-5': 0.1, 'claude-opus-5-5': 0.2, 'claude-fable-5-1': 1 });
   });
 });
