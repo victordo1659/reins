@@ -128,6 +128,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
             await page.waitForTimeout(1000);
           });
         }
+        await step('usage', async () => { await home(`s=${finished}`); await openSetting(page, 'Usage'); await page.waitForTimeout(1500); });
         const book = async (tab: 'Visual' | 'Code') => {
           await home(`s=${finished}`);
           await view('Playbooks');

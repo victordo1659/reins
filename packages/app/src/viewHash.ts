@@ -1,6 +1,6 @@
 import type { Side } from './Sidebar.js';
 
-const SIDES: readonly string[] = ['sessions', 'playbooks', 'agents', 'memory', 'schedule', 'running', 'files', 'inbox', 'mods'];
+const SIDES: readonly string[] = ['sessions', 'playbooks', 'agents', 'memory', 'schedule', 'running', 'files', 'inbox', 'mods', 'usage'];
 /** The editor tabs of the playbook side, as the app's own `Tab` ids; the address `t` holds one of them (never the word the pack uses for a kind). */
 const TABS = ['blocks', 'text'] as const;
 type EditorTab = (typeof TABS)[number];

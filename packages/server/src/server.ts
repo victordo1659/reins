@@ -83,6 +83,11 @@ import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } fr
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { TOOLS } from './loop/tools.js';
+import { withCatalog } from './model-fill.js';
+import { startBackfill } from './usage-backfill.js';
+import { createLiveCalls, unknownModel } from './usage-live.js';
+import { BadUsageQuestion, report } from './usage-report.js';
+import type { ChatCall, LiveCall, UsageReport } from './usage-types.js';
 import { INLINE, put as putMedia, read as readMedia, refOf as mediaRef } from './media.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
@@ -421,6 +426,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // Read again after every change in Settings > Providers (`afterModChange`); everything below reads the variable when it runs.
   let providers = providerViews(mods);
   const catalog = o.catalog;
+  const catalogModels = catalog ? (key: string) => catalog.models(key) : undefined;
   const NO_SECRETS: ReturnType<typeof readSecrets> = new Map();
   const NO_CATALOG: CatalogModel[] = [];
   const catalogOf = (p: ProviderView): CatalogModel[] => (p.catalog ? catalog?.models(p.catalog) ?? NO_CATALOG : NO_CATALOG);
@@ -524,7 +530,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
     if (m.problems.length) return { text: 'Will not start: see the problem', tone: 'warn' };
     const s = mcpPool.status(m.id);
-    if (s.state === 'running') return { text: `Running Â· ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
+    if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: 'Failed to start', tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
     return { text: 'Starts with a chat', tone: 'ok' };
@@ -659,6 +665,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     else if (hit.chat.session !== s.id) say(r.undone); // the chat it came from has the line already
   };
   const holds = createHolds();
+  // W55: every model call goes in the usage table; the ones the open turn will pay for are the live figure too.
+  const calls = createLiveCalls((t) => (o.redactor ? o.redactor.redact(t) : t));
+  const counted = (c: ChatCall) => {
+    const { used: _u, window: _w, joins: _j, ...row } = c;
+    o.store.addCalls([{ ...row, sure: true }]);
+    // A side call of an idle chat (a tool the owner clicked) has no turn that would take its cost off again.
+    if (c.chat !== undefined && sessions.get(c.chat)?.status() !== 'idle') calls.call(c);
+    const man = mods.registry.get<LoadedMod>('provider', c.provider)?.manifest as ProviderManifest | undefined;
+    // The catalog's own file age holds this to once an hour.
+    if (catalog && man?.catalog && unknownModel(man, c.model, catalog.models(man.catalog))) void catalog.refresh(3_600_000);
+  };
+  let backfill: ReturnType<typeof startBackfill> | undefined = undefined;   // set once the server listens; `close` may run before
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).
   const chatRow = (id: string, type: string, data: Record<string, unknown>) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type, data })); };
   /** W34 D8: the role's words once per chat (the chat's own role and the job's can say the same thing). */
@@ -700,7 +718,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -828,7 +846,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   deps.priced = (provider, named) => {
     const man = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
     const name = named ?? man?.defaultModel;
-    return !!man && name !== undefined && !!priceOf(man, name);
+    return !!man && name !== undefined && !!priceOf(man.catalog && catalogModels ? withCatalog(man, name, catalogModels(man.catalog)) : man, name);
   };
   // W40: the learn pass picks a cheap model from the same catalog the picker reads; no new fetch.
   deps.learnPrices = (provider, named) => {
@@ -1592,6 +1610,21 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { tokens, ...(priced ? { usd } : {}), sessions: count, unpriced };
   }
 
+  /** W55: the Usage page's one body. A read that fails is said, never an empty report. */
+  function usageApi(url: URL): Reply {
+    try {
+      // Model names as the picker says them: the catalog's, and the mod's own where it has one.
+      const labels = new Map(providers.flatMap((p) => [...catalogOf(p), ...((mods.registry.get<LoadedMod>('provider', p.id)?.manifest as ProviderManifest | undefined)?.models ?? [])])
+        .map((m) => [m.id, m.label && !hasHiddenChars(m.label) ? m.label : m.id]));
+      const body = report(o.store, { days: Number(url.searchParams.get('days') ?? 30), now: Date.now(), labelOf: (m) => labels.get(m) ?? m });
+      const p = backfill?.progress();
+      const catalogAt = catalog?.writtenAt();
+      return ok({ ...body, ...(p && p.done < p.total ? { filling: { done: p.done, total: p.total } } : {}), unread: p?.unread ?? 0, ...(catalogAt !== undefined ? { catalogAt } : {}) } satisfies UsageReport);
+    } catch (e) {
+      return e instanceof BadUsageQuestion ? fail(400, e.message) : fail(500, 'Reins could not read your usage.');
+    }
+  }
+
   /** The memory routes (spec 4.3). Everything a route says is redacted once, in `send`. */
   async function memoryApi(req: http.IncomingMessage, url: URL, p: string): Promise<Reply> {
     if (req.method === 'GET' && p === '/api/memory/on') return ok({ on: !!memory?.on() });
@@ -1991,6 +2024,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }
     if (p === '/api/drafts' || p.startsWith('/api/drafts/')) return draftsApi(req, url, p);
     if (p === '/api/memory' || p.startsWith('/api/memory/')) return memoryApi(req, url, p);
+    if (req.method === 'GET' && p === '/api/usage') return usageApi(url);
     const pm = /^\/api\/parallel(?:\/([0-9a-f]+)\/([a-z]+))?$/.exec(p);
     if (pm) {
       if (!pm[1]) {
@@ -2032,6 +2066,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       await s.close();
       o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
       sessions.delete(s.id);
+      calls.drop(s.id);
       return ok({ ok: true });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);
@@ -2246,13 +2281,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     for (const id of sessions.keys()) for (const row of o.store.readLog(id, after.get(id) ?? 0)) write(row);
     res.write('event: replay_done\ndata: {}\n\n');
     subs.add(write);
+    // W55: a named event, so the CLI's reader of rows never sees it. What is held now, then each change.
+    const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
+    calls.all().forEach(figure);
+    const offCalls = calls.subscribe(figure);
     // W48: the park state changed; the page reads GET /api/park again.
     const parkEvent = () => res.write('event: park\ndata: {}\n\n');
     parkSubs.add(parkEvent);
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); watchers--; });
+    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); offCalls(); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -2608,6 +2647,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
     park.close();        // a park's waits stop reading the chats before the store closes
     background.stopAll('Reins closed');
+    backfill?.stop();
+    await backfill?.done;   // before the caller closes the store
     closeBrowser();
     catalog?.close();
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
@@ -2658,6 +2699,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   }
   o.warmPicker?.();
   void catalog?.refresh(); // once at start; the disk copy is served meanwhile
+  // W55: the calls of older conversation files, read once, behind the server.
+  backfill = startBackfill({ dir: o.dir, store: o.store, redact: (t) => (o.redactor ? o.redactor.redact(t) : t), log: (m) => process.stderr.write(`[reins] ${m}\n`) });
   // W32: one scheduler per server, the mod in force. It starts after boot, so the sessions it reads are open.
   const sched = activeScheduler(mods);
   if ('factory' in sched) {

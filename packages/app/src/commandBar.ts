@@ -49,7 +49,7 @@ export function appCommands(c: AppCtx): Cmd[] {
   if (stepHook.add) for (const k of Object.keys(KINDS) as StepKind[]) { const label = KINDS[k]?.card?.label; if (label) cmds.push({ id: `k:${k}`, group: 'Steps', label: `Add ${label}`, run: () => stepHook.add?.(k) }); }
   cmds.push({ id: 'theme', group: 'Actions', label: c.theme === 'dark' ? 'Use the light theme' : 'Use the dark theme', run: c.flip });
   for (const [s, label] of [['sessions', 'Chats'], ['playbooks', 'Playbooks'], ['agents', 'Agents']] as const) if (c.settings || c.side !== s) cmds.push({ id: `v:${s}`, group: 'Views', label, run: () => c.goSide(s) });
-  for (const [v, label] of [['inbox', 'Inbox'], ['memory', 'Memory'], ['schedule', 'Schedule'], ['running', 'Running']] as const) if (c.settings || c.side !== v) add(`v:${v}`, 'Views', label, undefined, () => c.goSide(v));
+  for (const [v, label] of [['inbox', 'Inbox'], ['memory', 'Memory'], ['schedule', 'Schedule'], ['running', 'Running'], ['usage', 'Usage']] as const) if (c.settings || c.side !== v) add(`v:${v}`, 'Views', label, undefined, () => c.goSide(v));
   if (c.settings || c.side !== 'files') add('v:files', 'Views', 'Files', undefined, () => c.goSide('files'));
   add('v:mods', 'Views', 'Mods', undefined, c.openMods);
   for (const x of c.sections) add(`set:${x.id}`, 'Settings', `Settings: ${x.label}`, undefined, () => c.openSettings(x.id));

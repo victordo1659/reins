@@ -32,6 +32,15 @@ describe('the status bar', () => {
     expect(cost({ status: 'running', cost: 0, costUnknown: true }).text).toBe('cost not reported');
     expect(cost({ status: 'running', cost: 1, costUnknown: true }).text).toBe('about $1.00 so far, final cost unknown');
   });
+  it('a live cost is added to the saved one and says "so far"; idle it is ignored', () => {
+    const cost = (s: object, live: { cost: number; noCost?: true }) => statusItems(sess(s), false, { live }).left.find((i) => i.key === 'cost')!;
+    expect(cost({ status: 'running', cost: 1 }, { cost: 0.24 })).toMatchObject({ text: '$1.24 so far', title: 'What this chat has cost so far. The reply is still going.' });
+    expect(cost({ status: 'waiting', cost: 0 }, { cost: 0.01 }).text).toBe('$0.010 so far');
+    expect(cost({ status: 'running', cost: 1 }, { cost: 0.24, noCost: true })).toMatchObject({ text: 'about $1.24 so far, final cost unknown', title: UNKNOWN_TITLE });
+    expect(cost({ status: 'running', cost: 1, costUnknown: true }, { cost: 0.24 }).text).toBe('about $1.24 so far, final cost unknown');
+    expect(cost({ status: 'running', cost: 0 }, { cost: 0, noCost: true }).text).toBe('cost not reported');
+    expect(cost({ status: 'idle', cost: 1 }, { cost: 0.24 }).text).toBe('$1.00');
+  });
   it('the context item is left out when there is no figure', () => {
     expect(keys(statusItems(sess(), false, {}).left)).toEqual(['status', 'cost']);
   });

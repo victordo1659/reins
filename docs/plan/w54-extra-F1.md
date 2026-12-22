@@ -1,0 +1,1 @@
+Lead note: an earlier builder was stopped halfway. Its work is the last commit in this folder ("W54 F1 WIP", `git show HEAD`): download.ts, index.ts, steps.ts, the two test files and the fake driver. It was never tested. Read it first, check each point of this brief against it, fix or finish it, and do the points that are missing (README, the report, the old plan file).

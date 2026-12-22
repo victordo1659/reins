@@ -7,8 +7,8 @@ import { usePanel } from './panels.js';
 import { useShortcut } from './shortcuts.js';
 import type { Theme } from './theme.js';
 
-/** `sessions` is the chats, `files` the chats with the folder's tree, `running` a tab of Agents. */
-export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule' | 'running' | 'files' | 'inbox' | 'mods';
+/** `sessions` is the chats, `files` the chats with the folder's tree, `running` a tab of Agents, `usage` a row of Settings. */
+export type Side = 'sessions' | 'playbooks' | 'agents' | 'memory' | 'schedule' | 'running' | 'files' | 'inbox' | 'mods' | 'usage';
 
 /** The command bar's "Hide side panel" asks through this, so it does what Ctrl+B does. */
 export const SIDE_TOGGLE = 'reins:side-toggle';

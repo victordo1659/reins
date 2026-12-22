@@ -5,6 +5,7 @@ import type { ModelRequest, WireEvent } from '../loop/types.js';
 import type { Command, Item } from '../palette.js';
 import type { KeyStatus } from '../secrets.js';
 import type { LogRow } from '../store.js';
+import type { UsageCall } from '../usage-types.js';
 import type { Registry } from './registry.js';
 
 export type ModSource = 'bundled' | 'user';
@@ -24,6 +25,8 @@ export interface EngineHost {
   effort?: string;
   onApprove(r: ToolRequest): Promise<Decision>;
   onLive(e: EngineEvent): void;
+  /** W55: one model call the engine counted, told right after it, before the turn ends. A throw is ignored. None: nothing is told. */
+  onCall?: (c: UsageCall) => void;
   /** The injected env (cli.ts `io.env`), never `process.env` directly (spec S2). */
   env: NodeJS.ProcessEnv;
   /**
@@ -452,6 +455,8 @@ export type ChannelFactory = (host: ChannelHost) => Channel;
  */
 export interface ModApi {
   env: NodeJS.ProcessEnv;
+  /** The Reins folder (`~/.reins`), for what a mod keeps between starts (a download). */
+  home: string;
   registerProtocol(p: Protocol): () => void;
   /** Block mods: adds a kind of step to core. Its view is the manifest's `view`, read before the code ran. */
   registerBlock(node: NodeType): () => void;
@@ -518,6 +523,8 @@ export interface Manifest {
   pack?: 'default';
   /** Bundled mods only: the mod cannot be switched off. */
   required?: true;
+  /** Bundled mods only: the mod is off until added, and may then cover a bundled mod's tool it lists in `provides.tools`. */
+  optIn?: true;
   /** Code mods only: a path inside the mod folder; the file default-exports `activate(api: ModApi): void`. */
   main?: string;
   /** Block, condition and card mods: what the mod brings (see `Provides`). */

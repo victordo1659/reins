@@ -17,6 +17,7 @@ import { loadEditorState, makeSaver, type EditorState, type Tab } from './editor
 import { MemoryPage } from './MemoryPage.js';
 import { SchedulePage } from './SchedulePage.js';
 import { RunningPage } from './RunningPage.js';
+import { UsagePage } from './UsagePage.js';
 import { Settings } from './settings/Settings.js';
 import { SECTIONS } from './settings/index.js';
 import { changesPick } from './JobChanges.js';
@@ -724,7 +725,7 @@ export function App() {
       <SideGrip />
       <div className="frame">
       {list}
-      {settings ? <Settings open={settings} onOpen={setSettings} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
+      {settings ? <Settings open={settings} onOpen={setSettings} onUsage={() => goSide('usage')} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
           onOpen={() => void newSession()} onStart={(c) => start(c, true)} focusBox={late && choosing !== null}
           suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
@@ -742,6 +743,8 @@ export function App() {
         <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} parked={null} />
       ) : side === 'mods' ? (
         <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
+      ) : side === 'usage' ? (
+        <UsagePage chats={st.sessions} onOpen={select} onBack={() => openSettings()} />
       ) : side === 'memory' ? (
         openSessions.length === 0
           ? <Page label="Memory"><PageHeader title="Memory" /><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></Page>

@@ -43,6 +43,8 @@ export interface UsageLine {
   reasoning?: number;
   /** USD of this call; none when the price was not known. */
   cost?: number;
+  /** When the call was counted, in ms (W55); none on a line from before that, and on a copied reply. */
+  at?: number;
 }
 
 export interface Loaded {
@@ -72,7 +74,7 @@ export interface Conversation {
    */
   load(protocol: string): Loaded;
   /** A call that may have been paid and left no reply (it failed after the provider began to answer): a usage line with no cost, so the total of the file is unknown. */
-  appendUnknownSpend(model: string): void;
+  appendUnknownSpend(model: string, at?: number): void;
   /** A call that was paid and left no reply to carry its usage (a summary that came back empty): its spend on a line of its own. */
   appendSpend(usage: UsageLine): void;
   /** Appends one line (a reply carries its usage). Throws once on the first failure; after that it does nothing (`failed`). */
@@ -191,12 +193,15 @@ function usageFrom(v: unknown): UsageLine | undefined {
   if (![v.input, v.output, v.cacheRead, v.cacheWrite].every(isCounter)) return undefined;
   if (v.reasoning !== undefined && !isCounter(v.reasoning)) return undefined;
   if (v.cost !== undefined && !(isNum(v.cost) && v.cost >= 0 && v.cost <= COST_MAX)) return undefined;
-  return { model: v.model, input: v.input as number, output: v.output as number, cacheRead: v.cacheRead as number, cacheWrite: v.cacheWrite as number, ...(v.reasoning !== undefined ? { reasoning: v.reasoning as number } : {}), ...(v.cost !== undefined ? { cost: v.cost as number } : {}) };
+  // A bad time is dropped, never damage: the money on the line is still good.
+  const at = isNum(v.at) && Number.isInteger(v.at) && v.at > 0 ? v.at : undefined;
+  return { model: v.model, input: v.input as number, output: v.output as number, cacheRead: v.cacheRead as number, cacheWrite: v.cacheWrite as number, ...(v.reasoning !== undefined ? { reasoning: v.reasoning as number } : {}), ...(v.cost !== undefined ? { cost: v.cost as number } : {}), ...(at !== undefined ? { at } : {}) };
 }
 
 const usageOut = (u: UsageLine): UsageLine => ({
   model: u.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite,
   ...(u.reasoning !== undefined ? { reasoning: u.reasoning } : {}), ...(u.cost !== undefined ? { cost: u.cost } : {}),
+  ...(u.at !== undefined ? { at: u.at } : {}),
 });
 
 export function openConversation(home: string, id: string, o: Opts = {}): Conversation {
@@ -483,8 +488,8 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
         ...(usage ? { usage: usageOut(usage) } : {}),
       });
     },
-    appendUnknownSpend(model) {
-      write({ t: 'usage', alone: true, model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    appendUnknownSpend(model, at) {
+      write({ t: 'usage', alone: true, ...usageOut({ model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...(at !== undefined ? { at } : {}) }) });
     },
     appendSpend(usage) {
       write({ t: 'usage', alone: true, ...usageOut(usage) });

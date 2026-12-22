@@ -1,0 +1,31 @@
+/* The Usage page: range buttons, totals, tables and the columns by day. */
+.usage-ranges { align-self: flex-start; margin-left: 0; }
+.usage-failed button { height: var(--ctl-sm); padding: 0 var(--s3); }
+.usage-failed { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
+.usage-failed p { margin: 0; color: var(--bad); }
+.usage-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--s2); margin: 0; }
+.usage-totals dt { color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.usage-totals dd { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); }
+[aria-label='Usage'] .card table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+[aria-label='Usage'] .card th, [aria-label='Usage'] .card td { padding: var(--s1) var(--s2); text-align: right; font-weight: 400; }
+[aria-label='Usage'] .card thead th { color: var(--t2); }
+[aria-label='Usage'] .card th:first-child, [aria-label='Usage'] .card td:first-child { text-align: left; }
+[aria-label='Usage'] .card tbody tr { border-top: 1px solid var(--line); }
+.usage-wide { overflow-x: auto; }
+.usage-chat { padding: 0; background: none; border: 0; color: var(--t1); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+.usage-graph { display: flex; gap: var(--s2); padding-top: var(--s2); margin-bottom: var(--s5); }
+.usage-axis { display: flex; flex-direction: column; justify-content: space-between; height: 200px; text-align: right; font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t3); }
+.usage-cols { display: flex; flex: 1; gap: 2px; height: 200px; border-bottom: 1px solid var(--line2); }
+.usage-col { position: relative; display: flex; flex: 1; flex-direction: column-reverse; min-width: 0; }
+.usage-col:hover { background: var(--hover); }
+.usage-bar { flex-shrink: 0; }
+.usage-tick { position: absolute; top: 100%; left: 0; white-space: nowrap; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t3); }
+.usage-legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.usage-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+.usage-c1 { background: var(--soft); }
+.usage-c2 { background: var(--hard); }
+.usage-c3 { background: var(--gate); }
+.usage-c4 { background: var(--loop); }
+.usage-c5 { background: var(--verify); }
+.usage-c6 { background: var(--mem); }
+.usage-c0 { background: var(--hand); }

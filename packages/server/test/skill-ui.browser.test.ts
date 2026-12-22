@@ -118,7 +118,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
 
     // any part of a name, then a part of the line; a name that starts with it comes first
     await box.fill('/report');
-    await expect.poll(names).toEqual(['/csv-report']);
+    await expect.poll(names).toEqual(['/csv-report', '/template-build-task']);   // the second by its line
     await box.fill('/INVOICE');
     await expect.poll(names).toEqual(['/invoice-helper', '/zeta']);
 

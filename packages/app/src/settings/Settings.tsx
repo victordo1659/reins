@@ -4,7 +4,7 @@ import { SECTIONS, type SettingsSection } from './index.js';
 import './settings.css';
 
 /** The Settings page: the list of sections (`open` is `all`, or an id nothing has), or one section with Back. */
-export function Settings({ open, onOpen, folders }: { open: string; onOpen: (id: string) => void; folders: string[] }) {
+export function Settings({ open, onOpen, onUsage, folders }: { open: string; onOpen: (id: string) => void; onUsage: () => void; folders: string[] }) {
   const cur = SECTIONS.find((s) => s.id === open);
   if (cur) return <SectionPage cur={cur} onOpen={onOpen} folders={folders} />;
   return (
@@ -15,6 +15,9 @@ export function Settings({ open, onOpen, folders }: { open: string; onOpen: (id:
           <Card list>{SECTIONS.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => onOpen(s.id)} />)}</Card>
         </PageSection>
       ))}
+      <PageSection title="Usage">
+        <Card list><ListRow id="usage" label="Usage" line="Tokens and cost of the last 7, 30 or 90 days." onOpen={onUsage} /></Card>
+      </PageSection>
     </Page>
   );
 }

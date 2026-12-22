@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { Provider } from './Chat.js';
+import { liveOf, liveStore } from './live.js';
 import { ProviderBanner } from './ProviderBanner.js';
 import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
 import type { Sess } from './state.js';
@@ -23,11 +24,16 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
   const usage = useMemo(() => (sess ? usageOf(sess.rows) : undefined), [sess?.rows, sess?.lastSeq]);
   const shown = sess ? shownModel(sess, usage, providers) : undefined;
   const model = shown ? providers.find((p) => p.id === sess!.engine)?.models.find((m) => m.id === shown)?.label ?? shown : undefined;
-  const ctx = sess ? contextWords(usage, windowOf(providers, sess.engine, shown ?? '')) : undefined;
+  const held = () => (sess ? liveStore.get(sess.id) : undefined);
+  const figure = useSyncExternalStore(liveStore.subscribe, held, held);
+  const live = sess?.status === 'running' || sess?.status === 'waiting' ? liveOf(sess.rows, figure) : undefined;
+  // In a turn the live size is a lower bound: tool results come after the call.
+  const size = live?.used === undefined ? usage : { model: live.model, used: live.used, ...(live.window !== undefined ? { window: live.window } : {}), stale: true };
+  const ctx = sess ? contextWords(size, windowOf(providers, sess.engine, live?.used === undefined ? shown ?? '' : live.model)) : undefined;
   const running = sess?.status === 'running';
   const at = useTick(running);
   const since = running ? busySince(sess.rows) : undefined;
-  const shownItems = statusItems(sess, reconnecting, { ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}) });
+  const shownItems = statusItems(sess, reconnecting, { ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}), ...(live?.cost !== undefined ? { live: { cost: live.cost, ...(live.noCost ? { noCost: true as const } : {}) } } : {}) });
   const left = withElapsed(shownItems.left, since, at);
   const { right } = shownItems;
   return (
