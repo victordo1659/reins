@@ -178,6 +178,12 @@ describe('createCatalog', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(DATA);
   });
 
+  it('writtenAt is the time of the saved copy, or undefined with none', () => {
+    const { file } = setup(DATA, HOUR);
+    expect(createCatalog({ file }).writtenAt()).toBe(fs.statSync(file).mtimeMs);
+    expect(createCatalog({ file: setup().file }).writtenAt()).toBeUndefined();
+  });
+
   it('with no fetch there is no network: refresh resolves at once and the file is served', async () => {
     const { file } = setup(DATA, 10 * HOUR);
     const c = createCatalog({ file });

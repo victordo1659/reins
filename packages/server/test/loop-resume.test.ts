@@ -97,7 +97,7 @@ describe('resume: the history and the money continue (spec 4.6)', () => {
     expect(shape(lines)).toEqual(['msg:user', 'msg:assistant', 'msg:user', 'msg:assistant']);
     expect(lines[0]).toEqual({ t: 'msg', role: 'user', blocks: [{ type: 'text', text: 'go' }] });
     expect(lines[1]).toMatchObject({ protocol: 'openai-chat', blocks: [{ type: 'tool_call', id: 'c0', name: 'Read', args: { file_path: MISSING } }] });
-    expect(lines[1].usage).toEqual({ model: 'm', input: 60, output: 20, cacheRead: 30, cacheWrite: 10, reasoning: 0, cost: expect.any(Number) });
+    expect(lines[1].usage).toEqual({ model: 'm', input: 60, output: 20, cacheRead: 30, cacheWrite: 10, reasoning: 0, cost: expect.any(Number), at: expect.any(Number) });
     expect(lines[1].usage.cost).toBeCloseTo(COST_120, 12);
     expect(lines[2].blocks[0]).toEqual({ type: 'tool_result', id: 'c0', content: expect.stringContaining('File not found'), isError: true });
     expect(lines[2].protocol).toBeUndefined();

@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import type { EngineProbe } from '@reins/core';
 import { modTrusted, readDisabled, sweepScratch } from './mods/actions.js';
 import { dropCarried, loadMods } from './mods/loader.js';
+import type { CatalogModel } from './catalog.js';
+import { priceOf } from './loop/cost.js';
 import { loopEngine } from './loop/engine.js';
 import { isWire } from './mod-kinds/provider.js';
+import { withCatalog } from './model-fill.js';
 import { childEnv, envGet, freshenFor, keyStatus, readSecrets, Redactor, redactCut, StreamRedactor } from './secrets.js';
 import { makeSend } from './send.js';
 import type { Carried, EngineHost, LoadedMod, LoginSpec, Mods, Protocol, ProtocolManifest, ProviderManifest, SendWithKey } from './mods/types.js';
@@ -219,8 +222,13 @@ export const shellEnvFrom = (mods: Mods, env: NodeJS.ProcessEnv, holdsSecret: (t
   return clean;
 };
 
+/** The catalog's models under a provider's `catalog` key. None given: only what the mods list is known. */
+export type CatalogModels = (catalogKey: string) => CatalogModel[];
+
+const filled = (m: ProviderManifest, model: string, models: CatalogModels | undefined) => (models && m.catalog ? withCatalog(m, model, models(m.catalog)) : m);
+
 /** The engine factory sessions use. Synchronous: a session's microtask order depends on it. */
-export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'send' | 'redact'>, consent?: ConsentCheck, redactor?: Redactor): MakeEngine {
+export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home' | 'send' | 'redact'>, consent?: ConsentCheck, redactor?: Redactor, models?: CatalogModels): MakeEngine {
   return ({ provider, ...rest }) => {
     const found = resolve(mods, provider);
     if (!found) throw new Error(`The provider "${provider}" is not installed.`);
@@ -230,7 +238,8 @@ export function makeEngineFrom(mods: Mods, base: Pick<EngineHost, 'env' | 'home'
     // A protocol is a wire: Reins owns the conversation and runs it in the API agent loop.
     // What the wire can carry is data in the protocol's manifest (`accepts`); the engine reads it last, after the model's and the provider's.
     const protocolAccepts = (mods.registry.get<LoadedMod>('provider', found.manifest.protocol)?.manifest as ProtocolManifest | undefined)?.accepts;
-    return loopEngine(found.manifest, found.protocol.wire, host, { protocolAccepts });
+    // The generation above stays that of the installed manifest: the filled copy is for the loop only, and `send` compares generations.
+    return loopEngine(filled(found.manifest, rest.model ?? found.manifest.defaultModel, models), found.protocol.wire, host, { protocolAccepts });
   };
 }
 
@@ -266,9 +275,9 @@ export async function probeFrom(mods: Mods, provider: string, base: Pick<EngineH
 /**
  * What the run-start checks (spec 10.2) read of the installed providers, worked out on every call: the key state is read from the secrets file
  * and the env as they are now. A provider counts as installed when its manifest and its protocol are both loaded and enabled.
- * ponytail: a model is priced when its table row or the provider's default price has an output price (what the loop bills with); the catalog is not read.
+ * A model is priced when the loop can bill it (`priceOf`): its row in the mod, else in the catalog when `models` is given, or the provider's default price.
  */
-export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>): Pick<CheckEnv, 'installed' | 'facts'> => {
+export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>, models?: CatalogModels): Pick<CheckEnv, 'installed' | 'facts'> => {
   // One batch is one turn of the event loop: /api/state asks for every provider of every chat in one go, and the secrets file and the login
   // files are read once for all of it. The next request (a key saved, a login made) reads them again.
   let secrets: ReturnType<typeof readSecrets> | undefined;
@@ -296,7 +305,7 @@ export const checkEnvFrom = (mods: Mods, base: Pick<EngineHost, 'env' | 'home'>)
       defaultModel: m.defaultModel,
       model: (model) => {
         const x = m.models.find((v) => v.id === model);
-        return { tools: x?.tools !== false, efforts: x?.efforts ?? (m.efforts ?? []).map((e) => e.id), priced: x?.price?.output !== undefined || m.price !== undefined };
+        return { tools: x?.tools !== false, efforts: x?.efforts ?? (m.efforts ?? []).map((e) => e.id), priced: !!priceOf(filled(m, model, models), model) };
       },
     };
   };

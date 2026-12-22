@@ -29,6 +29,10 @@ describe('the address holds the session and the side', () => {
     expect(readView('#v=files&f=').f).toBeNull();
   });
 
+  it('reads the Usage page, so a reload keeps it', () => {
+    expect(readView('#s=a&v=usage').v).toBe('usage');
+  });
+
   it('writes f after c and t, and drops an old f unless given', () => {
     expect(writeView('', 'a', 'files', { f: 'src/a.ts' })).toBe('s=a&v=files&f=src%2Fa.ts');
     expect(writeView('#token=t0k', 'a', 'sessions', { c: 'folder', f: 'x.ts' })).toBe('s=a&v=sessions&c=folder&f=x.ts&token=t0k');
