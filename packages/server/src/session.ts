@@ -159,6 +159,8 @@ export interface SessionDeps {
   holds?: Holds;
   /** W33: told when a chat's work ends, right after `auto.idle` (the server's wake queue listens). Never throws into the session. */
   onIdle?(id: string): void;
+  /** W56: the background items that ended in this chat since its turn began, as the wake's text; taking them cancels their wake. None: they wait for the wake. */
+  endedWork?(id: string): string[];
   /** W48: while Reins is parked no new work starts; the words of the refusal. None: never parked. */
   parked?(): string | undefined;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
@@ -1024,6 +1026,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         await t.finally(() => clearTimeout(slow));
       },
       pendingCards: () => (run ? run.takeCards() : takeQueue()),
+      // W56: not on the final answer (that costs a round, the same as a wake), and not into a run's step.
+      hostNotes: (final) => (final || run ? [] : deps.endedWork?.(id) ?? []),
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();

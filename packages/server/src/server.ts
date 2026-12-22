@@ -674,8 +674,17 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!s || s.status() === 'closed') { pendingWakes.delete(id); if (s) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. This chat is closed, so it was not woken.` }); return; }
     if (s.status() !== 'idle' || s.open().length) return;
     pendingWakes.delete(id);
-    const ack = s.message(redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } })), [], 'reins');
+    const ack = s.message(wakeWords(list), [], 'reins');
     if (!ack.ok) chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended, but the chat could not take the message: ${ack.error}` });
+  };
+  const wakeWords = (list: BgItem[]) => redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } }));
+  /** W56: what ended while this chat is in a turn, taken off the wake queue and handed to that turn after its tool round. */
+  const endedWork = (id: string): string[] => {
+    const list = pendingWakes.get(id);
+    if (!list?.length || closingNow || park.parked() || park.cut(id)) return [];
+    pendingWakes.delete(id);
+    chatRow(id, 'note', { text: `Background ${list.map((i) => i.id).join(', ')} ended. ${list.length === 1 ? 'Its result' : 'Their results'} went to the agent in this turn.` });
+    return [wakeWords(list)];
   };
   /** The notes of copies the fix loop gave up on, per owner chat. Sent as one message when the chat is idle, like a background wake. */
   const pendingCaps = new Map<string, string[]>();
@@ -700,7 +709,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     },
     maxMinutes: () => readSetting(o.store, 'bg.maxMinutes') as number,
   });
-  const deps: SessionDeps = { holds, background, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); }, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
