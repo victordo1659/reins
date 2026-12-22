@@ -76,6 +76,12 @@ function writeOff(home: string, off: Set<string>) {
   writeWhole(home, disabledFile(home), JSON.stringify([...off].sort(), null, 2) + '\n');
 }
 
+/** Turns `id` on in the off list. A bundled `optIn` mod is off without its `+<id>` line, so that is written too. */
+function turnOn(off: Set<string>, id: string, manifest: unknown) {
+  off.delete(id);
+  if (isObj(manifest) && manifest.optIn === true) off.add(`+${id}`);
+}
+
 const trustFile = (home: string) => path.join(home, 'mod-trust.json');
 /** The code a user trusted: `{ "<mod id>": "<hash of all its files>" }`. One hash per id, so a changed file (or an old version) asks again. A missing or damaged file trusts nothing. */
 function readTrust(home: string): Map<string, string> {
@@ -660,7 +666,7 @@ export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
         const have = entry(env, need);
         if (have?.enabled || back.has(need)) continue;
         if (!have) { refused.set(id, `needs ${id$(need)}, which Reins does not have. Nothing was added.`); break; }
-        off.delete(need);
+        turnOn(off, need, have.manifest);
         back.add(need);
       }
     }
@@ -695,7 +701,7 @@ export function installMods(env: ModEnv, ids: unknown): Promise<Reply> {
         if (mod.enabled) { no(id, 'is already installed.'); continue; }
         try {
           const now = readDisabled(env.home);
-          now.delete(id);
+          turnOn(now, id, mod.manifest);
           writeOff(env.home, now);
           results.push({ id, ok: true });
         } catch {
@@ -894,6 +900,7 @@ export function removeMod(env: ModEnv, id: unknown, cwd?: string | null): Promis
     }
     const off = readDisabled(env.home);
     if (shipped) {
+      off.delete(`+${id}`);
       off.add(id);
       try {
         writeOff(env.home, off);

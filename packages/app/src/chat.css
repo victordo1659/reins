@@ -39,7 +39,7 @@ button.chip, a.chip { height: auto; }
 
 .qcard { background: var(--raised); border-radius: var(--r-card); padding: var(--s4); border: 1px solid var(--line2); box-shadow: var(--hi); }
 .qcard .kind { color: var(--need); font-size: var(--fs-sm); margin-right: 6px; }
-.qcard .qprompt { font-weight: 500; font-size: var(--fs-ui); }
+.qcard .qprompt { font-weight: 500; font-size: var(--fs-ui); white-space: pre-line; }
 .qcard .btns { margin-top: var(--s3); }
 .qcard .btns button:first-child { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .qdetail { margin-top: 6px; padding: 6px var(--s2); background: var(--sunk); border-radius: var(--r-key); white-space: pre-wrap; overflow: auto; max-height: 320px; }
