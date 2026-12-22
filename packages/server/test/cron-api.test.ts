@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { cronApi, type CronChecks, type CronHandler } from '../src/mods/scheduler/api.js';
 import { readJobs, writeJobs, type Job } from '../src/mods/scheduler/jobs.js';
+import { createRunner } from '../src/mods/scheduler/run.js';
 import type { SchedulerHost } from '../src/scheduler-host.js';
 
 const T0 = new Date(2026, 5, 10, 12, 0).getTime();
@@ -27,11 +28,48 @@ function setup(settings: Record<string, unknown> = {}, extra: CronChecks = {}) {
   const book = { read: () => readJobs(dir).jobs, write: (j: Job[]) => writeJobs(dir, j) };
   const api: CronHandler = cronApi(host, book, async (id) => { ran.push(id); return id === 'busy' ? { error: 'The last run is still going.' } : { sessionId: 'chat-1' }; });
   const call = async (method: string, sub: string, body: Record<string, unknown> = {}, by?: 'agent') => (await api({ method, sub, body, ...(by ? { by } : {}) })) as { status: number; body: any };
-  return { dir, cwd, call, ran, book };
+  const raw = async (req: Parameters<CronHandler>[0]) => (await api(req)) as { status: number; body: any };
+  return { dir, cwd, call, raw, ran, book };
 }
 const good = (cwd: string, o: Record<string, unknown> = {}) => ({ name: 'probe', schedule: 'every 30m', prompt: 'hello', cwd, ...o });
 
 describe('cron api', () => {
+  it('a broken jobs file comes back as `problem`, also when something else read it first; it is logged once', async () => {
+    const t = setup();
+    fs.mkdirSync(path.join(t.dir, 'cron'));
+    fs.writeFileSync(path.join(t.dir, 'cron', 'jobs.json'), '{ not json');
+    expect(readJobs(t.dir).jobs).toEqual([]); // what the server's `jobsNow` does
+    const list = await t.call('GET', '');
+    expect(list.body.problem).toMatch(/^The jobs file could not be read \(.+\)\. It was moved to .+jobs\.json\.bad-\d+\.$/);
+    await t.call('GET', '');
+    expect(fs.readFileSync(path.join(t.dir, 'server.log'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('a tick that throws says so on the list until a tick works', async () => {
+    const t = setup();
+    let broken = true;
+    const host = { dir: t.dir, now: () => { if (broken) throw new Error('clock is gone'); return T0; }, every: () => () => undefined, setting: () => undefined, startChat: async () => ({ error: 'no' }), chatState: () => undefined, stop: () => undefined, note: () => undefined } as SchedulerHost;
+    writeJobs(t.dir, [{ id: 'j1', name: 'n', schedule: 'every 1h', prompt: 'p', cwd: t.cwd, deliver: [], paused: false, by: 'user', nextAt: T0, runs: [] }]);
+    const runner = createRunner(host, t.book);
+    await runner.tick();
+    await runner.tick();
+    expect((await t.call('GET', '')).body.problem).toBe('Jobs are not running: clock is gone');
+    expect(fs.readFileSync(path.join(t.dir, 'server.log'), 'utf8').trim().split('\n')).toHaveLength(1);
+    broken = false;
+    await runner.tick();
+    expect((await t.call('GET', '')).body.problem).toBeUndefined();
+  });
+
+  it('`from` is set only by the request\'s own field, never by the body; an update keeps it', async () => {
+    const t = setup();
+    const refused = await t.call('POST', '', good(t.cwd, { from: 'x' }));
+    expect(refused.status).toBe(400);
+    const made = await t.raw({ method: 'POST', sub: '', body: good(t.cwd), by: 'agent', from: 'chat-7' });
+    expect(made.body.job.from).toBe('chat-7');
+    const up = await t.raw({ method: 'PUT', sub: made.body.job.id, body: { name: 'other' }, by: 'agent', from: 'chat-9' });
+    expect(up.body.job).toMatchObject({ name: 'other', from: 'chat-7' });
+  });
+
   it('creates, lists, updates, pauses, resumes, runs now and deletes', async () => {
     const t = setup({ 'desktop.tray': true, autoApprove: true });
     const made = await t.call('POST', '', good(t.cwd));

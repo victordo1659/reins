@@ -242,12 +242,48 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
     expect(res.text.endsWith('exit 0')).toBe(true);
   }, 60_000);
 
-  it('exit N inside the command is the exit; a last native exit is not passed on unless the command says so', async (t) => {
+  it('exit N inside the command is the exit, and a failing last program is passed on without it', async (t) => {
     if (!win) return skip(t, 'PowerShell is the Windows shell');
     const native = `& $env:NODE -e 'process.exit(7)'`;
     expect((await run(`${native}\nexit $LASTEXITCODE`)).text).toBe('exit 7');
-    // PowerShell's own rule: without `exit $LASTEXITCODE` the native program's 7 is dropped.
-    expect((await run(native)).text).toMatch(/exit [01]$/);
+    expect((await run(native)).text).toBe('exit 7');
+  }, 60_000);
+
+  // W58: the last statement decides. It worked: 0. It failed: the program's code, else 1 for a cmdlet error.
+  const x3 = `& $env:NODE -e 'process.exit(3)'`;
+  const ok0 = `& $env:NODE -e 'process.exit(0)'`;
+  it.each<[string, string, number]>([
+    ['a program that exits 3', x3, 3],
+    ['in an if', `if ($true) { ${x3} }`, 3],
+    ['in a foreach', `foreach ($i in 1) { ${x3} }`, 3],
+    ['assigned', `$x = ${x3}`, 3],
+    ['into a file', `${x3} > out.txt`, 3],
+    ['after cd', `cd .; ${x3}`, 3],
+    ['with a comment after it', `${x3} # note`, 3],
+    ['then a cmdlet that works', `${x3}; Write-Output hi`, 0],
+    ['piped to Out-Null', `${x3} | Out-Null`, 3],
+    ['piped to Select-Object', `${x3} | Select-Object`, 3],
+    ['piped to a program that works', `${x3} | ${ok0}`, 0],
+    ['stderr with 2>&1, exit 0', `& $env:NODE -e 'console.error(1)' 2>&1`, 0],
+    ['an endless program cut by Select-Object -First 1', `& $env:NODE -e 'setInterval(()=>console.log(1),10)' | Select-Object -First 1`, 0],
+    ['a last cmdlet that fails', 'Get-Content nope', 1],
+    ['no such command', 'reins-no-such-command', 1],
+    ['silenced by -ErrorAction', 'Get-Content nope -ErrorAction SilentlyContinue', 0],
+    ['silenced by -ea 0', 'Get-Content nope -ea 0', 0],
+    ['Write-Error last', 'Write-Error x', 0],
+    ['a cmdlet error with more after it', `Get-Content nope; 'more'`, 0],
+    ['a script with its own exit 7', `Set-Content s.ps1 'exit 7'; .\\s.ps1`, 7],
+    ['exit 5', 'exit 5', 5],
+    ['exit 0 after a failure', `${x3}; exit 0`, 0],
+    ['exit $LASTEXITCODE', `${x3}; exit $LASTEXITCODE`, 3],
+    ['throw', `throw 'x'`, 1],
+    ['text that does not parse', 'if (', 1],
+    ['param()', `param($a)\n${x3}`, 3],
+    ['an end block', `end { ${x3} }`, 3],
+    ['using', `using namespace System.IO\n${x3}`, 3],
+  ])('the exit code: %s', async (_name, command, code) => {
+    if (!win) return;
+    expect((await run(command)).text).toMatch(new RegExp(`(^|\\n)exit ${code}$`));
   }, 60_000);
 
   it('non-ASCII text reaches PowerShell as the same code points (checked as numbers, not by echo)', async (t) => {

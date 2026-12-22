@@ -342,6 +342,15 @@ describe('files (D10)', () => {
     expect(w.read()).toContain('The file c.png (0.0 MB) is too big for Discord. It is in the Reins app.');
   });
 
+  it('a file that cannot be read is said in the thread', async () => {
+    const w = await setup();
+    w.host.readMedia = async () => { throw new Error('gone'); };
+    w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's1', name: 'a.png', size: 3 }] }));
+    await w.run();
+    await w.run();
+    expect(w.read()).toContain('The file a.png could not be sent.');
+  });
+
   it('a key is masked in every POST, PATCH and file name', async () => {
     const w = await setup({ before: (h) => { h.chat('c1', { title: `t ${KEY}`, goal: KEY }); } });
     w.media.set('s1', Buffer.from('abc'));

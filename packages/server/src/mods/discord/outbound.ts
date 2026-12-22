@@ -129,7 +129,7 @@ export function makeOutbound(o: OutboundOpts) {
         if (stopped) return;
         const r = await sender.upload(t.id, name, bytes, fit(name));
         if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
-      }).catch(() => undefined);
+      }).catch(() => { if (!stopped) void post(t, `The file ${name} could not be sent.`); });
     }
   }
 

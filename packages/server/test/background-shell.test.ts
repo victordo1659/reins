@@ -120,6 +120,13 @@ describe('the shell and the registry', () => {
     bg.end(id, {});
   });
 
+  it('a background command whose program exits 3 ends with exit 3', async () => {
+    const bg = make();
+    await runShell({ command: `${win ? '& $env:NODE' : '"$NODE"'} -e 'process.exit(3)'`, background: true }, ctxOf({ background: bg.forChat('s1'), outDir }));
+    expect(await until(() => bg.list('s1')[0]!.endedAt !== undefined, 40_000)).toBe(true);
+    expect(bg.list('s1')[0]).toMatchObject({ exit: 3 });
+  }, 60_000);
+
   it('a foreground command that ends in time makes no row and no log file', async () => {
     const bg = make();
     const res = await runShell({ command: win ? 'Write-Output hi' : 'echo hi' }, ctxOf({ background: bg.forChat('s1'), outDir }));

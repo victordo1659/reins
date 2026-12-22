@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { graceOf, nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
+import { logLine } from '../../server-log.js';
+import { graceOf,nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
 export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[]; caughtUp?: boolean }
@@ -9,9 +10,23 @@ export interface Job {
   provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: boolean; deliver: string[];
   catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
   by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
+  /** The chat the agent made the job in: a failed run is said there. */
+  from?: string;
 }
 // What a user or the agent may send; the server adds id, nextAt, runs.
-export type JobInput = Omit<Job, 'id' | 'deliver' | 'paused' | 'nextAt' | 'runs' | 'lastFire' | 'ended'> & { deliver?: string[]; paused?: boolean };
+export type JobInput = Omit<Job, 'id' | 'deliver' | 'paused' | 'nextAt' | 'runs' | 'lastFire' | 'ended' | 'from'> & { deliver?: string[]; paused?: boolean };
+
+// W58: what the Schedule page says is wrong, by Reins folder. A broken file stays said until a restart; a tick's words go with a good tick.
+// Kept here and not in the API: the server reads the jobs too, and whoever reads first moves the broken file.
+const broken = new Map<string, string>();
+const tickBad = new Map<string, string>();
+export const problemOf = (dir: string): string | undefined => [broken.get(dir), tickBad.get(dir)].filter(Boolean).join(' ') || undefined;
+export function setTickProblem(dir: string, words: string | undefined): void {
+  if (words === undefined) { tickBad.delete(dir); return; }
+  if (tickBad.get(dir) === words) return;
+  tickBad.set(dir, words);
+  logLine(dir, words);
+}
 
 const file = (dir: string): string => join(dir, 'cron', 'jobs.json');
 
@@ -26,7 +41,10 @@ export function readJobs(dir: string, now = Date.now()): { jobs: Job[]; words?: 
   } catch (e) {
     const moved = `${f}.bad-${now}`;
     renameSync(f, moved);
-    return { jobs: [], words: `The jobs file could not be read (${e instanceof Error ? e.message : String(e)}). It was moved to ${moved}.` };
+    const words = `The jobs file could not be read (${e instanceof Error ? e.message : String(e)}). It was moved to ${moved}.`;
+    broken.set(dir, words);
+    logLine(dir, words);
+    return { jobs: [], words };
   }
 }
 

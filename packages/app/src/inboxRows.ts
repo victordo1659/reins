@@ -16,7 +16,8 @@ export function inboxRows(background: RunningBody['background'], jobs: CronJob[]
     const at = i.endedAt ?? i.startedAt;
     const words = i.failed ? 'failed' : i.why ?? (i.exit === undefined ? 'ended' : `ended, exit ${i.exit}`);
     const why = i.failed ? i.why ?? `exit ${i.exit ?? '?'}` : undefined;
-    rows.push({ key: `end:${i.id}:${i.startedAt}`, title: i.name, at, failed: i.failed === true, words, ...(why ? { why } : {}), meta: [when(at), span(at - i.startedAt), ...(i.cost === undefined ? [] : money(i.cost))], chat: i.sessionId, log: i.id });
+    const failed = i.failed === true || (i.exit !== undefined && i.exit !== 0);
+    rows.push({ key: `end:${i.id}:${i.startedAt}`, title: i.name, at, failed, words, ...(why ? { why } : {}), meta: [when(at), span(at - i.startedAt), ...(i.cost === undefined ? [] : money(i.cost))], chat: i.sessionId, log: i.id });
   }
   for (const j of jobs ?? []) {
     for (const r of j.runs) {

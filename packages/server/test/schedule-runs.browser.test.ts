@@ -133,6 +133,16 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await row.waitFor();
     await button('Second job').waitFor({ state: 'detached' });
 
+    // W58: a broken jobs file says so on the page
+    fs.writeFileSync(path.join(dir, 'cron', 'jobs.json'), '{ broken');
+    await page.reload();
+    await views('Schedule');
+    await page.getByRole('alert').filter({ hasText: 'The jobs file could not be read' }).waitFor();
+    await page.reload();
+    await post('/api/cron', { name: 'Nightly check', schedule: 'every 24h', prompt: 'look around', cwd });
+    await page.reload();
+    await views('Schedule');
+
     // plain words
     await open.click();
     const text = await main.innerText();
