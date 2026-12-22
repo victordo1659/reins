@@ -52,7 +52,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_parallel',
     words: 'Start these tasks in parallel, each in its own copy of the project: {tasks}.',
-    description: 'Run 3 to 8 big, separate pieces of the job at the same time, each in its own copy of the project. Use it only when the pieces touch different folders and none needs another\'s result. Call it before you change any file. If it says no, do the job in this chat.',
+    description: 'Run 3 to 8 big, separate pieces of the job at the same time, each in its own copy of the project. Use it only when the pieces touch different folders and none needs another\'s result. Call it before you change any file. Do not ask the user in the chat first; Reins asks when it needs to. If it says no, do the job in this chat.',
     schema: closed({
       tasks: {
         type: 'array',
@@ -67,7 +67,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_helpers',
     words: 'Give these parts to helpers: {tasks}.',
-    description: 'Hand 2 to 6 separate parts of this job to helpers that run at once in this folder; their short answers come back here. Use it for parts that need nothing from each other and take many tool calls, for a wide search, and whenever the user asks for subagents or parallel work. `files` is all a helper may write; without it a helper only reads. Shared files are yours: change them after.',
+    description: 'Hand 2 to 6 separate parts of this job to helpers that run at once in this folder; their short answers come back here. Use it for parts that need nothing from each other and take many tool calls, for a wide search, and whenever the user asks for subagents or parallel work. `files` is all a helper may write; without it a helper only reads and runs no commands. Shared files (build files, module lists) are yours: change them after.',
     schema: closed({
       tasks: {
         type: 'array',
@@ -105,7 +105,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     name: 'reins_memory',
     readOnly: true,
     words: 'Change the memory files.',
-    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences; facts, decisions and history go to the memory store tool when the chat has one, never both. user: every project. project: this one. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. One call per turn.',
+    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences; facts, decisions and history go to the memory store tool when the chat has one, never both. user: who the user is and how they want you to work, in every project. project: this one. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. One call per turn.',
     schema: closed({
       ops: {
         type: 'array',

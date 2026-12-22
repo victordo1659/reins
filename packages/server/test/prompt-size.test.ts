@@ -8,21 +8,22 @@ import { loopTmp, rig } from './loop-harness.js';
 import { AGENT_TOOL_SPECS, FIXED_TOOLS } from '../src/agent-tools.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { findSkills } from '../src/skills.js';
+import { forAgent } from '../src/mods/memory-knowl/index.js';
 import { guidanceOf } from '../src/templates.js';
 import { loopEngine } from '../src/loop/engine.js';
 import { dropWebPins, WEB_PINS } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import type { RegisteredTool } from '../src/mods/types.js';
 
-/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). W58 dropped the tool names from the first line (48). */
-const BUDGET = 8893;
+/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). W58 dropped the tool names from the first line (48). W60: the three Knowl tools were fakes of 174 each, so the real 2,787 were never seen; they are now the recorded Knowl list as the mod sends it (about 11,151 with Knowl's own field texts, 9,657 with ours and the shorter guidance; budget that plus 40). */
+const BUDGET = 9697;
 
 const rigs: Rig[] = [];
 afterEach(async () => { for (const r of rigs.splice(0)) await r.cleanup(); });
 
-// Knowl's live descriptions are cut to 400 characters before they reach the chat (memory-knowl/index.ts); the fake gives that size.
-const KNOWL_LONG = 'Search the long memory of this project. '.repeat(10);
-const KNOWL_TOOLS = ['knowl_query', 'knowl_store', 'knowl_update'].map((name) => ({ name, description: `${KNOWL_LONG}${name}`, schema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for.' }, title: { type: 'string' }, content: { type: 'string' }, id: { type: 'string' } }, additionalProperties: false } }));
+const RECORDED = JSON.parse(fs.readFileSync(new URL('./fixtures/knowl-tools-5.28.1.json', import.meta.url), 'utf8')).tools as Array<{ name: string; description: string; inputSchema: any }>;
+const WORDS = JSON.parse(fs.readFileSync(new URL('../src/mods/memory-knowl/agent-words.json', import.meta.url), 'utf8'));
+const KNOWL_TOOLS = ['knowl_query', 'knowl_store', 'knowl_update'].map((name) => forAgent(RECORDED.find((x) => x.name === name)!, WORDS[name]));
 
 async function world() {
   const r = await rig('openai-chat', { manifest: { id: 'p' } });
