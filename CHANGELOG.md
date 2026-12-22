@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Exit codes (W58, Windows): a command whose last program or cmdlet fails now says so (the program's exit code, or 1) instead of `exit 0`. A background item that ends with a code other than 0 shows as failed.
+- Failures now say so (W58): in the chat, when a parallel run, a scheduled job, a helper, memory or an MCP server fails, when a playbook does not start, and when history, output or a Discord message is lost; on Schedule, when the jobs file is damaged or jobs are not running. A damaged jobs or keys file is kept beside the new one.
+- The reason after a stop (W58): if Reins stopped without being asked, the next start says when and why, as far as it can tell. `server.log` in the Reins home folder has each start, stop and server error.
 - Pinned chats (W57): Pin in a chat's menu or the command bar keeps the chat at the top of the sidebar, also after a restart.
 - Settings > Appearance (W57): theme (Dark, Light, Same as Windows) and text size (Small, Normal, Big), saved in the browser.
 - Editing an earlier message (W57): the message you send instead, and the messages after it are no longer sent to the AI, also after a compression. Nothing is deleted, and what was spent still counts. Background work started by the replaced part is stopped. Messages sent before this version cannot be replaced. If you go back to an older Reins, it sends the replaced messages again and shows the cost of such a chat as unknown.

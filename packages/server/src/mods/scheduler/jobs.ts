@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { graceOf, nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
+import { logLine } from '../../server-log.js';
+import { graceOf,nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
 export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[]; caughtUp?: boolean }
@@ -9,25 +10,54 @@ export interface Job {
   provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: boolean; deliver: string[];
   catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
   by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
+  /** The chat the agent made the job in: a failed run is said there. */
+  from?: string;
 }
 // What a user or the agent may send; the server adds id, nextAt, runs.
-export type JobInput = Omit<Job, 'id' | 'deliver' | 'paused' | 'nextAt' | 'runs' | 'lastFire' | 'ended'> & { deliver?: string[]; paused?: boolean };
+export type JobInput = Omit<Job, 'id' | 'deliver' | 'paused' | 'nextAt' | 'runs' | 'lastFire' | 'ended' | 'from'> & { deliver?: string[]; paused?: boolean };
+
+// W58: what the Schedule page says is wrong, by Reins folder. A broken file stays said until a restart; a tick's words go with a good tick.
+// Kept here and not in the API: the server reads the jobs too, and whoever reads first moves the broken file.
+const broken = new Map<string, string>();
+const tickBad = new Map<string, string>();
+export const problemOf = (dir: string): string | undefined => [broken.get(dir), tickBad.get(dir)].filter(Boolean).join(' ') || undefined;
+export function setTickProblem(dir: string, words: string | undefined): void {
+  if (words === undefined) { tickBad.delete(dir); return; }
+  if (tickBad.get(dir) === words) return;
+  tickBad.set(dir, words);
+  logLine(dir, words);
+}
 
 const file = (dir: string): string => join(dir, 'cron', 'jobs.json');
 
-// A file that does not parse is moved aside and said so; never a silent empty list.
-export function readJobs(dir: string, now = Date.now()): { jobs: Job[]; words?: string } {
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** What the runner reads from a job without looking: one that lacks it would stop every job after it. */
+const usable = (j: unknown): boolean => isObject(j) && typeof j.id === 'string' && typeof j.schedule === 'string' && typeof j.cwd === 'string' && Array.isArray(j.runs) && j.runs.every(isObject);
+
+// A file with bad content is put aside and said so; never a silent empty list. A read that fails throws and leaves the file where it is.
+export function readJobs(dir: string, now = Date.now()): { jobs: Job[] } {
   const f = file(dir);
   if (!existsSync(f)) return { jobs: [] };
-  try {
-    const jobs: unknown = JSON.parse(readFileSync(f, 'utf8'));
-    if (!Array.isArray(jobs)) throw new Error('not a list');
-    return { jobs: jobs as Job[] };
-  } catch (e) {
-    const moved = `${f}.bad-${now}`;
-    renameSync(f, moved);
-    return { jobs: [], words: `The jobs file could not be read (${e instanceof Error ? e.message : String(e)}). It was moved to ${moved}.` };
+  const text = readFileSync(f, 'utf8');
+  let all: unknown;
+  let why: string | undefined;
+  try { all = JSON.parse(text); } catch { why = 'it is not valid JSON'; }   // not the parser's words: they can quote the file
+  if (!why && !Array.isArray(all)) why = 'it is not a list';
+  const aside = `${f}.bad-${now}`;
+  const say = (words: string) => { broken.set(dir, words); logLine(dir, words); };
+  if (why) {
+    renameSync(f, aside);
+    say(`The jobs file could not be read (${why}). It was moved to ${aside}.`);
+    return { jobs: [] };
   }
+  const jobs = (all as unknown[]).filter(usable) as Job[];
+  const bad = (all as unknown[]).length - jobs.length;
+  if (bad) {
+    copyFileSync(f, aside);
+    writeJobs(dir, jobs);
+    say(`${bad} job${bad === 1 ? '' : 's'} in the jobs file could not be read. The whole file was kept as ${aside}, and the other jobs go on.`);
+  }
+  return { jobs };
 }
 
 export function writeJobs(dir: string, jobs: Job[]): void {

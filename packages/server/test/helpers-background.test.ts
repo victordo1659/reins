@@ -115,6 +115,24 @@ describe('reins_helpers in the background', () => {
     const wake = wakeText([item], () => '', (i) => fs.readFileSync(i.log, 'utf8'));
     expect(wake).toMatch(/^\[Reins: background helpers b1 failed/);
     expect(wake).toContain('boom');
+    // W58: a failed helper's own note does not say "done".
+    const notes = w.store.readLog('s1').filter((r) => r.type === 'note').map((r) => (r.data as { text: string }).text).filter((t) => /^Helper \d \(/.test(t) && !t.includes('started'));
+    expect(notes.sort()).toEqual(['Helper 1 (cat) did not finish: the model said no (boom).', 'Helper 2 (sort) did not finish: the model said no (boom).']);
+  });
+
+  it('answers that cannot be saved end the item as failed, with the why, in the chat and the wake', async () => {
+    const w = await setup();
+    await w.message(async () => { await w.helpers({ tasks: TASKS, background: true }); });
+    const log = w.background.list('s1')[0]!.log;
+    fs.rmSync(log, { force: true });
+    fs.mkdirSync(log);   // nothing can be appended to a folder
+    w.gates.forEach((g) => g());
+    await w.ended();
+    const item = w.knobs.ended[0]!;
+    expect(item.failed).toBe(true);
+    expect(item.why).toMatch(/^the answers could not be saved: ./);
+    expect(w.store.readLog('s1').filter((r) => r.type === 'watch')).toHaveLength(1);
+    expect(wakeText([item], () => '', () => '')).toContain('could not be saved');
   });
 
   it('refuses the parent\'s Edit of a helper\'s file while the set runs, and allows it after', async () => {

@@ -585,6 +585,20 @@ describe('W52 fits, stem, names, other kinds, playbook skills', () => {
     expect(namesBlock([])).toBe('');
   });
 
+  it('namesBlock: MCP names by server with the prefix once; 250 names are small and every one loads by its full name', () => {
+    const tools = Array.from({ length: 250 }, (_, i) => tool(`server${i % 10}`, `do_thing_${i}`, 'x'));
+    const c = ctxOf({ tools });
+    const all = items(c);
+    const out = namesBlock(all);
+    expect(out).toContain('MCP tools (put the prefix in front of the name):\nmcp__server0__: do_thing_0, do_thing_10,');
+    expect(out).toContain('Load by the name shown (an MCP tool with its prefix)');
+    for (let s = 0; s < 10; s++) expect(out.split(`mcp__server${s}__`)).toHaveLength(2);
+    for (let i = 0; i < 250; i++) expect(out).toMatch(new RegExp(`[ ]do_thing_${i}(,|\\n)`));
+    const mcp = out.slice(out.indexOf('MCP tools'), out.indexOf('\n</installed>'));
+    expect(Math.ceil(mcp.length / 4)).toBeLessThan(1150);
+    for (const t of tools) expect(resolve(c, t.name, all)).toMatchObject({ item: { name: t.name } });
+  });
+
   it('namesBlock: 400 skills, no cut', () => {
     const c = ctxOf({ skills: Array.from({ length: 400 }, (_, i) => skill(`pinned-skill-${i}`, 'x')) });
     const out = namesBlock(items(c));

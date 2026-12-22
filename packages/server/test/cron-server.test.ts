@@ -312,6 +312,59 @@ describe('the tick, against a scripted host', () => {
   });
 });
 
+describe('a damaged jobs file (W58 F1)', () => {
+  const put = (dir: string, text: string) => { fs.mkdirSync(path.join(dir, 'cron'), { recursive: true }); fs.writeFileSync(path.join(dir, 'cron', 'jobs.json'), text); };
+  const kept = (dir: string) => fs.readdirSync(path.join(dir, 'cron')).filter((n) => n.startsWith('jobs.json.bad-'));
+  const logOf = (dir: string) => fs.readFileSync(path.join(dir, 'server.log'), 'utf8');
+
+  it('the server starts and ticks with `[{}]` in it', async () => {
+    const x = await boot([]);
+    put(x.dir, '[{}]');
+    await x.restart();
+    await x.tick();
+    expect(kept(x.dir)).toHaveLength(1);
+    expect(x.jobs()).toEqual([]);
+  });
+
+  it('a bad job does not take the good ones with it', () => {
+    const dir = tmpDir();
+    const good = job(dir);
+    const text = JSON.stringify([good, {}, null, { id: 'j2', schedule: 'every 1h', cwd: dir, runs: [null] }]);
+    put(dir, text);
+    expect(readJobs(dir).jobs).toEqual([good]);
+    expect(kept(dir)).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, 'cron', kept(dir)[0]!), 'utf8')).toBe(text);
+    expect(readJobs(dir).jobs).toEqual([good]);
+    expect(kept(dir)).toHaveLength(1);
+    expect(logOf(dir)).toContain('3 jobs in the jobs file could not be read');
+  });
+
+  it('a file that is not JSON is said as that, with none of its text', () => {
+    const dir = tmpDir();
+    put(dir, 'made-up-text-in-the-file');
+    expect(readJobs(dir).jobs).toEqual([]);
+    expect(logOf(dir)).toContain('it is not valid JSON');
+    expect(logOf(dir)).not.toContain('made-up');
+  });
+
+  it('a read error leaves the file where it is', () => {
+    const dir = tmpDir();
+    // A folder where the file should be: it is there and reading it fails, on every platform.
+    fs.mkdirSync(path.join(dir, 'cron', 'jobs.json'), { recursive: true });
+    expect(() => readJobs(dir)).toThrow(/EISDIR/);
+    expect(kept(dir)).toHaveLength(0);
+    expect(fs.existsSync(path.join(dir, 'cron', 'jobs.json'))).toBe(true);
+  });
+
+  it('a watch or a recover that throws is said, not thrown', () => {
+    const x = scripted(tmpDir());
+    const runner = createRunner(x.host, { read: () => { throw new Error('disk is full'); }, write: () => undefined });
+    expect(() => runner.watch()).not.toThrow();
+    expect(() => runner.recover()).not.toThrow();
+    expect(logOf(x.host.dir)).toContain('Jobs are not running: disk is full');
+  });
+});
+
 /** A real server (real loop, fake Messages server) with the scheduler's clock and timer in the test's hands. */
 async function boot(turns: LoopTurn[], o: { consent?: boolean } = {}) {
   const dir = tmpDir();

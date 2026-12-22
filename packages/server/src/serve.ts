@@ -9,6 +9,7 @@ import type { Redactor } from './secrets.js';
 import type { CatalogModels, ConsentCheck } from './engines.js';
 import { openStore, redactingStore } from './store.js';
 import { readLast } from './park-address.js';
+import { startTrace } from './last-run.js';
 
 export interface ServeOptions {
   home: string;
@@ -20,7 +21,8 @@ export interface ServeOptions {
   probe: (provider: string) => Promise<EngineProbe>;
   out: (line: string) => void;
   err: (line: string) => void;
-  stop: Promise<void>;
+  /** Resolves to stop. With words: why, when the person did not ask for it (W58, shown at the next start). */
+  stop: Promise<string | void>;
   appDir?: string;
   pickFolder?: (signal: AbortSignal) => Promise<string | null>;
   warmPicker?: () => void;
@@ -85,6 +87,9 @@ export async function runServe(o: ServeOptions): Promise<number> {
     o.err(`Reins is already serving (pid ${running.pid}). Open the address printed above.`);
     return 1;
   }
+  // W58: only now, with the lock ours, so a second start never writes over the file of the running one. Only here, not in
+  // `hostServer`: `reins ask` and the other commands that host a server leave no trace.
+  const trace = startTrace(path.join(o.home, '.reins'), { redact: (s) => o.redactor.redact(s) });
   try {
     // The sync part of park (notes, park.json, parked) runs before this call returns; the waits go on after.
     o.onPark?.(() => { void host.park({ auto: true }); });
@@ -94,11 +99,19 @@ export async function runServe(o: ServeOptions): Promise<number> {
       o.open(host.url);
       o.out('If the browser cannot open the page, paste the address above.');
     }
-    await o.stop;
+    const why = await o.stop;
+    // Written before the park: Windows gives about 10 seconds after the console window is closed.
+    trace.end(why || 'quit', !why);
     // W48: Ctrl-C, a signal or Quit parks first: notes and park.json, each run paused at a step (review B2), each turn stopped. No timer of ours: the OS bounds it.
     await host.park({ auto: true });
+  } catch (e) {
+    // Before the `finally`, which would else write "quit, asked".
+    trace.error(e);
+    throw e;
   } finally {
     await host.close();
+    trace.end('quit', true);
+    trace.stop();
   }
   return 0;
 }

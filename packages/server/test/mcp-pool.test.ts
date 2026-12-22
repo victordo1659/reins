@@ -31,8 +31,11 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+let died: Array<[string, string, string]> = [];
 const pool = () => {
+  died = [];
   const p = createMcpPool({
+    onDied: (cwd, id, words) => { died.push([cwd, id, words]); },
     env: () => ({ ...process.env, MCP_FAKE_FILE: path.join(dir, 'cancelled.txt') }),
     key: (id, name) => keys[`${id}:${name}`],
     redact: (s) => s.replaceAll('sk-fake-123', '[hidden]'),
@@ -123,6 +126,96 @@ describe('the MCP pool', () => {
     await until(() => !alive(grand), 15_000);
     expect(held[0]!.child.exitCode !== null || held[0]!.child.signalCode !== null).toBe(true);
   });
+
+  it('W58 a server that dies while idle is told once, starts again at the next use, and the first result says so', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await ready(p, folder, live());
+    held[0]!.link.destroy();   // no call is open
+    await until(() => died.length === 1, 15_000);
+    expect(died[0]).toEqual([folder, 'fake', expect.stringMatching(/^MCP server Fake stopped\..* Reins starts it again with the next message\.$/)]);
+    expect(p.status('fake')).toMatchObject({ state: 'failed', ran: true });
+    // No tools() first: the call itself starts it and waits.
+    const first = await p.call(folder, 'mcp__fake__echo', { text: 'a' }, live());
+    expect(first.text).toBe('[Reins: MCP server Fake had stopped and was started again. What it held in memory is gone.]\necho {"text":"a"} key=');
+    expect((await p.call(folder, 'mcp__fake__echo', { text: 'b' }, live())).text).toBe('echo {"text":"b"} key=');
+    expect(held).toHaveLength(2);
+    expect(died).toHaveLength(1);
+  });
+
+  it('W58 a death under a call is told by the call alone', async () => {
+    const p = pool();
+    await p.sync([fake(['--die'])]);
+    await ready(p, folder, live());
+    await expect(p.call(folder, 'mcp__fake__die', {}, live())).rejects.toThrow(/MCP server Fake stopped/);
+    await until(() => p.status('fake').state === 'failed', 15_000);
+    expect(died).toEqual([]);
+  });
+
+  it('W58 F1 a restart that fails says why, to the agent and in one row', async () => {
+    // Runs the fake server the first time; once the flag file is there, it ends at once with a line.
+    const flag = path.join(dir, 'broken');
+    const script = path.join(dir, 'once.mjs');
+    fs.writeFileSync(script, `import { spawn } from 'node:child_process';\nimport fs from 'node:fs';\nif (fs.existsSync(${JSON.stringify(flag)})) { process.stderr.write('the port is taken\\n'); process.exit(1); }\nspawn(process.execPath, [${JSON.stringify(FAKE)}], { stdio: 'inherit' }).on('exit', (c) => process.exit(c ?? 1));\n`);
+    const p = pool();
+    await p.sync([{ id: 'fake', label: 'Fake', command: node(script) }]);
+    await ready(p, folder, live());
+    fs.writeFileSync(flag, '');
+    held[0]!.link.destroy();
+    await until(() => died.length === 1, 15_000);
+    await expect(p.call(folder, 'mcp__fake__echo', {}, live())).rejects.toThrow('The MCP tool mcp__fake__echo is not available. MCP server Fake did not start: the port is taken.');
+    await expect(p.call(folder, 'mcp__fake__echo', {}, live())).rejects.toThrow('did not start: the port is taken.');
+    expect(died.slice(1)).toEqual([[folder, 'fake', 'MCP server Fake could not be started again: the port is taken. Its tools are not in this chat.']]);
+    expect(held).toHaveLength(2);
+  });
+
+  it('W58 F1 the row of a server that stops while idle ends its last line with a full stop', async () => {
+    const p = pool();
+    await p.sync([fake(['--exit-in', '1'])]);
+    await ready(p, folder, live());
+    await until(() => died.length === 1, 15_000);
+    expect(died[0]![2]).toBe('MCP server Fake stopped. Its last line was: fake server gave up. Reins starts it again with the next message.');
+  });
+
+  const GAVE_UP = 'Reins does not start it again for now: it stopped 3 times in 10 minutes.';
+
+  it('W58 F1 a server that dies three times in 10 minutes is left alone, and it is said once; later it starts again', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    for (let i = 0; i < 3; i++) {
+      await ready(p, folder, live());
+      expect(held).toHaveLength(i + 1);
+      held[i]!.link.destroy();
+      await until(() => died.length === i + 1, 15_000);
+    }
+    expect(died.map((d) => d[2].includes(GAVE_UP))).toEqual([false, false, true]);
+    expect(died[2]![2]).not.toContain('with the next message');
+    p.tools(folder);
+    p.open(folder);
+    await expect(p.call(folder, 'mcp__fake__echo', {}, live())).rejects.toThrow(GAVE_UP);
+    expect((await ready(p, folder, live())).notes).toEqual([`MCP server Fake stopped. ${GAVE_UP} Its tools are not in this chat.`]);
+    expect(held).toHaveLength(3);
+    expect(died).toHaveLength(3);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 11 * 60_000);
+    p.open(folder);
+    expect(held).toHaveLength(4);
+  }, 60_000);
+
+  it('W58 F1 three deaths under a call: the third says so, and no restart follows', async () => {
+    const p = pool();
+    await p.sync([fake(['--die'])]);
+    await ready(p, folder, live());
+    const words: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await p.call(folder, 'mcp__fake__die', {}, live()).catch((e: Error) => words.push(e.message));
+      await until(() => p.status('fake').state === 'failed', 15_000);
+    }
+    expect(words.map((w) => w.includes(GAVE_UP))).toEqual([false, false, true]);
+    await expect(p.call(folder, 'mcp__fake__die', {}, live())).rejects.toThrow('not available');
+    expect(held).toHaveLength(3);
+    expect(died).toEqual([]);
+  }, 60_000);
 
   it('5 --crash is failed with its stderr line, a note in the chat, and a chat opening tries again', async () => {
     const p = pool();

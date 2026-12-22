@@ -126,13 +126,23 @@ const withLine = (out: string, line: string) => `${out}${out === '' || out.endsW
  * The fixed ASCII text given to Windows PowerShell with -Command (the user's command never goes on the command line): UTF-8 without a BOM for
  * output, all of stdin read as UTF-8 to the end, ONE script block made from it and run once. `-Command -` would run stdin statement by
  * statement (a multi-line block is skipped, a `throw` does not stop the next line) and read it in the console code page.
- * Exit status is PowerShell's own: `exit N` in the command is N, a terminating error is 1, and the exit code of a last native program is NOT
- * passed on unless the command ends with `exit $LASTEXITCODE`.
+ * Exit status: `exit N` in the command is N and a terminating error or a text that does not parse is 1. Else the LAST statement decides: it
+ * worked, 0; it failed, the program's code, or 1 for a cmdlet error (`$?` is read by a line added after the command; a command that cannot take
+ * that line, such as `param()`, runs without it and the program's code is passed on). `Write-Error`, a silenced error, stderr with exit 0 and a
+ * program PowerShell itself stopped (`| Select-Object -First`, code -1) are 0.
+ * Still 0 (known limits): a failing program inside `& { }`, a function or `try/finally`, and `Start-Process`. A top-level `return` skips the
+ * added line, so an earlier program's code can come out as the exit code. `findstr` with no match and `robocopy` codes are shown as they are,
+ * also when a silenced cmdlet comes after (`robocopy a b; Remove-Item t -ea 0` with `t` missing gives robocopy's code).
+ * The script never calls `exit` after the command: PowerShell 5.1 holds tables of plain objects back for a moment and `exit` threw them away
+ * (and the error text after them). `SetShouldExit` sets the code and the script ends the normal way.
  */
 export const BOOTSTRAP =
   '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Text.UTF8Encoding]::new($false);' +
   '$r=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false));' +
-  '$s=$r.ReadToEnd();$sb=[scriptblock]::Create($s);& $sb';
+  "$s=$r.ReadToEnd();try{$sb=[scriptblock]::Create($s+[char]10+';$global:ReinsOk=$?;$global:ReinsEap=$ErrorActionPreference')}catch{$sb=[scriptblock]::Create($s)};if(!$sb){exit 1};" +
+  "$Error.Clear();$global:LASTEXITCODE=0;& $sb;$c=$LASTEXITCODE;$x=0;$e=$Error[0];if($ReinsOk -or ($c -eq -1 -and $s -match 'select.* -f')){}elseif($c){$x=$c}" +
+  "elseif($ReinsOk -eq $false -and $e -and $ReinsEap -notmatch 'SilentlyContinue|Ignore' -and $e.FullyQualifiedErrorId -notlike 'NativeCommandError*' -and $e.InvocationInfo.Line -notmatch 'SilentlyContinue|-ea 0'){$x=1};" +
+  'if($x){$host.SetShouldExit($x)}';
 
 /**
  * The shell to start, by absolute path only: Windows PowerShell under SystemRoot, or bash, else sh, in the fixed system places. Undefined when

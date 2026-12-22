@@ -296,7 +296,9 @@
         "const head = run.phase === 'done' ? await git(job.repo, ['rev-parse', 'HEAD'], runDeps(run.id)) : job.head;",
         "missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),",
         "const OPEN_PHASES = (ph: string | undefined) => ph !== 'done' && ph !== 'failed' && ph !== 'interrupted';   // as recover reads them",
-        "return ok({ ...body, ...(p && p.done < p.total ? { filling: { done: p.done, total: p.total } } : {}), unread: p?.unread ?? 0, ...(catalogAt !== undefined ? { catalogAt } : {}) } satisfies UsageReport);"
+        "return ok({ ...body, ...(p && p.done < p.total ? { filling: { done: p.done, total: p.total } } : {}), unread: p?.unread ?? 0, ...(catalogAt !== undefined ? { catalogAt } : {}) } satisfies UsageReport);",
+        "env: children, signal: stopJobs.signal, save: (p) => { o.store.patchParallel(id, p); if (p.phase === 'done' || p.phase === 'failed') parallelEnded(id); },",
+        "if (run.phase === 'done') {"
       ],
       "packages/server/src/session.ts": [
         "if (r.status === 'done' && !stopping && all.length) return all.join('\\n\\n');",
@@ -465,6 +467,11 @@
       ],
       "packages/app/src/parts.tsx": [
         "label: string; line?: ReactNode; lead?: ReactNode; end?: ReactNode; actions?: ReactNode;"
+      ],
+      "packages/server/src/last-run.ts": [
+        "export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; end?: { at: number; why: string; asked: boolean } }",
+        "end: (why: string, asked: boolean) => finish(why, asked, false),",
+        "Object.assign(run, heap(), { alive: now(), end: { at: now(), why: words, asked } });"
       ]
     }
   },
@@ -1096,6 +1103,9 @@
       ],
       "packages/app/src/runningHere.ts": [
         "if (held) out.push({ key: 'computer', id: 'computer', source: 'computer', name: 'Reins is using the computer', state: 'now' });"
+      ],
+      "packages/server/src/last-run.ts": [
+        "export function startTrace(dir: string, o: { proc?: NodeJS.EventEmitter; now?: () => number; redact?: (s: string) => string } = {}) {"
       ]
     }
   },
@@ -1149,10 +1159,10 @@
         "d.save({ phase: 'running' });",
         "return ok({ phase: 'merging' });",
         "export const openRunOn = <T extends { phase?: string; job?: { repo: string } }>(runs: T[], repo: string): T | undefined =>",
-        "const stopped = () => { d.save({ phase: 'failed', job: { words: 'Stopped before the tasks started.' } }); };",
         "phase: (rid) => runById(rid)?.phase,",
         "return ok({ phase: 'running' });",
-        "o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures, capped } });"
+        "o.store.patchParallel(run.id, { phase: 'running', job: { head, halted: false, words: '', conflict: undefined, gateResult: 'not run', notMerged: job.notMerged.filter((x) => x.name !== t.name), fix, failures, capped } });",
+        "const stopped = () => { d.save({ phase: 'failed', job: { words: STOPPED_BEFORE } }); };"
       ],
       "packages/server/src/store.ts": [
         "export type ParallelPatch = { phase?: ParallelPhase; tasks?: ParallelTask[]; job?: Partial<ParallelJob> };",
@@ -1672,7 +1682,7 @@
         "case 'card_queued': case 'say': case 'goal': case 'turn_failed': return true;"
       ],
       "packages/server/src/cli/serve.ts": [
-        "export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<void> {"
+        "export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<string | void> {"
       ]
     }
   },
@@ -1773,8 +1783,8 @@
         "if (line === '/stop') run.queueCard('Stop. The user halted the run from the terminal.', 'stop');"
       ],
       "packages/server/src/serve.ts": [
-        "stop: Promise<void>;",
-        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark'>): Promise<Hosted> {"
+        "export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark'>): Promise<Hosted> {",
+        "stop: Promise<string | void>;"
       ],
       "packages/server/src/server.ts": [
         "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
@@ -1904,6 +1914,9 @@
       ],
       "packages/server/src/usage-backfill.ts": [
         "stop: () => { stopped = true; },"
+      ],
+      "packages/server/src/last-run.ts": [
+        "logLine(dir, `${error ? 'server error' : 'stop'}: ${words}`);"
       ]
     }
   },

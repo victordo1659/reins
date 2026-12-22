@@ -3,6 +3,7 @@
 import type { LogRow } from '../../store.js';
 import { PARK_STOP_TEXT, cutKey, mergeCuts, parallelRound, readPark, rekeyParallel, writePark, type Cut, type Park } from '../../park/cuts.js';
 import { noteOf, openCalls } from '../../park/note.js';
+import { readStop, type Stopped } from '../../last-run.js';
 
 export const PARKED_WORDS = 'Reins is parked. Resume an item or press Unpark.';
 
@@ -12,7 +13,8 @@ export interface ParkAck { ok: boolean; error?: string; status?: number }
 export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
 /** One item as `GET /api/park` gives it: the cut, its chat's title, and how it was cut. */
 export type ParkItem = Cut & { title: string; how: Park['how']; at: number };
-export interface ParkState { parked: boolean; how?: Park['how']; at?: number; items: ParkItem[]; missed: Missed[] }
+/** `stopped` (W58): how the last server ended, when nobody asked it to; until Dismiss all or a new park. */
+export interface ParkState { parked: boolean; how?: Park['how']; at?: number; items: ParkItem[]; missed: Missed[]; stopped?: Stopped }
 
 export interface ParkHost {
   dir: string;
@@ -78,6 +80,7 @@ export function createPark(host: ParkHost) {
   let missedSince = host.now();
   let parked = false;
   let state: Park | undefined = readPark(host.dir);
+  let stopped: Stopped | undefined;
   /** The chats a resumed turn runs in with auto-approve off. */
   const resuming = new Set<string>();
   /** Bumped by Unpark: a wait of an older park gives up. */
@@ -117,6 +120,7 @@ export function createPark(host: ParkHost) {
       return { state: view(), done: waits };
     }
     parked = true;
+    stopped = undefined;
     const gen = generation;
     const at = host.now();
     host.scheduler.stop();
@@ -242,6 +246,7 @@ export function createPark(host: ParkHost) {
     const ids = new Set((state?.items ?? []).filter((c) => !c.state).map((c) => c.sessionId));
     for (const c of state?.items ?? []) c.state ??= 'dismissed';
     missedSince = host.now() + 1;
+    stopped = undefined;
     if (state) save(); else host.changed();
     for (const id of ids) host.settled(id);
     return view();
@@ -249,7 +254,9 @@ export function createPark(host: ParkHost) {
 
   /** At start, after `recover`: the stale lock says how, and the cuts recover found join the last park's (one per key). Never parked (review B4). */
   function boot(sudden: boolean, found: Cut[]): void {
-    const at = host.now();
+    // W58: read before this server writes its own trace. After a sudden stop, its time is the time of the cut.
+    stopped = readStop(host.dir);
+    const at = (sudden && stopped?.at) || host.now();
     const how: Park['how'] = sudden ? 'sudden' : state?.how ?? 'parked';
     const add = rekeyParallel(state?.items ?? [], found).map((c) => ({ ...c, ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
     if (!state && !add.length) return;
@@ -265,7 +272,7 @@ export function createPark(host: ParkHost) {
   function view(): ParkState {
     const titles = new Map(host.sessions().map((c) => [c.id, c.title]));
     const items = (state?.items ?? []).filter((c) => !c.state).map((c) => ({ ...c, title: titles.get(c.sessionId) ?? '', how: c.how ?? state!.how, at: c.at ?? state!.at }));
-    return { parked, ...(state ? { how: state.how, at: state.at } : {}), items, missed: host.missed(missedSince) };
+    return { parked, ...(state ? { how: state.how, at: state.at } : {}), items, missed: host.missed(missedSince), ...(stopped ? { stopped } : {}) };
   }
 
   return {

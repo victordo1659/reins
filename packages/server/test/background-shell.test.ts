@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { createBackground } from '../src/background.js';
+import { wakeText } from '../src/server.js';
 import { runShell, type ShellCtx } from '../src/loop/shell.js';
 import { findTool, shellToolName } from '../src/loop/tools.js';
 import { alive } from './helpers.js';
@@ -92,6 +93,22 @@ describe('the shell and the registry', () => {
     expect(fs.readFileSync(path.join(outDir, 'bg-b1.log'), 'utf8')).toContain('hello-bg');
   }, 90_000);
 
+  it('W58: output that cannot be saved is said once, and the wake says the file is not complete', () => {
+    const bg = make();
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: null });
+    const pipes = [{ dec: { write: (b: Buffer) => b.toString(), end: () => '' }, red: { push: (t: string) => t, end: () => '' } }];
+    const { id, log } = bg.forChat('s1').start({ kind: 'shell', name: 'big', cwd, outDir, held: { child, link: { destroy: () => {} }, pipes, initial: '' } } as never);
+    fs.rmSync(log);
+    fs.mkdirSync(log);   // nothing can be appended to a folder
+    (child.stdout as EventEmitter).emit('data', Buffer.from('one\n'));
+    (child.stdout as EventEmitter).emit('data', Buffer.from('two\n'));
+    const notes = rows.filter((r) => r.type === 'note').map((r) => r.data.text as string);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(new RegExp(`^The output of background ${id} could not be saved: .`));
+    child.emit('close');
+    expect(wakeText(bg.list('s1'), () => 'two', () => '')).toContain(`Full output: ${log} (not complete)`);
+  });
+
   it('memory keeps 4,000 characters of an item; the log file keeps all of it', () => {
     const bg = make();
     const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: null });
@@ -102,6 +119,13 @@ describe('the shell and the registry', () => {
     expect(fs.readFileSync(log, 'utf8')).toHaveLength(10_000);
     bg.end(id, {});
   });
+
+  it('a background command whose program exits 3 ends with exit 3', async () => {
+    const bg = make();
+    await runShell({ command: `${win ? '& $env:NODE' : '"$NODE"'} -e 'process.exit(3)'`, background: true }, ctxOf({ background: bg.forChat('s1'), outDir }));
+    expect(await until(() => bg.list('s1')[0]!.endedAt !== undefined, 40_000)).toBe(true);
+    expect(bg.list('s1')[0]).toMatchObject({ exit: 3 });
+  }, 60_000);
 
   it('a foreground command that ends in time makes no row and no log file', async () => {
     const bg = make();

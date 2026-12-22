@@ -124,7 +124,7 @@ export interface ParkItemView {
   runId?: string; parallelId?: string; bg?: { command: string; cwd: string; name: string }; calls?: string[];
 }
 export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
-export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: number; items: ParkItemView[]; missed: ParkMissed[] }
+export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: number; items: ParkItemView[]; missed: ParkMissed[]; stopped?: { at: number; words: string; about: boolean } }
 export const parkState = () => get<ParkView>('/api/park');
 /** `open`: the chats in the app's tabs, so each gets a note even when idle. */
 export const park = (open?: string[]) => post<ParkView>('/api/park', open ? { open } : {});

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { SchedulerHost } from '../../scheduler-host.js';
 import type { JobBook } from './api.js';
 import { deliver } from './deliver.js';
-import { addRun, decide, type Job, type Run } from './jobs.js';
+import { addRun, decide, setTickProblem, type Job, type Run } from './jobs.js';
 
 const CLOSED = 'Reins closed during the run';
 const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
@@ -124,20 +124,27 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     }
   }
 
-  const tick = (): Promise<void> => (busy ??= (async () => { watch(); await fire(); })().catch(() => undefined).finally(() => { busy = undefined; }));
+  const failed = (e: unknown) => {
+    const words = `Jobs are not running: ${e instanceof Error ? e.message : String(e)}`;
+    setTickProblem(host.dir, host.redact?.(words) ?? words);
+  };
+  const tick = (): Promise<void> => (busy ??= (async () => { watch(); await fire(); })().then(() => setTickProblem(host.dir, undefined), failed).finally(() => { busy = undefined; }));
+
+  /** A timer or the server's start calls these bare: a throw there would end the server. */
+  const said = (fn: () => void) => (): void => { try { fn(); } catch (e) { failed(e); } };
 
   return {
     tick,
-    watch,
+    watch: said(watch),
     /** At start: a run still going whose chat is idle or gone was cut by a close. */
-    recover(): void {
+    recover: said(() => {
       for (const job of book.read()) for (const run of job.runs) {
         if (!live(run)) continue;
         const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
         // A run park cut is an item to resume, not a failure (W48).
         if (!st || st.status === 'idle') end(job, run, st?.cut ? { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd } : { status: 'failed', why: CLOSED });
       }
-    },
+    }),
     /** Fires one job now, outside its schedule (its next time stays). The chat id, or the words why not. */
     async runNow(id: string): Promise<{ sessionId: string } | { error: string }> {
       const job = book.read().find((j) => j.id === id);

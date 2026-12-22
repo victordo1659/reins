@@ -32,17 +32,20 @@ export function serveOptions(c: CliCtx, warm = false): Omit<ServeOptions, 'stop'
   };
 }
 
-/** The signals that park the server: Ctrl-C, a kill, and SIGHUP (the console window closed, a macOS log out). */
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+/**
+ * The signals that park the server: Ctrl-C, a kill, SIGHUP (the console window closed, a macOS log out) and Ctrl-Break,
+ * each with the words the next start shows. Ctrl-C has none: the person asked for it.
+ */
+const STOP_SIGNALS = [['SIGINT', undefined], ['SIGTERM', 'it was told to stop'], ['SIGHUP', 'the console window was closed'], ['SIGBREAK', 'Ctrl-Break']] as const;
 
 /**
  * Resolves on the first stop signal and says so. Each signal is taken once, so a second Ctrl-C finds no handler and
  * Node's default stops the process at once.
  */
-export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<void> {
-  return new Promise<void>((resolve) => {
+export function signalStop(proc: Pick<NodeJS.EventEmitter, 'once'>, say: (s: string) => void): Promise<string | void> {
+  return new Promise<string | void>((resolve) => {
     let said = false;
-    for (const sig of STOP_SIGNALS) proc.once(sig, () => { if (!said) { said = true; say('Parking. Press Ctrl-C again to stop now.'); } resolve(); });
+    for (const [sig, why] of STOP_SIGNALS) proc.once(sig, () => { if (!said) { said = true; say('Parking. Press Ctrl-C again to stop now.'); } resolve(why); });
   });
 }
 

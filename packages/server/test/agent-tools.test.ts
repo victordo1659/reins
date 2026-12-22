@@ -295,6 +295,36 @@ describe('the agent tools', () => {
     await until(() => s.rows('turn_ended').length + s.rows('turn_failed').length >= 1 || s.rows().at(-1)?.type === 'status', 30_000);
     await new Promise((r) => setTimeout(r, 300));
     expect(s.rows('run_started')).toEqual([]);
+    // W58: the promise that was dropped is said.
+    await until(() => s.rows('note').some((r) => /^The playbook "small" did not start, because the reply /.test((r.data as { text: string }).text)), 30_000);
+  });
+
+  it.each([['runs after it, as after a plain turn', false], ['is said when that turn fails', true]] as const)('W58 F1: a playbook asked for in a turn made from queued cards %s', async (_name, fails) => {
+    /** A turn that waits for `release`; `reached` says it is in flight, so a card sent now is queued for the next turn. */
+    const held = () => {
+      let release = () => {};
+      const gate = new Promise<void>((r) => { release = r; });
+      const h = { reached: false, release: () => release(), hold: () => { h.reached = true; return gate; } };
+      return h;
+    };
+    const one = held();
+    const two = held();
+    const files = { '.reins/workflows/small.reins.md': PLAY(1) };
+    // A card sent during the last step of a run is left over: a turn is made from it, and that turn asks for the playbook. To fail after that
+    // ask, a second card makes one more turn that throws.
+    const w = await world([[{ text: 'REINS: done', hold: one.hold }, { ...turn(step('reins_run_playbook', { name: 'small' })), ...(fails ? { hold: two.hold } : {}) }, fails ? { text: '', reject: 'boom' } : { text: 'REINS: done' }]], { auto: true, files });
+    const send = async () => expect((await w.api('POST', `/api/sessions/${w.id}/card`, { text: 'more', kind: 'steer' })).status).toBe(200);
+    const started = await w.api('POST', `/api/sessions/${w.id}/run`, { path: path.join(w.repo, '.reins/workflows/small.reins.md') });
+    expect(started.status, started.text).toBe(200);
+    await until(() => one.reached, 30_000);
+    await send();
+    one.release();
+    if (fails) {
+      await until(() => two.reached, 30_000);
+      await send();
+      two.release();
+      await until(() => w.rows('note').some((r) => (r.data as { text: string }).text === 'The playbook "small" did not start, because the reply failed.'), 30_000);
+    } else await until(() => w.rows('run_finished').length === 2, 60_000);
   });
 
   it('8b: a saved playbook asks to trust its commands with auto-approve off, and is answered with it on', async () => {

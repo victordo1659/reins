@@ -332,6 +332,8 @@ export interface SchedulerHost {
   stop(id: string): void;
   /** A run ended: the chat's own approval rule (the job's `autoApprove`) ends with it. */
   release?(id: string): void;
+  /** A red row in a chat: something it started failed. */
+  watch?(id: string, text: string): void;
   note(id: string, text: string): void;
   /** The Reins home (`<REINS_HOME>/.reins`). */
   dir: string;

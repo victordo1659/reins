@@ -11,7 +11,7 @@ export const when = (ms: number) => { const d = new Date(ms); return `${d.getFul
 
 /** One line a job: id, name, schedule, next time, last status. */
 const lineOf = (j: Job & { last?: Job['runs'][number] }): string =>
-  `${j.id}  ${j.name}  ${j.schedule}  ${j.paused ? 'paused' : j.ended ? 'ended' : `next ${when(j.nextAt)}`}  last: ${j.last?.status ?? 'none'}`;
+  `${j.id}  ${j.name}  ${j.schedule}  ${j.paused ? 'paused' : j.ended ? 'ended' : `next ${when(j.nextAt)}`}  last: ${j.last?.status ?? 'none'}${j.last?.why ? ` (${j.last.why.split('\n')[0]!.slice(0, 200)})` : ''}`;
 
 export function cronTools(call: CronHandler): ToolDef[] {
   const jobs = async (): Promise<Array<Job & { last?: Job['runs'][number] }>> => ((await call({ method: 'GET', sub: '', body: {} })).body as { jobs?: Job[] }).jobs ?? [];
@@ -56,7 +56,7 @@ export function cronTools(call: CronHandler): ToolDef[] {
       if (input.cap_usd !== undefined) body.capUsd = input.cap_usd;
       const sub = action === 'create' ? '' : action === 'update' || action === 'remove' ? id : `${id}/${action}`;
       const method = action === 'update' ? 'PUT' : action === 'remove' ? 'DELETE' : 'POST';
-      const r = await call({ method, sub, body, by: 'agent' });
+      const r = await call({ method, sub, body, by: 'agent', from: ctx.sessionId });
       const b = r.body as { error?: string; job?: Job };
       if (r.status >= 300) return `Not done: ${b.error ?? 'the scheduler refused.'}`;
       if (action === 'remove') return `Removed job ${id}.`;

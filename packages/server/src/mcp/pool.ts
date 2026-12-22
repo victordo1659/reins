@@ -42,6 +42,8 @@ export interface PoolDeps {
   spawn?: typeof spawnHeld;
   /** Where each server's last tool list is kept (<id>.json). None: no cache. */
   cacheDir?: string;
+  /** W58: a server that was ready stopped with no call open (a death under a call is told by the call). Never for a `url` server: a session that ends is normal there. */
+  onDied?: (cwd: string, id: string, words: string, last: string) => void;
 }
 /** A tool as the agent sees it. */
 export interface Offered { name: string; server: string; tool: string; description: string; inputSchema: Record<string, unknown>; triggers?: string[] }
@@ -53,6 +55,8 @@ export interface McpStatus {
   /** `waiting`: nothing started yet (it starts with a chat). */
   state: 'running' | 'failed' | 'needs-key' | 'waiting';
   words?: string;
+  /** W58: a `failed` one that had been running: it stopped, it did not fail to start. */
+  ran?: boolean;
   tools: number;
   /** The names of the offered tools, as the server lists them. */
   names: string[];
@@ -84,6 +88,14 @@ interface Slot {
   tokens: number;
   /** The list of its last run, while it starts. */
   cached?: Offered[];
+  /** W58: it got ready once. A failed slot with `ran` starts again at the next use. */
+  ran?: boolean;
+  /** This slot replaces one that ran: a call waits for it, and the first result says so. */
+  again?: boolean;
+  /** The first result after a restart still has to say it. ponytail: one chat of the folder hears it (the first to call); per chat when it matters. */
+  tell?: boolean;
+  /** A call already told of the death. */
+  told?: boolean;
 }
 
 const STOP_WAIT_MS = 3000;
@@ -91,9 +103,16 @@ const STOP_WAIT_MS = 3000;
 const START_SECS = 60;
 // The same memory bound as the client's (`client.ts` MAX_LINE).
 const HTTP_MAX_LINE = 256 * 1024 * 1024;
+// As the memory server: the third death in 10 minutes ends the restarts; the count is over a sliding window, so later it starts again.
+const DEATHS = 3;
+const DEATH_MS = 10 * 60_000;
+const GAVE_UP = `Reins does not start it again for now: it stopped ${DEATHS} times in 10 minutes.`;
 const NAME_OK = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const toolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+/** `WATCH.died` with a full stop, also after a last line that has none, so a sentence can follow. */
+const stopped = (what: string, last: string): string => WATCH.died(what, last).replace(/([^.!?])$/, '$1.');
 
 const nameOf = (b: Block) => {
   const r = b.resource;
@@ -122,6 +141,12 @@ export function createMcpPool(deps: PoolDeps) {
   let servers: McpServer[] = [];
   const slots = new Map<string, Slot>();
   const keyOf = (cwd: string, id: string) => `${id}\0${cwd}`;
+  /** When each server of a folder died, within the window. A `url` server is never counted: a session that ends is normal there. */
+  const deaths = new Map<string, number[]>();
+  const recent = (s: Slot): number => (deaths.get(keyOf(s.cwd, s.server.id)) ?? []).filter((t) => Date.now() - t < DEATH_MS).length;
+  const gaveUp = (s: Slot): boolean => recent(s) >= DEATHS;
+  /** What a failed slot says about itself: it gave up, or it did not start. */
+  const whyDown = (s: Slot): string => (gaveUp(s) ? `MCP server ${s.server.label} stopped. ${GAVE_UP}` : `MCP server ${s.server.label} did not start: ${s.words}.`);
   const keysOf = (s: McpServer) => (s.keys ?? []).map((v) => ({ v, value: deps.key(s.id, v) }));
   const fingerprint = (s: McpServer) => JSON.stringify([s, keysOf(s).map((k) => k.value ?? '')]);
   const said = (e: unknown) => {
@@ -147,10 +172,12 @@ export function createMcpPool(deps: PoolDeps) {
     s.words = words;
     s.client = undefined;
     s.cached = undefined;
-    dropCache(s);
+    if (!s.ran) dropCache(s);   // a server that ran keeps its list: the next start shows it
     s.offered = [];
     s.notOffered = [];
     void kill(s);
+    // A restart that did not get ready: one row. Its new slot has no `ran`, so nothing tries it again.
+    if (s.again && !s.ran) deps.onDied?.(s.cwd, s.server.id, `MCP server ${s.server.label} could not be started again: ${words}. Its tools are not in this chat.`, '');
   }
   async function halt(s: Slot): Promise<void> {
     if (slots.get(keyOf(s.cwd, s.server.id)) === s) slots.delete(keyOf(s.cwd, s.server.id));
@@ -221,7 +248,17 @@ export function createMcpPool(deps: PoolDeps) {
       offer(s, client.tools);
       writeCache(s, client.tools);
       s.state = 'ready';
-      void client.exited.then(() => { if (s.state === 'ready' && !s.stopping) fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail })); });
+      s.ran = true;
+      s.tell = s.again;
+      void client.exited.then(() => {
+        if (s.state !== 'ready' || s.stopping) return;
+        if (!s.server.url) deaths.set(keyOf(s.cwd, s.server.id), [...(deaths.get(keyOf(s.cwd, s.server.id)) ?? []).filter((t) => Date.now() - t < DEATH_MS), Date.now()]);
+        fail(s, said({ message: 'The server stopped.', stderrTail: client.stderrTail }));
+        // A call that was open has run its `catch` by now (the client rejects it before `exited` resolves) and marked the slot.
+        if (s.told || s.server.url) return;
+        const last = redact(lastLine(client.stderrTail));
+        deps.onDied?.(s.cwd, s.server.id, `${stopped(`MCP server ${label}`, last)} ${gaveUp(s) ? GAVE_UP : 'Reins starts it again with the next message.'}`, last);
+      });
     } catch (e) {
       fail(s, said(e));
     } finally {
@@ -266,9 +303,12 @@ export function createMcpPool(deps: PoolDeps) {
   function ensure(cwd: string, retry: boolean): void {
     for (const server of servers) {
       const old = slots.get(keyOf(cwd, server.id));
-      if (old && !((retry || server.url) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old && !((retry || server.url || old.ran) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      if (old?.state === 'failed' && gaveUp(old)) continue;
       if (old) void halt(old);
-      begin(cwd, server);
+      // The new slot has no `ran` until it is ready, so a server that cannot start is not tried each turn.
+      const s = begin(cwd, server);
+      if (old?.ran && !server.url) s.again = true;
     }
   }
   const inFolder = (cwd: string) => servers.flatMap((sv) => slots.get(keyOf(cwd, sv.id)) ?? []);
@@ -277,7 +317,7 @@ export function createMcpPool(deps: PoolDeps) {
     const cached = wait.flatMap((s) => s.cached ?? []);
     return {
       tools: mine.filter((s) => s.state === 'ready').flatMap((s) => s.offered),
-      notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`MCP server ${s.server.label} did not start: ${s.words}. Its tools are not in this chat.`] : [])),
+      notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`${whyDown(s)} Its tools are not in this chat.`] : [])),
       starting: wait.map((s) => s.server.label),
       startingIds: wait.map((s) => s.server.id),
       ...(cached.length ? { cached } : {}),
@@ -301,7 +341,8 @@ export function createMcpPool(deps: PoolDeps) {
       const stops: Promise<void>[] = [];
       for (const s of [...slots.values()]) {
         const now = next.find((x) => x.id === s.server.id);
-        if (!now || fingerprint(now) !== s.fp) stops.push(halt(s));
+        // A server switched off or changed starts with a clean count.
+        if (!now || fingerprint(now) !== s.fp) { deaths.delete(keyOf(s.cwd, s.server.id)); stops.push(halt(s)); }
       }
       await Promise.all(stops);
       dropStale(next);
@@ -324,9 +365,18 @@ export function createMcpPool(deps: PoolDeps) {
     },
     /** One tool call, as the model named it. Returns the text and the media; an error throws. */
     async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; media: Media[] }> {
+      // W58: a server that ran and died is started again, and only such a restart is waited for: one that hangs at its first start answers "not available" at once.
+      const mineOf = inFolder(cwd).filter((x) => name.startsWith(toolName(x.server.id, '')));
+      if (mineOf.some((x) => x.again || (x.ran && x.state === 'failed'))) {
+        ensure(cwd, false);
+        await settle(inFolder(cwd).filter((x) => x.again && name.startsWith(toolName(x.server.id, ''))), signal);
+      }
       const s = inFolder(cwd).find((x) => x.state === 'ready' && x.offered.some((o) => o.name === name));
       const tool = s?.offered.find((o) => o.name === name);
-      if (!s || !tool) throw new Error(`The MCP tool ${name} is not available.`);
+      if (!s || !tool) {
+        const down = inFolder(cwd).find((x) => x.state === 'failed' && name.startsWith(toolName(x.server.id, '')));
+        throw new Error(`The MCP tool ${name} is not available.${down ? ` ${whyDown(down)}` : ''}`);
+      }
       const { label, timeout } = s.server;
       const ac = new AbortController();
       const stop = () => ac.abort(signal.reason);
@@ -334,13 +384,18 @@ export function createMcpPool(deps: PoolDeps) {
       const timer = timeout ? setTimeout(() => ac.abort(new Error(`MCP server ${label} did not answer within ${timeout} s.`)), timeout * 1000) : undefined;
       try {
         const { text, media } = await answerParts(await s.client!.call(tool.tool, input, ac.signal), deps.putMedia);
-        return { text: redact(text), media };
+        const first = s.tell ? `[Reins: MCP server ${label} had stopped and was started again. What it held in memory is gone.]\n` : '';
+        s.tell = false;
+        return { text: first + redact(text), media };
       } catch (e) {
         // W49 T9: the server's process closed under this call (the client's stop error carries its stderr): say what died and its last line, once, for the row and the result.
         if (e instanceof ToolError && 'stderrTail' in e) {
+          s.told = true;
           const what = `MCP server ${label}`;
           const last = redact(lastLine((e as { stderrTail?: string }).stderrTail));
-          throw Object.assign(new Error(WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
+          // This death is not counted yet (`exited` resolves after this), so the third one is two counted and this.
+          const over = !s.server.url && recent(s) >= DEATHS - 1;
+          throw Object.assign(new Error(over ? `${stopped(what, last)} ${GAVE_UP}` : WATCH.died(what, last)), { died: { what, ...(last ? { last } : {}) } });
         }
         throw e;
       } finally {
@@ -359,7 +414,7 @@ export function createMcpPool(deps: PoolDeps) {
       if (server && keysOf(server).some((k) => !k.value)) return { ...base, state: 'needs-key' };
       if (ready) return { state: 'running', tools: ready.offered.length + ready.notOffered.length, names: ready.offered.map((o) => o.tool), offered: ready.offered.length, tokens: ready.tokens, notOffered: ready.notOffered };
       const failed = mine.find((s) => s.state === 'failed');
-      if (failed) return { ...base, state: 'failed', words: failed.words };
+      if (failed) return { ...base, state: 'failed', words: failed.words, ...(failed.ran ? { ran: true } : {}) };
       return { ...base, state: 'waiting' };
     },
     /** No open chat is in the folder: stop its servers. */

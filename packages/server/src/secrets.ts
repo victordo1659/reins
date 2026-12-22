@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { freshen, isOwn, loginPath, LOGIN_SOURCE, markDead, ownDir, readFilePair, readLogin, type FreshenOptions } from './login.js';
 import type { LoginSpec } from './mods/types.js';
+import { logLine } from './server-log.js';
 
 /** Provider id to key. A Map, so an id like `__proto__` or `constructor` is just an id (spec 8.1). */
 export type Secrets = Map<string, string>;
@@ -32,18 +33,50 @@ export function envGet(env: NodeJS.ProcessEnv, name: string, platform: string = 
 
 /** `<home>/secrets.json` as a Map. A missing or corrupt file, or an entry of the wrong shape, reads as nothing; this does not throw. */
 export function readSecrets(home: string): Secrets {
-  const out: Secrets = new Map();
   try {
-    const providers = (JSON.parse(fs.readFileSync(secretsFile(home), 'utf8')) as { providers?: unknown })?.providers;
-    if (providers && typeof providers === 'object' && !Array.isArray(providers)) {
-      // Object.entries lists own properties only, so an own `__proto__` key is read as the id it is.
-      for (const [id, e] of Object.entries(providers)) {
-        const key = (e as { key?: unknown } | null)?.key;
-        if (typeof key === 'string' && key !== '') out.set(id, key);
-      }
-    }
-  } catch { /* corrupt or missing: no keys */ }
-  return out;
+    return parseSecrets(fs.readFileSync(secretsFile(home), 'utf8')).secrets;
+  } catch {
+    return new Map(); // missing or cannot be read: no keys
+  }
+}
+
+/** `whole`: every entry of the file is in `secrets`, so a save from them loses nothing. */
+function parseSecrets(text: string): { secrets: Secrets; whole: boolean } {
+  const secrets: Secrets = new Map();
+  let providers: unknown;
+  try { providers = (JSON.parse(text) as { providers?: unknown } | null)?.providers; } catch { /* broken */ }
+  if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return { secrets, whole: false };
+  let whole = true;
+  // Object.entries lists own properties only, so an own `__proto__` key is read as the id it is.
+  for (const [id, e] of Object.entries(providers)) {
+    const key = (e as { key?: unknown } | null)?.key;
+    if (typeof key !== 'string') whole = false;
+    else if (key !== '') secrets.set(id, key);
+  }
+  return { secrets, whole };
+}
+
+/**
+ * The read a save starts from, once. Any failure but "no such file" throws: a file that is there and was not read is never replaced. A file that
+ * does not give every entry is kept beside the new one by `keep`. The log line holds no text of the file.
+ */
+function readForSave(home: string): { secrets: Secrets; keep: () => void } {
+  const file = secretsFile(home);
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { secrets: new Map(), keep: () => {} };
+    throw e;
+  }
+  const { secrets, whole } = parseSecrets(text);
+  return {
+    secrets,
+    keep: () => {
+      if (whole) return;
+      const kept = `${file}.bad-${Date.now()}`;
+      fs.copyFileSync(file, kept);
+      logLine(home, `The keys file could not be read. It was kept as ${kept}.`);
+    },
+  };
 }
 
 /**
@@ -51,10 +84,11 @@ export function readSecrets(home: string): Secrets {
  * Windows ignores the mode. Known limits: two processes that edit the file at once can lose one update (read, change, rename is not
  * under a lock); and a symlinked home or secrets.json is followed on read, while the rename replaces the link itself.
  */
-function writeSecrets(home: string, secrets: Secrets) {
+function writeSecrets(home: string, { secrets, keep }: ReturnType<typeof readForSave>) {
   fs.mkdirSync(home, { recursive: true });
   // fromEntries defines own properties, so an id `__proto__` is written as a key, not as a prototype.
   const text = JSON.stringify({ providers: Object.fromEntries([...secrets].map(([id, key]) => [id, { key }])) }, null, 2) + '\n';
+  keep();
   const tmp = path.join(home, `.secrets-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
@@ -68,15 +102,15 @@ function writeSecrets(home: string, secrets: Secrets) {
 /** Stores the key (trimmed; an empty value clears it). Callers then `redactor.refresh()`. */
 export function setKey(home: string, providerId: string, value: string) {
   const key = value.trim();
-  const secrets = readSecrets(home);
-  if (key === '') secrets.delete(providerId);
-  else secrets.set(providerId, key);
-  writeSecrets(home, secrets);
+  const read = readForSave(home);
+  if (key === '') read.secrets.delete(providerId);
+  else read.secrets.set(providerId, key);
+  writeSecrets(home, read);
 }
 
 export function clearKey(home: string, providerId: string) {
-  const secrets = readSecrets(home);
-  if (secrets.delete(providerId)) writeSecrets(home, secrets);
+  const read = readForSave(home);
+  if (read.secrets.delete(providerId)) writeSecrets(home, read);
 }
 
 /** The folder a login file moves to: the value of its `dirEnv`, found the way the OS finds it; for a login made in Reins, its folder in `home`.

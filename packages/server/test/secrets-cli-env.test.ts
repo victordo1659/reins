@@ -13,8 +13,13 @@ vi.mock('node:child_process', async (orig) => {
   const stub = (command: string, ...rest: unknown[]) => {
     const opts = rest.find((r) => r && typeof r === 'object' && !Array.isArray(r)) as { env?: NodeJS.ProcessEnv } | undefined;
     spawned.push({ command, env: opts?.env });
-    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), unref() {}, kill() { return true; }, pid: 0 });
-    setImmediate(() => { child.stdout.emit('data', Buffer.from(process.cwd())); child.emit('close', 0, null); });
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: undefined as unknown, unref() {}, kill() { return true; }, pid: 0 });
+    // Windows: the folder dialog is one warm PowerShell that stays and answers each `pick` line (picker.ts). Every other child ends at once.
+    if ((rest[0] as unknown[] | undefined)?.includes('-EncodedCommand')) {
+      child.stdin = { on() {}, write() { setImmediate(() => child.stdout.emit('data', Buffer.from(`path:${process.cwd()}\n`))); return true; } };
+    } else {
+      setImmediate(() => { child.stdout.emit('data', Buffer.from(process.cwd())); child.emit('close', 0, null); });
+    }
     return child;
   };
   return { ...m, spawn: stub as unknown as typeof m.spawn };
@@ -28,6 +33,8 @@ const KEY = 'sk-test-0123456789abcdef';
 describe('cli.ts: the cleaned env reaches the opener and the picker', () => {
   it('the browser opener and the folder dialog are started without an installed keyEnv var or a REINS_ var', async () => {
     const t = tempHome();
+    let stop = () => {};
+    let running: Promise<number> | undefined;
     try {
       const reins = path.join(t.home, '.reins');
       fs.mkdirSync(path.join(reins, 'mods', 'keyed'), { recursive: true });
@@ -40,9 +47,8 @@ describe('cli.ts: the cleaned env reaches the opener and the picker', () => {
       const stdout = new PassThrough();
       let out = '';
       stdout.on('data', (d) => (out += d));
-      let stop!: () => void;
       const stopped = new Promise<void>((resolve) => { stop = resolve; });
-      const running = main([], { stdout, stderr: new PassThrough(), stdin: new PassThrough(), env, stop: stopped });
+      running = main([], { stdout, stderr: new PassThrough(), stdin: new PassThrough(), env, stop: stopped });
       const url = await new Promise<URL>((resolve) => {
         const timer = setInterval(() => {
           const m = /http:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]{64}/.exec(out);
@@ -73,6 +79,9 @@ describe('cli.ts: the cleaned env reaches the opener and the picker', () => {
         expect(s.env!.KEEP_ME).toBe('kept');
       }
     } finally {
+      // Also after a failed check: a server still running holds the home open (EPERM on Windows), and that error hid the real one.
+      stop();
+      await running;
       t.cleanup();
     }
   }, 60_000);

@@ -12,6 +12,9 @@ if (flags.has('--crash')) { process.stderr.write('fake server crashed on purpose
 if (!flags.has('--ignore-stdin')) process.stdin.on('end', () => process.exit(0));
 else process.stdin.resume();
 
+// --exit-in S: dies by itself after S seconds, with a last line (W58).
+if (flags.has('--exit-in')) setTimeout(() => process.stderr.write('fake server gave up\n', () => process.exit(3)), Number(process.argv[process.argv.indexOf('--exit-in') + 1]) * 1000);
+
 const tool = (name, props = {}, type = 'object') => ({ name, description: `The ${name} tool.`, inputSchema: { type, properties: props } });
 const TOOLS = [tool('echo', { text: { type: 'string' } }), tool('slow'), tool('spawn'), tool('fail'), tool('big'), tool('data')];
 if (flags.has('--die')) TOOLS.push(tool('die'));

@@ -56,8 +56,13 @@ export async function deliver(job: Job, run: Run, host: SchedulerHost, env: Deli
     const i = job.runs.findIndex((r) => r.at === run.at);
     if (i > 0 && job.runs[i - 1]!.status === run.status) return;
   }
+  // The chat that made the job hears about a run that did not happen or did not end well (not the run's own chat: it shows it).
+  if (job.from && job.from !== run.sessionId && (STREAK.has(run.status) || run.status === 'stopped')) {
+    const why = (run.why ?? (run.status === 'missed' ? 'its time passed while Reins was off' : run.status)).split('\n')[0]!.slice(0, 200).replace(/\.$/, '');
+    host.watch?.(job.from, redact(`The scheduled job "${job.name}" failed: ${why}.`));
+  }
   const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
-  const text = redact(run.status === 'needs-you' ? (st?.question?.line ?? run.why ?? '') : (st?.text ?? run.why ?? ''));
+  const text =redact(run.status === 'needs-you' ? (st?.question?.line ?? run.why ?? '') : (st?.text ?? run.why ?? ''));
   const out = path.join(host.dir, 'cron', 'output');
 
   for (const entry of job.deliver) {

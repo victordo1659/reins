@@ -36,7 +36,14 @@ describe('a closed pipe', () => {
     const out = new PassThrough();
     ignoreEpipe(out);
     expect(() => out.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
-    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'EIO' }))).toThrow('disk');
+    expect(() => out.emit('error', Object.assign(new Error('disk'), { code: 'ENOSPC' }))).toThrow('disk');
+  });
+
+  // A closed terminal on macOS or Linux gives EIO, a closed Windows pipe can give EOF: neither may stop the server before it parks.
+  it.each(['EIO', 'EOF'])('%s from a terminal or pipe that is gone is ignored too', (code) => {
+    const out = new PassThrough();
+    ignoreEpipe(out);
+    expect(() => out.emit('error', Object.assign(new Error(`write ${code}`), { code }))).not.toThrow();
   });
 });
 
@@ -73,6 +80,14 @@ describe('reins cron', () => {
       expect(await gone.done).toBe(1);
       expect(gone.said.err).toMatch(/no such job/);
     });
+  }, T);
+
+  it('W58: with no server, `reins cron list` hosts its own and leaves no last-run.json', async () => {
+    const home = tmpDir();
+    const r = reins(['cron', 'list'], { home, cwd: tmpDir() });
+    expect(await r.done, r.said.err).toBe(0);
+    expect(fs.existsSync(path.join(home, '.reins', 'reins.db'))).toBe(true);
+    expect(fs.existsSync(path.join(home, '.reins', 'last-run.json'))).toBe(false);
   }, T);
 
   it('`reins cron install` is not a command: the usage words, and no server started', async () => {

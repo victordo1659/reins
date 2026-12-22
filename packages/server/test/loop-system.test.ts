@@ -214,7 +214,7 @@ describe('backend tools from hostConfig', () => {
     expect(toolResults(r.fake.requests[1]!.body)[0]!.content).toBe('NOTE ANSWER');
     const system: string = r.fake.requests[0]!.body.system;
     expect(system.indexOf('OWN-GUIDE')).toBeLessThan(system.indexOf('BACKEND-GUIDE'));
-    expect(system).toContain('mem_query');
+    expect(system).not.toContain('mem_query'); // W58: the prompt no longer lists the tool names; the tool list has them
     expect(asked).toHaveBeenCalledWith('reins');
   });
 

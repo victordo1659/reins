@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, readFil
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { addRun, checkJob, decide, readJobs, writeJobs, type Job } from '../src/mods/scheduler/jobs.js';
+import { addRun, checkJob, decide, problemOf, readJobs, writeJobs, type Job } from '../src/mods/scheduler/jobs.js';
 
 const at = (y: number, m: number, d: number, h = 0, mi = 0): number => new Date(y, m - 1, d, h, mi).getTime();
 const T = at(2026, 12, 7, 12, 0);
@@ -100,7 +100,7 @@ describe('jobs file', () => {
     writeFileSync(join(dir, 'cron', 'jobs.json'), '{ nope');
     const r = readJobs(dir, 42);
     expect(r.jobs).toEqual([]);
-    expect(r.words).toContain('jobs.json.bad-42');
+    expect(problemOf(dir)).toContain('jobs.json.bad-42');
     expect(existsSync(join(dir, 'cron', 'jobs.json'))).toBe(false);
     expect(readFileSync(join(dir, 'cron', 'jobs.json.bad-42'), 'utf8')).toBe('{ nope');
   });

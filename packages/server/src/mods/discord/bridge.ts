@@ -472,7 +472,11 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       held.set(wait, n + 1);
     }
     // A message in the linked channel itself becomes a thread with the message's id: what is said there next waits for it.
-    chain(linked && !typed ? m.id : at, () => take(m, text, typed));
+    chain(linked && !typed ? m.id : at, () => take(m, text, typed).catch((e) => {
+      // a message in a project channel may have its thread already (the thread has the message's id)
+      post(links.bindingOf(m.id) ? m.id : at, 'Reins could not take this message. Send it again.');
+      throw e;
+    }));
   }
 
   // ---- what the app does, shown in Discord ----

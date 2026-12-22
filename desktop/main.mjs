@@ -16,6 +16,9 @@ const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
 const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) console.error(String(chunk).trimEnd()); done(); } });
 
+// The same guard as cli.ts: a parent or terminal that is gone must not stop the app before it parks.
+for (const out of [process.stdout, process.stderr]) out?.on('error', (e) => { if (!['EPIPE', 'EIO', 'EOF'].includes(e.code)) throw e; });
+
 // The smoke run takes its own home and userData before the lock, which lives in userData: else it shares the lock of a
 // running Reins, quits, and that Reins shows its window. A REINS_HOME already set is replaced: it may be the real one.
 // resolve: setPath wants an absolute path, TMPDIR may be relative. The timer: a hidden window nobody can close must not stay.

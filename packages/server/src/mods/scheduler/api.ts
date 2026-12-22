@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import { isNetworkForm } from '../../loop/paths.js';
 import { projectFolderWords, rootFolderWords } from '../../session.js';
 import type { SchedulerHost } from '../../scheduler-host.js';
-import { checkJob, type Job } from './jobs.js';
+import { checkJob, problemOf, type Job } from './jobs.js';
 import { scanPrompt } from './scan.js';
 import { nextAfter, parseSchedule } from './schedule.js';
 
 /** The jobs file as the scheduler reads and writes it. Each call reads the file as it is now. */
 export interface JobBook { read(): Job[]; write(jobs: Job[]): void }
 /** `by: 'agent'` is set only by the agent's tool, never read from `body`. */
-export interface CronReq { method: string; /** The path after /api/cron/, '' for the list. */ sub: string; body: Record<string, unknown>; by?: 'agent' }
+export interface CronReq { method: string; /** The path after /api/cron/, '' for the list. */ sub: string; body: Record<string, unknown>; by?: 'agent'; /** The agent's chat; set only by its tool, like `by`. */ from?: string }
 export interface CronReply { status: number; body: unknown }
 export type CronHandler = (req: CronReq) => Promise<CronReply> | CronReply;
 /** What the server may add to the host for the checks that need its model lists and key store. Without them the check is skipped. */
@@ -77,7 +77,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const withModel = { ...job, ...kept };
     const words = checkModel?.(withModel, !!(withModel.capUsd ?? (num('cron.capUsd') || undefined)));
     if (words) return bad(`Not saved: ${words}`);
-    const next: Job = { ...withModel, deliver: job.deliver ?? old?.deliver ?? ((host.setting('cron.deliver') as string[] | undefined) ?? []), paused: job.paused ?? old?.paused ?? false, by: old?.by ?? by, id: old?.id ?? randomBytes(6).toString('hex'), nextAt: when.at, runs: old?.runs ?? [], ...(old?.lastFire ? { lastFire: old.lastFire } : {}), ...(old?.ended && job.schedule === old.schedule ? { ended: true } : {}) };
+    const next: Job = { ...withModel, deliver: job.deliver ?? old?.deliver ?? ((host.setting('cron.deliver') as string[] | undefined) ?? []), paused: job.paused ?? old?.paused ?? false, by: old?.by ?? by, id: old?.id ?? randomBytes(6).toString('hex'), nextAt: when.at, runs: old?.runs ?? [], ...((old ? old.from : req.from) ? { from: old ? old.from : req.from } : {}), ...(old?.lastFire ? { lastFire: old.lastFire } : {}), ...(old?.ended && job.schedule === old.schedule ? { ended: true } : {}) };
     const all = book.read().filter((j) => j.id !== next.id);
     book.write([...all, next].sort((a, b) => a.nextAt - b.nextAt));
     return { status: 200, body: { job: next } };
@@ -90,7 +90,8 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (!id) {
       // `gone`: the run's chat was deleted (the page then says so instead of offering Open or Watch).
       const seen = (r: Job['runs'][number]) => (r.sessionId && !(host.hasChat ? host.hasChat(r.sessionId) : host.chatState(r.sessionId)) ? { ...r, gone: true } : r);
-      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true } };
+      const problem = problemOf(host.dir);
+      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true, ...(problem ? { problem: host.redact?.(problem) ?? problem } : {}) } };
       return req.method === 'POST' ? save(req) : bad('Not found.', 404);
     }
     if (more.length) return bad('Not found.', 404);
