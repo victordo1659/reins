@@ -74,13 +74,96 @@ describe.skipIf(skip)('chat actions', () => {
     await idle(page);
   }, T);
 
-  it('Edit puts the message text in the box (needs T6 merged)', async () => {
-    const { page, box } = await open([{ text: 'ONE' }]);
+  it('Edit: Cancel changes nothing; a refusal keeps the text; Send folds the old messages away and brings the draft back', async () => {
+    const { page, box } = await open([{ text: 'ONE' }, { text: 'TWO' }]);
     await send(page, 'first words');
     await page.locator('.msg.agent', { hasText: 'ONE' }).waitFor();
     await idle(page);
-    await page.locator('.msg.user', { hasText: 'first words' }).getByRole('button', { name: 'Edit' }).click();
+    const edit = page.locator('.msg.user', { hasText: 'first words' }).getByRole('button', { name: 'Edit' });
+    const bar = page.getByRole('group', { name: 'Editing an earlier message' });
+    await box.fill('my own draft');
+    await edit.click();
+    await bar.waitFor();
     expect(await box.inputValue()).toBe('first words');
+    // the edit goes on while the box is away on the Playbook tab
+    await box.fill('half changed');
+    const tab = (name: string) => page.locator('header.titlebar').getByRole('button', { name, exact: true }).click();
+    await tab('Playbook');
+    await box.waitFor({ state: 'detached' });
+    await tab('Back to chat');
+    await bar.waitFor();
+    expect(await box.inputValue()).toBe('half changed');
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await bar.waitFor({ state: 'detached' });
+    expect(await box.inputValue()).toBe('my own draft');
+    expect(await page.locator('.msg.user').count()).toBe(1);
+
+    await edit.click();
+    await box.fill('/help');
+    await box.press('Escape');   // closes the command popup
+    await box.press('Enter');
+    await page.getByRole('alert').filter({ hasText: 'A command cannot replace a message.' }).waitFor();
+    expect(await box.inputValue()).toBe('/help');
+    expect(await bar.count()).toBe(1);
+
+    // a reload gives the person's own draft back, never the half edit
+    await page.reload();
+    await box.waitFor();
+    expect(await box.inputValue()).toBe('my own draft');
+
+    await edit.click();
+    await box.fill('second words');
+    await box.press('Enter');
+    await page.locator('.msg.agent', { hasText: 'TWO' }).waitFor();
+    await bar.waitFor({ state: 'detached' });
+    expect(await box.inputValue()).toBe('my own draft');
+    expect(await page.locator('.msg.user').allTextContents()).toEqual([expect.stringContaining('second words')]);
+    const fold = page.getByRole('button', { name: 'Earlier version · 2 messages · Show' });
+    await fold.click();
+    const old = page.locator('.msg.user', { hasText: 'first words' });
+    await old.waitFor();
+    await page.locator('.msg.agent', { hasText: 'ONE' }).waitFor();
+    expect(await old.getByRole('button', { name: 'Edit' }).count()).toBe(0);
+    expect(await old.getByRole('button', { name: 'Resend' }).count()).toBe(0);
+    await idle(page);
+    // a search hit in the earlier version opens its fold
+    await page.getByRole('button', { name: 'Earlier version · 2 messages · Hide' }).click();
+    await old.waitFor({ state: 'detached' });
+    await page.keyboard.press('ControlOrMeta+K');
+    const find = page.getByRole('dialog', { name: 'Command bar' });
+    await find.getByRole('combobox', { name: 'Search' }).fill('first words');
+    await find.getByRole('option').filter({ hasText: ' . you' }).click();
+    await old.waitFor();
+  }, T);
+
+  it('Edit after a file changed: Put files back, then Send', async () => {
+    const { w, page, box } = await open([{ tools: [{ name: 'Write', input: { file_path: 'made.txt', content: 'by the AI\n' } }], text: 'WROTE' }, { text: 'AGAIN' }]);
+    await send(page, 'make a file');
+    await page.locator('.msg.agent', { hasText: 'WROTE' }).waitFor();
+    await page.getByRole('region', { name: 'Job card' }).waitFor();
+    await idle(page);
+    const made = path.join(w.cwd, 'made.txt');
+    expect(fs.existsSync(made)).toBe(true);
+    await page.locator('.msg.user', { hasText: 'make a file' }).getByRole('button', { name: 'Edit' }).click();
+    const bar = page.getByRole('group', { name: 'Editing an earlier message' });
+    await bar.getByText('1 file changed since then. It stays as it is.').waitFor();
+    await bar.getByRole('button', { name: 'Put files back...' }).click();
+    await page.getByRole('region', { name: 'Restore preview' }).getByRole('button', { name: 'Put files back' }).click();
+    await bar.getByText('changed since then').waitFor({ state: 'detached' });
+    expect(fs.existsSync(made)).toBe(false);
+    await box.fill('do not make it');
+    await box.press('Enter');
+    await page.locator('.msg.agent', { hasText: 'AGAIN' }).waitFor();
+    await idle(page);
+  }, T);
+
+  it('no Edit while the chat works', async () => {
+    const { page } = await open([{ text: 'LATE', hangMs: HOLD }]);
+    await send(page, 'go');
+    await page.locator('.statusbar [data-status="running"]').waitFor();
+    const mine = page.locator('.msg.user', { hasText: 'go' });
+    await mine.getByRole('button', { name: 'Copy message' }).waitFor({ state: 'attached' });
+    expect(await mine.getByRole('button', { name: 'Edit' }).count()).toBe(0);
   }, T);
 
   it('Esc in the box stops a busy turn', async () => {

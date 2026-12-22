@@ -8,12 +8,14 @@ import { FileViewer } from './FileViewer.js';
 import './files.css';
 import { RestorePreview } from './RestorePreview.js';
 import { ChangesView } from './ChangesView.js';
-import { Composer } from './Composer.js';
+import { Composer, type EditMessage } from './Composer.js';
+import { EditBar, foldsOf } from './replaced.js';
+import { inCut, liveRows } from '../../server/src/live-rows.js';
+import { knotOf, readFile } from './find.js';
 import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
-import { Feed } from './FeedView.js';
+import { Feed, pastFeed } from './FeedView.js';
 import { feed } from './feed.js';
-import { knotOf, readFile } from './find.js';
 import type { LogRow } from '@reins/server/store.js';
 import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
@@ -67,8 +69,8 @@ function FileView({ sess, file, onBack }: { sess: Sess; file: string; onBack: ()
   );
 }
 
-/** The Edit event: the text goes to the box of chat `id` only. */
-export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
+/** The Edit event: the message goes to the box of chat `id` only. */
+export const editEvent = (id: string, message: EditMessage) => new CustomEvent<EditMessage & { id: string }>(EDIT_MESSAGE, { detail: { id, ...message } });
 
 export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, files, focused = true, jump }: {
   /** The title bar's Files button (the folder's tree beside the chat). */
@@ -119,7 +121,8 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   const noMessage = !sess.rows.some((r) => r.type === 'message'); // no message yet: the start panel and the job placeholder show
   const untouched = noMessage && !sess.rows.some((r) => r.type === 'run_started'); // nothing has happened yet: the start suggestions show
   const jobs = useMemo(() => jobsOf(sess.rows), [sess.rows]);
-  const rows = useMemo(() => mergeOutput(sess.rows), [sess.rows]);
+  const rows = useMemo(() => mergeOutput(liveRows(sess.rows)), [sess.rows]);
+  const folds = useMemo(() => foldsOf(sess.rows), [sess.rows]);
   const busy = sess.status === 'running' || sess.status === 'waiting';
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
   const models = providers.find((p) => p.id === sess.engine)?.models ?? [];
@@ -200,9 +203,14 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
     openPlaybook: (file) => onOpenPlaybook?.(file),
     checkNow: (point) => { runCheckNow(sess.id, point).catch((e) => onError(e.message)); },
     // Retry posts the newest message before the failed turn again; Resend posts the one it sits on. The same body Composer sends: text, media refs, tags.
-    retry: (seq) => again(sess.rows.filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
+    retry: (seq) => again(liveRows(sess.rows).filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
     resend: (seq) => again(sess.rows.find((r) => r.type === 'message' && r.seq === seq)),
-    edit: (text) => { window.dispatchEvent(editEvent(sess.id, text)); },
+    edit: (seq) => {
+      const d = sess.rows.find((r) => r.type === 'message' && r.seq === seq)?.data as (EditMessage & { mark?: true }) | undefined;
+      if (!d) return;
+      // a message without `mark` (from before W57, a command, a template) cannot be replaced: only its text goes in the box
+      window.dispatchEvent(editEvent(sess.id, d.mark ? { text: d.text ?? '', seq, ...(d.media ? { media: d.media } : {}), ...(d.tags ? { tags: d.tags } : {}), ...(d.skills ? { skills: d.skills } : {}) } : { text: d.text ?? '' }));
+    },
   };
   function again(row?: LogRow) {
     if (!row) return;
@@ -268,8 +276,9 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   const [hit, setHit] = useState<{ seq: number }>(); // set with `open`, so its effect runs with the row already in the page
   useEffect(() => {
     if (!jump || tab !== 'chat') return;
-    const k = knotOf(f, jump.seq);
-    if (k) setOpen((o) => ({ ...o, [k.key]: true }));
+    const fold = folds.find((x) => inCut([x], jump.seq));   // a hit in an earlier version opens its fold
+    const k = knotOf(fold ? pastFeed(sess, fold.rows) : f, jump.seq);
+    if (k || fold) setOpen((o) => ({ ...o, ...(k ? { [k.key]: true } : {}), ...(fold ? { [`cut:${fold.from}`]: true } : {}) }));
     setHit({ seq: jump.seq });
   }, [jump?.n, tab]);
   useEffect(() => {
@@ -373,7 +382,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed folds={folds} pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => { if (next) setStick(false); setOpen((o) => ({ ...o, [key]: next })); }} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -393,7 +402,8 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
           {untouched && pending.length === 0 && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
           <RunStrip sess={sess} run={run} runs={runs}onPlaybook={() => onTab(lastView.current)} />
           <Composer key={sess.id} id={sess.id} focused={focused} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
-            {...(template ? { template } : {})} onTemplate={() => setTemplate(undefined)} focusAsk={focusAsk}
+            {...(template ? { template } : {})} onTemplate={setTemplate} focusAsk={focusAsk}
+            editBar={(seq, cancel) => <EditBar sess={sess} runs={runs} seq={seq} onCancel={cancel} onRestore={(point) => setRestoring({ point, to: 'before' })} />}
             onSend={(text, media) => {
               const id = ++sendId.current;
               setPending((ps) => [...ps, { id, text, media, after: sess.lastSeq, at: Date.now() }]);

@@ -3,6 +3,7 @@ import { KINDS } from './canvasKinds.js';
 import { flatSteps } from './canvas.js';
 import type { LogRow } from '@reins/server/store.js';
 import { openQuestions, type Sess } from './state.js';
+import { liveRows } from '../../server/src/live-rows.js';
 import { runRows, stepStatus, type StepMap } from './stepStatus.js';
 import { money } from './unknown.js';
 import { trackTitle } from './stepStatus.js';
@@ -190,7 +191,8 @@ export function thinkingNow(rows: LogRow[]): { seq: number; tokens: number } | u
 }
 
 export function runView(s: Sess): RunView {
-  const { rows, workflow, live } = runRows(s.rows);
+  const chat = liveRows(s.rows);   // a run in a replaced part is not the chat's run
+  const { rows, workflow, live } = runRows(chat);
   const v: RunView = {
     live, phase: 'none', steps: stepStatus(rows), current: [], went: [], open: openQuestions(s),
     cards: [], turns: 0, cost: 0, stepOf: new Map(),
@@ -230,7 +232,7 @@ export function runView(s: Sess): RunView {
   }
 
   if (closeAt >= 0) {
-    for (const r of s.rows) {
+    for (const r of chat) {
       if (r.seq <= closeAt || r.type !== 'cards_unsent' || r.runId !== undefined || !Array.isArray(data(r).cards)) continue;
       for (const text of data(r).cards as string[]) {
         const c = v.cards.find((k) => k.state === 'queued' && k.text === text);
@@ -241,7 +243,7 @@ export function runView(s: Sess): RunView {
 
   const working = s.status === 'running' || s.status === 'waiting';
   const lastSeq = rows.at(-1)?.seq ?? 0;
-  const next = s.rows.some((r) => r.seq > lastSeq && (r.type === 'message' || r.type === 'question'));
+  const next = chat.some((r) => r.seq > lastSeq && (r.type === 'message' || r.type === 'question'));
   if (!rows.length) v.phase = working ? 'busy' : 'none';
   else if (live) v.phase = s.status === 'waiting' ? 'waiting' : 'running';
   else if (working && next) v.phase = 'busy';

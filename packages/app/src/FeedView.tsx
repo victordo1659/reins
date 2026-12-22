@@ -2,15 +2,16 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
 import { Horse } from './Horse.js';
-import { isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { packRows, packWords, turnParts, workedWords, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
-import { PHASE, waitsForPerson, type RunView } from './runState.js';
+import { PHASE, runView, waitsForPerson, type RunView } from './runState.js';
 import type { Pending } from './sending.js';
-import { isFresh, type Sess } from './state.js';
+import { isFresh, mergeOutput, type Sess } from './state.js';
+import { FoldLine, type Fold } from './replaced.js';
 import { useTick } from './timeChips.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
@@ -165,8 +166,12 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,
 };
 
+/** The feed of replaced rows: no run is current, so nothing in it is live or linked to the Playbook. */
+export const pastFeed = (sess: Sess, rows: Sess['rows']): FeedData => feed(mergeOutput(rows), runView({ ...sess, rows: [], open: [], status: 'idle' }), new Set(), false);
+
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], folds = [], open, onToggle, onBlock, logRef, onScroll }: {
+  folds?: Fold[]; // what edits replaced: each is one line before the message that replaced it
   pending?: Pending[]; // messages sent that no server row shows yet: drawn dimmed as the person's own message
   sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
@@ -185,9 +190,22 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
       choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
       changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
       openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid),
-      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (text: string) => handlers.current.act.edit?.(text) },
+      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (seq: number) => handlers.current.act.edit?.(seq) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
+  const draw = (p: Piece, c: PieceProps) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c);
+  // A replaced row has no Edit, Resend or Retry; Restore on its point card stays.
+  const past = (rows: Sess['rows']) => {
+    const pf = pastFeed(sess, rows);
+    const { retry: _r, resend: _s, edit: _e, ...kept } = stable.act;
+    return pf.pieces.map((p) => draw(p, { ...c, ctx: { ...c.ctx, act: kept, card: pf.cards, asked: pf.asked } }));
+  };
+  const foldBefore = (p: Piece) => {
+    const fold = p.type === 'note' ? folds.find((x) => x.to === p.row.seq) : undefined;
+    if (!fold) return null;
+    const key = `cut:${fold.from}`;
+    return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => past(fold.rows)}</FoldLine>;
+  };
   // the one place a screen reader hears it: the working line's own status goes with the line
   const now = sess.open.length ? 'Waiting for your answer' : f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   return (
@@ -195,7 +213,7 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
       <div className="sx-nowbar"><span role="status">{now}</span></div>
       {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
-        {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
+        {f.pieces.map((p) => [foldBefore(p), draw(p, c)])}
         {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}
         {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
       </ol>
