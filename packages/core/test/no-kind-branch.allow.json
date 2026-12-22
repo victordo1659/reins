@@ -1267,8 +1267,8 @@
         "if (item.source === 'playbook') return BAD.has(run.phase);"
       ],
       "packages/app/src/RunStrip.tsx": [
-        "playbook: showStop(run, sess) ? () => { void stopSession(sess, say); } : undefined,",
-        "playbook: onPlaybook, helper: onPlaybook,"
+        "playbook: onPlaybook, helper: onPlaybook,",
+        "helper: undefined, playbook: undefined,   // the run line above has the one Stop"
       ]
     }
   },
@@ -1676,7 +1676,6 @@
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
       "packages/app/src/AgentBoard.tsx": [
-        "{r.actions.includes('halt') &&<button className=\"rlbtn stop\" aria-label=\"Stop\" title=\"Stop\" disabled={busy} onClick={onStop}><Icon name=\"stop\" /></button>}",
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
       ],
       "packages/app/src/Composer.tsx": [
