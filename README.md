@@ -120,9 +120,9 @@ A mod puts another `computer` tool in place of the one above. It runs on [Cua Dr
 
 **Telemetry and settings:** telemetry and the update check are off for the copy Reins runs, and its data is in `<home>/tools/cua-driver-home`. One file cannot be moved: `~/.cua-driver/config.json`, shared with any other Cua Driver on this computer. Reins does not change it.
 
-**What asks:** listing windows, reading a window and zooming do not ask. Opening an app and each list of steps ask once, and the card names every step. A card that says `with your real mouse and keys` takes them over while it runs; the agent asks for that when an app ignores background input. A list too long for one card (1,000 characters) is refused. Reins does not stop typing into password boxes: read the card. Text the agent types, a password too, shows on the approval card and in the chat log. A saved key is never typed, and a fenced chat with auto-approve off cannot act. A click or drag at a point in a zoomed picture is refused unless this chat made the last zoom of that app, so zoom again after another chat has zoomed it.
+**What asks:** listing windows, reading a window and zooming do not ask. Opening an app and each list of steps ask once, and the card names every step. A card that says `with your real mouse and keys` takes them over while it runs; the agent asks for that for a button that opens a dialog, or when an app ignores background input. A list too long for one card (1,000 characters) is refused. Reins does not stop typing into password boxes: read the card. Text the agent types, a password too, shows on the approval card and in the chat log. A saved key is never typed, and a fenced chat with auto-approve off cannot act. A click or drag at a point in a zoomed picture is refused unless this chat made the last zoom of that app, so zoom again after another chat has zoomed it.
 
-**Limits:** Windows x64 only. One call takes up to 20 steps and has 90 seconds; after that Reins ends the driver. Windows without a title are not listed. `computer.maxWidth` applies here too. `computer.cursor` applies the next time the driver starts.
+**Limits:** Windows x64 only. One call takes up to 20 steps. A list of steps has 30 seconds plus 3 for each step, at most 90; any other call has 90. After that Reins ends the driver. Windows without a title are not listed. `computer.maxWidth` applies here too. `computer.cursor` applies the next time the driver starts.
 
 **Stop:** the Stop button, the tray's Stop and Esc end Reins' own Cua Driver, so no later step starts. Apps it opened stay open. One click or key already on its way may still land, and a stop in the middle of a key chord may leave Ctrl, Alt or Shift down (press it once). The next call starts the driver again, and the agent has to read the window again first. After Esc the agent cannot act until you write a new message. If the Esc watch cannot start, Reins does not act.
 
@@ -132,7 +132,15 @@ A mod puts another `computer` tool in place of the one above. It runs on [Cua Dr
 
 Checked on the real 0.76.3 driver on 2026-12-22, with calls that only read: the list of windows gives each window a number for its id and its process; reading a window gives one block of text with the control tree and one PNG picture; a wrong window id comes back as an error; and the `.cua-driver` folder of another Cua Driver on that computer (Hermes') did not change.
 
-Not checked yet: sending a list of steps (`run_steps`), what reading shows of a password box, the Esc watch (`esc.ps1`, never run), and that `config.json` stays unchanged when the driver acts. Taken from reading the driver's source or from estimates: that it ignores a cancel request (the reason Stop ends it), that `--direct` keeps it from sharing a running Cua Driver, and that the agent is sent about 580 tokens for this tool.
+Also checked on 2026-12-22 with calls that act, on a test window and on DirectX info: listing, reading and zooming; a click on a button by name and a click at x,y on a 10 pixel mark; setting and typing Vietnamese letters; 20 typing steps in 3.3 seconds; a password box reads as `password` and never shows its value; an app the driver opened stays open after Stop and after the chat closes; Stop in the middle of a list of steps ends it, and the next list is refused until the window is read again; background steps never moved the mouse, and a foreground step put it back.
+
+Three limits found in that run:
+
+- A button that opens a dialog, pressed in the background, can freeze the app (a Windows Forms app did; DirectX info did not). Reading it then shows no controls, and restarting the driver does not help. Press such a button with your real mouse and keys, where it works. The agent is told this, also when the freeze happens.
+- A frozen app takes no typed text, in the background or in the foreground. A foreground click at x,y is still sent, so it can close the dialog.
+- A background click on a list item by name can mark it on screen while the app does not notice. A click at x,y works, and so does the Down key after the click by name.
+
+Not checked yet: a real press of Esc (the Esc watch ignores keys sent by a program, so only a person can test it), and that `config.json` stays unchanged when the driver acts. Taken from reading the driver's source or from estimates: that it ignores a cancel request (the reason Stop ends it), that `--direct` keeps it from sharing a running Cua Driver, and that the agent is sent about 500 tokens for this tool.
 
 ## Images, speech and transcripts
 
