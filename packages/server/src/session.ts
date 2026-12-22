@@ -45,6 +45,7 @@ import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } fro
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
 import type { BgChat, EngineHost, HostConfig, LoadedMod, RegisteredTool, ToolRunCtx } from './mods/types.js';
+import type { ChatCall, Who } from './usage-types.js';
 import type { Holds } from './holds.js';
 import type { AutoLane } from './growth-types.js';
 import type { CheckResult, PointChoice, PointRow, ProjectCheck, RestoreService, Snap } from './safety-types.js';
@@ -87,6 +88,8 @@ export type MakeEngine = (o: {
   postTool?: NonNullable<EngineHost['postTool']>;
   /** The background registry bound to this chat (`EngineHost.background`): the main engine only. */
   background?: BgChat;
+  /** W55: each call the engine counted (`EngineHost.onCall`). */
+  onCall?: NonNullable<EngineHost['onCall']>;
 }) => Engine;
 /** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
 interface ReviewKit {
@@ -107,6 +110,8 @@ const CONTINUE = '[Reins, not from the user] The model changed because the last 
 type SwitchOpts = { words?: string; fellFrom?: { provider: string; model: string; effort?: string } | null; pending?: false };
 export interface SessionDeps {
   store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;
+  /** W55: every model call of every engine this chat opens, with what it was for. None: nothing is counted. */
+  onCall?: (c: ChatCall) => void;
   /** What workflow commands run with: `shellEnvFrom(...)`, worked out when each command starts; no key and no REINS_* var. None = this process's (tests). */
   env?: () => NodeJS.ProcessEnv;
   /** How long /close and a server stop wait for the work after the stop (default: a little over what the run itself gives a command and a copy's op). Tests only. */
@@ -566,6 +571,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let openedFor: string | undefined;
   // The same for the generation of its manifest: a change of the settings on the same address retires it as well.
   let openedGen: string | undefined;
+  /** W55: the `onCall` of one engine of this chat. `sized`: its size is the chat's own; any other engine's size is left out. */
+  const callsOf = (who: () => Who, joins: boolean, sized = false): Pick<Parameters<MakeEngine>[0], 'onCall'> => (deps.onCall ? {
+    onCall: ({ used, window, ...c }) => deps.onCall!({ ...c, ...(sized ? { ...(used !== undefined ? { used } : {}), ...(window !== undefined ? { window } : {}) } : {}), chat: id, cwd, who: who(), joins }),
+  } : {});
+  /** Read as each call is made: a chat made by a schedule (the test the app uses, Rail.tsx). */
+  const ownWho = (): Who => (store.getSession(id)?.title?.startsWith('Scheduled: ') ? 'scheduled' : 'chat');
   const getEngine = () => {
     if (engine) return engine;
     const cur = store.getSession(id)!; // the model can change after the session was opened
@@ -585,6 +596,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
+      ...callsOf(ownWho, true, true),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
@@ -1152,7 +1164,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   // ponytail: the subagent runs on its block's model, else the session's; its guard refusals count in the receipt but not on its chip (run `refusal` rows are not in the session log, :43).
   /** A subagent's own engine (D): its model, its own hook server, and its text, reasoning and tools kept as engine rows with its `step` (never usage or cost: they measure the parent's context). */
-  async function openSubagent(o: SubagentOpen, kit?: ReviewKit): Promise<SubagentOpened> {
+  async function openSubagent(o: SubagentOpen, kit?: ReviewKit, calls = callsOf(() => 'step', true)): Promise<SubagentOpened> {
     await capCheck();
     const cur = store.getSession(id)!;
     // The step's `provider:model`, on its own provider; a provider that is gone, has no key or cannot take the step pauses the step with the words.
@@ -1186,6 +1198,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       } } : hookMembers()),
       // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with memory on gets the memory tools).
       ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
+      ...calls,
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, role: _ro, kind: _k, ...rest } = o;
     // A track on Reins' own loop reads its room before every call (`usdRoom`), so a re-share reopens nothing and it takes no cap for its process.
@@ -2173,7 +2186,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if ('error' in r) throw new Error(r.error);
     await allowProvider(r.provider);
     const effort = 'effort' in r ? r.effort : undefined;
-    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });
+    const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => 'chat', true) });
     const opts: OpenOptions & { native?: 'search' | 'image' } = { cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), ...(o.native ? { native: o.native } : {}), ...(o.instructions === false ? { instructions: false as const } : {}) };
     const s = await e.open(opts);
     const stop = () => { void s.interrupt().catch(() => {}); };
@@ -2378,7 +2391,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           if (deps.memory?.writes(name)) stored++;
           return callBackend(name, args, 'review');
         },
-      });
+      }, callsOf(() => 'review', false));
       if (ac.signal.aborted) return;
       const r = await child.session.turn(reviewPrompt({ skill: due.skill, memory: due.memory, memTools: [...memTools], canSave, mid, chat: transcript(store.readLog(id), redactText) }));
       answer = r.text.trim();
@@ -2440,7 +2453,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   async function learnQuiet(prompt: string, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string> {
     quietCapCheck();
     await allowProvider(on.provider);
-    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers() });
+    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => 'learn', false) });
     const s = await e.open({ cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), instructions: false, ...(on.capped ? { maxUsd } : {}) });
     const stop = () => { void s.interrupt().catch(() => {}); };
     learnAbort.signal.addEventListener('abort', stop, { once: true });
@@ -2888,7 +2901,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           step, title: t.name, policy: () => (background ? policy : withBgGuards(policy)), ...(share !== undefined ? { usdRoom: () => share } : {}),
           ...(t.model ? { model: t.model } : {}),
           ...(!t.model && mapped && (t.role ?? roleFor(roleList(), 'helpers')) ? { role: (t.role ?? roleFor(roleList(), 'helpers'))! } : {}),
-        });
+        }, undefined, callsOf(() => 'helper', !background));
         kids.add(child);
         if (stopped) throw new Error('The helpers were stopped before this one started.');
         const effort = child.role ? roleMap()[child.role]?.effort : undefined;
