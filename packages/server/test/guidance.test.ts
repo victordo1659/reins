@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
 import { startMods } from '../src/engines.js';
 import { kindOf } from '../src/mods/kinds.js';
 import type { Mods } from '../src/mods/types.js';
@@ -156,20 +157,25 @@ describe('the shipped guidance mod', () => {
     expect(text).not.toBe('');
     expect(text).not.toContain('npm test');
     expect(text).not.toContain('â€”');
-    expect(text).toContain('Do not ask the user in the chat');
+    const tool = (n: string) => AGENT_TOOL_SPECS.find((t) => t.name === n)!.description;
+    expect(tool('reins_parallel')).toContain('Do not ask the user in the chat');
     expect(text).toContain('before you change any file');
     expect(text).toContain('reins_parallel');
     expect(text.indexOf('Use `reins_helpers`')).toBeGreaterThan(-1);
     expect(text).not.toContain('load tool:reins_helpers');
     expect(text.indexOf('Use `reins_helpers`')).toBeLessThan(text.indexOf('`reins_parallel` is for'));
-    expect(text).toContain('A helper without `files` only reads');
-    expect(text).toContain('reins_run_playbook');
+    expect(tool('reins_helpers')).toContain('without it a helper only reads');    expect(text).toContain('reins_run_playbook');
     expect(text).toContain('reins_skill');
     expect(text).toContain('reins_memory');
     expect(text).toContain('without asking');
     expect(text).toContain('forget');
     expect(text).not.toMatch(/knowl/i);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8 * 1024);
+  });
+
+  it('says nothing twice: at most 2,700 characters', async () => {
+    const m = await open();
+    expect((guidanceOf(m, PROTOCOL) ?? '').length).toBeLessThanOrEqual(2700);
   });
 });
 
