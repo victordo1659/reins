@@ -1,5 +1,6 @@
 // REINS_SIZES=1 (W59): what the first request of a chat is made of, as `size ` lines of numbers and fixed words. Never a word of the person's: no
 // path, file name, item name or text. scripts/prompt-sizes.mjs prints only lines of that shape.
+import { AGENT_TOOL_SPECS } from '../agent-tools.js';
 import { SOURCES } from '../finder.js';
 import { systemPrompt, type PromptParts } from './system.js';
 import { toolSpecs } from './tools.js';
@@ -59,13 +60,14 @@ export function sizeLines(parts: PromptParts, req: ModelRequest): string[] {
   const skills = parts.skills ? skillsLines(parts.skills) : undefined;
   const pieces = 1 + (parts.workRules ? 1 : 0) + guidance.length + files.length + (parts.skills ? 1 : 0) + (parts.memory ? 1 : 0);
 
-  const loop = new Set(toolSpecs(parts.platform).map((t) => t.name));
+  // Our own names are fixed words (a tool mod may not take one, an MCP tool has a prefix); any other name can be the person's.
+  const ours = new Set([...toolSpecs(parts.platform), ...AGENT_TOOL_SPECS].map((t) => t.name));
   let other = 0;
   let allTools = 0;
-  const tools = (req.tools ?? []).map((t) => {
-    const n = JSON.stringify(t).length;
+  const tools = (req.tools ?? []).map(({ name, description, schema }) => {
+    const n = JSON.stringify({ name, description, schema }).length;   // as sent: a spec's card words are not
     allTools += n;
-    return line(`tool ${loop.has(t.name) ? t.name : ++other}`, n);
+    return line(`tool ${ours.has(name) ? name : ++other}`, n);
   });
 
   return [
