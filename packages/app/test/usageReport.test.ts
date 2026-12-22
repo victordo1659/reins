@@ -24,7 +24,9 @@ describe('sums', () => {
     expect(costText(sums({ calls: 3, cost: 12.4, noCost: 1 }))).toBe('At least $12.40');
     expect(costText(sums({ calls: 2, noCost: 2 }))).toBe('Not known');
     expect(costText(sums({ calls: 2, noCost: 1 }))).toBe('Not known');
-    expect(costText(sums({ cost: 1.5 }))).toBe('$1.5000');
+    expect(costText(sums({ cost: 1.5 }))).toBe('$1.50');
+    // two decimals from a cent up, "$0.00" only for nothing, more digits under a cent
+    expect([0.909, 5.5912, 0.01, 0.009999999999999998, 0.0042, 0.00001, 0].map((cost) => costText(sums({ cost })))).toEqual(['$0.91', '$5.59', '$0.01', '$0.01', '$0.0042', '<$0.0001', '$0.00']);
     expect(tokenText(sums({ calls: 2, input: 5000, noTokens: 1 }))).toBe('At least 5k');
     expect(tokenText(sums({ calls: 2, noTokens: 2 }))).toBe('Not known');
   });
@@ -62,6 +64,7 @@ describe('the lines under the numbers', () => {
       '13 older calls have no saved time. Their day is a guess.',
       '1 chat file could not be read, so its calls are missing.',
       'Prices checked 3 hours ago.',
+      'Replies you stopped are not in these numbers.',
       'Pictures, voice and other paid tools are not in these numbers.',
     ]);
   });
@@ -74,6 +77,6 @@ describe('the lines under the numbers', () => {
       '2 chat files could not be read, so their calls are missing.',
       'Prices checked 1 minute ago.',
     ]);
-    expect(noteLines(report(), now)).toEqual(['Pictures, voice and other paid tools are not in these numbers.']);
+    expect(noteLines(report(), now)).toEqual(['Replies you stopped are not in these numbers.', 'Pictures, voice and other paid tools are not in these numbers.']);
   });
 });

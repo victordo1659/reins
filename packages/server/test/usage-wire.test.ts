@@ -13,7 +13,7 @@ import { openStore } from '../src/store.js';
 import { createLiveCalls, unknownModel } from '../src/usage-live.js';
 import type { ChatCall, LiveCall, UsageReport } from '../src/usage-types.js';
 import { cleanupAll, fakeHome } from './cli-fake.js';
-import { repliesOf, until } from './helpers.js';
+import { FAKE_PROVIDER, repliesOf, until } from './helpers.js';
 import { askedQuestion, bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 import { usePack } from './pack-helper.js';
 
@@ -188,7 +188,56 @@ describe('GET /api/usage', () => {
   });
 });
 
+/** A catalog with one model that no mod lists, at $1000 per million tokens in and out. `asked`: the ages `refresh` was called with. */
+const CAT_MODEL = { id: 'cat-model', label: 'Cat', context: 200_000, output: 8_000, price: { input: 1000, output: 1000 } };
+function stubCatalog() {
+  const asked: Array<number | undefined> = [];
+  return { asked, catalog: { models: () => [CAT_MODEL], refresh: async (age?: number) => { asked.push(age); }, writtenAt: () => undefined, close: () => {} } };
+}
+
+describe('a model only the catalog knows', () => {
+  it('has the chat limit held between the calls of a turn', async () => {
+    const w = await bootLoop([{ tools: [READ], text: 'DONE' }], { catalog: stubCatalog().catalog, catalogKey: 'fakecat' });
+    read(w);
+    w.store.putSetting('chatCapUsd', 0.001);
+    const id = await w.session({ model: 'cat-model' });
+    await w.say(id, 'go');
+    await w.settled(id, 1, WAIT);
+    expect(w.fake.requests).toHaveLength(1);
+    expect(w.rows(id, 'engine').filter((r) => (r.data as { event?: string }).event === 'usd-stop')).toHaveLength(1);
+  });
+
+  it('a model nobody lists asks for a new price list, at most hourly, and only for a provider with a catalog key', async () => {
+    for (const [catalogKey, want] of [['fakecat', [3_600_000]], [undefined, []]] as const) {
+      const stub = stubCatalog();
+      const w = await bootLoop([{ text: 'one' }], { catalog: stub.catalog, ...(catalogKey ? { catalogKey } : {}) });
+      const id = await w.session({ model: 'nobody-lists-this' });
+      await w.say(id, 'go');
+      await w.settled(id, 1, WAIT);
+      expect(stub.asked.filter((a) => a !== undefined), String(catalogKey)).toEqual(want);
+    }
+  });
+});
+
 describe('reins run', () => {
+  it('prices a model only the catalog knows', async () => {
+    const f = await fakeHome();
+    f.fake.push(...repliesOf({ text: 'Done.' }));
+    const mod = path.join(f.dir, 'mods', FAKE_PROVIDER, 'mod.json');
+    fs.writeFileSync(mod, JSON.stringify({ ...JSON.parse(fs.readFileSync(mod, 'utf8')), catalog: 'fakecat', cacheWritePerInput: 1.25 }));
+    fs.writeFileSync(path.join(f.dir, 'models-dev-cache.json'), JSON.stringify({ fakecat: { models: { 'cat-model': { limit: { context: 200_000, output: 8_000 }, cost: { input: 1, output: 2 } } } } }));
+    const wf = path.join(f.cwd, 'wf.reins.md');
+    fs.writeFileSync(wf, ['---', 'reins: 1', 'name: counted', 'budget: { turns: 30, minutes: 30 }', 'always: []', '---', '', '## phase go', '> Say done.', ''].join('\n'));
+    const out = new PassThrough();
+    out.resume();
+    await main(['run', wf, '--yes', '--model', 'cat-model'], { stdout: out, stderr: out, stdin: new PassThrough(), env: f.env, cwd: f.cwd });
+    const store = openStore(path.join(f.dir, 'reins.db'));
+    try {
+      const { sums } = store.usageSums('2000-01-01', '2999-01-01');
+      expect(sums.map((s) => [s.model, s.noCost])).toEqual([['cat-model', 0]]);
+    } finally { store.close(); }
+  });
+
   it('its calls are in the table with no chat', async () => {
     const f = await fakeHome();
     f.fake.push(...repliesOf({ text: 'Done.' }));
@@ -207,7 +256,7 @@ describe('reins run', () => {
 });
 
 describe('which calls of a chat are which', () => {
-  function setup(o: { title?: string } = {}) {
+  function setup(o: { title?: string; priced?: () => boolean } = {}) {
     const store = openStore(':memory:');
     const cwd = tmpDir();
     const got: ChatCall[] = [];
@@ -236,7 +285,7 @@ describe('which calls of a chat are which', () => {
     };
     const background = createBackground({ log: (sid, type, data) => { store.appendLog(sid, { type, data }); }, onEnd: () => {} });
     const deps: SessionDeps = {
-      store, makeEngine, dir: tmpDir(), env: () => ({ ...process.env }), priced: () => true, background, onCall: (c) => got.push(c),
+      store, makeEngine, dir: tmpDir(), env: () => ({ ...process.env }), priced: o.priced ?? (() => true), background, onCall: (c) => got.push(c),
       agentTools: {
         repoOf: async (c) => c, preview: async () => ({ status: 200, body: {} }), start: async () => ({ status: 200, body: {} }),
         stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined,
@@ -253,13 +302,25 @@ describe('which calls of a chat are which', () => {
       await made[0]!.onApprove({ tool: 'reins_helpers', input, agent: 'reins_helpers' });
       await opens[0]!.onAgentTool!('reins_helpers', input);
     };
-    const shape = (c: ChatCall) => ({ who: c.who, joins: c.joins, sized: c.used !== undefined || c.window !== undefined, chat: c.chat, cwd: c.cwd });
-    return { s, store, cwd, got, say, helpers, shape, background };
+    const shape = (c: ChatCall) => ({ who: c.who, joins: c.joins, sized: c.used !== undefined || c.window !== undefined, chat: c.chat });
+    return { s, store, got, say, helpers, shape, background, made };
   }
+
+  it('a price that arrives after the engine opened opens it again', async () => {
+    let priced = false;
+    const w = setup({ priced: () => priced });
+    await w.say('one');
+    await w.say('two');
+    expect(w.made).toHaveLength(1);
+    priced = true;
+    await w.say('three');
+    expect(w.made).toHaveLength(2);
+    await w.s.close();
+  });
 
   it('chat, a side question, a helper in front and in the background, a review and a learning pass', async () => {
     const w = setup();
-    const of = (who: ChatCall['who'], joins: boolean, sized = false) => ({ who, joins, sized, chat: 's1', cwd: w.cwd });
+    const of = (who: ChatCall['who'], joins: boolean, sized = false) => ({ who, joins, sized, chat: 's1' });
     await w.say('set up');
     expect(w.got.map(w.shape)).toEqual([of('chat', true, true)]);
 

@@ -81,7 +81,7 @@ describe('usage backfill', () => {
     expect(at('conv0001:L2')).toEqual([T - 50 * MIN, true]);
     expect(at('conv0001:L3')).toEqual([T - 50 * MIN, false]);
     expect(at('conv0002:L1')).toEqual([T - 3 * MIN, false]);
-    expect(w.rows.get('conv0001:L1')).toMatchObject({ chat: 'chat0001', cwd: '/work/chat0001', who: 'chat', provider: 'prov', model: 'm1', input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: 0.5 });
+    expect(w.rows.get('conv0001:L1')).toMatchObject({ chat: 'chat0001', who: 'chat', provider: 'prov', model: 'm1', input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: 0.5 });
   });
 
   it('uses the time on the line, and reads no log for a file whose lines all have one', async () => {
@@ -157,6 +157,29 @@ describe('usage backfill', () => {
     expect(await w.fill()).toEqual({ done: 1, total: 1, unread: 0 });
     expect([...w.rows.keys()].sort()).toEqual([`conv0001:${T - 2}`, `conv0001:${T - 1}`, `conv0001:${T}`].sort());
     expect(w.sizes.get('conv0001')).toBe(fs.statSync(f).size);
+  });
+
+  it('a file read before is not matched against a chat log again', async () => {
+    const w = world();
+    w.chat('chat0001', 'conv0001');
+    w.row('chat0001', T - MIN, said('old'));
+    const f = w.file('conv0001', [reply('old')]);
+    await w.fill();
+    w.read.length = 0;
+    fs.appendFileSync(f, `${JSON.stringify(reply('new', usage({ at: T })))}\n`);
+    await w.fill();
+    expect(w.read).toEqual([]);
+    expect([...w.rows.keys()]).toEqual(['conv0001:L1', `conv0001:${T}`]);
+    expect(w.sizes.get('conv0001')).toBe(fs.statSync(f).size);
+  });
+
+  it('when the chats cannot be listed, the files count as unread and the count ends', async () => {
+    const w = world();
+    w.file('conv0001', [reply('a')]);
+    w.file('conv0002', [reply('b')]);
+    w.store.listSessions = () => { throw new Error('disk gone'); };
+    expect(await w.fill()).toEqual({ done: 2, total: 2, unread: 2 });
+    expect(w.logged).toHaveLength(1);
   });
 
   it('skips copied replies, keeps unknown calls as unknown, and drops damaged numbers', async () => {

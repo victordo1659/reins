@@ -91,8 +91,7 @@ export function createCatalog(o: { file: string; fetch?: typeof fetch; now?: () 
       load();
       if (!o.fetch) return;
       const age = (() => { try { return now() - fs.statSync(o.file).mtimeMs; } catch { return Infinity; } })();
-      // maxAge 0 is a person asking: no age (a file's time can be a hair in the future) and no back-off holds it.
-      if (maxAge > 0 && (age < maxAge || (failedAt !== undefined && now() - failedAt < BACKOFF_MS))) return;
+      if (age < maxAge || (failedAt !== undefined && now() - failedAt < BACKOFF_MS)) return;
       const res = await o.fetch(o.url ?? 'https://models.dev/api.json', { signal: AbortSignal.any([AbortSignal.timeout(10_000), closing.signal]) });
       if (res.status !== 200) throw new Error(`models.dev answered ${res.status}`);
       const text = await res.text();

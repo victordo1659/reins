@@ -171,6 +171,9 @@ describe.skipIf(skip)('the Usage page in the browser (W55 T8)', () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     for (const theme of ['light', 'dark']) {
       await page.evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+      // the chosen range (90) is the only raised one: [pressed, no shadow, no background]
+      await expect.poll(() => page.evaluate(`[...document.querySelectorAll('.usage-ranges button')].map((b) => { const s = getComputedStyle(b); return [b.getAttribute('aria-pressed'), s.boxShadow === 'none', s.backgroundColor === 'rgba(0, 0, 0, 0)']; })`), { message: theme })
+        .toEqual([['false', true, true], ['false', true, true], ['true', false, false]]);
       for (const width of [1440, 900]) {
         await page.setViewportSize({ width, height: 1700 });
         await page.screenshot({ path: path.join(SHOTS, `usage-${theme}-${width}.png`) });

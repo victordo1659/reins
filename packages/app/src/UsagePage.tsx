@@ -86,7 +86,7 @@ function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<
         <Card>
           <table>
             <Th names={['Who', 'Calls', 'Tokens', 'Cost']} />
-            <tbody>{report.who.map((w) => <tr key={w.who}><td>{w.label}</td><td>{w.calls}</td><td>{tokenText(w)}</td><td>{costText(w)}</td></tr>)}</tbody>
+            <tbody>{report.who.filter((w) => w.calls > 0).map((w) => <tr key={w.who}><td>{w.label}</td><td>{w.calls}</td><td>{tokenText(w)}</td><td>{costText(w)}</td></tr>)}</tbody>
           </table>
         </Card>
       </Section>
@@ -132,7 +132,7 @@ export function UsageView({ state, days, chats, now, onDays, onRetry, onOpen }: 
   const retry = <button onClick={onRetry}>Try again</button>;
   return (
     <Page title="Usage">
-      <div className="usage-ranges">{RANGES.map((d) => <button key={d} aria-pressed={days === d} onClick={() => onDays(d)}>{d} days</button>)}</div>
+      <div className="seg usage-ranges">{RANGES.map((d) => <button key={d} aria-pressed={days === d} onClick={() => onDays(d)}>{d} days</button>)}</div>
       {failed && <div className="usage-failed" role="alert"><p>{report ? 'These numbers may be old. Reins could not read the new ones.' : 'Reins could not read your usage.'}</p>{retry}</div>}
       {!report && !failed && <p className="hint">Loading…</p>}
       {filling && <p className="hint" role="status">Still counting older chats: {filling.done} of {filling.total}. The numbers will go up.</p>}

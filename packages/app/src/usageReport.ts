@@ -1,6 +1,6 @@
 // The Usage page's sums, axis, columns and words. Pure: no React, no fetch.
 import type { Sums, UsageReport } from '@reins/server/usage-types.js';
-import { money } from './unknown.js';
+import { dollars } from './unknown.js';
 import { tokens } from './usage.js';
 
 export const tokensOf = (s: Sums): number => s.input + s.output + s.cacheRead + s.cacheWrite;
@@ -15,6 +15,10 @@ export const sumOf = (rows: Sums[]): Sums => rows.reduce<Sums>((a, r) => {
 /** A token figure of `s` (all of them, or one of its parts): "At least" when a call reported none. */
 export const tokenText = (s: Sums, n = tokensOf(s)): string =>
   s.noTokens === 0 ? tokens(n) : s.noTokens >= s.calls ? 'Not known' : `At least ${tokens(n)}`;
+
+/** This page's dollars: cents, and more digits only under one cent. `money` and `brief` show more, for the pages that hold a limit or a single reply. */
+const money = (usd: number): string =>
+  usd === 0 || Number(usd.toFixed(4)) >= 0.01 ? dollars(usd, 2) : usd < 0.0001 ? '<$0.0001' : dollars(usd, 4);
 
 export const costText = (s: Sums): string =>
   s.noCost === 0 ? money(s.cost) : s.noCost >= s.calls || s.cost === 0 ? 'Not known' : `At least ${money(s.cost)}`;
@@ -88,6 +92,7 @@ export function noteLines(r: UsageReport, now: number): string[] {
     ...some(r.unsure, 'older call has no saved time. Its day is a guess.', 'older calls have no saved time. Their day is a guess.'),
     ...some(r.unread, 'chat file could not be read, so its calls are missing.', 'chat files could not be read, so their calls are missing.'),
     ...(r.catalogAt === undefined ? [] : [`Prices checked ${age(now - r.catalogAt)}.`]),
+    'Replies you stopped are not in these numbers.',
     'Pictures, voice and other paid tools are not in these numbers.',
   ];
 }

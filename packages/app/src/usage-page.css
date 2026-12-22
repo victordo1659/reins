@@ -1,9 +1,8 @@
 /* The Usage page: range buttons, totals, tables and the columns by day. The frame is the schedule page's. */
 .pp-card { padding: var(--s3) var(--s4); background: var(--side); border: 1px solid var(--line); border-radius: var(--r-card); }
 [data-theme='light'] .pp-card { background: var(--main); }
-.usage-ranges { display: flex; gap: var(--s1); }
-.usage-ranges button, .usage-failed button { height: var(--ctl-sm); padding: 0 var(--s3); }
-.usage-ranges button[aria-pressed='true'] { background: var(--sel); border-color: var(--line2); }
+.usage-ranges { align-self: flex-start; margin-left: 0; }
+.usage-failed button { height: var(--ctl-sm); padding: 0 var(--s3); }
 .usage-failed { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
 .usage-failed p { margin: 0; color: var(--bad); }
 .usage-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--s2); margin: 0; }
