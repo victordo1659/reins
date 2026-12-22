@@ -121,9 +121,20 @@ describe('FrontDoor', () => {
     expect(h).not.toContain('Open Settings');
   });
 
-  it('lists recent folders as buttons with their words', () => {
-    const h = html({ recent: [{ cwd: 'D:\\work\\shop', name: 'shop', chats: 2, words: '2 chats . yesterday' }] });
-    expect(h).toContain('Recent folders');
+  it('is made of the page parts: the sentence is the one h1 and the folder button is its main action', () => {
+    const h = html();
+    expect(h).toContain('<main class="page" aria-label="Front door">');
+    expect(h.match(/<h1>/g)).toHaveLength(1);
+    expect(h).toContain('<h1>Let the AI code without fear</h1>');
+    expect(h).toMatch(/<div class="pactions"><button[^>]*class="primary[^>]*>Open a project folder<\/button><\/div>/);
+  });
+
+  it('lists recent folders in one card, a row per folder that opens it, with its path and words', () => {
+    const h = html({ recent: [{ cwd: 'D:\\work\\shop', name: 'shop', chats: 2, words: '2 chats . yesterday' }, { cwd: 'D:\\work\\blog', name: 'blog', chats: 1, words: '1 chat . today' }] });
+    expect(h.match(/class="card list"/g)).toHaveLength(1);
+    expect(h.match(/class="lrow opens"/g)).toHaveLength(2);
+    expect(h).toContain('<h2>Recent folders</h2>');
+    expect(h).toContain('>shop</button>');
     expect(h).toContain('D:\\work\\shop');
     expect(h).toContain('2 chats . yesterday');
   });

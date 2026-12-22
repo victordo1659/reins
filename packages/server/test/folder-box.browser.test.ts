@@ -62,7 +62,7 @@ describe.skipIf(skip)('the folder path box', () => {
     await page.evaluate('location.hash = "v=start"');
     await page.reload();
     await door.waitFor();
-    await door.getByRole('region', { name: 'Recent folders' }).getByRole('button').filter({ hasText: coding }).click();
+    await door.getByRole('region', { name: 'Recent folders' }).getByRole('button', { name: 'coding', exact: true }).click();
     await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 300 });
   }, T);
 });
