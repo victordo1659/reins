@@ -60,7 +60,16 @@ type Template = { id: string; label: string };
 /** An edit in the box: the message it replaces, and what the box held before it (it comes back after Send or Cancel). */
 interface Editing { seq: number; keep: { text: string; chips: Chip[]; media: Media[]; template?: Template | undefined } }
 // An edit goes on while the box is away (another tab or chat). In memory only: a reload gives back the person's own unsent text, never a half edit.
-const edits = new Map<string, { editing: Editing; text: string; chips: Chip[]; media: Media[] }>();
+// An entry with no `editing` is the draft of an edit that was sent while the box was away.
+const edits = new Map<string, Editing['keep'] & { editing?: Editing }>();
+// The mounted box of each chat: an edit sent by a box that is gone ends the edit in the one that is there now.
+const boxes = new Map<string, (seq: number) => void>();
+function editSent(id: string, seq: number) {
+  const box = boxes.get(id);
+  if (box) return box(seq);
+  const e = edits.get(id);
+  if (e?.editing?.seq === seq) edits.set(id, e.editing.keep);
+}
 
 export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend, editBar, focused = true }: {
   /** The bar over the box while an earlier message is edited. */
@@ -132,10 +141,18 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     onTemplate?.(keep.template);
     setNotice(null);
   };
+  useEffect(() => {
+    boxes.set(id, (seq) => { if (now.current.editing?.seq === seq) endEdit(); });
+    const away = edits.get(id);
+    if (away && !away.editing && away.template) onTemplate?.(away.template);
+    return () => { boxes.delete(id); };
+  }, [id]);
   // Edit on a sent message: it replaces what is in the box
   const startEdit = useRef((_m: EditMessage) => {});
   startEdit.current = (m) => {
-    if (m.seq === undefined) { setEditing(undefined); } else {
+    // whatever is on its way would end up in the edit, or be sent as it by itself
+    if (uploading || sending || rec !== undefined || transcribing) return flash('Wait until the file, the recording or the message is done, then edit.');
+    if (m.seq === undefined) { endEdit(); } else {
       flushUnsent(id);
       setEditing({ seq: m.seq, keep: editing?.keep ?? { text, chips, media, template } });
       setChips([...(m.tags ?? []).map((t): Chip => ({ name: t.tag, kind: 'tags', ...(t.arg !== undefined ? { arg: t.arg } : {}) })), ...(m.skills ?? []).map((name): Chip => ({ name, kind: 'skills' }))]);
@@ -267,7 +284,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips), ...(editing ? { replaces: editing.seq } : {}) })
           .then(() => end?.(true), (e: unknown) => { end?.(false); throw e; });
       }
-      if (editing) return endEdit();
+      if (editing) return editSent(id, editing.seq);
       sent(body);
       setChips([]);
       setMedia([]);

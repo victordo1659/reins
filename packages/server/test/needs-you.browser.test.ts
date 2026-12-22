@@ -96,6 +96,33 @@ describe.skipIf(skip)('needs you, inside the chat (W57 T3)', () => {
     await page.context().close();
   }, T);
 
+  it('Changes or a file open over the chat: the status bar, the Inbox count and the tab still say it waits', async () => {
+    const { w, page, errors, post, rail } = await boot([{ tools: [{ name: shellToolName(process.platform), input: { command: 'node -e 0' } }], text: 'done' }]);
+    fs.writeFileSync(path.join(w.cwd, 'note.txt'), 'words\n');
+    const chat = await post('/api/sessions', { cwd: w.cwd, engine: w.engine });
+    await post(`/api/sessions/${chat.id}/message`, { text: 'go' });
+    await page.goto(w.srv.url);
+    await rail.locator('button.item', { hasText: 'Needs you' }).click();
+    await page.getByRole('region', { name: 'tool question' }).waitFor();
+    const badge = () => page.getByRole('navigation', { name: 'Views' }).locator('button', { hasText: 'Inbox' }).locator('.badge').count();
+    const front = page.locator(`#ctab-${chat.id}`);
+    await expect.poll(badge).toBe(0);
+    for (const view of ['c=folder', 'f=note.txt']) {
+      await page.evaluate(`location.hash = 's=${chat.id}&v=sessions&${view}'`);
+      await page.reload();
+      await page.getByRole('button', { name: /^Back( to chat)?$/ }).waitFor();
+      await rail.getByText('Needs you').waitFor();
+      await expect.poll(() => page.locator('.statusbar').innerText()).toMatch(/waiting for you/i);
+      await expect.poll(badge).toBe(1);
+      if (await front.count()) {
+        expect(await front.locator('.dot.waiting').count()).toBe(1);
+        expect(await front.getAttribute('title')).toContain('(waiting)');
+      }
+    }
+    expect(errors).toEqual([]);
+    await page.context().close();
+  }, T);
+
   it('a playbook at its gate: the Chat tab names the step, the Playbook tab still says it waits', async () => {
     const { w, page, errors, rail, nowStatus, saidOnce, runline } = await boot([{ on: 'Plan it.', text: 'ONE' }]);
     fs.mkdirSync(path.join(w.cwd, '.reins', 'workflows'), { recursive: true });

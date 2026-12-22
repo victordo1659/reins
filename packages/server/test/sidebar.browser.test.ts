@@ -188,12 +188,16 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
     await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
     await expect.poll(() => pinned(page)).toEqual(['Quiet one']);
     await expect.poll(() => pinned(second)).toEqual(['Quiet one']);
+    // the row moved to another list: the keyboard focus moves with it
+    const focused = () => page.evaluate('(document.activeElement?.closest("section.pinned") ? "pinned: " : "") + (document.activeElement?.matches("button.item") ? document.activeElement.querySelector(".ititle").textContent : document.activeElement?.tagName)');
+    await expect.poll(focused).toBe('pinned: Quiet one');
     expect(await page.locator('nav[aria-label="Chats"] button.item', { hasText: 'Quiet one' }).count()).toBe(1);
     await page.reload();
     await expect.poll(() => pinned(page)).toEqual(['Quiet one']);
     await item.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
     await expect.poll(() => pinned(page)).toEqual([]);
+    await expect.poll(focused).toBe('Quiet one');
     await expect.poll(() => pinned(second)).toEqual([]);
     expect(errors).toEqual([]);
   }, T);

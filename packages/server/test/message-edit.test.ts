@@ -249,6 +249,19 @@ describe('what the model is sent after an edit', () => {
     expect(JSON.stringify(messages)).toContain('first standing note');
   });
 
+  it('sends the memory text again after a restart between the edit row and its turn', async () => {
+    const { store } = fileStore();
+    const { w, id } = await chat([{ text: 'reply-one' }], { store, memory: fakeMemory().factory });
+    await turn(w, id, 'alpha-one');
+    await w.srv.close();
+    store.appendLog(id, { type: 'message', data: { role: 'user', text: 'never-ran', mark: true, replaces: seqOf(store.readLog(id), 'alpha-one') } });
+    const w2 = await bootLoop([{ text: 'reply-later' }], { store, dir: w.dir, provider: w.fake, memory: fakeMemory().factory });
+    await turn(w2, id, 'echo-later');
+    const got = sent(w.fake.requests);
+    expect(got).not.toContain('alpha-one');
+    expect(got).toContain('first standing note');
+  });
+
   it('writes the attached skills on the message row', async () => {
     const dir = tmpDir();
     fs.mkdirSync(path.join(dir, 'skills', 'tidy'), { recursive: true });
@@ -309,6 +322,19 @@ describe('a refused edit', () => {
     for (const has of ['alpha-one', 'reply-one', 'bravo-two', 'reply-two', 'charlie-three']) expect(got).toContain(has);
   });
 
+  it('refuses while a question is open: nothing is written, and the question stays', async () => {
+    const { w, id } = await chat([{ text: 'reply-one' }], { models: ['fake-model', 'other-model'] });
+    await turn(w, id, 'alpha-one');
+    w.store.putSetting('autoApprove', false);
+    w.store.putSetting('switchApprovalTokens', 1);
+    expect((await w.post(id, 'settings', { model: 'other-model' })).status).toBe(200);
+    await until(() => w.rows(id, 'question').length === 1);
+    const rows = w.rows(id).length;
+    const r = await edit(w, id, seqOf(w.rows(id), 'alpha-one'), 'delta-new');
+    expect([r.status, r.json?.error]).toEqual([409, 'Answer the open question first, then edit.']);
+    expect(w.rows(id).length).toBe(rows);
+  });
+
   it('refuses a message that another edit hid', async () => {
     const { w, id } = await chat([{ text: 'reply-one' }, { text: 'reply-new' }]);
     await turn(w, id, 'alpha-one');
@@ -362,20 +388,16 @@ setInterval(() => { if (fs.existsSync(process.argv[2])) process.exit(0); }, 50);
   });
 
   it('drops a result that waits to wake the chat and belongs to the hidden part', async () => {
-    const j = jobs();
-    const { w, id } = await chat([{ tools: [j.bg(1)], text: 'one' }, { text: 'reply-new' }, { text: 'WOKE' }], { models: ['fake-model', 'other-model'] });
-    await turn(w, id, 'alpha-one');
-    // A switch question holds the chat: the result cannot wake it yet.
-    w.store.putSetting('autoApprove', false);
-    w.store.putSetting('switchApprovalTokens', 1);
-    expect((await w.post(id, 'settings', { model: 'other-model' })).status).toBe(200);
-    await until(() => w.rows(id, 'question').some((r) => data(r).kind === 'switch'));
-    j.end(1);
-    await until(() => w.rows(id, 'bg_ended').length === 1);
-    expect((await edit(w, id, seqOf(w.rows(id), 'alpha-one'), 'delta-new')).status).toBe(200);
-    await w.settled(id, 2);
-    await sleep(500);
-    expect(wakes(w, id)).toHaveLength(0);
+    const dropped: string[][] = [];
+    const t = await bare([{ text: 'reply-one' }, { text: 'reply-new' }], () => ({ dropWakes: (_id, items) => void dropped.push(items) }));
+    const s = t.open();
+    t.say(s, 'alpha-one');
+    await t.ended(1);
+    // A job the replaced part started, whose result may still wait in the wake queue.
+    t.store.appendLog('abcdefgh-edit', { type: 'bg_started', data: { bg: 'b1', name: 'job' } });
+    t.say(s, 'delta-new', seqOf(t.rows(), 'alpha-one'));
+    await t.ended(2);
+    expect(dropped).toEqual([['b1']]);
   });
 
   it('a row that could not be written: refused, nothing stopped, and the whole chat is still sent', async () => {

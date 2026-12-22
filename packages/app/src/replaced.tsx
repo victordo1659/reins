@@ -1,5 +1,5 @@
 // W57: an edit of an earlier message, on screen: the bar over the box while editing, and the one line that stands for what an edit folded away.
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import type { PointChoice, PointRow } from '@reins/server/safety-types.js';
 import { cutsOf, inCut, liveRows, type Cut } from '../../server/src/live-rows.js';
@@ -56,7 +56,7 @@ const fileWords = (count: number | undefined) => count === undefined ? 'Files ch
   : count === 1 ? '1 file changed since then. It stays as it is.' : `${count} files changed since then. They stay as they are.`;
 
 export function EditBar({ sess, runs, seq, onCancel, onRestore }: { sess: Sess; runs: ParallelView[]; seq: number; onCancel(): void; onRestore(point: string): void }) {
-  const { files, stops, goes } = editFacts(sess, runs, seq);
+  const { files, stops, goes } = useMemo(() => editFacts(sess, runs, seq), [sess, runs, seq]);   // not again on every key press
   return (
     <div className="editbar" role="group" aria-label="Editing an earlier message">
       <div className="eb-line">

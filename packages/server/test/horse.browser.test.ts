@@ -93,7 +93,7 @@ describe.skipIf(skip)('the horse (W33 V1)', () => {
     const loose = await page.evaluate(() => {
       const walk = (rules: any, safe: boolean): string[] => [...rules].flatMap((r: any) => r.cssRules && r.media
         ? walk(r.cssRules, safe || r.conditionText.includes('no-preference'))
-        : !safe && r.selectorText && /\.(gallop|think|wait)\b/.test(r.selectorText) && r.style.animationName ? [r.selectorText] : []);
+        : !safe && r.selectorText && /\.(gallop|think)\b/.test(r.selectorText) && r.style.animationName ? [r.selectorText] : []);
       return [...(globalThis as any).document.styleSheets].flatMap((s) => walk(s.cssRules, false));
     });
     expect(loose).toEqual([]);

@@ -20,7 +20,7 @@ import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type SessionRow, type Stor
 import { KEY_IN_WORKFLOW, StreamRedactor, type Redactor } from './secrets.js';
 import { ProviderChanged } from './send.js';
 import { JobCancelled } from './job-queue.js';
-import { cutsOf, inCut } from './live-rows.js';
+import { cutsOf, inCut, liveRows } from './live-rows.js';
 import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
@@ -355,8 +355,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let opened = 0;
   let memFresh = true;
   // W57: the newest `message` row, which the engine writes beside what it saves; and an edit whose cuts no engine has read yet.
-  let lastMessage: number | undefined = store.readLog(id).filter((r) => r.type === 'message').at(-1)?.seq;
-  let recut = false;
+  const newest = store.readLog(id).filter((r) => r.type === 'message').at(-1);
+  let lastMessage: number | undefined = newest?.seq;
+  // A restart between an edit's row and its turn (no engine row after it): the first open is still that edit's, memory text included.
+  let recut = (newest?.data as { replaces?: number } | undefined)?.replaces !== undefined && !store.readLog(id, newest!.seq).some((r) => r.type === 'engine');
   // W27 (spec 3.1): the restore point of a plain message is taken in the background. The tool gate and a UserPromptSubmit hook wait for it; `jobDirty` says
   // that something which may change the folder (a tool that is not a plain read, a hook, a playbook) ran in this job, so its after-point is taken.
   /** The restore point of a plain message, taken on first ask: a message whose turn uses no tool (a chat reply) takes none. */
@@ -1986,6 +1988,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** Why the message at `seq` cannot be replaced now (W57), or undefined when it can. */
   function editRefusal(seq: number): Ack | undefined {
     if (busy) return conflict('Press Stop first, then edit.');   // never a steer card
+    if (pending.size) return conflict('Answer the open question first, then edit.');   // a helper's card would be folded away unanswered
     const rows = store.readLog(id);
     if (detachedRuns(rows).length > 0) return conflict('A run is left paused in this session. Resume or stop it before editing.');
     const r = rows.find((x) => x.seq === seq);
@@ -2641,7 +2644,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     };
     const input = lessonInput({
       flagged,
-      inUse: inUse(rows).map((i) => info(i.slice(i.indexOf(':') + 1))),
+      inUse: inUse(liveRows(rows)).map((i) => info(i.slice(i.indexOf(':') + 1))),
       skillText: skillBody,
       suggested: suggest(flagged.map((f) => f.owner).join('\n'), homeItems, new Set()).map((i) => info(i.name)),
       memory: deps.memoryFiles?.block(cwd).text ?? '',

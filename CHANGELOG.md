@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Pinned chats (W57): Pin in a chat's menu or the command bar keeps the chat at the top of the sidebar, also after a restart.
+- Settings > Appearance (W57): theme (Dark, Light, Same as Windows) and text size (Small, Normal, Big), saved in the browser.
 - Editing an earlier message (W57): the message you send instead, and the messages after it are no longer sent to the AI, also after a compression. Nothing is deleted, and what was spent still counts. Background work started by the replaced part is stopped. Messages sent before this version cannot be replaced. If you go back to an older Reins, it sends the replaced messages again and shows the cost of such a chat as unknown.
 - The computer tool can run on Cua Driver (W54, Windows x64): a new optional mod, `cua-driver`, off until you add it (Settings > Mods, or `reins mods add cua-driver`). It takes the place of the built-in `computer` tool, downloads 33 MB from GitHub (Cua Driver 0.76.3, MIT, telemetry off), reads controls by name, runs a list of steps on one card, and stops with Stop, the tray or Esc. Remove it to go back. Mod authors: `optIn` in a bundled mod's manifest, and `api.home`. See "The computer" in the README.
 - Reins learns from your corrections (W40): after a chat, a small model reads only your messages and saves what you want done differently, as a memory rule, a fix to one of your skills, or a new skill. It says so in the chat with Undo. `/learned` and the Memory page list every change Reins made to itself. On by default; turn it off or set the daily limits under Learning on the Memory page. See [What Reins learns](packages/server/src/mods/README.md#what-reins-learns).

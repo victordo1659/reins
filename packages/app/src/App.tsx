@@ -708,8 +708,10 @@ export function App() {
 
   // the chat the frame shows: none while a page or Settings is open
   const chatShown = !settings && !front && (side === 'sessions' || side === 'playbooks' || side === 'files');
+  // Changes or a file over the chat hide its question card and run line: the focused chat is not on screen then.
+  const covered = tab === 'chat' && (changed !== null || file !== null);
   // the chats on screen: the one in front in each pane. The Inbox badge counts the others.
-  const onScreen = new Set(chatShown && sess ? order(layout).map((p) => (p === layout.focus ? sess.id : layout.panes[p]!.active)) : []);
+  const onScreen = new Set(chatShown && sess ? order(layout).flatMap((p) => (p !== layout.focus ? [layout.panes[p]!.active] : covered ? [] : [sess.id])) : []);
   const needs = Object.values(st.sessions).filter((s) => !s.archived && !onScreen.has(s.id) && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
@@ -779,7 +781,7 @@ export function App() {
             return (
               <>
                 {/* the Playbook view has its own Visual / Code row, the only one */}
-                {on && tab !== 'chat' ? null : <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active}
+                {on && tab !== 'chat' ? null : <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active} covered={on && covered}
                   onSelect={select} onClose={closeTab} onDrag={drag} more={(id) => more(p, id)} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />}
                 {cur ? (
                   <Chat
@@ -803,7 +805,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>,
       )}
       </div>
-      <StatusBar onScreen={chatShown} parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
+      <StatusBar onScreen={chatShown && !covered}parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}

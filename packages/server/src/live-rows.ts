@@ -12,8 +12,16 @@ export function cutsOf(rows: readonly Row[]): Cut[] {
 
 export const inCut = (cuts: readonly Cut[], seq: number | undefined): boolean => seq !== undefined && cuts.some((c) => seq >= c.from && seq < c.to);
 
+// The app asks several times per draw of a long chat. A rows array is only ever appended to (and not after it is handed out), so the length
+// is enough to tell a changed one.
+const kept = new WeakMap<readonly Row[], { n: number; live: Row[] }>();
+
 /** The rows that are still part of the chat. */
 export function liveRows<T extends Row>(rows: T[]): T[] {
+  const had = kept.get(rows);
+  if (had?.n === rows.length) return had.live as T[];
   const cuts = cutsOf(rows);
-  return cuts.length ? rows.filter((r) => !inCut(cuts, r.seq)) : rows;
+  const live = cuts.length ? rows.filter((r) => !inCut(cuts, r.seq)) : rows;
+  kept.set(rows, { n: rows.length, live });
+  return live;
 }
