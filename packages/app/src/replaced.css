@@ -1,0 +1,8 @@
+.editbar { display: flex; flex-direction: column; gap: var(--s2);padding-bottom: var(--s2); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); color: var(--t2); }
+.eb-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); }
+.sx-fold { list-style: none; }
+.fold-line { display: block; margin: var(--s3) auto; border: 0; background: none; color: var(--t3); cursor: pointer; }
+.fold-line:hover, .fold-line:focus-visible { color: var(--t1); }
+.fold-rows { list-style: none; margin: 0; padding: 0 0 var(--s3); border-bottom: 1px dashed var(--line2); opacity: .7; }
+.fold-rows > li { position: relative; margin-top: var(--s5); }   /* the same space the live feed gives its turns */
+.fold-rows > li:first-child { margin-top: 0; }

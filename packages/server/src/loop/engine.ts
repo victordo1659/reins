@@ -191,7 +191,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     // One session owns a conversation at a time: the lock is taken before the file is read and kept until `close`.
     convo.lock();
     try {
-      loaded = convo.load(p.protocol);
+      loaded = convo.load(p.protocol, opts.cuts);
     } catch (e) {
       convo.release();
       throw e;
@@ -281,10 +281,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     if (unknownCalls > since && e instanceof Error && !(e as { paid?: unknown }).paid) Object.assign(e, { paid: { unknownCost: true } });
     return e;
   };
+  // The last mark this engine wrote: the lines that follow it belong to that message, so an edit can leave them out (W57).
+  let marked: number | undefined;
   const save = (write: () => void) => {
     if (lost || closed || convo.failed) return;
     try {
       convo.lock();
+      const message = opts.mark?.();
+      if (message !== undefined && message !== marked) {
+        convo.appendMark(message);
+        marked = message;
+      }
       write();
       kept = true;
     } catch (e) {

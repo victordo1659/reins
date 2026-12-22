@@ -96,6 +96,8 @@ export interface BgView { id: string; sessionId: string; name: string; state: 'r
 /** Close archives (the engine stops; the chat moves under Archived). A message or `unarchiveChat` brings it back. `deleteChat` is for good. */
 export const archiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/close`);
 export const unarchiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/unarchive`);
+/** Pinned chats sit at the top of the Chats list. Every open window hears of it from the stream. */
+export const pinChat = (id: string, on: boolean) => post(`/api/sessions/${encodeURIComponent(id)}/${on ? 'pin' : 'unpin'}`);
 export const deleteChat = (id: string) => del(`/api/sessions/${encodeURIComponent(id)}`);
 /** Removes a playbook file for good (no trash). */
 export const deletePlaybook = (id: string, path: string) => del(`/api/sessions/${encodeURIComponent(id)}/workflow?path=${encodeURIComponent(path)}`);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseWorkflow, type AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
+import { liveRows } from './live-rows.js';
 import { loadWorkflowText } from './run-cli.js';
 import { KEY_IN_WORKFLOW } from './secrets.js';
 import type { Skill } from './skills.js';
@@ -245,9 +246,9 @@ export function helperPrompt(t: AgentTask, i: number, n: number): string {
 const CONTEXT_CHARS = 4000;
 
 /** The chat's user messages (not Reins' own), oldest first, redacted, the newest 4,000 characters: the whole job, not only the last word. */
-export function contextOf(rows: Array<{ type: string; data: unknown }>, redact: (s: string) => string): string {
+export function contextOf(rows: Array<{ seq?: number; type: string; data: unknown }>, redact: (s: string) => string): string {
   const texts: string[] = [];
-  for (const r of rows) {
+  for (const r of liveRows(rows)) {
     const d = r.data as { role?: unknown; text?: unknown; by?: unknown } | null;
     if (r.type === 'message' && d?.role === 'user' && d.by !== 'reins' && typeof d.text === 'string') texts.push(redact(d.text));
   }

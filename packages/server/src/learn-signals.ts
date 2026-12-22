@@ -1,4 +1,5 @@
 // W40 T3 (spec 2.2): which of the owner's rows the learn pass reads, and the free signals that need no model. Pure.
+import { liveRows } from './live-rows.js';
 import type { LogRow } from './store.js';
 
 export interface Collected { n: number; owner: string; tail: string }
@@ -24,7 +25,7 @@ function ownerText(r: LogRow): string | undefined {
 export function collect(rows: LogRow[], fromSeq: number): Collected[] {
   const out: Collected[] = [];
   let tail: string | undefined;
-  for (const r of rows) {
+  for (const r of liveRows(rows)) {
     const d = data(r);
     // A cost row (empty text) is not a reply and does not hide the one before it.
     if (r.type === 'turn_ended') { if (typeof d.text === 'string' && d.text) tail = d.text.slice(-TAIL_CHARS); continue; }
@@ -39,7 +40,8 @@ export function collect(rows: LogRow[], fromSeq: number): Collected[] {
 }
 
 /** F1 (words after a Stop) and F2 (a rule phrase), one per row, oldest first. */
-export function freeSignals(rows: LogRow[], fromSeq: number): Signal[] {
+export function freeSignals(all: LogRow[], fromSeq: number): Signal[] {
+  const rows = liveRows(all);
   const found = new Map<number, Signal['signal']>();
   const collected = collect(rows, 0);
   const rule = (n: number, text: string) => { if (n > fromSeq && text.length <= RULE_CHARS && RULE.test(text)) found.set(n, 'rule'); };

@@ -47,13 +47,33 @@ function Rows({ rows, cur, pick, busy, more, fold }: { rows: Row[]; cur?: number
 }
 
 /** Chips (model, reasoning, auto-approve) come in as `bar`. `runLine`: the run line shows, so it has the Stop and the words say the run. */
-/** The text of an Edit event when it is for chat `id`, else undefined. */
-export function editText(ev: Event, id: string): string | undefined {
-  const d = (ev as CustomEvent<{ id: string; text: string }>).detail;
-  return d.id === id ? d.text : undefined;
+/** The message an Edit is about. With `seq` it is replaced (W57); without, its text only goes in the box and is sent as a new message. */
+export interface EditMessage { text: string; seq?: number; media?: Media[]; tags?: Array<{ tag: string; arg?: string }>; skills?: string[] }
+
+/** The detail of an Edit event when it is for chat `id`, else undefined. */
+export function editOf(ev: Event, id: string): EditMessage | undefined {
+  const d = (ev as CustomEvent<EditMessage & { id: string }>).detail;
+  return d.id === id ? d : undefined;
 }
 
-export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend, focused = true }: {
+type Template = { id: string; label: string };
+/** An edit in the box: the message it replaces, and what the box held before it (it comes back after Send or Cancel). */
+interface Editing { seq: number; keep: { text: string; chips: Chip[]; media: Media[]; template?: Template | undefined } }
+// An edit goes on while the box is away (another tab or chat). In memory only: a reload gives back the person's own unsent text, never a half edit.
+// An entry with no `editing` is the draft of an edit that was sent while the box was away.
+const edits = new Map<string, Editing['keep'] & { editing?: Editing }>();
+// The mounted box of each chat: an edit sent by a box that is gone ends the edit in the one that is there now.
+const boxes = new Map<string, (seq: number) => void>();
+function editSent(id: string, seq: number) {
+  const box = boxes.get(id);
+  if (box) return box(seq);
+  const e = edits.get(id);
+  if (e?.editing?.seq === seq) edits.set(id, e.editing.keep);
+}
+
+export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend, editBar, focused = true }: {
+  /** The bar over the box while an earlier message is edited. */
+  editBar?: (seq: number, cancel: () => void) => ReactNode;
   /** The focused pane's box takes the focus on mount and owns id="chat-input". */
   focused?: boolean;
   /** Called just before a message is posted (not a template, a card or a command). */
@@ -61,9 +81,10 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   /** The chat's goal (the newest `goal` row): a chip "Goal: <text>" with a clear button. */
   goal?: string;
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
-  template?: { id: string; label: string }; onTemplate?: (t: undefined) => void; placeholder?: string; focusAsk?: number }) {
-  const [text, setText] = useState(() => readUnsent(id));
-  const [chips, setChips] = useState<Chip[]>([]);
+  template?: Template; onTemplate?: (t: Template | undefined) => void; placeholder?: string; focusAsk?: number }) {
+  const [editing, setEditing] = useState(() => edits.get(id)?.editing);
+  const [text, setText] = useState(() => edits.get(id)?.text ?? readUnsent(id));
+  const [chips, setChips] = useState<Chip[]>(() => edits.get(id)?.chips ?? []);
   const [caret, setCaret] = useState(0);
   const [idx, setIdx] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -74,7 +95,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   const [open, setOpen] = useState<Set<string>>(new Set());   // groups shown whole, not cut at 5
   const [folded, setFolded] = useState<Set<string>>(new Set());   // groups folded to their head
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
-  const [media, setMedia] = useState<Media[]>([]);   // stored at once when picked; Send names them by sha
+  const [media, setMedia] = useState<Media[]>(() => edits.get(id)?.media ?? []);   // stored at once when picked; Send names them by sha
   const [files, setFiles] = useState<Array<{ key: number; name: string }>>([]);   // uploads in flight
   const uploading = files.length;
   const fileKey = useRef(0);
@@ -100,22 +121,57 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   }, []);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
   // unsent text: every change is kept for this chat; the pending write goes out when the box goes away
-  useEffect(() => { if (text) writeUnsent(id, text); else clearUnsent(id); }, [text, id]);
-  useEffect(() => () => flushUnsent(id), [id]);
-  // Edit on a sent message: its text replaces what is in the box
+  useEffect(() => { if (editing) return; if (text) writeUnsent(id, text); else clearUnsent(id); }, [text, id, editing]);
+  const now = useRef({ editing, text, chips, media });
+  now.current = { editing, text, chips, media };
+  useEffect(() => () => {
+    flushUnsent(id);
+    const { editing: e, ...box } = now.current;
+    if (e) edits.set(id, { editing: e, ...box }); else edits.delete(id);
+  }, [id]);
+  /** Ends the edit: what the box held before comes back. */
+  const endEdit = () => {
+    const keep = now.current.editing?.keep;
+    if (!keep) return;
+    setEditing(undefined);
+    setText(keep.text);
+    setCaret(keep.text.length);
+    setChips(keep.chips);
+    setMedia(keep.media);
+    onTemplate?.(keep.template);
+    setNotice(null);
+  };
   useEffect(() => {
-    const on = (ev: Event) => {
-      const t = editText(ev, id);
-      if (t === undefined) return;
-      setText(t);
-      setCaret(t.length);
-      requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(t.length, t.length); });
-    };
+    boxes.set(id, (seq) => { if (now.current.editing?.seq === seq) endEdit(); });
+    const away = edits.get(id);
+    if (away && !away.editing && away.template) onTemplate?.(away.template);
+    return () => { boxes.delete(id); };
+  }, [id]);
+  // Edit on a sent message: it replaces what is in the box
+  const startEdit = useRef((_m: EditMessage) => {});
+  startEdit.current = (m) => {
+    // whatever is on its way would end up in the edit, or be sent as it by itself
+    if (uploading || sending || rec !== undefined || transcribing) return flash('Wait until the file, the recording or the message is done, then edit.');
+    if (m.seq === undefined) { endEdit(); } else {
+      flushUnsent(id);
+      setEditing({ seq: m.seq, keep: editing?.keep ?? { text, chips, media, template } });
+      setChips([...(m.tags ?? []).map((t): Chip => ({ name: t.tag, kind: 'tags', ...(t.arg !== undefined ? { arg: t.arg } : {}) })), ...(m.skills ?? []).map((name): Chip => ({ name, kind: 'skills' }))]);
+      setMedia(m.media ?? []);
+      onTemplate?.(undefined);
+      setNotice(null);
+    }
+    setText(m.text);
+    setCaret(m.text.length);
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(m.text.length, m.text.length); });
+  };
+  useEffect(() => {
+    const on = (ev: Event) => { const m = editOf(ev, id); if (m) startEdit.current(m); };
     window.addEventListener(EDIT_MESSAGE, on);
     return () => window.removeEventListener(EDIT_MESSAGE, on);
   }, [id]);
   useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
+    if (editing) return;
     const t = takeRefill(text);
     if (t !== text) setText(t);
   });
@@ -211,7 +267,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     setSending(true);
     try {
       const opens = body.startsWith('/') ? openOf(body, (pal ?? await load())?.items ?? []) : undefined;
-      if (opens !== undefined && views[opens]) {
+      if (opens !== undefined && views[opens] && !editing) {   // in an edit the server refuses a command
         views[opens]!();
         setText('');
         return;
@@ -225,9 +281,10 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         onTemplate?.(undefined);
       } else {
         const end = onSend?.(body, media.map((m) => ({ sha: m.sha, name: m.name })));
-        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips) })
+        await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips), ...(editing ? { replaces: editing.seq } : {}) })
           .then(() => end?.(true), (e: unknown) => { end?.(false); throw e; });
       }
+      if (editing) return editSent(id, editing.seq);
       sent(body);
       setChips([]);
       setMedia([]);
@@ -281,6 +338,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
           <Rows rows={rows} cur={nav.length ? idx % nav.length : -1} pick={pick} busy={busy} more={expand} fold={fold} />
         </div>
       )}
+      {editing && editBar?.(editing.seq, () => { endEdit(); box.current?.focus(); })}
       {goal && (
         <div className="chips">
           <span className="chip tag" title={goal} style={{ display: 'inline-flex', maxWidth: '100%' }}>
@@ -343,7 +401,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         <button className="cchip" aria-label="Attach files" title={noAttach ?? 'Attach files'} disabled={locked || !!noAttach} onClick={() => pickFile.current?.click()}><Icon name="plus" /></button>
         {bar}
         <span className="grow" />
-        {busy && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
+        {busy && !editing && text.trim() && <button className="cchip" disabled={sending} onClick={() => void card('now')}>Now</button>}
         {busy && !runLine && <button className="cchip stop" title="Stop (Esc)" disabled={sending} onClick={() => void card('stop')}><Icon name="stop" />Stop</button>}
         {typeof navigator !== 'undefined' && hasMic(navigator) && (
           <button className={`cchip mic${rec !== undefined ? ' rec' : ''}`} aria-label={rec !== undefined ? 'Stop recording' : 'Record a voice message'} title={rec !== undefined ? 'Stop recording' : 'Voice input'} disabled={locked || transcribing} onClick={() => void toggleMic()}>

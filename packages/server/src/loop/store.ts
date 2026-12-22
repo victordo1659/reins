@@ -5,6 +5,7 @@
 import nodeFs from 'node:fs';
 import path from 'node:path';
 import { kindOf, SHA_RULE, type Media, type MediaKind } from '@reins/core';
+import { inCut, type Cut } from '../live-rows.js';
 import { pairUp } from './pairs.js';
 import type { Block, Extra, Msg } from './types.js';
 
@@ -71,8 +72,11 @@ export interface Conversation {
    * Reads the file (it must be there). `protocol` is the wire's now: thinking blocks and every `extra` of a line written on another one are dropped.
    * So are they for a line written by another PROVIDER (`Opts.provider`, recorded on every assistant line): the proofs and private fields of one
    * provider are sent to that provider only. A line with no provider recorded (an older file) is treated as another provider's: ownership cannot be shown.
+   * `cuts`: the log rows an edit replaced (W57). A line whose mark is inside one counts for cost and is otherwise not there, a summary too.
    */
-  load(protocol: string): Loaded;
+  load(protocol: string, cuts?: Cut[]): Loaded;
+  /** The seq of the chat's newest `message` row: every line after this one was written for that message, until the next mark. */
+  appendMark(seq: number): void;
   /** A call that may have been paid and left no reply (it failed after the provider began to answer): a usage line with no cost, so the total of the file is unknown. */
   appendUnknownSpend(model: string, at?: number): void;
   /** A call that was paid and left no reply to carry its usage (a summary that came back empty): its spend on a line of its own. */
@@ -366,7 +370,7 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
         /* already gone */
       }
     },
-    load(protocol) {
+    load(protocol, cuts = []) {
       let bytes: Buffer;
       try {
         bytes = readAll();
@@ -379,6 +383,8 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
       let msgs: Msg[] = [];
       let skipped = 0;
       let last: string | undefined;
+      // The mark the lines read now were written under; a file from before W57 has none.
+      let mark: number | undefined;
       // Accounting over EVERY line of the file, including what a summary boundary drops: the money was spent.
       let unknown = false;
       let spent = 0;
@@ -421,6 +427,10 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
           skipped++; // a torn last line, or a damaged one
           continue;
         }
+        if (isObj(line) && line.t === 'mark' && isCounter(line.seq)) {
+          mark = line.seq;
+          continue;
+        }
         if (isObj(line) && line.t === 'usage') {
           // The old format: a call's usage on a line of its own.
           const u = usageFrom(line);
@@ -453,6 +463,8 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
           if (role === 'assistant') inline++;
           account(usage);
         }
+        // Replaced by an edit: paid for above, and nothing else. Before the summary check, so a compaction made then does not count either.
+        if (inCut(cuts, mark)) continue;
         const mapped: Block[] = [];
         let boundary = false;
         for (const b of blocks as Array<Block | { type: 'summary'; text: string }>) {
@@ -487,6 +499,9 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
         ...(msg.extra ? { extra: msg.extra } : {}),
         ...(usage ? { usage: usageOut(usage) } : {}),
       });
+    },
+    appendMark(seq) {
+      write({ t: 'mark', seq });
     },
     appendUnknownSpend(model, at) {
       write({ t: 'usage', alone: true, ...usageOut({ model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...(at !== undefined ? { at } : {}) }) });

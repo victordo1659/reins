@@ -46,6 +46,10 @@ export interface AgentToolSpec {
 export interface OpenOptions {
   cwd?: string;
   sessionId?: string;
+  /** The seq of the chat's newest message row, kept in the conversation file beside what is written for it (W57). */
+  mark?: () => number | undefined;
+  /** The log rows edits replaced, as `from <= seq < to`: what was written for them is not read back. */
+  cuts?: Array<{ from: number; to: number }>;
   model?: string;
   /** This process's reasoning level, when it differs from the engine's own (a subagent block's `reasoning:`). */
   effort?: string;

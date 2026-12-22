@@ -37,7 +37,8 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
     el?.scrollIntoView({ block: 'nearest' });
     el?.focus({ preventScroll: true });
   });
-  const head = <b data-need={run.phase === 'waiting' || undefined}>{l.head}</b>;
+  // `live` is off on the Chat tab, where the question's card says it: the step's title stands in place of the words
+  const head = <b data-need={run.phase === 'waiting' || undefined}>{!live && l.asking ? l.title : l.head}</b>;
   return (
     <section className="runline" aria-label="Run" data-need={l.asking || undefined}>
       <span className="pulse" aria-hidden="true" />

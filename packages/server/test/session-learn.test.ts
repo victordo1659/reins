@@ -239,7 +239,7 @@ describe('the learn pass', () => {
     await w.s.learnNow();
     expect(w.opens.slice(1)).toMatchObject([{ maxUsd: 0.02, instructions: false, readOnly: true }, { maxUsd: 0.05, instructions: false, readOnly: true }]);
     const costs = w.rows().slice(before).filter((r) => r.type === 'turn_ended').map((r) => r.data);
-    expect(costs).toEqual([{ text: '', cost: 0.002 }, { text: '', cost: 0.002 }]);
+    expect(costs).toEqual([{ text: '', by: 'learn', cost: 0.002 }, { text: '', by: 'learn', cost: 0.002 }]);
   });
 
   it('a small model with no price gets no spend cap', async () => {

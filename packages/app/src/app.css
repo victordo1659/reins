@@ -95,6 +95,9 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s4); padding: 0 var(--s3) 0 var(--s4); color: var(--t2); font-size: var(--fs-meta); line-height: var(--lh-meta); white-space: nowrap; }
 .statusbar .it { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0; border-radius: var(--r-key); }
 .statusbar .it.bad { color: var(--bad); }
+/* W57: the long warning is cut, never the Log in button, so the page does not scroll sideways */
+.statusbar, .statusbar .it.bad, .statusbar .words { min-width: 0; }
+.statusbar .words { overflow: hidden; text-overflow: ellipsis; }
 .statusbar .problems { display: inline-flex; }
 .statusbar .problems:empty { display: none; }
 .statusbar .meter { width: 48px; height: 2px; border-radius: 1px; background: var(--line2); overflow: hidden; }

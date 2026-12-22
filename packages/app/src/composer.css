@@ -2,7 +2,7 @@
 .composer:focus-within { box-shadow: var(--hi), 0 0 0 1px var(--t3), var(--lift); }
 .composer textarea { display: block; width: 100%; height: 48px; resize: none; border: 0; border-radius: 0; outline: 0; background: none; color: var(--t1); font: 400 var(--fs-read)/var(--lh-read) var(--font); padding: 0; }
 /* one line at rest, grows with the text to 40% of the window; a browser with no field-sizing keeps the 48 px box */
-@supports (field-sizing: content) { .composer textarea { field-sizing: content; height: auto; min-height: var(--lh-read); max-height: 40vh; } }
+@supports (field-sizing: content) { .composer textarea { field-sizing: content; height: auto; min-height: var(--lh-read); max-height: calc(40vh / var(--zoom)); } }
 /* empty: one line, also when the words that say what to type are longer than the box */
 .composer textarea:placeholder-shown { height: var(--lh-read); overflow: hidden; }
 .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

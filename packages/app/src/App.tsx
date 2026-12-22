@@ -41,13 +41,14 @@ import { hitCmds, searchChats } from './find.js';
 import { CHAT_GONE, OPEN_RUN, say, SAY, type Say } from './appEvents.js';
 import { matchShortcut, useShortcut } from './shortcuts.js';
 import { ChatTabs } from './ChatTabs.js';
-import { archiveWithUndo, type MenuItem } from './ContextMenu.js';
+import { archiveWithUndo, togglePin, type MenuItem } from './ContextMenu.js';
 import { pruneUnsent } from './unsent.js';
 import { next, nth } from './tabs.js';
 import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
 import { Panes } from './Panes.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
-import { applyTheme, readTheme, type Theme } from './theme.js';
+import { applyTheme, readTheme, shownTheme, THEME_EVENT, type Theme } from './theme.js';
+import { rect } from './zoom.js';
 import { newEntry, readView, writeView } from './viewHash.js';
 import './folder-wait.css';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
@@ -103,7 +104,12 @@ export function App() {
   const [probSlot, setProbSlot] = useState<HTMLElement | null>(null); // the status bar's place for the open playbook's problem count
   const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
+  const [theme, setTheme] = useState<Theme>(() => shownTheme(readTheme(localStorage)));
+  useEffect(() => {
+    const on = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    window.addEventListener(THEME_EVENT, on);
+    return () => window.removeEventListener(THEME_EVENT, on);
+  }, []);
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
@@ -188,6 +194,7 @@ export function App() {
       flush();
       es = stream(afterOf(stRef.current));
       es.addEventListener('park', readParkNow);   // W48: the park state changed
+      es.addEventListener('chats', () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: '' })));   // W57: a pin changed, here or in another window
       es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
       es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
@@ -283,7 +290,7 @@ export function App() {
     if (saver.current?.cwd === c) saver.current.s.set(patch);
   };
 
-  // A chat was archived, unarchived or deleted (the title bar, T9, T10): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
+  // A chat was archived, unarchived or deleted (the title bar, T9, T10), or pinned (W57, no id): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
@@ -600,8 +607,9 @@ export function App() {
   const splitChat = (id: string, side: 'right' | 'bottom') => {
     const l = layoutRef.current;
     const p = paneOf(l, id);
-    const box = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`)?.getBoundingClientRect();
-    if (!p || !box) return;
+    const el = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`);
+    if (!p || !el) return;
+    const box = rect(el);
     if (side === 'right' ? box.width < 560 : box.height < 400) return say('No room for another pane here.', { calm: true });
     const n = splitAt(l, p, side, id);
     if (n === l) return;
@@ -683,13 +691,14 @@ export function App() {
   const goSide = (s: Side) => { if (s !== 'sessions' && s !== 'playbooks' && s !== 'files') { if (!leave()) return; dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   goRef.current = goSide;
-  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
+  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); };
   const commands = () => appCommands({
     sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, desktop: isDesktop(navigator.userAgent), panelOpen: panelOpen && !narrow, tabs,
     compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,
     sections: SECTIONS.map(({ id, label }) => ({ id, label })),
     newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => say(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
     stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },
+    pin: () => { if (sess) togglePin(sess); },
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
     compress: () => { if (sess) post(`/api/sessions/${sess.id}/compress`).catch((e) => say(e.message)); },
     togglePanel, closeTab: () => { if (selected) closeTab(selected); }, stepTab: (by) => go(next(tabsRef.current, selected, by)), openShortcuts: () => setKeys(true),
@@ -697,9 +706,13 @@ export function App() {
     split: (side) => { if (selected) splitChat(selected, side); }, moveTo: (n) => { if (selected) moveChat(selected, n); }, nextPane, join: joinAll,
   });
 
-  const needs = Object.values(st.sessions).filter((s) => !s.archived && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   // the chat the frame shows: none while a page or Settings is open
   const chatShown = !settings && !front && (side === 'sessions' || side === 'playbooks' || side === 'files');
+  // Changes or a file over the chat hide its question card and run line: the focused chat is not on screen then.
+  const covered = tab === 'chat' && (changed !== null || file !== null);
+  // the chats on screen: the one in front in each pane. The Inbox badge counts the others.
+  const onScreen = new Set(chatShown && sess ? order(layout).flatMap((p) => (p !== layout.focus ? [layout.panes[p]!.active] : covered ? [] : [sess.id])) : []);
+  const needs = Object.values(st.sessions).filter((s) => !s.archived && !onScreen.has(s.id) && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
   // only Playbooks and Files keep a list inside the frame
@@ -768,7 +781,7 @@ export function App() {
             return (
               <>
                 {/* the Playbook view has its own Visual / Code row, the only one */}
-                {on && tab !== 'chat' ? null : <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active}
+                {on && tab !== 'chat' ? null : <ChatTabs name={order(layout).length > 1 ? `Open chats, pane ${n}` : 'Open chats'} list={pane.tabs} sessions={st.sessions} selected={on ? selected : pane.active} covered={on && covered}
                   onSelect={select} onClose={closeTab} onDrag={drag} more={(id) => more(p, id)} onCloseOthers={(keep) => { if (keep === selected || select(keep)) keepOnly(keep); }} />}
                 {cur ? (
                   <Chat
@@ -792,7 +805,7 @@ export function App() {
         <main className="chat empty"><p className="hint">Select a chat.</p></main>,
       )}
       </div>
-      <StatusBar parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
+      <StatusBar onScreen={chatShown && !covered}parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />
       {bar && <CommandBox items={commands()} find={find} onClose={() => setBar(null)} onDrag={(id, e) => dragRef.current?.(id, e)} />}
       {keys && <KeysDialog onClose={() => setKeys(false)} />}
       {choosing !== null && choosing === side && <p className="toast calm" role="status">{late && front ? 'Not seeing the folder window? Type the path in the box.' : 'A folder window opened on your computer. Choose your project folder there.'}</p>}

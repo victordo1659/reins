@@ -5,7 +5,7 @@
 /* "Running in this chat" (RunStrip.tsx): one line above the text box, as wide as it. */
 section.strip { position: relative; width: min(var(--w-chat), calc(100% - 2 * var(--s5))); margin: 0 auto var(--s2); flex: none; }   /* `.side.strip` is the narrow sidebar */
 section.strip ul { display: flex; gap: var(--s2); margin: 0; padding: 0; list-style: none; min-width: 0; }
-section.strip ul.all { flex-wrap: wrap; max-height: 30vh; overflow: auto; }
+section.strip ul.all { flex-wrap: wrap; max-height: calc(30vh / var(--zoom)); overflow: auto; }
 section.strip li { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 240px; }
 section.strip li:has(.strip-more) { flex: none; }
 .strip-chip { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--raised); }
@@ -20,7 +20,7 @@ section.strip li:has(.strip-more) { flex: none; }
 .strip-stop { color: var(--bad); padding: 0 var(--s2); }
 .strip-more { color: var(--t2); padding: 0 var(--s2); }
 .pop.strip-log { position: absolute; bottom: 100%; left: 0; right: 0; width: auto; margin-bottom: var(--s1); z-index: 6; }
-.strip-log pre { margin: 0 0 var(--s2); max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t2); }
+.strip-log pre { margin: 0 0 var(--s2); max-height: calc(40vh / var(--zoom)); overflow: auto; white-space: pre-wrap; word-break: break-word; font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t2); }
 
 /* Attachments (W25): the chips in the composer. Colours from tokens only. */
 .mchip { display: inline-flex; align-items: center; gap: 4px; }

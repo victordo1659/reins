@@ -1,4 +1,5 @@
 import type { LogRow } from '@reins/server/store.js';
+import { liveRows } from '../../server/src/live-rows.js';
 
 export interface Usage { model: string; used: number; window?: number; stale: boolean; compressed?: true; unknown?: true } // unknown: the reply gave no figure, `used` means nothing; compressed: `used` is the provider's figure after a compaction, a lower bound
 
@@ -6,7 +7,8 @@ export interface Usage { model: string; used: number; window?: number; stale: bo
  * The newest `usage` engine row. ponytail: the stale rule copies the server's contextSize (settings.ts), which treats a compaction as
  * unknown; the app shows its after-figure as a lower bound instead. The app imports server code as types only, so change both together.
  */
-export function usageOf(rows: LogRow[]): Usage | undefined {
+export function usageOf(all: LogRow[]): Usage | undefined {
+  const rows = liveRows(all);
   let stale = false;
   let after: number | undefined;
   let compacted = false; // a compaction met before any usage

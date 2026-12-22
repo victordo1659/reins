@@ -17,6 +17,8 @@ export interface SessionRow {
   engineSessionId?: string; createdAt: number; updatedAt: number;
   /** When the person archived the chat (the Close action); a new message or Unarchive clears it. */
   archivedAt?: number;
+  /** When the person pinned the chat; Unpin clears it. */
+  pinnedAt?: number;
 }
 export interface LogRow { sessionId: string; seq: number; ts: number; runId?: string; type: string; data: unknown }
 export interface ParallelTask { name: string; sessionId: string }
@@ -62,6 +64,7 @@ const toSession = (r: any): SessionRow => ({
   ...(r.engine_session_id != null ? { engineSessionId: r.engine_session_id } : {}),
   createdAt: r.created_at, updatedAt: r.updated_at,
   ...(r.archived_at != null ? { archivedAt: r.archived_at } : {}),
+  ...(r.pinned_at != null ? { pinnedAt: r.pinned_at } : {}),
 });
 
 const toLog = (r: any): LogRow => ({
@@ -324,7 +327,7 @@ export function openStore(file: string) {
   }
   // W6: the automatic-memory columns (a database made before W6 has none).
   const hasCol = (table: string, col: string) => (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
-  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text'], ['sessions', 'archived_at', 'integer']]) {
+  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text'], ['sessions', 'archived_at', 'integer'], ['sessions', 'pinned_at', 'integer']]) {
     if (!hasCol(table, col)) db.exec(`alter table ${table} add column "${col}" ${type}`);
   }
   const insRun = db.prepare('insert into runs (id, workflow_path, cwd, created_at) values (?, ?, ?, ?)');
@@ -437,6 +440,10 @@ export function openStore(file: string) {
     /** W42: `at` archives the chat, `null` brings it back. Does not touch `updated_at`. */
     setArchived(id: string, at: number | null) {
       db.prepare('update sessions set archived_at = ? where id = ?').run(at, id);
+    },
+    /** W57: `at` pins the chat, `null` unpins it. Does not touch `updated_at`. */
+    setPinned(id: string, at: number | null) {
+      db.prepare('update sessions set pinned_at = ? where id = ?').run(at, id);
     },
     /**
      * W42: remove a chat for good, in one transaction: its `sessions` row, its `session_log` rows and its `auto_seen` marks.

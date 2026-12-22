@@ -1,4 +1,7 @@
 .ssearch { width: 100%; }
+.lookrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); }
+.lookrow .seg { margin-left: 0; }
+.lookrow + .lookrow { margin-top: var(--s3); }
 /* Details and More: a chevron row between hairlines. Two in a row share one line (the negative margin takes back the parent's --s3 gap). */
 .sdetails, .smore { border-block: 1px solid var(--line); }
 :is(.sdetails, .smore) + :is(.sdetails, .smore), .mset:has(> :is(.sdetails, .smore):last-child) + .sdetails { border-top: 0; margin-top: calc(-1 * var(--s3)); }

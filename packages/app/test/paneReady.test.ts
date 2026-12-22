@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
 import { initial, reduce } from '../src/state.js';
-import { Composer, editText } from '../src/Composer.js';
+import { Composer, editOf } from '../src/Composer.js';
 import { editEvent } from '../src/Chat.js';
 import { ChatTabs } from '../src/ChatTabs.js';
 
@@ -23,14 +23,14 @@ describe('Chat and tabs ready for panes', () => {
     expect(html).toContain('aria-label="Open chats, pane 2"');
     expect(html).not.toContain('aria-label="Open chats"');
   });
-  it('the Edit detail carries the chat id, and a box takes only its own', () => {
-    const ev = editEvent('a', 'hello');
-    expect(ev.detail).toEqual({ id: 'a', text: 'hello' });
+  it('the Edit detail carries the chat id and the seq, and a box takes only its own', () => {
+    const ev = editEvent('a', { text: 'hello', seq: 7 });
+    expect(ev.detail).toEqual({ id: 'a', text: 'hello', seq: 7 });
     const bus = new EventTarget();
-    let got: string | undefined = 'unset';
-    bus.addEventListener(ev.type, (e) => { got = editText(e, 'b'); });
+    let got: unknown = 'unset';
+    bus.addEventListener(ev.type, (e) => { got = editOf(e, 'b'); });
     bus.dispatchEvent(ev);
     expect(got).toBeUndefined();
-    expect(editText(ev, 'a')).toBe('hello');
+    expect(editOf(ev, 'a')).toMatchObject({ text: 'hello', seq: 7 });
   });
 });

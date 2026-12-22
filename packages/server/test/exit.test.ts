@@ -79,7 +79,7 @@ describe('Phase 3b exit test (spec 3b.8)', () => {
     const refusal = engineRows(w, id).find((e) => e.type === 'refusal');
     expect(refusal?.reason).toContain('read-only');
     expect(fs.readFileSync(path.join(w.cwd, 'upload.mjs'), 'utf8')).toBe('old');
-    expect(w.rows(id, 'message')[0]!.data).toEqual({ role: 'user', text: 'edit upload.mjs', tags: [{ tag: 'read-only' }] });
+    expect(w.rows(id, 'message')[0]!.data).toEqual({ role: 'user', text: 'edit upload.mjs', tags: [{ tag: 'read-only' }], mark: true });
   }, T);
 
   it('4. #guard migrations/** blocks a migrations edit', async () => {

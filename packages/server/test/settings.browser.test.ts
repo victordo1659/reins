@@ -23,8 +23,8 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 240_000;
 const W = 15_000;
-const SECTION_LABELS = ['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps'];
-const SECTION_IDS = ['providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps'];
+const SECTION_LABELS = ['Appearance', 'Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps'];
+const SECTION_IDS = ['look', 'providers','roles', 'safety', 'rules', 'memory', 'voice', 'apps'];
 
 describe.skipIf(skip)('Settings page (W9)', () => {
   const opened: Array<() => Promise<unknown> | unknown> = [];

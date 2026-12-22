@@ -44,6 +44,7 @@ describe.skipIf(skip)('composer look (W50)', () => {
     const box = page.getByRole('textbox', { name: 'Message' });
     await box.waitFor();
     const idleH = (await page.locator('.composer').boundingBox())!.height;
+    await page.getByRole('switch', { name: 'Auto-approve' }).check();   // a turn held on a question has no working line (W57 T3)
     await box.fill('hello there');
     await box.press('Enter');
     await page.locator('.msg.user', { hasText: 'hello there' }).first().waitFor({ timeout: 300 });
