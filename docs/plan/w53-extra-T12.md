@@ -13,3 +13,9 @@ Seen by the lead on the shots of Agents, Memory and Settings > Memory (docs/plan
 - Memory: "Memory is off for this server." is a dead end. Add a button that opens Settings > Memory.
 - Settings > Memory: "Remember and recall for me" lies loose while Learning is in a card, and its "Off" is at the far edge. Same card for both, and no second word for the state of a checkbox.
 - `.pagehead` in `app.css` is unused: delete it.
+Seen by the lead on the shots of the chat (docs/plan/w53-shots/t10):
+- The small head line of a turn shows "$0.0000", and the fold line "$0.0001". Same money function as everywhere: "<$0.001", and nothing for 0.
+- "Suggested: playbook:upload-retry." shows an inside name. Say "Suggested playbook: upload-retry".
+- The `chat-waiting` step of `look-shots` shows a chat that waits for nothing ("Publish the package"). Open the chat that has the question.
+- The old background chip styles in `app.css` are unused since T10: delete them.
+- Do not commit or keep changed files in docs/plan/w50-shots (some browser tests rewrite them): put back only those files with `git checkout HEAD -- docs/plan/w50-shots`, which is allowed here.
