@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { BEAT_MS, hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, type EngineProbe, type Media, type Workflow } from '@reins/core';
+import { BEAT_MS, hasHiddenChars, parseWorkflow, printWorkflow, SHA_RULE, watchRow, type EngineProbe, type Media, type Workflow } from '@reins/core';
 import { sameToken } from './token.js';
 import { bootTime, releaseLock, runningLock, staleLock, takeLock } from './lock.js';
 import { saveLast } from './park-address.js';
@@ -2424,6 +2424,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     stop: (id) => { sessions.get(id)?.card('', 'stop'); },
     release: (id) => { sessions.get(id)?.settings({ chatAuto: null }); },
     note: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'note', data: { text: redact(text) } })); },
+    watch: (id, text) => { if (sessions.has(id)) deps.onRow?.(o.store.appendLog(id, { type: 'watch', data: watchRow('died', 'job', 'Scheduled job', redact(text)) as unknown as Record<string, unknown> })); },
   };
 
   // W39 D1: a channel mod's host. It gives the mod the chats as the app has them, through the app's own actions; no member names a folder of the mod's own.
