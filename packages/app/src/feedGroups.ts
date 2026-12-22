@@ -5,7 +5,7 @@ import { showText } from '../../core/src/display.js';
 import { duration } from './elapsed.js';
 import { STATE_OF, type Knot } from './feed.js';
 import type { Call, Sess } from './state.js';
-import { money } from './unknown.js';
+import { brief } from './unknown.js';
 
 type Data = Record<string, any>;
 const data = (r: LogRow) => (r.data ?? {}) as Data;
@@ -119,7 +119,7 @@ export function workedWords(k: Knot, p: TurnParts): string {
   return [
     `Worked for ${duration(Math.max(0, (k.end ?? k.start) - k.start))}`,
     count(p.steps, 'step', 'steps'),
-    ...(k.cost > 0 ? [money(k.cost)] : []),
+    ...(k.cost > 0 ? [brief(k.cost)] : []),
     ...(p.failed ? [`${p.failed} failed`] : []),
   ].join(', ');
 }

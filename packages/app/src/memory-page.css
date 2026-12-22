@@ -13,7 +13,6 @@
 .memp-live:empty { position: absolute; }   /* no gap of its own, and still there to be read out */
 
 .memp-kind, .memp-tag { display: inline-block; margin-right: var(--s3); }
-.memp-title { flex: 1; color: var(--t1); }
 .memp-tag { color: var(--t2); font-size: var(--fs-meta); line-height: var(--lh-meta); border: 1px solid var(--line2); border-radius: var(--r-key); padding: 0 6px; }
 
 /* One open note. */

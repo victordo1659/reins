@@ -71,7 +71,7 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     // 1. the three kinds show, with elapsed time and cost
     await chatRow.waitFor();
     expect(await chatRow.innerText()).toMatch(/working \d+(s|m)/);
-    expect(await chatRow.innerText()).toMatch(/\$\d/);
+    expect(await chatRow.innerText()).not.toContain('$0.00');   // a turn that has not ended has spent nothing to show
     await bgRow.waitFor();
     expect(await bgRow.innerText()).toMatch(/running \d+(s|m)/);
     await holdRow.waitFor();

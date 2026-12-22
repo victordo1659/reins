@@ -221,9 +221,6 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
   @keyframes sx-wire { to { stroke-dashoffset: -11; } }
 }
 .sx-links .sx-went > path:first-child, .sx-links path.sx-went { stroke-width: 3; }
-.blk.mark-error { outline: 2px solid var(--bad); outline-offset: 1px; }
-.blk.mark-warning { outline: none; }
-.sx-blk.mark-warning > .sx-row::after, .sx-c.mark-warning > .sx-chead > .sx-row::after { content: '⚠'; font-size: var(--fs-meta); color: inherit; }
 .blk:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .always { display: grid; gap: 2px; color: var(--t2); }
 .always textarea { resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); }

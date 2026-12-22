@@ -244,7 +244,7 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await openSettings();
     await mem.getByRole('checkbox', { name: 'Remember and recall for me' }).uncheck();
     await vi.waitFor(async () => expect((await view()).on).toBe(false));
-    await mem.getByText('Off', { exact: true }).waitFor();
+    await expect.poll(() => mem.getByRole('checkbox', { name: 'Remember and recall for me' }).isChecked()).toBe(false);
     expect(await mem.getByRole('group', { name: 'Memory files', exact: true }).count()).toBe(0);   // the group is drawn only while memory is on
     expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
   }, T);

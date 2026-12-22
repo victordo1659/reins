@@ -268,7 +268,7 @@ describe.skipIf(skip)('the Mods page', () => {
     expect(w.errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
   }, T);
 
-  it('rows of an unknown kind or an unreadable file sit last in the list, with their problems and Remove in the detail', async () => {
+  it('rows of an unknown kind or an unreadable file are yours, so they come first, with their problems and Remove in the detail', async () => {
     const w = await world((dir) => {
       fs.mkdirSync(path.join(dir, 'mods', 'broken'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'mods', 'broken', 'mod.json'), '{ this is not json');
@@ -283,8 +283,7 @@ describe.skipIf(skip)('the Mods page', () => {
     await w.page.getByRole('option', { name: 'Reins itself' }).click();   // a kind the list does not know sits in the last group
     await rowIn(addons, 'broken').waitFor();
     const items = addons.locator('li.lrow');
-    const n = await items.count();
-    expect([await items.nth(n - 1).getAttribute('data-id'), await items.nth(n - 2).getAttribute('data-id')].sort()).toEqual(['broken', 'oddkind']);   // a kind the list does not know goes last
+    expect([await items.nth(0).getAttribute('data-id'), await items.nth(1).getAttribute('data-id')].sort()).toEqual(['broken', 'oddkind']);   // added by the person
     for (const id of ['broken', 'oddkind']) {
       await rowIn(addons, id).getByText('Has a problem', { exact: true }).waitFor();
       await openRow(addons, id);

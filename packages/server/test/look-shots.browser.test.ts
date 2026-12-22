@@ -37,8 +37,8 @@ describe.skipIf(skip)('look shots (W53)', () => {
       { tools: [sh(wait, { background: true })], text: 'The dev server is up.' },
       { tools: [{ name: 'Read', input: { file_path: 'upload.mjs' } }, sh('echo tests passed')], text: answer },
       { text: 'Checked: nothing changed since yesterday.' },
-      { tools: [sh(wait)], text: 'done' },
-      { tools: [sh('npm publish')], text: 'published' },
+      // one reply each: the watcher never comes back, so the next one is the waiting chat's
+      { tools: [sh(wait), sh('npm publish')], text: 'published' },
     ], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => '' } });
     close = w.close;
     fs.writeFileSync(path.join(w.cwd, 'upload.mjs'), 'export const send = async () => {};\n');
@@ -56,6 +56,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
     const say = (id: string, text: string) => api('POST', `/api/sessions/${id}/message`, { text });
 
     w.store.putSetting('autoApprove', true);
+    w.store.putSetting('learn.on', false);   // the review after a chat would eat a scripted reply
     const server = await session();
     await say(server, 'Start the dev server');
     await ended(server);
@@ -73,7 +74,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
     w.store.putSetting('autoApprove', false);
     const waiting = await session();
     await say(waiting, 'Publish the package');
-    await new Promise((r) => setTimeout(r, 2000));
+    await until(() => w.store.readLog(waiting).some((r) => r.type === 'question'), 30_000);
 
     browser = await chromium.launch();
     const missed: string[] = [];
@@ -108,7 +109,13 @@ describe.skipIf(skip)('look shots (W53)', () => {
           await log.locator('.msg.user').first().waitFor();
         };
         await step('front-door', () => home());
-        for (const [name, id] of [['chat-finished', finished], ['chat-working', working], ['chat-waiting', waiting]] as const) await step(name, () => chat(id));
+        for (const [name, id] of [['chat-finished', finished], ['chat-working', working]] as const) await step(name, () => chat(id));
+        // the chat that has the question, whichever of the runs it went to
+        await step('chat-waiting', async () => {
+          await home();
+          await page.getByRole('navigation', { name: 'Chats' }).locator('button.item', { hasText: 'Needs you' }).first().click();
+          await page.getByRole('button', { name: 'Allow', exact: true }).waitFor();
+        });
         await step('inbox', async () => {
           await home();
           if (!await page.getByRole('button', { name: /^Inbox/ }).count()) throw new Error('there is no Inbox yet');
@@ -118,8 +125,10 @@ describe.skipIf(skip)('look shots (W53)', () => {
         for (const name of ['Agents', 'Running', 'Memory', 'Schedule', 'Mods']) {
           await step(name.toLowerCase(), async () => { await home(`s=${finished}`); await (name === 'Running' ? openRunning(page) : view(name)); await page.waitForTimeout(1500); });
         }
-        await step('schedule-form', async () => { await home(`s=${finished}`); await view('Schedule'); await page.getByRole('button', { name: 'Edit', exact: true }).first().click(); });
-        await step('mods-detail', async () => { await home(`s=${finished}`); await view('Mods'); await page.locator('.mpick').first().click(); });
+        const job = async () => { await home(`s=${finished}`); await view('Schedule'); await page.getByRole('main', { name: 'Schedule' }).locator('.ropen').first().click(); };
+        await step('schedule-detail', job);
+        await step('schedule-form', async () => { await job(); await page.getByRole('button', { name: 'Edit', exact: true }).click(); });
+        await step('mods-detail', async () => { await home(`s=${finished}`); await view('Mods'); await page.getByRole('main', { name: 'Mods' }).locator('li.lrow .ropen').first().click(); });
         await step('settings', async () => { await home(`s=${finished}`); await view('Settings'); await page.waitForTimeout(1000); });
         for (const name of ['Safety', 'Rules', 'Memory']) {
           await step(`settings-${name.toLowerCase()}`, async () => {

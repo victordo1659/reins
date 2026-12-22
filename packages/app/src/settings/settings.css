@@ -7,15 +7,14 @@
 .sdetails > summary::-webkit-details-marker, .smore > summary::-webkit-details-marker { display: none; }
 .sdetails > summary::before, .smore > summary::before { content: ''; width: 6px; height: 6px; margin: 0 4px; border: solid var(--t3); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform var(--fast) var(--ease); }
 .sdetails[open] > summary::before, .smore[open] > summary::before { transform: rotate(45deg); }
-.sgroup > summary, .sprog > summary { cursor: pointer; padding: 4px 0; }
-.sgroup, .sprog { margin-top: 8px; }
+.sprog > summary { cursor: pointer; padding: 4px 0; }
+.sprog { margin-top: 8px; }
 /* "Saved." sits at the right of the title and takes no line of its own. */
 .mset { position: relative; }
 .ssaved { position: absolute; top: var(--s1); right: 0; margin: 0; }
 .sdetails .ssaved { position: static; }   /* inside Speech and Discord: next to their own field, not at the top of the Mods section */
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
-.sgroup > .plist { margin-top: 4px; }
 /* Rules page: a plain list, one rule a line that wraps; the forms are a column. */
 .rules-list { list-style: none; margin: 0; padding: 0; }
 .rules-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }

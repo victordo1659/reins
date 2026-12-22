@@ -85,23 +85,20 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     expect(await detail.getByRole('button', { name: /^(Remove|Edit|Trust|Test connection)/ }).count()).toBe(0);
     await back();
 
-    // 2. remove the provider that needs it (a mod of the user's own: its files go); now the protocol can go: it asks first, Keep changes nothing,
-    // the confirm removes it and its detail turns into an Add, which brings it back
+    // 2. remove the provider that needs it (a mod of the user's own: its files go); now the protocol's switch is free: off, and on again
     await pick('shown');
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove shown' }).click();
     await other('shown').waitFor({ state: 'detached' });
     expect(fs.existsSync(path.join(dir, 'mods', 'shown'))).toBe(false);
     await pick('openai-chat');
-    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
-    const sure = detail.getByRole('alert');
-    await sure.getByText('Add it back any time from Mods.', { exact: false }).waitFor();
-    await sure.getByRole('button', { name: 'Keep' }).click();
-    await sure.waitFor({ state: 'detached' });
-    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
-    await sure.getByRole('button', { name: 'Remove Chat completions' }).click();
-    await detail.getByRole('button', { name: 'Add', exact: true }).click();
-    await detail.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+    const sw = main.getByRole('switch', { name: 'Chat completions' });
+    await expect.poll(() => sw.isDisabled()).toBe(false);
+    expect(await detail.getByRole('button', { name: /^(Remove|Add)$/ }).count()).toBe(0);   // a built-in has the switch, and only that
+    await sw.click();
+    await expect.poll(() => sw.isChecked()).toBe(false);
+    await sw.click();
+    await expect.poll(() => sw.isChecked()).toBe(true);
     await back();
     expect(await chat.getByRole('switch').isChecked()).toBe(true);
     await quiet('openai-chat');

@@ -45,23 +45,24 @@ describe('ModStore (the Marketplace list)', () => {
     expect(out).not.toContain('<nav');
     expect(out).not.toContain('<aside');
   });
-  it('the detail of an installed mod: Back, the big tile, what it is, and one Remove', () => {
-    const out = page(mods(), 'one');
-    expect(out).toContain('>Back<');
-    expect(out).toContain('<h1>One</h1>');
-    const pane = out.slice(out.indexOf('<aside'));
-    expect(pane).toContain('Providers · Ships with Reins');
-    expect(pane).toContain('class="tile big logo"');
-    expect(pane.match(/>Remove</g)).toHaveLength(1);
-    expect(pane).not.toContain('>Add<');
-    expect(out).not.toContain('class="lrow');
+  it('the detail of a built-in mod: Back, the big tile, what it is, the switch and neither Remove nor Add', () => {
+    for (const [id, name, on] of [['one', 'One', true], ['gone', 'Gone', false]] as const) {
+      const out = page(mods(), id);
+      expect(out).toContain('>Back<');
+      expect(out).toContain(`<h1>${name}</h1>`);
+      const pane = out.slice(out.indexOf('<aside'));
+      expect(pane).toContain('Providers · Ships with Reins');
+      expect(out.match(/role="switch"/g)).toHaveLength(1);
+      expect(/role="switch"[^>]*checked/.test(out)).toBe(on);
+      expect(out).not.toContain('>Remove<');
+      expect(out).not.toContain('>Add<');
+      expect(out).not.toContain('class="lrow');
+    }
+    expect(page(mods(), 'one')).toContain('class="tile big logo"');
   });
-  it('the detail of a removed mod or a catalog mod has Add and no Remove; a catalog mod shows its address and key', () => {
-    const gone = page(mods(), 'gone');
-    const goneBox = gone.slice(gone.indexOf('<aside'));
-    expect(goneBox).toContain('>Add<');
-    expect(goneBox).not.toContain('>Remove<');
+  it('the detail of a catalog mod has Add and no Remove or switch, and shows its address and key', () => {
     const cat = page(mods(), 'a');
+    expect(cat).not.toContain('role="switch"');
     const box = cat.slice(cat.indexOf('<aside'));
     expect(box).toContain('>Add<');
     expect(box).toContain('h.test');

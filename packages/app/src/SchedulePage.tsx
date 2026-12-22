@@ -7,6 +7,8 @@ import { Dropdown } from './Dropdown.js';
 import { OptionPicker } from './OptionPicker.js';
 import type { Provider } from './Chat.js';
 import { modelGroups } from './usage.js';
+import { whenWords } from './elapsed.js';
+import { spentWords } from './unknown.js';
 import { Card, Empty, ListRow, Page, PageHeader } from './parts.js';
 import { ScheduleJob } from './ScheduleJob.js';
 import './schedule-page.css';
@@ -18,7 +20,6 @@ export type CronList = { jobs: CronJob[]; tray: boolean; autoApprove: boolean };
 type Delivery = { id: string; label: string };
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const when = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const say = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -45,16 +46,23 @@ export const took =(r: Run): string => {
 
 const DAYS: Record<string, string> = { '*': '', '1-5': ' on weekdays', '0,6': ' on weekends', '6,0': ' on weekends', '0': ' on Sundays', '7': ' on Sundays', '1': ' on Mondays', '2': ' on Tuesdays', '3': ' on Wednesdays', '4': ' on Thursdays', '5': ' on Fridays', '6': ' on Saturdays' };
 
-/** "every 30 minutes", "at 09:00 on weekdays"; a line it does not know stays as typed. */
+/** "Every week", "Every 5 hours": whole days and weeks are said as such. */
+function everyWords(n: number, unit: string): string {
+  const hours = unit === 'h' ? n : unit === 'd' ? n * 24 : 0;
+  const [count, word] = hours && hours % 168 === 0 ? [hours / 168, 'week'] : hours && hours % 24 === 0 ? [hours / 24, 'day'] : [n, unit === 'm' ? 'minute' : unit === 'h' ? 'hour' : 'day'];
+  return count === 1 ? `Every ${word}` : `Every ${plural(count, word)}`;
+}
+
+/** "Every 30 minutes", "At 09:00 on weekdays"; a line it does not know stays as typed. */
 export function scheduleWords(text: string): string {
   const s = text.trim();
   const every = /^every\s+(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i.exec(s);
-  if (every) { const n = Number(every[1]); const u = every[2]!.toLowerCase()[0]; return `every ${u === 'm' ? plural(n, 'minute') : u === 'h' ? plural(n, 'hour') : plural(n, 'day')}`; }
+  if (every) return everyWords(Number(every[1]), every[2]!.toLowerCase()[0]!);
   const once = /^(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i.exec(s);
-  if (once) { const n = Number(once[1]); const u = once[2]!.toLowerCase()[0]; return `once, in ${u === 'm' ? plural(n, 'minute') : u === 'h' ? plural(n, 'hour') : plural(n, 'day')}`; }
+  if (once) { const n = Number(once[1]); const u = once[2]!.toLowerCase()[0]; return `Once, in ${u === 'm' ? plural(n, 'minute') : u === 'h' ? plural(n, 'hour') : plural(n, 'day')}`; }
   const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/.exec(s);
-  if (cron && cron[3]! in DAYS) return `at ${pad(Number(cron[2]))}:${pad(Number(cron[1]))}${DAYS[cron[3]!]}`;
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return `once, at ${s.replace('T', ' ')}`;
+  if (cron && cron[3]! in DAYS) return `At ${pad(Number(cron[2]))}:${pad(Number(cron[1]))}${DAYS[cron[3]!]}`;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return `Once, at ${s.replace('T', ' ')}`;
   return s;
 }
 
@@ -67,7 +75,8 @@ export const toneOf = (s: Run['status'] | undefined): 'need' | 'bad' | 'run' | u
 export function lastWords(j: CronJob): string {
   const r = j.last;
   if (!r) return 'not run yet';
-  return `${statusWords(r)}${r.status !== 'missed' && r.costUsd !== undefined ? `, $${r.costUsd.toFixed(2)}` : ''}`;
+  const cost = r.status !== 'missed' && r.costUsd !== undefined ? spentWords(r.costUsd) : '';
+  return `${statusWords(r)}${cost && `, ${cost}`}`;
 }
 
 export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
@@ -252,7 +261,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
             <Card list label="Jobs">
               {list.jobs.map((j) => (
                 <ListRow key={j.id} id={j.id} label={j.name} onOpen={() => go(j.id)} onMenu={(e) => menu.open(e, items(j))} tone={toneOf(j.last?.status)} end={lastWords(j)}
-                  line={<>{scheduleWords(j.schedule)}, {j.ended ? 'ended' : j.paused ? 'paused' : `next ${when(j.nextAt)}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
+                  line={<>{scheduleWords(j.schedule)}, {j.ended ? 'ended' : j.paused ? 'paused' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
                   actions={<button type="button" onClick={() => doAct(j.id, 'run')}>Run now</button>}>
                   {j.last?.why || started[j.id] ? <>{j.last?.why && <p className="hint">{j.last.why}</p>}{startedLine(j.id)}</> : null}
                 </ListRow>

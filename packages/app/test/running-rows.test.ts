@@ -12,8 +12,12 @@ const menu = (r: { menu: string[] }) => r.menu;
 describe('runningRows', () => {
   it('a chat turn: title, elapsed, cost, Open as tab and Stop', () => {
     const [r] = runningRows(body({ chats: [chat('a')] })).now;
-    expect(r).toMatchObject({ kind: 'chat', title: 'Chat a', words: 'working 2m 10s', meta: ['$0.04'], chat: 'a' });
+    expect(r).toMatchObject({ kind: 'chat', title: 'Chat a', words: 'working 2m 10s', meta: ['$0.040'], chat: 'a' });
     expect(menu(r!)).toEqual(['open', 'stop']);
+  });
+  it('a cost of nothing is not said, a tiny one is not rounded to nothing', () => {
+    const of = (usd: number) => runningRows(body({ chats: [chat('a', { cost: { usd, unknown: false } })] })).now[0]!.meta;
+    expect([of(0), of(0.0001)]).toEqual([[], ['<$0.001']]);
   });
   it('a chat with a question says it needs you', () => {
     expect(runningRows(body({ chats: [chat('a', { status: 'waiting' })] })).now[0]!.words).toBe('needs you');
@@ -34,7 +38,7 @@ describe('runningRows', () => {
       parallel: [{ id: 'r', title: 'Big job', tasks: [{ name: 'one', sessionId: 't1' }, { name: 'two', sessionId: 't2' }] }],
     })).now;
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ kind: 'parallel', title: 'Big job', words: '1 of 2 tasks running', id: 'r', meta: ['$0.14'] });
+    expect(out[0]).toMatchObject({ kind: 'parallel', title: 'Big job', words: '1 of 2 tasks running', id: 'r', meta: ['$0.140'] });
     expect(menu(out[0]!)).toEqual(['agents', 'stopAll']);
   });
   it('a queued job says why it waits and how long; an ask carries its words', () => {
@@ -45,7 +49,7 @@ describe('runningRows', () => {
   });
   it('a live background job: elapsed, last line, cost, log and stop', () => {
     const [r] = runningRows(body({ background: [{ id: 'b1', sessionId: 'a', kind: 'shell', name: 'watch', state: 'running', startedAt: NOW - 12 * 60_000, lastLine: 'ready', cost: 0.5 }] as RunningBody['background'] })).now;
-    expect(r).toMatchObject({ kind: 'background', title: 'watch', words: 'running 12m', detail: 'ready', meta: ['$0.50'], id: 'b1', chat: 'a' });
+    expect(r).toMatchObject({ kind: 'background', title: 'watch', words: 'running 12m', detail: 'ready', meta: ['$0.500'], id: 'b1', chat: 'a' });
     expect(menu(r!)).toEqual(['log', 'open', 'stop']);
   });
   it('a background job that ended is not on this page (the Inbox has it)', () => {

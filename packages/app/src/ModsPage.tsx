@@ -10,7 +10,7 @@ import { Card, Empty, ListRow, Page, PageHeader, PageSection } from './parts.js'
 import { GlyphContext, ModIcon, type KindRow } from './Providers.js';
 import type { ModsData } from './settings/index.js';
 import { ExportMine } from './ShareWorkflow.js';
-import { cardsOf, grouped, inTab, kindNav, matches, pillOf, switchOf, type Card as ModCard, type Tab } from './store.js';
+import { cardsOf, grouped, inTab, installedSections, kindNav, matches, pillOf, switchOf, type Card as ModCard, type Switch, type Tab } from './store.js';
 
 /** The kind the Add MCP server form makes; the button shows when the server lists it. */
 const MCP_KIND = 'mcp-server';
@@ -57,7 +57,23 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
   const pool = all.filter((c) => inTab(c, tab));
   const nav = kindNav(pool, mods.kinds);
   const now = nav.some((k) => k.id === group) ? group : '';
-  const sections = grouped(pool.filter((c) => matches(c, text)), mods.kinds, now || undefined);
+  const sections = (tab === 'installed' ? installedSections : grouped)(pool.filter((c) => matches(c, text)), mods.kinds, now || undefined);
+
+  // A built-in's switch and the question before it goes off: the same two on its row and on its page.
+  const toggle = (c: ModCard<KindRow>, sw: Switch) => (
+    <span className="msw" title={sw.why}>
+      <input type="checkbox" role="switch" aria-label={c.label} checked={sw.on} disabled={!!sw.why} title={sw.why}
+        onChange={() => (!sw.on ? void add(c.id) : sw.ask ? setAsking(c.id) : turnOff(c.id))} />
+    </span>
+  );
+  const confirmOff = (c: ModCard<KindRow>, sw: Switch | undefined) => asking === c.id && sw?.ask && (
+    <div className="pconfirm" role="alert">
+      Turn off {c.label}? {sw.ask}
+      <button type="button" className="danger" onClick={() => turnOff(c.id)}>{`Turn off ${c.label}`}</button>
+      <button type="button" onClick={() => setAsking(null)}>Keep</button>
+    </div>
+  );
+  const pickedSwitch = picked && switchOf(picked, mods.rows, mods.defaultProvider);
 
   const row = (c: ModCard<KindRow>) => {
     const pill = pillOf(c, mods.served[c.id]);
@@ -70,20 +86,9 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
         lead={<ModIcon id={c.id} icon={c.icon} label={c.label} kind={c.kind} />}
         end={word && <span className={cx('mpill', word.tone)}>{word.text}</span>}
         onOpen={() => onDetail(c.id)}
-        actions={sw ? (
-          <span className="msw" title={sw.why}>
-            <input type="checkbox" role="switch" aria-label={c.label} checked={sw.on} disabled={!!sw.why} title={sw.why}
-              onChange={() => (!sw.on ? void add(c.id) : sw.ask ? setAsking(c.id) : turnOff(c.id))} />
-          </span>
-        ) : !c.installed ? <button type="button" disabled={busy} onClick={() => void add(c.id)}>Add</button> : undefined}
+        actions={sw ? toggle(c, sw) : !c.installed ? <button type="button" disabled={busy} onClick={() => void add(c.id)}>Add</button> : undefined}
       >
-        {asking === c.id && sw?.ask && (
-          <div className="pconfirm" role="alert">
-            Turn off {c.label}? {sw.ask}
-            <button type="button" className="danger" onClick={() => turnOff(c.id)}>{`Turn off ${c.label}`}</button>
-            <button type="button" onClick={() => setAsking(null)}>Keep</button>
-          </div>
-        )}
+        {confirmOff(c, sw)}
       </ListRow>
     );
   };
@@ -91,7 +96,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
   return (
     <GlyphContext.Provider value={glyphsOf(mods.kinds)}>
       <Page label="Mods" wide>
-        {picked ? <PageHeader title={picked.label} back={{ label: 'Mods', onBack: () => onDetail(null) }} /> : (
+        {picked ? <PageHeader title={picked.label} back={{ label: 'Mods', onBack: () => onDetail(null) }} actions={pickedSwitch && toggle(picked, pickedSwitch)} /> : (
           <PageHeader
             title="Mods" line="Everything Reins runs on, and what you added."
             actions={<>
@@ -112,7 +117,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
         {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); done(m); }} />}
         {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); done(m); }} />}
         {picked ? (
-          <Card><Detail key={picked.id} titled card={picked} all={all} mods={mods} busy={busy} add={(id) => void add(id)} reload={reload} customize={setCustomizing} /></Card>
+          <Card>{confirmOff(picked, pickedSwitch)}<Detail key={picked.id} titled switched={!!pickedSwitch} card={picked} all={all} mods={mods} busy={busy} add={(id) => void add(id)} reload={reload} customize={setCustomizing} /></Card>
         ) : adding ? (
           <Card><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup(''); void reload(); }} onCancel={() => setAdding(false)} /></Card>
         ) : (

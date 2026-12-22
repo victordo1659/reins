@@ -13,7 +13,7 @@ describe('inboxRows', () => {
     const rows = inboxRows([bg('b1', NOW - 3000), bg('b2', NOW - 1000)], [job('j', [{ at: NOW - 9000, endedAt: NOW - 2000, status: 'done', costUsd: 0.02, sessionId: 'c' }])], NOW);
     expect(rows.map((r) => r.title)).toEqual(['cmd b2', 'Job j', 'cmd b1']);
     expect(rows[1]).toMatchObject({ words: 'done', failed: false, job: 'j', chat: 'c' });
-    expect(rows[1]!.meta).toContain('$0.02');
+    expect(rows[1]!.meta).toContain('$0.020');
     expect(rows[0]).toMatchObject({ words: 'ended, exit 0', chat: 'a', log: 'b2' });
     expect(rows[0]!.job).toBeUndefined();
   });
@@ -36,9 +36,9 @@ describe('inboxRows', () => {
     expect(inboxRows([bg('b1', NOW)], undefined, NOW).map((r) => r.title)).toEqual(['cmd b1']);
   });
 
-  it('shows the clock for today and the date before that', () => {
+  it('says the day in words', () => {
     const [today, before] = inboxRows([bg('b1', NOW), bg('b2', NOW - 86_400_000)], [], NOW);
-    expect(today!.meta).toContain('12:00');
-    expect(before!.meta).toContain('2026-01-01 12:00');
+    expect(today!.meta).toContain('today 12:00');
+    expect(before!.meta).toContain('yesterday 12:00');
   });
 });

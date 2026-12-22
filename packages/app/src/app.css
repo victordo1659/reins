@@ -24,7 +24,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .frame { display: flex; min-width: 0; min-height: 0; margin: var(--s2) var(--s2) 0 0; border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; background: var(--main); }
 .frame > :last-child { flex: 1; min-width: 0; min-height: 0; }
 .frame .chat { box-shadow: none; }
-.pagehead { flex: none; padding: var(--s5) var(--s5) var(--s2); }
 .inlist { flex: 0 0 var(--w-list); min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s1); padding: 0 var(--s3) var(--s3); background: var(--side); border-right: 1px solid var(--line); }
 .num, .ago, .badge, .counts, .cost, .statusbar { font-variant-numeric: tabular-nums; }
 .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -38,8 +37,13 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .side .logo .rein { fill: var(--accent); }
 .side .brand, .sideover .brand { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s3) var(--s2); flex: none; }
 .side .rail { flex: 1; min-height: 0; }
-.side .places { flex: none; display: flex; align-items: flex-end; gap: var(--s1); padding: var(--s2) var(--s3) 0; border-top: 1px solid var(--line); }
-.side .places nav { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* the list above keeps room for its scroll bar; the places keep the same, so both end at one line */
+.side .places { flex: none; position: relative; overflow: hidden; scrollbar-gutter: stable; padding: var(--s2) var(--s3) var(--s1); border-top: 1px solid var(--line); }
+.side .places nav { display: flex; flex-direction: column; }
+/* the theme button sits beside the last row only, so every other place is as wide as the search box */
+.side .places nav .item:last-child { width: calc(100% - var(--ctl) - var(--s1)); }
+.side .places > .ibtn { position: absolute; right: var(--s3); bottom: var(--s1); }
+.sched summary { min-height: var(--row); padding: 0 var(--s2); line-height: var(--row); color: var(--t2); font-size: var(--fs-sm); cursor: pointer; }
 .side .places .item[aria-pressed='true'] { background: var(--sel); color: var(--t1); font-weight: 500; }
 .side .places .plabel { flex: 1; }
 .side .ico, .sideover .places .ico { width: 18px; height: 18px; }
@@ -97,6 +101,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .statusbar .it[data-key='model'] { font-family: var(--mono); }
 .statusbar .meter { width: 48px; height: 2px; border-radius: 1px; background: var(--line2); overflow: hidden; }
 .statusbar .meter i { display: block; height: 100%; background: var(--accent); }
+.statusbar button:not(.it) { height: 24px; padding-block: 0; line-height: var(--lh-meta); }   /* a plain button is taller than the bar */
 .statusbar .it button { height: 24px; padding: 0 var(--s2); line-height: var(--lh-meta); }
 .statusbar button.it { border: 0; background: none; font: inherit; cursor: pointer; padding: 0 var(--s1); }
 .statusbar button.it:hover { background: var(--hover); }
@@ -129,14 +134,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .ago { color: var(--t2); font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .dim, .dim :is(.item, b, .ago, .pmeta, .pstatus) { color: var(--t2); }
 .badge { background: var(--need); color: var(--on-c); border-radius: var(--r-card); padding: 0 6px; font-size: var(--fs-meta); font-weight: 500; }
-.bgbtn { height: 24px; padding: 0 10px; border-radius: var(--r-card); font-size: var(--fs-sm); color: var(--t2); font-variant-numeric: tabular-nums; }
-.bgbtn:hover, .bgbtn[aria-expanded='true'] { background: var(--hover); color: var(--t1); }
-.pop.bgpop { width: 320px; }
-.bgitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; }
-.bgname { display: flex; gap: 8px; min-width: 0; }
-.bgname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bgline { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); font-size: var(--fs-sm); }
-.bgitem .rlbtn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .bgmark { color: var(--t2); font-size: var(--fs-meta); }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--t3); flex: none; }
 .dot.running { background: var(--run); }

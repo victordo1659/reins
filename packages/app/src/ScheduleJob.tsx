@@ -1,7 +1,9 @@
 // One scheduled job: what it does, its settings and its past runs (W53 T2).
 import type { ReactNode } from 'react';
 import { Card, Facts, ListRow, PageHeader, PageSection } from './parts.js';
-import { approvalLabel, MissedChoice, scheduleWords, statusWords, took, toneOf, when, lastWords, type CronJob, type CronRun } from './SchedulePage.js';
+import { whenWords } from './elapsed.js';
+import { spentWords } from './unknown.js';
+import { approvalLabel, MissedChoice, scheduleWords, statusWords, took, toneOf, lastWords, type CronJob, type CronRun } from './SchedulePage.js';
 
 type Delivery = { id: string; label: string };
 
@@ -16,8 +18,8 @@ const sendsTo = (deliver: string[], known: Delivery[]): string =>
 export function jobFacts(j: CronJob, deliveries: Delivery[], onMissed: (catchUp: boolean) => void): Array<[string, ReactNode]> {
   return [
     ['Repeats', scheduleWords(j.schedule)],
-    ['Last ran', j.last ? `${when(j.last.at)}, ${lastWords(j)}` : lastWords(j)],
-    ['Next run', j.ended ? 'ended' : j.paused ? 'paused' : when(j.nextAt)],
+    ['Last ran', j.last ? `${whenWords(j.last.at, Date.now())}, ${lastWords(j)}` : lastWords(j)],
+    ['Next run', j.ended ? 'ended' : j.paused ? 'paused' : whenWords(j.nextAt, Date.now())],
     ['Send results to', sendsTo(j.deliver ?? [], deliveries)],
     ['Folder', j.cwd],
     ['Model and reasoning', [j.model ?? 'Chat default', j.effort].filter(Boolean).join(', ')],
@@ -34,8 +36,8 @@ export function RunHistory({ runs, onOpen }: { runs: CronRun[]; onOpen: (id: str
       {runs.length === 0 ? <p className="hint">This job has not run yet.</p> : (
         <Card list label="Runs">
           {[...runs].reverse().map((r) => (
-            <ListRow key={r.at} label={when(r.at)} line={r.why} tone={toneOf(r.status)}
-              end={[statusWords(r), took(r), r.costUsd !== undefined ? `$${r.costUsd.toFixed(2)}` : ''].filter(Boolean).join(', ')}
+            <ListRow key={r.at} label={whenWords(r.at, Date.now())} line={r.why} tone={toneOf(r.status)}
+              end={[statusWords(r), took(r), r.costUsd !== undefined ? spentWords(r.costUsd) : ''].filter(Boolean).join(', ')}
               actions={r.sessionId ? (r.gone ? <span className="hint">chat deleted</span>
                 : <button type="button" onClick={() => onOpen(r.sessionId!)}>{r.status === 'running' ? 'Watch' : 'Open the chat'}</button>) : undefined} />
           ))}

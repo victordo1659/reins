@@ -86,7 +86,7 @@ describe.skipIf(skip)('the / and # popup (W23 4)', () => {
     // a plain ask with the trigger word: the chat shows what Reins suggested, then the fake model loads the skill and the row says so
     await box.fill('zorblax the notes again');
     await box.press('Enter');
-    await page.getByText('Suggested: skill:release-notes.').waitFor();
+    await page.getByText('Suggested skill: release-notes.').waitFor();
     await page.locator('details.tool summary', { hasText: 'Load skill:release-notes' }).waitFor();
     await idle();
 

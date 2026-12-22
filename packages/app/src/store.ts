@@ -1,5 +1,5 @@
 // What the Marketplace shows (spec 4.1), from `GET /api/mods`. Pure: no network, no React.
-import { isProvider, nextDefault, rowInfo, type ModRow, type Served } from './providersStatus.js';
+import { canLogIn, isProvider, isWire, nextDefault, rowInfo, usesKey, type ModRow, type Served } from './providersStatus.js';
 
 /** A catalog provider that is not installed yet, as the server sends it in `chooser`. */
 export interface ChooserEntry {
@@ -95,6 +95,21 @@ export function grouped<C extends Card>(cards: C[], kinds: ServedKind[], group?:
   const pool = group === undefined ? cards : cards.filter((c) => groupOf(c.kind, kinds) === group);
   const ids = [...new Set(byKind(pool, kinds).map((c) => c.kind))];
   return ids.map((id) => ({ id, label: kinds.find((k) => k.id === id)?.label ?? id, cards: pool.filter((c) => c.kind === id) }));
+}
+
+/** A part a person does not think about: Reins cannot run without it (the manifest's `required`), or it is a wire other mods talk through. */
+const isPart = (c: Card): boolean => c.row !== undefined && (c.row.required === true || isWire(c.row));
+/** Something the person added, or can log in to or give a key. */
+const isMine = (c: Card): boolean => c.row !== undefined && (!c.row.bundled || canLogIn(c.row) || usesKey(c.row));
+
+/** `grouped` for Installed: the person's own things first (in a section, and the sections that hold them), the parts last under their own title. */
+export function installedSections<C extends Card>(cards: C[], kinds: ServedKind[], group?: string): Array<{ id: string; label: string; cards: C[] }> {
+  const mineFirst = [...cards].sort((a, b) => Number(isMine(b)) - Number(isMine(a)));
+  const all = grouped(mineFirst, kinds, group);
+  const rest = all.map((s) => ({ ...s, cards: s.cards.filter((c) => !isPart(c)) })).filter((s) => s.cards.length)
+    .sort((a, b) => Number(b.cards.some(isMine)) - Number(a.cards.some(isMine)));
+  const parts = all.flatMap((s) => s.cards.filter(isPart));
+  return parts.length ? [...rest, { id: 'parts', label: 'Needed by Reins', cards: parts }] : rest;
 }
 
 export interface Pill { text: string; tone: 'ok' | 'warn' }

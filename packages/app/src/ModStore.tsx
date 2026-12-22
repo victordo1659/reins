@@ -76,8 +76,10 @@ export function AddResults({ results }: { results: InstallResult[] }) {
 export const glyphsOf = (kinds: ModsData['kinds']) => Object.fromEntries(kinds.flatMap((k) => (k.glyph ? [[k.id, k.glyph]] : [])));
 
 /** What the mod is, what it needs, its status and default model, and its actions (an installed one is the `Row` actions; an available one has Add). `titled`: the page's own title already names it. */
-export function Detail({ card, all, mods, busy, add, reload, customize, titled }: {
+export function Detail({ card, all, mods, busy, add, reload, customize, titled, switched }: {
   card: Card<KindRow>; all: Card<KindRow>[]; mods: ModsData; busy: boolean; add: (id: string) => void; reload: () => Promise<void>; customize?: (file: string) => void; titled?: boolean;
+  /** The page shows this mod's switch, so there is no Add or Remove here. */
+  switched?: boolean;
 }) {
   const [sure, setSure] = useState(false);
   const [bad, setBad] = useState('');
@@ -109,8 +111,8 @@ export function Detail({ card, all, mods, busy, add, reload, customize, titled }
       </dl>
       {row && row.problems.length > 0 && <ul className="mproblems" aria-label="Problems">{row.problems.map((p, i) => <li key={i} className="ferr">{p}</li>)}</ul>}
       {card.installed && row
-        ? <Row pane row={row} used={usedBy(mods.rows, card.id)} served={mods.served[card.id]} next={nextDefault(mods.rows, card.id, mods.defaultProvider)} reload={reload} customize={customize} />
-        : (
+        ? <Row pane noRemove={switched} row={row} used={usedBy(mods.rows, card.id)} served={mods.served[card.id]} next={nextDefault(mods.rows, card.id, mods.defaultProvider)} reload={reload} customize={customize} />
+        : !switched && (
           <div className="acts">
             <button type="button" className="primary" disabled={busy} onClick={() => add(card.id)}>Add</button>
             {deletable && !sure && <button type="button" className="danger" onClick={() => setSure(true)}>Remove</button>}

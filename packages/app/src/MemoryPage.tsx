@@ -232,7 +232,7 @@ export function MemoryPage({ sessions, onSettings, onOpen }: {
 
   // The states every tab speaks the same way; past them Notes still needs a backend that is ready, Preferences does not.
   const gate = !view ? state('Loading memory...')
-    : !view.backend ? state(view.words ?? 'No memory is available.')
+    : !view.backend ? state(view.words ?? 'No memory is available.', <button type="button" onClick={onSettings}>Settings</button>)
     : !view.on ? state('Memory is off. Turn it on in Settings.', <button type="button" onClick={onSettings}>Settings</button>)
     : cwd === '' ? state(OPEN_A_CHAT)
     : undefined;

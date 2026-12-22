@@ -6,13 +6,12 @@ import { chatItems, useRowMenu, type MenuItem } from './ContextMenu.js';
 import { AgentPanel } from './AgentPanel.js';
 import { ChangesView } from './ChangesView.js';
 import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
-import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { quickFor } from './questions.js';
 import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
 import { Dropdown } from './Dropdown.js';
 import { folderName, openQuestions, type State } from './state.js';
-import { brief, costWords } from './unknown.js';
+import { brief, spentWords } from './unknown.js';
 
 const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running', over: 'done' };
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
@@ -58,7 +57,11 @@ function Filters({ st, rows, runs: all, filter, onFilter }: { st: State; rows: A
 }
 
 function Meter({ r }: { r: AgentRow }) {
-  const words = `${r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'} · `}${costWords(r.cost, r.costUnknown)}${r.budgetUsd === undefined ? '' : ` of $${r.budgetUsd}`}`;
+  const cost = spentWords(r.cost, r.costUnknown);
+  const words = [
+    r.turns === undefined ? '' : `${r.turns} turn${r.turns === 1 ? '' : 's'}`,
+    r.budgetUsd === undefined ? cost : cost ? `${cost} of $${r.budgetUsd}` : `budget $${r.budgetUsd}`,
+  ].filter(Boolean).join(' · ');
   const used = r.budgetUsd ? r.cost / r.budgetUsd : undefined;
   return (
     <div className="agmeter">{words}
@@ -86,14 +89,14 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges, onMenu }:
         )}
         <div className={`agline${r.state === 'need' ? ' need' : ''}`} title={r.line}>{r.line}</div>
       </div>
-      <Meter r={r} />
       <div className="acts">
         {q && quick.map((a, i) => (
           <button key={a.label} className={i === 0 ? 'primary' : 'quiet'} disabled={busy} onClick={() => onAnswer((q.data as { id: string }).id, a.build('')!)}>{a.label}</button>
         ))}
         {r.actions.includes('changes') && <button className="rlbtn txt" aria-label={`Changes of ${r.name}`} onClick={onChanges}>Changes</button>}
-        {r.actions.includes('halt') &&<button className="rlbtn stop" aria-label="Stop" title="Stop" disabled={busy} onClick={onStop}><Icon name="stop" /></button>}
+        {r.actions.includes('halt') && <button className="quiet" disabled={busy} onClick={onStop}>Stop</button>}
       </div>
+      <Meter r={r} />
     </div>
   );
 }

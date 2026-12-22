@@ -163,7 +163,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     // 2. the rows: the question is the line, the subagent nests, the group title stands over the tasks
     const asking = rows.filter({ has: page.getByRole('button', { name: 'Uploads over 5 GB fail' }) });
     expect(await asking.locator('.agline').innerText()).toBe('Wants to run npm test');
-    expect(await asking.locator('.agmeter').innerText()).toContain('1 turn · $0.3100 of $4');
+    expect(await asking.locator('.agmeter').innerText()).toContain('1 turn · $0.310 of $4');
     expect(await asking.locator('.agsteps i').count()).toBe(3);
     const sub = board.locator('.agsub .ag');
     expect(await sub.count()).toBe(1);
@@ -317,7 +317,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // 10. a row's panel opens the session on Chat and the Sessions list comes back
-    await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).locator('.agmeter').click();   // this row has no line to click
+    await rows.filter({ has: page.getByRole('button', { name: 'Explain the fence' }) }).locator('.st').click();   // this row has no line to click, and nothing spent to show
     await page.getByRole('complementary', { name: 'Agent: Explain the fence' }).getByRole('button', { name: 'Open the chat' }).click();    await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     expect(page.url()).toContain(`s=${calm}`);

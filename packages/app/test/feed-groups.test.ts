@@ -38,7 +38,7 @@ describe('turnParts: a finished turn splits into work, what stays, and the answe
     expect(p.keep.map(name)).toEqual(['note', 'question', 'tool_call:m', 'error']);
     expect(p.answer.map(name)).toEqual(['text:the answer']);
     expect(p).toMatchObject({ steps: 3, failed: 1 });
-    expect(workedWords(k, p)).toBe(`Worked for ${Math.round((k.end! - k.start) / 1000)} s, 3 steps, $0.0200, 1 failed`);
+    expect(workedWords(k, p)).toBe(`Worked for ${Math.round((k.end! - k.start) / 1000)} s, 3 steps, $0.020, 1 failed`);
   });
 
   it('a turn that ends on a tool call keeps its last text visible', () => {
