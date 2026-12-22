@@ -169,6 +169,12 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
 /** The feed of replaced rows: no run is current, so nothing in it is live or linked to the Playbook. */
 export const pastFeed = (sess: Sess, rows: Sess['rows']): FeedData => feed(mergeOutput(rows), runView({ ...sess, rows: [], open: [], status: 'idle' }), new Set(), false);
 
+/** An open "Earlier version": built once for its rows, not on every new row of the chat (a fold object is new each time). */
+function PastRows({ sess, rows, draw }: { sess: Sess; rows: Sess['rows']; draw(pf: FeedData): ReactNode }) {
+  const pf = useMemo(() => pastFeed(sess, rows), [sess.id, rows.length, rows[0]?.seq, rows.at(-1)?.seq]);
+  return <>{draw(pf)}</>;
+}
+
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
 export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], folds = [], open, onToggle, onBlock, logRef, onScroll }: {
   folds?: Fold[]; // what edits replaced: each is one line before the message that replaced it
@@ -195,8 +201,7 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const draw = (p: Piece, c: PieceProps) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c);
   // A replaced row has no Edit, Resend or Retry; Restore on its point card stays.
-  const past = (rows: Sess['rows']) => {
-    const pf = pastFeed(sess, rows);
+  const past = (pf: FeedData) => {
     const { retry: _r, resend: _s, edit: _e, ...kept } = stable.act;
     return pf.pieces.map((p) => draw(p, { ...c, ctx: { ...c.ctx, act: kept, card: pf.cards, asked: pf.asked } }));
   };
@@ -204,7 +209,7 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
     const fold = p.type === 'note' ? folds.find((x) => x.to === p.row.seq) : undefined;
     if (!fold) return null;
     const key = `cut:${fold.from}`;
-    return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => past(fold.rows)}</FoldLine>;
+    return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => <PastRows sess={sess} rows={fold.rows} draw={past} />}</FoldLine>;
   };
   // the one place a screen reader hears it: the working line's own status goes with the line
   const now = sess.open.length ? 'Waiting for your answer' : f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';

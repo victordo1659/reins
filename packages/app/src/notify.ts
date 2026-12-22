@@ -43,5 +43,31 @@ export const failedNotes = (prev: ParallelView[], next: ParallelView[]): Note[] 
   });
 };
 
+// W59: each window holds this Web Lock (shared) while it has the focus, so one window can ask whether the person looks at another.
+const FOCUS_LOCK = 'reins-focus';
+let release: (() => void) | undefined;   // set while this window holds it
+
+/** Holds the lock from `focus` to `blur` (and now, when the page has the focus). Returns the function that stops it. */
+export function holdFocus(): () => void {
+  if (!navigator.locks) return () => {};
+  const hold = () => {
+    if (release) return;
+    const until = new Promise<void>((r) => { release = r; });
+    void navigator.locks.request(FOCUS_LOCK, { mode: 'shared' }, () => until);
+  };
+  const drop = () => { release?.(); release = undefined; };
+  window.addEventListener('focus', hold);
+  window.addEventListener('blur', drop);
+  if (document.hasFocus()) hold();
+  return () => { window.removeEventListener('focus', hold); window.removeEventListener('blur', drop); drop(); };
+}
+
+/** Whether another window of this browser has the focus. False where the browser has no locks. */
+export async function otherFocused(): Promise<boolean> {
+  if (!navigator.locks) return false;
+  const { held = [] } = await navigator.locks.query();
+  return held.filter((l) => l.name === FOCUS_LOCK).length > (release ? 1 : 0);
+}
+
 /** A visible window behind another is not focused, so `focused` is `document.hasFocus()`, not visibility. */
 export const shouldNotify = (o: { enabled: boolean; supported: boolean; granted: boolean; focused: boolean }): boolean => o.enabled && o.supported && o.granted && !o.focused;

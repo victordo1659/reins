@@ -36,6 +36,13 @@ export const clearUnsent = (id: string): void => {
   put(id, '');
 };
 
+/** W59: calls `f` when another window changes this chat's text (empty once it is removed). Returns the function that stops it. */
+export const onUnsent = (id: string, f: (text: string) => void): (() => void) => {
+  const on = (e: StorageEvent) => { if (e.key === KEY + id) f(e.newValue ?? ''); };
+  window.addEventListener('storage', on);
+  return () => window.removeEventListener('storage', on);
+};
+
 /** Drops the text of chats that are no longer in the state. */
 export const pruneUnsent = (ids: readonly string[]): void => {
   try {

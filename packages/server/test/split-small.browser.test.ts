@@ -47,6 +47,8 @@ describe.skipIf(skip)('small windows (W45 T6)', () => {
       panes: { p1: { tabs: [ids[0]], active: ids[0] }, p2: { tabs: [ids[1]], active: ids[1] }, p3: { tabs: [ids[2]], active: ids[2] } },
     };
 
+    store.appendLog(ids[2]!, { type: 'question', data: { id: 'q1', kind: 'tool', prompt: 'Wants to run npm test' } });   // a waiting chat in the third pane
+
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     await skipWelcome(page);
@@ -67,6 +69,9 @@ describe.skipIf(skip)('small windows (W45 T6)', () => {
     expect(await note.count()).toBe(0);
     const barsBefore = await bars();
     expect(barsBefore.length).toBe(2);
+    // the Inbox counts a waiting chat that is not on screen: none of the three here
+    const inbox = () => page.locator('button[aria-label^="Inbox"]').first().getAttribute('aria-label');
+    await expect.poll(inbox).toBe('Inbox');
 
     // text in the middle pane, then focus the first
     const box2 = panes.nth(1).locator('.composer textarea');
@@ -79,6 +84,7 @@ describe.skipIf(skip)('small windows (W45 T6)', () => {
     await note.waitFor();
     expect(await panes.nth(0).isVisible()).toBe(true);
     expect(await panes.count()).toBe(3);   // the others stay mounted
+    await expect.poll(inbox).toBe('Inbox, 1 needs you');   // the waiting chat's pane is hidden now
 
     await page.keyboard.press('Alt+Backslash');
     await expect.poll(() => panes.nth(1).isVisible()).toBe(true);

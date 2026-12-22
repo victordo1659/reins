@@ -6,7 +6,7 @@ import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
 import { EDIT_MESSAGE } from './appEvents.js';
-import { clearUnsent, flushUnsent, readUnsent, writeUnsent } from './unsent.js';
+import { clearUnsent, flushUnsent, onUnsent, readUnsent, writeUnsent } from './unsent.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { askPark } from './parkState.js';
@@ -129,6 +129,8 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     const { editing: e, ...box } = now.current;
     if (e) edits.set(id, { editing: e, ...box }); else edits.delete(id);
   }, [id]);
+  // W59: another window typed or sent: its text is taken over while this one has no focus. Writing the same value back sends no event, so no loop.
+  useEffect(() => onUnsent(id, (t) => { if (!document.hasFocus() && !now.current.editing) setText(t); }), [id]);
   /** Ends the edit: what the box held before comes back. */
   const endEdit = () => {
     const keep = now.current.editing?.keep;
