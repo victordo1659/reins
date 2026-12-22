@@ -300,6 +300,8 @@ export async function startFakeProvider(o: { strictPairs?: boolean; toolBlocksFa
   return {
     url,
     push: (...r: FakeReply[]) => void queue.push(...r),
+    /** Drops the replies not asked for yet. */
+    clear: () => void queue.splice(0),
     requests,
     /** The model list the fake answers with: `data` entries (any JSON), `status` (400 and up fails, with `errorBody` as its text), `hangMs` (a slow answer), `redirectTo` (a redirect instead, `redirectStatus` default 307). */
     list,
