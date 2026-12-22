@@ -1,5 +1,5 @@
 // W54 T3: the cua-driver mod against a fake driver and a fake Esc watch. No window, mouse, key, cua-driver.exe, esc.ps1 or internet.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,6 +92,13 @@ describe('the tool', () => {
     const { name, description, schema } = tool.spec as { name: string; description: string; schema: unknown };
     expect(JSON.stringify({ name, description, input_schema: schema }).length / 4).toBeLessThanOrEqual(700);
     expect(MANIFEST).toMatchObject({ id: 'cua-driver', kind: 'tool', optIn: true, order: 112, label: 'Computer (Cua Driver)', provides: { tools: ['computer'] } });
+  });
+
+  it('tells the agent about dialog buttons and list rows', () => {
+    const { description, schema } = tool.spec as unknown as { description: string; schema: { properties: { foreground: { description: string } } } };
+    expect(description).toContain('A button that opens a dialog goes in its own do with foreground: true.');
+    expect(description).toContain('After picking a list row, check that the app reacted; if not, click the row by x,y.');
+    expect(schema.properties.foreground.description).toContain('dialog');
   });
 
   it('is quiet for looking and for what it can only refuse', () => {
@@ -249,7 +256,37 @@ describe('reading', () => {
   }, 30_000);
 });
 
+describe('a frozen app', () => {
+  const ADVICE = '\nReins: the app is frozen by a dialog opened in the background. Close or confirm that dialog with an x,y click and foreground: true, and press buttons that open dialogs with foreground: true.';
+  const MODAL = "The app's handler had not returned after 4s, which usually means it opened a modal dialog";
+
+  it('gets one line of ours on a read that says elements=0', async () => {
+    const ctx = await look();
+    expect(await run({ action: 'read', window: 101, query: 'frozen' }, ctx)).toBe(`window 101 elements=0${ADVICE}`);
+    expect(await run({ action: 'read', window: 101 }, ctx)).toBe('tree of 101');
+  }, 30_000);
+
+  it('gets it on a do that says the handler had not returned, also when refused', async () => {
+    const ctx = await look();
+    expect(await run(doing([{ tool: 'type_text', text: 'modal' }]), ctx)).toBe(MODAL + ADVICE);
+    await expect(run(doing([{ tool: 'type_text', text: 'modal-fail' }]), ctx)).rejects.toThrow(MODAL + ADVICE);
+  }, 30_000);
+});
+
 describe('the driver process', () => {
+  it.each([[1, 33_000], [20, 90_000]])('gives a batch of %i steps %i ms', async (n, ms) => {
+    const ctx = await look();
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await run(doing(many(n)), ctx);
+      const delays = spy.mock.calls.map((c) => c[1]);
+      expect(delays).toContain(ms);
+      if (ms < 90_000) expect(delays).not.toContain(90_000);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 30_000);
+
   it('gets the switches, and HOME and USERPROFILE stay', async () => {
     await run({ action: 'windows' });
     const s = lines()[0]!;

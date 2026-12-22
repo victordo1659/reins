@@ -20,7 +20,11 @@ const DIED = 'Cua Driver stopped while working. Some steps may have run. Read th
 const ENDED = 'Cua Driver was stopped. Try again.';
 const NO_WINDOW = 'That window id is not one this chat got. Use windows first.';
 const HOLD_MS = 60_000;
-const CALL_MS = 90_000; // a frozen app must not block every chat (a whole batch may take 60 s)
+const CALL_MS = 90_000; // a frozen app must not block every chat
+const batchMs = (steps: number) => Math.min(CALL_MS, 30_000 + 3_000 * steps);
+// The driver's words (0.76.3) for an app that a dialog, opened by a background press, has frozen.
+const FROZEN = /\belements=0\b|handler had not returned/;
+const THAW = 'Reins: the app is frozen by a dialog opened in the background. Close or confirm that dialog with an x,y click and foreground: true, and press buttons that open dialogs with foreground: true.';
 const ESC_READY_MS = 15_000;
 const ESC_SCRIPT = fileURLToPath(new URL('./esc.ps1', import.meta.url));
 
@@ -173,7 +177,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     Object.assign(env, { DO_NOT_TRACK: '1', CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_DRIVER_RS_UPDATE_CHECK: 'false', CUA_DRIVER_RS_HOME: ours, CUA_DRIVER_TELEMETRY_HOME: ours });
     const prog = o.driver ?? { file: exe, args: [] };
     const d = driver ?? startDriver({ file: prog.file, args: [...prog.args,'mcp', '--direct', ...(ctx.setting('computer.cursor') === false ? ['--no-overlay'] : [])] }, env);
-    const ms = o.timeoutMs ?? CALL_MS;
+    const ms = o.timeoutMs ?? (tool === 'run_steps' ? batchMs((args.steps as unknown[]).length) : CALL_MS);
     const slow = setTimeout(() => { if (driver === d) endDriver(`Cua Driver did not answer in ${Math.round(ms / 1000)} s and was stopped. Read the window again.`); }, ms);
     try {
       const client = await until(d.client, ctx.signal);
@@ -192,8 +196,9 @@ export default function activate(api: ModApi, o: Options = {}): void {
 
   const textOf = (r: Answer) => r.content.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n');
   /** The driver's text once (never its structured copy too), and its picture when this model takes it. */
-  async function answer(ctx: ToolRunCtx, r: Answer): Promise<string | { text: string; media: Media[] }> {
-    const text = textOf(r);
+  async function answer(ctx: ToolRunCtx, r: Answer, mayFreeze: boolean): Promise<string | { text: string; media: Media[] }> {
+    let text = textOf(r);
+    if (mayFreeze && FROZEN.test(text)) text += `\n${THAW}`;
     if (r.isError) throw new Error(text || 'Cua Driver refused it.');
     const media: Media[] = [];
     for (const b of r.content) {
@@ -265,7 +270,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
       const r = await drive(ctx, c, was, tool, args, atSend);
       if (mine && !r.isError) mine.ok = true;
       if (call.action === 'read' && !r.isError && !textOf(r)) throw new Error('Cua Driver gave no text for this window.');
-      const out = await answer(ctx, r);
+      const out = await answer(ctx, r, call.action === 'read' || call.action === 'do');
       const found = (r.structuredContent ?? {}) as { windows?: unknown };
       if (call.action === 'windows') {
         const list = keep(c, found.windows).filter((w) => w.title);
@@ -291,6 +296,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
       description: 'See and use the apps on this computer. Use it only for app windows; for web pages use the browser tool.\n'
         + '1. windows, then read one window once. 2. Plan the whole job and send it as one do: steps run in order and stop at the first failure. Target by role and name from the read; x,y (pixels of that window\'s picture) only when there is no name. 3. End with an expect that proves the result. 4. For a small target, zoom first and use its x,y with zoomed: true. After a failure or a stop, read again before you act.\n'
         + 'Steps: click, double_click, right_click, set_value (value), type_text (text), press_key (key), hotkey (keys), scroll (direction, amount), drag (from, to), wait_for, expect (gone, value, value_contains, enabled, selected).\n'
+        + 'A button that opens a dialog goes in its own do with foreground: true. After picking a list row, check that the app reacted; if not, click the row by x,y.\n'
         + 'One card holds 1000 characters: split a long type_text.',
       schema: {
         type: 'object',
@@ -302,7 +308,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
           box: { type: 'array', items: { type: 'number' }, description: 'zoom: [x1,y1,x2,y2].' },
           app: { type: 'string', description: 'open: the app name.' },
           steps: { type: 'array', description: 'do: 1 to 20.', items: { type: 'object', properties: { tool: { type: 'string', enum: [...TOOLS] }, role: { type: 'string' }, name: { type: 'string' }, nth: { type: 'integer' } }, required: ['tool'] } },
-          foreground: { type: 'boolean', description: 'do: use the real mouse and keys, only when the background is refused.' },
+          foreground: { type: 'boolean', description: 'do: use the real mouse and keys, only for a dialog or when the background fails.' },
         },
         required: ['action'],
         additionalProperties: false,
