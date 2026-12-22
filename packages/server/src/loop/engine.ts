@@ -438,6 +438,24 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     return spent;
   }
 
+  // The time of the last call told: no two calls of this engine share one, so `<conversation id>:<at>` names a call.
+  let lastAt = 0;
+  /** Tells the host about one counted call (W55) and gives its time, for the saved line. No `usage`: its tokens are not known. */
+  function report(spent: number | undefined, usage: Usage | undefined, size?: { used?: number; window?: number }): number {
+    const at = (lastAt = Math.max(Date.now(), lastAt + 1));
+    try {
+      h.onCall?.({
+        id: `${sessionId}:${at}`, at, provider: p.id, model,
+        ...(usage ? { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite } : {}),
+        ...(spent !== undefined ? { cost: spent } : {}),
+        ...size,
+      });
+    } catch {
+      /* the host's own problem */
+    }
+    return at;
+  }
+
   /**
    * A call that failed after the provider began to answer (a drop, a stall, a protocol error) may have been billed for its input at least: its cost
    * is unknown, not 0. The total becomes unknown now (so a retry under a USD limit is not sent), and the file says so (so a reopened session knows).
@@ -445,7 +463,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
    */
   function loseSpend() {
     charge(NO_USAGE, true);
-    save(() => convo.appendUnknownSpend(model));
+    const at = report(undefined, undefined);
+    save(() => convo.appendUnknownSpend(model, at));
   }
 
   /** The money fields of a result: what was spent since the last one, the totals, the split by model. Moves the baseline up to now. */
@@ -688,23 +707,28 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
     // The call finished: it is paid for and counted, whatever happens next.
     const spent = charge(reply.usage, reply.unknownUsage);
+    // No size: this call read a summary request, not the chat.
+    const at = report(spent, reply.unknownUsage ? undefined : reply.usage);
     const said = textOf(reply.blocks).trim();
     if (said === '') {
       // Paid, and nothing to put it on: its usage goes to the file BEFORE the text is judged, and the error carries what was spent to the Run.
-      save(() => convo.appendSpend({ model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}) }));
+      save(() => convo.appendSpend({ model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}), at }));
       throw Object.assign(new Error(`${p.label} sent an empty summary, so the conversation was not compressed.`), { paid: costFields() });
     }
     const next = withSummary(said, paired.slice(cut));
     const before = tokensOf(history);
     const after = tokensOf(next);
     save(() => {
-      convo.appendSummary(next[0]!, p.protocol, { model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}) });
+      convo.appendSummary(next[0]!, p.protocol, { model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}), at });
       for (const m of next.slice(1)) convo.appendMsg(m, p.protocol, m.role === 'assistant' ? { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } : undefined);
     });
     history = next;
     emit({ type: 'compacted', trigger, before, after });
     return { before, after };
   }
+
+  /** The chat's size after a call; a reply with no usage has none. */
+  const sizeOf = (usage: Usage, unknown: boolean) => (unknown ? undefined : usage.input + usage.cacheRead + usage.cacheWrite + usage.output);
 
   async function runTurn(text: string, media: Media[], ac: AbortController): Promise<TurnResult> {
     const signal = ac.signal;
@@ -762,7 +786,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (budget) emit({ type: 'hook', event: 'usd-stop', decision: 'stopped', reason: text });
       if (lastUsage) {
         // A reply with no usage has no size: the row says the model and leaves `used` out, so the context is unknown (a switch asks), never 0.
-        const used = lastUnknown ? undefined : lastUsage.input + lastUsage.cacheRead + lastUsage.cacheWrite + lastUsage.output;
+        const used = sizeOf(lastUsage, lastUnknown);
         emit({ type: 'usage', model, ...(used !== undefined ? { used } : {}), ...(info?.context !== undefined ? { window: info.context } : {}) });
       }
       return {
@@ -840,6 +864,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         lastUnknown = reply.unknownUsage === true;
         seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
         const spent = charge(reply.usage, reply.unknownUsage, reply.extraUsd);
+        const used = sizeOf(reply.usage, lastUnknown);
+        const at = report(spent, lastUnknown ? undefined : reply.usage, { ...(used !== undefined ? { used } : {}), ...(info?.context !== undefined ? { window: info.context } : {}) });
         if (reply.sources) sources.push(...reply.sources);
 
         // Tool-call arguments arrive as JSON text; a block keeps them parsed when they are, as the text when they are not.
@@ -865,7 +891,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             convo.appendMsg(userMsg, p.protocol);
           }
           // The reply and its spend are one line.
-          convo.appendMsg(assistant, p.protocol, { model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}) });
+          convo.appendMsg(assistant, p.protocol, { model, ...reply.usage, ...(spent !== undefined ? { cost: spent } : {}), at });
         });
         // Cut off by Reins: the notice is the reply (in the history and the file), its cost is unknown, and the turn ends as an error.
         if (reply.cutOff) return finish(reply.cutOff, reply.cutOff);
