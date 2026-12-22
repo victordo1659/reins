@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { browserLoop, cleanup } from './browser-loop.js';
 import { openChat, openSetting, skipWelcome } from './browser-start.js';
-import { request, tmpDir } from './http-helpers.js';
+import { askedQuestion, request, tmpDir } from './http-helpers.js';
+import { shellToolName } from '../src/loop/tools.js';
 import { until } from './helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -15,7 +16,8 @@ const T = 180_000;
 describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)', () => {
   let browser: Browser | undefined;
   let close: (() => Promise<void>) | undefined;
-  afterAll(async () => { await browser?.close(); await close?.(); await cleanup(); }, T);
+  const closers: Array<() => Promise<void>> = [];
+  afterAll(async () => { await browser?.close(); await close?.(); for (const c of closers) await c(); await cleanup(); }, T);
 
   it('sidebar, strip, overlay, pages and the Playbook view', async () => {
     const w = await browserLoop([{ text: 'hello there' }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => '' } });
@@ -138,6 +140,65 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
     await overlay.getByRole('button', { name: 'Memory', exact: true }).click();
     await overlay.waitFor({ state: 'detached' });
     await page.getByRole('main', { name: 'Memory' }).waitFor();
+    expect(errors).toEqual([]);
+  }, T);
+
+  it('pins a chat for every window, and the Inbox badge leaves out the chat on screen (W57 T5)', async () => {
+    const w = await browserLoop([{ tools: [{ name: shellToolName(process.platform), input: { command: 'node -e 0' } }], text: 'done' }], { server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => '' } });
+    closers.push(w.close);
+    w.store.putSetting('learn.on', false);
+    const post = async (url: string, body: unknown) => (await request(w.srv, 'POST', url, { body })).json as { id: string };
+    const other = await post('/api/sessions', { cwd: w.cwd, engine: w.engine });
+    await post(`/api/sessions/${other.id}/settings`, { title: 'Quiet one' });
+    const chat = await post('/api/sessions', { cwd: w.cwd, engine: w.engine });
+    await post(`/api/sessions/${chat.id}/settings`, { title: 'Asking one' });
+    await post(`/api/sessions/${chat.id}/message`, { text: 'go' });
+    await askedQuestion(w.store, chat.id, 'tool');
+
+    browser ??= await chromium.launch();
+    const errors: string[] = [];
+    const window = async (): Promise<Page> => {
+      const page = await (await browser!.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+      await skipWelcome(page);
+      page.setDefaultTimeout(15_000);
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(w.srv.url);
+      return page;
+    };
+    const page = await window();
+    const second = await window();
+    const views = page.getByRole('navigation', { name: 'Views' });
+    const pinned = (p: Page) => p.locator('nav[aria-label="Chats"] section.pinned .ititle').allInnerTexts();
+    const badge = () => views.locator('button', { hasText: 'Inbox' }).locator('.badge').count();
+
+    // the badge: the open chat does not count, and counts again on the Memory page
+    await openChat(page, 'Asking one');
+    await page.getByRole('region', { name: 'tool question' }).waitFor();
+    await expect.poll(badge).toBe(0);
+    expect(await page.locator('.statusbar').innerText()).not.toMatch(/waiting for you/i);
+    await views.getByRole('button', { name: 'Memory', exact: true }).click();
+    await expect.poll(badge).toBe(1);
+    await expect.poll(() => page.locator('.statusbar').innerText()).toMatch(/waiting for you/i);
+    await openChat(page, 'Quiet one');
+    await expect.poll(badge).toBe(1);
+
+    // pin from the menu, seen by both windows without a reload, and kept by one
+    const item = page.locator('nav[aria-label="Chats"] button.item', { hasText: 'Quiet one' });
+    await item.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await expect.poll(() => pinned(page)).toEqual(['Quiet one']);
+    await expect.poll(() => pinned(second)).toEqual(['Quiet one']);
+    // the row moved to another list: the keyboard focus moves with it
+    const focused = () => page.evaluate('(document.activeElement?.closest("section.pinned") ? "pinned: " : "") + (document.activeElement?.matches("button.item") ? document.activeElement.querySelector(".ititle").textContent : document.activeElement?.tagName)');
+    await expect.poll(focused).toBe('pinned: Quiet one');
+    expect(await page.locator('nav[aria-label="Chats"] button.item', { hasText: 'Quiet one' }).count()).toBe(1);
+    await page.reload();
+    await expect.poll(() => pinned(page)).toEqual(['Quiet one']);
+    await item.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+    await expect.poll(() => pinned(page)).toEqual([]);
+    await expect.poll(focused).toBe('Quiet one');
+    await expect.poll(() => pinned(second)).toEqual([]);
     expect(errors).toEqual([]);
   }, T);
 });

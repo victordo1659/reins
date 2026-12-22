@@ -122,4 +122,28 @@ describe('what Reins learns, end to end', () => {
     const chatC = await newChat('at the bottom');
     expect(chatC.system).not.toContain('pnpm');
   }, 60_000);
+
+  it('does not count a skill that was only loaded in a replaced part', async () => {
+    const w = await bootLoop([], { learnIdleMs: 50 });
+    w.store.putSetting('roles.map', { judge: { provider: 'fake', model: 'fake-model' } });
+    const file = path.join(w.dir, 'skills', 'release-notes', 'SKILL.md');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, SKILL);
+    const id = await w.session();
+    const passes = () => readLines(w.dir).filter((l) => 'pass' in l).length;
+    const replies = () => w.rows(id, 'turn_ended').filter((r) => (r.data as { text?: string }).text).length;
+    w.fake.push(...repliesOf({ text: 'Ready.' }));
+    expect((await w.say(id, 'set up the project')).status).toBe(200);
+    await until(() => replies() === 1);
+    w.fake.push(...repliesOf({ tools: [load], text: 'Notes written.' }));
+    w.fake.push({ on: '<items>', text: JSON.stringify({ flag: [] }) });
+    expect((await w.say(id, 'write the notes')).status).toBe(200);
+    await until(() => passes() === 1);
+    const replaces = w.rows(id, 'message').at(-1)!.seq;
+    w.fake.push(...repliesOf({ text: 'Done.' }));
+    w.fake.push({ on: 'You write lessons', text: JSON.stringify({ actions: [] }) });
+    expect((await w.post(id, 'message', { text: 'from now on use tabs', replaces })).status).toBe(200);
+    await until(() => w.fake.requests.some(isLesson));
+    expect(bodyOf(w.fake.requests.find(isLesson)!)).not.toContain('New entries go at the bottom.');
+  }, 60_000);
 });

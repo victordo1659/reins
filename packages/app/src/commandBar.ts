@@ -21,6 +21,8 @@ export interface AppCtx {
   /** `newChat` asks for a folder (Ctrl+O); `newHere` uses the open chat's folder (Ctrl+T). */
   newChat: () => void; newHere: () => void; open: (id: string) => void; runPlaybook: (path: string) => void; flip: () => void; goSide: (s: Side) => void; openMods: () => void; openSettings: (id: string) => void;
   stop: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;
+  /** Pins or unpins the open chat. */
+  pin: () => void;
   togglePanel: () => void; closeTab: () => void; stepTab: (by: 1 | -1) => void; openShortcuts: () => void;
   /** How many panes; how many tabs the focused pane has; the numbers (from 1) of the other panes. */
   panes: number; paneTabs: number; others: number[];
@@ -41,6 +43,7 @@ export function appCommands(c: AppCtx): Cmd[] {
   if (cur) {
     add('rename', 'Actions', 'Rename', undefined, c.rename);
     if (!cur.archived) add('archive', 'Actions', 'Archive', undefined, c.archive);
+    if (!cur.archived) add('pin', 'Actions', cur.pinned ? 'Unpin' : 'Pin', undefined, c.pin);
     add('export', 'Actions', 'Export', undefined, c.exportChat);
     add('compress', 'Actions', 'Compress context', c.compressWords, c.compressWords ? () => say(c.compressWords!, { calm: true }) : c.compress);
   }

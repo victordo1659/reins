@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons.js';
+import { page, rect } from './zoom.js';
 
 // One anchored popover with its own opener (an icon button, or a text button when 	ext is given). Outside click closes it; Escape closes it and returns the focus to the opener. `children` gets `close`.
 export function Pop({ icon, label, title, text, role = 'menu', children }: { icon: IconName; label: string; title?: string; text?: string; role?: 'menu' | 'dialog'; children: (close: () => void) => ReactNode }) {
@@ -19,8 +20,8 @@ export function Pop({ icon, label, title, text, role = 'menu', children }: { ico
     if (!pop) return;
     let box = wrap.current!.parentElement;
     while (box && getComputedStyle(box).overflowY === 'visible') box = box.parentElement;
-    const clip = box?.getBoundingClientRect(), at = opener.current!.getBoundingClientRect();
-    const below = Math.min(clip?.bottom ?? innerHeight, innerHeight) - at.bottom, above = at.top - Math.max(clip?.top ?? 0, 0);
+    const clip = box && rect(box), at = rect(opener.current!), h = page().h;
+    const below = Math.min(clip?.bottom ?? h, h) - at.bottom, above = at.top - Math.max(clip?.top ?? 0, 0);
     pop.classList.toggle('up', below < pop.offsetHeight + 6 && above > below);
   }, [open]);
   useEffect(() => { if (open) wrap.current?.querySelector<HTMLElement>('.pop input, .pop button:not(:disabled)')?.focus(); }, [open]);

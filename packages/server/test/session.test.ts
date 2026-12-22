@@ -60,7 +60,7 @@ describe('plain turns (3b.4)', () => {
     await x.s.idle();
     expect(x.t.turns).toEqual(['hello']);
     expect(x.types()).toEqual(['session_created', 'status', 'message', 'engine', 'engine', 'turn_ended', 'status']);
-    expect(x.data('message')).toEqual([{ role: 'user', text: 'hello' }]);
+    expect(x.data('message')).toEqual([{ role: 'user', text: 'hello', mark: true }]);
     expect(x.data('turn_ended')).toEqual([{ text: 'hi there', cost: 0.01 }]);
     expect(x.data('status')).toEqual([{ status: 'running' }, { status: 'idle' }]);
     expect(x.t.opens[0]!.policy()).toEqual({ mode: 'write', guards: [], allowShell: true });
@@ -134,7 +134,7 @@ describe('plain turns (3b.4)', () => {
     x.t.release();
     await x.s.idle();
     expect(x.t.turns).toEqual(['first', 'a\n\nb']);
-    expect(x.data('message')).toEqual([{ role: 'user', text: 'first' }, { role: 'user', text: 'a\n\nb', fromCards: true }]);
+    expect(x.data('message')).toEqual([{ role: 'user', text: 'first', mark: true }, { role: 'user', text: 'a\n\nb', fromCards: true }]);
     expect(x.rows('cards_unsent')).toEqual([]);
   });
 
@@ -347,7 +347,7 @@ describe('tagged prompts (3b.5)', () => {
     const file = path.join(x.dir, 'runs', `${runId}.reins.md`);
     expect(fs.readFileSync(file, 'utf8')).toContain('> fix it');
     expect(x.store.loadRun(runId)!.workflowPath).toBe(file);
-    expect(x.data('message')).toEqual([{ role: 'user', text: 'fix it', tags: [{ tag: 'gate' }] }]);
+    expect(x.data('message')).toEqual([{ role: 'user', text: 'fix it', tags: [{ tag: 'gate' }], mark: true }]);
     expect(x.rows('question')[0]!.runId).toBe(runId);
     expect(x.rows('say').length).toBeGreaterThan(0);
     expect(x.rows('receipt')).toEqual([expect.objectContaining({ runId })]);

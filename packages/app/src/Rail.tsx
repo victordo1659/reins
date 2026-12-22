@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { chatItems, useRowMenu } from './ContextMenu.js';
 import type { Recent } from './FrontDoor.js';
 import { Face } from './Face.js';
@@ -23,12 +23,22 @@ function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) =>
   );
 }
 
-function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu, onDrag }: { onDrag?: (id: string, e: PointerEvent) => void; s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
+function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, onMenu, onDrag, lost }: { lost: { current: string | undefined }; onDrag?: (id: string, e: PointerEvent) => void; s: Sess; selected: boolean; badge: boolean; renaming: boolean; onSelect: () => void; onRename: (t: string) => void; onRenaming: (on: boolean) => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
+  // Pin and Unpin move the row to another list, which makes it again: the focus goes with it. The old row's cleanup runs first.
+  const row = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (lost.current === s.id) {
+      lost.current = undefined;
+      if (document.activeElement === document.body) row.current?.focus({ preventScroll: true });
+    }
+    const el = row.current;
+    return () => { if (el && document.activeElement === el) lost.current = s.id; };
+  }, []);
   const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];
   return (
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
-        <button className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
+        <button ref={row} className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
           <Face id={s.id} dot={`dot ${s.status}`} label={s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
@@ -49,17 +59,18 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[]; recent?: Recent[];
 }) {
-  const { groups, archived } = railGroups(state, groupedIds(parallel));
+  const { pinned, groups, archived } = railGroups(state, groupedIds(parallel));
   // a scheduled chat that waits for you is not tucked into the closed fold
   const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
   const menu = useRowMenu();
+  const lost = useRef<string | undefined>(undefined);   // the chat whose row had the focus when it was taken out
   // Right-click, Shift+F10 or the menu key on a row. After a delete the focus goes to the next visible row, else the one before, else New chat.
   const onMenu = (s: Sess) => (e: MouseEvent<HTMLElement>) => {
     const nav = e.currentTarget.closest('nav')!, mine = e.currentTarget.querySelector('.item');
     const after = () => { const rows = [...nav.querySelectorAll<HTMLElement>('.item')].filter((b) => b.offsetParent), i = rows.findIndex((b) => b === mine); return rows[i + 1] ?? rows[i - 1] ?? nav.querySelector<HTMLElement>('button[aria-label="New chat"]'); };
     menu.open(e, chatItems(s, [{ label: 'Rename', go: () => onRenaming(s.id) }], after));
   };
-  const item = (s: Sess) => <Item key={s.id} s={s} selected={s.id === selected} badge={s.status === 'waiting' && s.open.length > 1} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} {...(onDrag ? { onDrag } : {})} />;
+  const item = (s: Sess) => <Item key={s.id} lost={lost} s={s} selected={s.id === selected} badge={s.status === 'waiting' && s.open.length > 1} renaming={renaming === s.id} onSelect={() => onSelect(s.id)} onRename={(t) => onRename(s.id, t)} onRenaming={(on) => onRenaming(on ? s.id : null)} onMenu={onMenu(s)} {...(onDrag ? { onDrag } : {})} />;
   return (
     <nav className="rail" aria-label="Chats">
       {menu.node}
@@ -69,6 +80,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
       </div>
       {pathBox}
       {groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
+      {pinned.length > 0 && <section className="group pinned"><header><span>Pinned</span></header><ul>{pinned.map(item)}</ul></section>}
       {groups.map((g) => (
         <section key={g.cwd} className="group">
           <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>

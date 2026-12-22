@@ -19,7 +19,8 @@ import { cx } from './generic.js';
 import { NODE_H, NODE_W, graphOf, type GNode, type GWire, type PortName } from './graph.js';
 import { isTyping, matchKey, type ActName, type On } from './keys.js';
 import { neighbour, readingOrder, stepIds, stepKey, type Key } from './selection.js';
-import { boundsOf, fitBounds, putInside, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
+import { at as pointer, rect } from './zoom.js';
+import { boundsOf,fitBounds, putInside, reveal as revealCam, toWorld, ZOOM, zoomAt, type Cam, type Pt, type Rect } from './surface.js';
 
 // The acts the canvas keeps (plan D27). keys.ts still lists the old ones until A5 removes them; the canvas ignores those.
 export const ACTS: readonly ActName[] = ['delete', 'select', 'focusPrev', 'focusNext', 'pan', 'moveUp', 'moveDown', 'undo', 'redo', 'escape', 'zoomIn', 'zoomOut', 'zoomReset', 'fit', 'menu', 'park', 'showInChat', 'editInText', 'duplicate', 'deleteLink', 'addCheck'];
@@ -138,7 +139,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const tail = useMemo(() => new Set(splitAtEnd(w).tail.map((s) => s.id)), [w]);
   const order = useMemo(() => [...g.nodes].sort((a, b) => a.col - b.col || a.row - b.row).map((n) => n.key), [g]);
 
-  const size = () => view.current!.getBoundingClientRect();
+  const size = () => rect(view.current!);
   const zoom = (f: number) => { const r = size(); commit(zoomAt(camRef.current, { x: r.width / 2, y: r.height / 2 }, f)); };
   const fit = () => {
     if (!view.current) return;
@@ -172,7 +173,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const el = elOf(id);
     if (!el) return undefined;
     const log = el.nextElementSibling?.matches('.sx-livelog') ? [el.nextElementSibling] : [];
-    const vr = size(), c = camRef.current, own = el.getBoundingClientRect(), all = [el, ...log].map((e) => e.getBoundingClientRect());
+    const vr = size(), c = camRef.current, own = rect(el), all = [el, ...log].map(rect);
     const l = Math.min(...all.map((r) => r.left)), t = Math.min(...all.map((r) => r.top)), r = Math.max(...all.map((r) => r.right)), bt = Math.max(...all.map((r) => r.bottom));
     const b = r - l <= vr.width - 88 && bt - t <= vr.height - 88 ? new DOMRect(l, t, r - l, bt - t) : own, o = toWorld(c, { x: b.left - vr.left, y: b.top - vr.top });
     const next = revealCam(c, { ...o, w: b.width / c.zoom, h: b.height / c.zoom }, { w: vr.width, h: vr.height });
@@ -220,7 +221,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     if ('refused' in r) {
       onNote(r.refused);
       // the offer names the step the port already goes on to
-      const a = r.offer && steps.get(from.key)?.links.find((l) => l.kind === 'next')?.to, vr = size(), b = opener.getBoundingClientRect();
+      const a = r.offer && steps.get(from.key)?.links.find((l) => l.kind === 'next')?.to, vr = size(), b = rect(opener);
       if (a) setPop({ t: 'offer', key: from.key, a, b: to, at: { x: b.left - vr.left, y: b.bottom - vr.top }, opener });
       return;
     }
@@ -234,7 +235,8 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const rubber = (n: GNode, port: PortName, opener: HTMLElement) => {
     const f = rects.get(n.key), vr = size();
     if (!f) return;
-    const a = anchor(f, port), pt = (c: Pt) => toWorld(camRef.current, { x: c.x - vr.left, y: c.y - vr.top });
+    // `last` and `pressed` stay in window pixels, for elementFromPoint
+    const a = anchor(f, port), pt = (c: Pt) => { const p = pointer({ clientX: c.x, clientY: c.y }); return toWorld(camRef.current, { x: p.x - vr.left, y: p.y - vr.top }); };
     let last = pressed.current, went = false;
     setBand({ a, b: pt(last) });
     track((m) => { last = { x: m.clientX, y: m.clientY }; went = went || Math.hypot(last.x - pressed.current.x, last.y - pressed.current.y) >= DRAG_PX; setBand({ a, b: pt(last) }); },
@@ -249,7 +251,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const from = { key: n.key, port }, vr = size();
     const el = elOf(n.key)?.querySelector<HTMLElement>(`.${how === 'plus' ? 'cv-plus' : 'cv-port'}[data-port="${port}"]`) ?? view.current!;
     if (how === 'drag') return rubber(n, port, el);
-    const b = el.getBoundingClientRect(), at = { x: b.left - vr.left, y: b.bottom - vr.top };
+    const b = rect(el), at = { x: b.left - vr.left, y: b.bottom - vr.top };
     if (how === 'plus') return setPop({ t: 'add', ...from, at, opener: el });
     const items = connectTargets(w, from);
     if (items.length) setPop({ t: 'connect', ...from, at, opener: el, items });
@@ -277,8 +279,8 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     if (t.closest('.sx-menu')) return e.preventDefault(); // the ContextMenu key's event can land on the menu's new focus
     if (t.closest('input, textarea, select, .sx-zoom')) return; // the browser's own menu
     e.preventDefault();
-    const r = view.current!.getBoundingClientRect();
-    openOn(t, { x: e.clientX - r.left, y: e.clientY - r.top });
+    const r = size(), p = pointer(e);
+    openOn(t, { x: p.x - r.left, y: p.y - r.top });
   };
 
   const act: Partial<Record<ActName, (id: string, ev?: { key: string; cur: string; on: On }) => void>> = {
@@ -326,9 +328,9 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       if (keys.length) edit((m) => removeLinks(m, keys.map(parseLink)), { then: (ok) => { if (ok) { one(); view.current?.focus({ preventScroll: true }); } } });
     },
     menu: (id) => {
-      const vr = view.current!.getBoundingClientRect();
-      const el = id.startsWith('k:') ? view.current!.querySelector<HTMLElement>(`[data-link="${CSS.escape(id.slice(2))}"]`) : elOf(id);
-      const b = el?.getBoundingClientRect();
+      const vr = size();
+      const el =id.startsWith('k:') ? view.current!.querySelector<HTMLElement>(`[data-link="${CSS.escape(id.slice(2))}"]`) : elOf(id);
+      const b = el && rect(el);
       openOn(el ?? null, b ? { x: b.left - vr.left, y: b.top - vr.top } : { x: vr.width / 2, y: vr.height / 2 });
     },
     // the node leaves the file and becomes a loose block where it stood
@@ -379,9 +381,9 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       if ((e.target as Element).closest('input, textarea, select, .sx-menu, .sx-livelog')) return;
       e.preventDefault();
       user();
-      const r = v.getBoundingClientRect();
-      const f = e.ctrlKey ? Math.exp(-e.deltaY / 100) : e.deltaY < 0 ? ZOOM.wheel : 1 / ZOOM.wheel;
-      set(zoomAt(camRef.current, { x: e.clientX - r.left, y: e.clientY - r.top }, f));
+      const r = rect(v), p = pointer(e);
+      const f =e.ctrlKey ? Math.exp(-e.deltaY / 100) : e.deltaY < 0 ? ZOOM.wheel : 1 / ZOOM.wheel;
+      set(zoomAt(camRef.current, { x: p.x - r.left, y: p.y - r.top }, f));
       clearTimeout(timer);
       timer = setTimeout(() => onCam(camRef.current), 250);
     };
@@ -409,7 +411,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const t = e.target as Element;
     if (!t.closest('.sx-zoom')) user();   // any press in the view: a drag must never be panned under the pointer
     if (t.closest(NATIVE)) return;
-    const from = { x: e.clientX, y: e.clientY };
+    const from = pointer(e);
     const ln = t.closest<HTMLElement>('[data-link]');
     if (e.button === 0 && ln) return onSel(new Set([`k:${ln.dataset.link}`]));
     const nd = e.button === 0 ? t.closest<HTMLElement>(NODE) : null;
@@ -419,7 +421,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       const id = idOf(nd), k = keyOf(id), n = g.nodes.find((x) => x.key === id)!, base = new Map(moved), z = camRef.current.zoom;
       if (k && !sel.has(k)) onSel(new Set([k]), id.startsWith('l:') ? undefined : id);
       go = (m) => {
-        const dx = m.clientX - from.x, dy = m.clientY - from.y;
+        const p = pointer(m), dx = p.x - from.x, dy = p.y - from.y;
         if (Math.hypot(dx, dy) >= DRAG_PX) setDrag({ w, at: new Map(base).set(n.key, { x: (moved.get(n.key)?.x ?? 0) + dx / z, y: (moved.get(n.key)?.y ?? 0) + dy / z }) });
       };
       return track(go, up, () => {});
@@ -429,7 +431,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     let panned = false;
     setPanning(true);
     go = (m) => {
-      const dx = m.clientX - from.x, dy = m.clientY - from.y;
+      const p = pointer(m), dx = p.x - from.x, dy = p.y - from.y;
       if (Math.hypot(dx, dy) >= DRAG_PX) panned = true;
       if (panned) set({ ...start, x: start.x + dx, y: start.y + dy });
     };

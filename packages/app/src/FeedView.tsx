@@ -2,15 +2,16 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
 import { Horse } from './Horse.js';
-import { isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
+import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { packRows, packWords, turnParts, workedWords, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
-import { PHASE, type RunView } from './runState.js';
+import { PHASE, runView, waitsForPerson, type RunView } from './runState.js';
 import type { Pending } from './sending.js';
-import { isFresh, type Sess } from './state.js';
+import { isFresh, mergeOutput, type Sess } from './state.js';
+import { FoldLine, type Fold } from './replaced.js';
 import { useTick } from './timeChips.js';
 
 // ponytail: five cues only; ink-in, glow, clip-on, pop and tool icons were cut for v1 (review); history never animates (replay boundary and seq at mount). Open / closed choices live in Chat's memory; a collapsed knot renders no beads, so find-in-page does not see them.
@@ -23,8 +24,7 @@ type BeadCtx = Ctx & { animated: Set<number>; start?: number };
 function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
-  const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
-  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <div className="row waitline"><Horse state="wait" /> Waiting for your answer</div>}{renderRow(row, ctx)}</li>;
+  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{renderRow(row, ctx)}</li>;
 }
 function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadCtx; working?: boolean }) {
   const last = rows.at(-1);
@@ -67,7 +67,7 @@ const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overf
 function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
   const vibe = useVibe();
   const now = workingNow(sess.rows);
-  const state = sess.open.length ? 'waiting' : now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
+  const state = now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
   const check = sess.rows.at(-1)?.type === 'check_started' ? workingWords(sess.rows) : undefined;
   const own = check ?? (now?.specific === 'Taking a restore point' ? now.specific : undefined);
   const since = sentAt ?? newestMessage(sess) ?? now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
@@ -79,6 +79,7 @@ function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
     const turn = setInterval(() => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTick((n) => n + 1); }, vibe?.everyMs ?? 4000);
     return () => { clearInterval(beat); clearInterval(turn); };
   }, [vibe?.everyMs]);
+  if (waitsForPerson(sess)) return null;   // the question card says it; a background helper's card leaves the turn working
   const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(own ? [own] : []), duration(Math.max(0, clock - since))].join(' · ');
   return <li className="sx-bead sx-working"><Horse state="gallop" /> <span className="sx-wtext" aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
 }
@@ -99,7 +100,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
         <button ref={toggle} className="sx-kbtn" aria-label={knotName(k, !newest)} aria-expanded={open} aria-controls={open ? id(k.key) : undefined}
           aria-disabled={k.asking || undefined} title={k.asking ? 'Answer the question below first' : undefined}
           onClick={() => { if (!k.asking) onToggle(k.key, !open); }}>
-          <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{p.state}</span><span className="sx-krest">{p.rest}</span>
+          <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{k.asking && k.state === 'waiting' ? '' : p.state}</span><span className="sx-krest">{p.rest}</span>
           <span className="sx-chev" aria-hidden="true" />
         </button>
         <button className="sx-kblk" aria-label={`Show ${title} in Playbook${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
@@ -125,7 +126,7 @@ function Strand({ s, run, ctx, open, onToggle, onBlock }: {
     <li className="sx-strand" data-run={s.runId} data-state={s.state}>
       <div className="sx-head">
         <span className="sx-hmark" aria-hidden="true" />
-        <b>Playbook {s.workflow}</b><span className="sx-hwords"> · {words.replace(/`/g, '')}</span>
+        <b>Playbook {s.workflow}</b>{!(s.state === 'live' && run.phase === 'waiting') && <span className="sx-hwords"> · {words.replace(/`/g, '')}</span>}
         {!s.newest && <span className="sx-hnote" id={note}>{EARLIER}</span>}
       </div>
       <ol className="sx-knots">
@@ -150,7 +151,7 @@ function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice
     <li className="sx-turn" data-knot={k.key} data-state={k.state}>
       {fold
         ? <h3 className="sx-khead sx-worked"><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<span className="sx-chev" aria-hidden="true" /></button></h3>
-        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}</span><span className="sx-kstate">{t.state}</span><span className="sx-krest">{t.rest}</span></h3>}
+        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}{' '}</span><span className="sx-kstate">{t.state.replace(/^\s*·\s*/, '')}</span><span className="sx-krest">{t.rest}</span></h3>}
       <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
     </li>
   );
@@ -165,8 +166,12 @@ const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceP
   run: (p, c) => <Strand key={p.runId} s={p} run={c.run} ctx={c.ctx} open={c.open} onToggle={c.onToggle} onBlock={c.onBlock} />,
 };
 
+/** The feed of replaced rows: no run is current, so nothing in it is live or linked to the Playbook. */
+export const pastFeed = (sess: Sess, rows: Sess['rows']): FeedData => feed(mergeOutput(rows), runView({ ...sess, rows: [], open: [], status: 'idle' }), new Set(), false);
+
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], folds = [], open, onToggle, onBlock, logRef, onScroll }: {
+  folds?: Fold[]; // what edits replaced: each is one line before the message that replaced it
   pending?: Pending[]; // messages sent that no server row shows yet: drawn dimmed as the person's own message
   sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
   f: FeedData; sess: Sess; run: RunView; act: Actions; thinking: NonNullable<Ctx['thinking']>; open: Record<string, boolean>; onToggle(key: string, next: boolean): void;
@@ -185,16 +190,30 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
       choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
       changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
       openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid),
-      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (text: string) => handlers.current.act.edit?.(text) },
+      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (seq: number) => handlers.current.act.edit?.(seq) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
-  const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
+  const draw = (p: Piece, c: PieceProps) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c);
+  // A replaced row has no Edit, Resend or Retry; Restore on its point card stays.
+  const past = (rows: Sess['rows']) => {
+    const pf = pastFeed(sess, rows);
+    const { retry: _r, resend: _s, edit: _e, ...kept } = stable.act;
+    return pf.pieces.map((p) => draw(p, { ...c, ctx: { ...c.ctx, act: kept, card: pf.cards, asked: pf.asked } }));
+  };
+  const foldBefore = (p: Piece) => {
+    const fold = p.type === 'note' ? folds.find((x) => x.to === p.row.seq) : undefined;
+    if (!fold) return null;
+    const key = `cut:${fold.from}`;
+    return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => past(fold.rows)}</FoldLine>;
+  };
+  // the one place a screen reader hears it: the working line's own status goes with the line
+  const now = sess.open.length ? 'Waiting for your answer' : f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span></div>
       {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
       <ol className="sx-rein">
-        {f.pieces.map((p) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c))}
+        {f.pieces.map((p) => [foldBefore(p), draw(p, c)])}
         {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}
         {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
       </ol>

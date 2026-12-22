@@ -163,7 +163,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     await main.locator('li.prow[data-id="claude-sub"]').getByText(MISSING, { exact: false }).waitFor();
     await main.locator('li.prow[data-id="shown"] .pstatus', { hasText: 'ready' }).waitFor();
     await main.getByRole('button', { name: 'Back', exact: true }).click();
-    expect((await main.locator('.lrow .ropen').allInnerTexts())[0]).toBe('Providers');
+    expect((await main.locator('.lrow .ropen').allInnerTexts()).slice(0, 2)).toEqual(['Appearance', 'Providers']);
     await page.screenshot({ path: path.join(SHOTS, 'front-door-06-settings-order.png'), fullPage: true });
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();   // no chat yet: the door again
 

@@ -1,3 +1,4 @@
+import { liveRows } from './live-rows.js';
 import type { LogRow } from './store.js';
 
 const obj = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
@@ -11,15 +12,15 @@ const usd = (n: unknown) => (typeof n === 'number' ? ` · $${n}` : '');
 /** The chat as Markdown, read by each row's type word and data; the rows are already redacted. */
 export function chatMarkdown(o: { title: string; cwd: string; aiName?: string; rows: LogRow[] }): string {
   const out = [`# ${o.title}`, '', `Folder: ${o.cwd}`, ...(o.aiName ? [`Model: ${o.aiName}`] : [])];
-  let cost = 0;
-  for (const r of o.rows) {
+  // The total is over every row: the money of a replaced part was spent too.
+  const cost = o.rows.reduce((n, r) => (r.type === 'turn_ended' && typeof obj(r.data).cost === 'number' ? n + obj(r.data).cost : n), 0);
+  for (const r of liveRows(o.rows)) {
     const d = obj(r.data);
     if (r.type === 'message' && d.role === 'user' && typeof d.text === 'string') {
       out.push('', `## You · ${when(r.ts)}`, '', d.text, ...mediaLines(d.media).flatMap((l) => ['', l]));
     } else if (r.type === 'card_queued' && r.runId === undefined && Array.isArray(d.media) && d.media.length) {
       out.push('', `## You, while the agent worked · ${when(r.ts)}`, '', ...(typeof d.card === 'string' && d.card ? [d.card, ''] : []), ...mediaLines(d.media));
     } else if (r.type === 'turn_ended') {
-      if (typeof d.cost === 'number') cost += d.cost;
       if (typeof d.text === 'string' && d.text.trim()) out.push('', `## Reply · ${when(r.ts)}${usd(d.cost)}${d.unknown ? ' (cost unknown)' : ''}`, '', d.text);
     } else if (r.type === 'point' && Array.isArray(d.files)) {
       out.push('', `### Job · ${when(r.ts)}`, '');

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseWorkflow, printWorkflow, type Diagnostic, type Receipt, type RunSnapshot, type Step } from '@reins/core';
 import { chatDefaults, chatDraftText, type ChatMessage } from './chat-draft.js';
 import { folderKey, type ChatFrom, type Draft, type DraftFail, type DraftPatch, type Drafts, type GrowthMemory, type StoreKey, type TidyReport, type WorkflowDraft, type WorkflowPreview } from './growth-types.js';
+import { liveRows } from './live-rows.js';
 import { loadWorkflowText } from './run-cli.js';
 import { defaults, draftFromRun, lineDiff, safeTask } from './run-draft.js';
 import type { PointRow, ProjectCheck } from './safety-types.js';
@@ -181,7 +182,7 @@ export function createDrafts(d: { store: Store; home: string; redactor?: Redacto
     async fromChat(o) {
       const key = await ownChat(o.cwd, o.sessionId);
       if (typeof key !== 'string') return key;
-      const rows = d.store.readLog(o.sessionId).filter((r) => r.seq <= o.upTo);
+      const rows = liveRows(d.store.readLog(o.sessionId)).filter((r) => r.seq <= o.upTo);
       const messages = rows.filter((r) => r.seq < o.upTo).flatMap((r): ChatMessage[] => {
         const m = r.data as { role?: unknown; text?: unknown; by?: unknown } | undefined;
         return r.type === 'message' && m?.role === 'user' && !m.by && typeof m.text === 'string' && !m.text.startsWith('/') ? [{ seq: r.seq, text: m.text }] : [];

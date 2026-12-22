@@ -581,7 +581,7 @@
       "packages/app/src/shell.ts": [
         "export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }",
         "...(sess && extra.model ? [{ key: 'model' as const, text: extra.model }] : []),",
-        "export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true } }): { left: StatusItem[]; right: StatusItem[] } {"
+        "export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true }; onScreen?: boolean }): { left: StatusItem[]; right: StatusItem[] } {"
       ],
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
@@ -953,7 +953,7 @@
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
         "sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));",
-        "{busy && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
+        "{busy && !editing && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {",
@@ -1266,8 +1266,8 @@
       ],
       "packages/app/src/runningHere.ts": [
         "export interface RunningItem { key: string; id: string; source: 'playbook' | 'helper' | 'parallel' | 'background' | 'computer'; name: string; state: string; since?: number }",
-        "out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'needs you' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });",
-        "if (item.source === 'playbook') return runEnd(run);"
+        "if (item.source === 'playbook') return runEnd(run);",
+        "out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'waiting' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });"
       ],
       "packages/app/src/RunStrip.tsx": [
         "playbook: onPlaybook, helper: onPlaybook,",

@@ -4,6 +4,7 @@ import type { Served } from '../providersStatus.js';
 import type { ChooserEntry, ServedKind } from '../store.js';
 import { MemoryBody } from './memory.js';
 import { AppsBody } from './apps.js';
+import { LookBody } from './look.js';
 import { ProvidersBody } from './providers.js';
 import { RolesBody } from './roles.js';
 import { RulesBody } from './rules.js';
@@ -14,14 +15,15 @@ export interface ModsData { rows: KindRow[]; kinds: ServedKind[]; secretsPath: s
 export interface SectionProps { mods: ModsData; folders: string[] }
 export interface SettingsSection {
   id: string; label: string;
-  group: 'AI' | 'Safety' | 'Memory' | 'Voice and alerts';
+  group: 'Look' | 'AI' | 'Safety' | 'Memory' | 'Voice and alerts';
   line: string;      // one plain sentence: what is behind this row
   words: string;     // more words the search box finds
   Body: (p: SectionProps) => ReactNode;
 }
 
-/** The sections of Settings, in the order a person needs them: the AI and its keys, the safety net, Memory, voice and the chat apps. */
+/** The sections of Settings, in the order a person needs them: the look, the AI and its keys, the safety net, Memory, voice and the chat apps. */
 export const SECTIONS: SettingsSection[] = [
+  { id: 'look', label: 'Appearance', group: 'Look', line: 'Light or dark, and how big the text is.', words: 'theme color colour windows size small big zoom font', Body: LookBody },
   { id: 'providers', label: 'Providers', group: 'AI', line: 'The AI services Reins can talk to, and their keys.', words: 'api key login sign in model default account', Body: ProvidersBody },
   { id: 'roles', label: 'Roles', group: 'AI', line: 'Which model does which kind of work.', words: 'model main small review effort reasoning', Body: RolesBody },
   { id: 'safety', label: 'Safety', group: 'Safety', line: 'Restore points and the check that runs after a change.', words: 'restore undo backup check test command wait', Body: SafetyBody },

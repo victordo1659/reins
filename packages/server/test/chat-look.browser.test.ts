@@ -146,6 +146,9 @@ describe.skipIf(skip)('chat look (W50)', () => {
     expect.soft(await ico(0)).not.toBe(await ico(2));
     // the turn head
     expect.soft(await log.locator('.sx-turn').first().innerText()).toMatch(/stopped · 8 s/);
+    // the head's first letters are not pushed out of the box (it once read "ne" for "Done")
+    const [state, head] = [log.locator('.sx-kstate').first(), log.locator('.sx-khead').first()];
+    expect.soft((await state.boundingBox())!.x).toBeGreaterThanOrEqual((await head.boundingBox())!.x);
 
     // narrow (the viewport was set above): one line per tool row, cut with an ellipsis
     for (let i = 0; i < 6; i++) {

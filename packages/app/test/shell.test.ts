@@ -22,6 +22,13 @@ describe('the status bar', () => {
     expect(left[1]).toMatchObject({ text: 'Context 31k / 1M', title: 'the window' });
     expect(left[2]).toMatchObject({ text: '$0.310 + this reply', label: 'Chat cost' });
   });
+  it('a waiting chat that is on screen has no status word: the question is in front of the person', () => {
+    const left = (status: string, onScreen?: boolean) => keys(statusItems(sess({ status }), false, onScreen === undefined ? {} : { onScreen }).left);
+    expect(left('waiting', true)).toEqual(['cost']);
+    expect(left('waiting', false)).toEqual(['status', 'cost']);
+    expect(left('waiting')).toEqual(['status', 'cost']);
+    expect(left('running', true)).toEqual(['status', 'cost']);
+  });
   it('while busy the cost says the reply is not in it yet; idle it is the plain figure', () => {
     const cost = (s: object) => statusItems(sess(s), false, {}).left.find((i) => i.key === 'cost')!;
     expect(cost({ status: 'running', cost: 0 }).text).toBe('Cost shows after this reply');

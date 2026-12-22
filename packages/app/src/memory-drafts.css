@@ -16,7 +16,7 @@
 .memd-step label { display: inline-flex; align-items: center; gap: 6px; color: var(--t1); }
 .memd-step.sub { color: var(--t2); }
 .memd-ran { color: var(--t3); font-size: var(--fs-sm); }
-.memd-diff { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--sunk); padding: 6px 0; max-height: 40vh; overflow: auto; font-family: var(--mono); font-size: var(--fs-sm); }
+.memd-diff { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--sunk); padding: 6px 0; max-height: calc(40vh / var(--zoom)); overflow: auto; font-family: var(--mono); font-size: var(--fs-sm); }
 .memd-diff div { white-space: pre; padding: 0 10px; color: var(--t2); }
 .memd-diff div[data-op="+"] { color: var(--run); background: color-mix(in srgb, var(--run) 12%, transparent); }
 .memd-diff div[data-op="-"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
