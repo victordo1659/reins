@@ -367,6 +367,12 @@
       "packages/app/src/rows/engine.tsx": [
         "const state = call?.refused !== undefined ? 'blocked' : done ? (call.stopped ? 'stopped' : call.failed ? 'failed' : 'done') : ctx.running ? 'running' : 'open';",
         "{state === 'blocked' ? '✗ blocked' : state === 'failed' ? <><span className=\"sx-tick\">✗</span> failed · {secs}</> : state === 'stopped' ? <>stopped · {secs}</> : state === 'done' ? <><span className=\"sx-tick\">✓</span> {secs}</>"
+      ],
+      "packages/server/src/usage-types.ts": [
+        "filling?: { done: number; total: number }; unread: number;           // files still to read; files that could not be read"
+      ],
+      "packages/server/src/usage-backfill.ts": [
+        "done: finished,"
       ]
     }
   },
@@ -560,8 +566,8 @@
       ],
       "packages/app/src/shell.ts": [
         "export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }",
-        "export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number } }): { left: StatusItem[]; right: StatusItem[] } {",
-        "...(sess && extra.model ? [{ key: 'model' as const, text: extra.model }] : []),"
+        "...(sess && extra.model ? [{ key: 'model' as const, text: extra.model }] : []),",
+        "export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true } }): { left: StatusItem[]; right: StatusItem[] } {"
       ],
       "packages/app/src/state.ts": [
         "explicitTitle?: string; firstMessage?: string; engine?: string; model?: string; effort?: string;",
@@ -570,7 +576,8 @@
       ],
       "packages/app/src/StatusBar.tsx": [
         "{right.filter((i) => i.key !== 'model').map((i) => item(i))}",
-        "{right.filter((i) => i.key === 'model').map((i) => item(i))}"
+        "{right.filter((i) => i.key === 'model').map((i) => item(i))}",
+        "const size = live?.used === undefined ? usage : { model: live.model, used: live.used, ...(live.window !== undefined ? { window: live.window } : {}), stale: true };"
       ],
       "packages/app/src/stepStatus.ts": [
         "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
@@ -618,13 +625,14 @@
         "const INPUTS: Record<Field['input'], 1> = { text: 1, mono: 1, textarea: 1, number: 1, mode: 1, step: 1, model: 1, effort: 1, role: 1 };"
       ],
       "packages/server/src/engines.ts": [
-        "model: (model) => {"
+        "model: (model) => {",
+        "const filled = (m: ProviderManifest, model: string, models: CatalogModels | undefined) => (models && m.catalog ? withCatalog(m, model, models(m.catalog)) : m);"
       ],
       "packages/server/src/loop/store.ts": [
         "model: string;",
-        "appendUnknownSpend(model: string): void;",
-        "return { model: v.model, input: v.input as number, output: v.output as number, cacheRead: v.cacheRead as number, cacheWrite: v.cacheWrite as number, ...(v.reasoning !== undefined ? { reasoning: v.reasoning as number } : {}), ...(v.cost !== undefined ? { cost: v.cost as number } : {}) };",
-        "model: u.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite,"
+        "model: u.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite,",
+        "return { model: v.model, input: v.input as number, output: v.output as number, cacheRead: v.cacheRead as number, cacheWrite: v.cacheWrite as number, ...(v.reasoning !== undefined ? { reasoning: v.reasoning as number } : {}), ...(v.cost !== undefined ? { cost: v.cost as number } : {}), ...(at !== undefined ? { at } : {}) };",
+        "appendUnknownSpend(model: string, at?: number): void;"
       ],
       "packages/server/src/loop/types.ts": [
         "model: string;",
@@ -765,7 +773,9 @@
         "createSession(s: { id: string; cwd: string; engine: string; model?: string; effort?: string; title?: string }): SessionRow {",
         "export interface ParallelJobTask { name: string; branch: string; dir: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[]; basedOn?: string[] }",
         "const sessionColumns = { title: 'title', engine: 'engine', engineSessionId: 'engine_session_id', model: 'model', effort: 'effort' } as const;",
-        "updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {"
+        "updateSession(id: string, patch: { title?: string; engine?: string; engineSessionId?: string; model?: string | null; effort?: string | null }) {",
+        "export type UsageSum = Sums & { day: string; model: string; who: Who; chat: string | null; cwd: string | null };",
+        "addCalls: (rows) => store.addCalls(rows.flatMap((c) => (holds(c.id, c.chat) ? [] : [{ ...c, cwd: holds(c.cwd) ? undefined : c.cwd, provider: r(c.provider), model: r(c.model) }]))),"
       ],
       "packages/server/src/trust.ts": [
         "export interface ModelStep { step: string; switches: boolean; model?: string; reasoning?: string; usd?: string }",
@@ -880,6 +890,29 @@
         "speech: ['text', 'textFile', 'voice', 'speed', 'percent', 'model', 'out'],",
         "transcribe: ['file', 'input', 'lang', 'model', 'out'],",
         "image: ['prompt', 'size', 'model', 'images'],"
+      ],
+      "packages/server/src/usage-types.ts": [
+        "export interface LiveCall { chat: string; seq: number; model: string; cost: number; noCost?: true; used?: number; window?: number }",
+        "days: Array<Sums & { day: string; model: string; label: string }>;",
+        "at: number; provider: string; model: string;"
+      ],
+      "packages/server/src/model-fill.ts": [
+        "export function withCatalog(manifest: ProviderManifest, model: string, models: CatalogModel[]): ProviderManifest {"
+      ],
+      "packages/server/src/usage-backfill.ts": [
+        "n: number; model: string; provider?: string; at?: number;",
+        "n, model: u.model,"
+      ],
+      "packages/app/src/live.ts": [
+        "export interface Live { model: string; cost?: number; noCost?: true; used?: number; window?: number }",
+        "model: live.model,"
+      ],
+      "packages/server/src/usage-report.ts": [
+        "{ days, now, labelOf }: { days: number; now: number; labelOf: (model: string) => string },",
+        "into(perDay, JSON.stringify([s.day, s.model]), () => ({ day: s.day, model: s.model, label: labelOf(s.model), ...zero() }), s);"
+      ],
+      "packages/app/src/usageReport.ts": [
+        "export function byModel(r: UsageReport): Array<Sums & { model: string; label: string }> {"
       ]
     }
   },
@@ -1028,6 +1061,16 @@
       ],
       "packages/app/src/rows.tsx": [
         "thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;"
+      ],
+      "packages/server/src/usage-report.ts": [
+        "{ days, now, labelOf }: { days: number; now: number; labelOf: (model: string) => string },"
+      ],
+      "packages/app/src/UsagePage.tsx": [
+        "interface ViewProps { state: UsageState; days: Days; chats: Record<string, Sess>; now: number; onDays: (d: Days) => void; onRetry: () => void; onOpen: (id: string) => void }",
+        "function Numbers({ report, chats, now, onOpen }: { report: UsageReport } & Pick<ViewProps, 'chats' | 'now' | 'onOpen'>) {"
+      ],
+      "packages/app/src/usageReport.ts": [
+        "export function noteLines(r: UsageReport, now: number): string[] {"
       ]
     }
   },
@@ -1269,6 +1312,18 @@
       ],
       "packages/server/src/recover.ts": [
         "if (m >= 0 && !rows.slice(m + 1).some((r) => (r.type === 'turn_ended' && data(r).by !== 'review' && data(r).by !== 'learn') || r.type === 'turn_failed')) {"
+      ],
+      "packages/server/src/usage-backfill.ts": [
+        "const whoOf = (step: string): Who => (step === 'review' ? 'review' : step.startsWith('helper-') ? 'helper' : 'step');"
+      ],
+      "packages/server/src/usage-types.ts": [
+        "export type Who = 'chat' | 'scheduled' | 'helper' | 'step' | 'review' | 'learn' | 'other';"
+      ],
+      "packages/app/src/live.ts": [
+        "if (r.type === 'turn_failed' || (r.type === 'turn_ended' && d.by !== 'review' && d.by !== 'learn')) costDone = true;"
+      ],
+      "packages/server/src/usage-report.ts": [
+        "chat: 'Your chats', scheduled: 'Scheduled chats', helper: 'Helpers', step: 'Playbook steps', review: 'Reviews', learn: 'Learning', other: 'Not known',"
       ]
     }
   },
@@ -1778,6 +1833,9 @@
       ],
       "packages/app/src/feed.ts": [
         "return x.kind === 'stop';"
+      ],
+      "packages/server/src/usage-backfill.ts": [
+        "stop: () => { stopped = true; },"
       ]
     }
   },
