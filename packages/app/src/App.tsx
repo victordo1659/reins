@@ -47,7 +47,8 @@ import { next, nth } from './tabs.js';
 import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
 import { Panes } from './Panes.js';
 import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
-import { applyTheme, readTheme, type Theme } from './theme.js';
+import { applyTheme, readTheme, shownTheme, THEME_EVENT, type Theme } from './theme.js';
+import { rect } from './zoom.js';
 import { newEntry, readView, writeView } from './viewHash.js';
 import './folder-wait.css';
 import { afterOf, dropSessions, finishReplay, initial, loadSessions, openQuestions, pageTitle, reduceAll, takeRefill, title as sessionTitle, type SessionView, type State } from './state.js';
@@ -103,7 +104,12 @@ export function App() {
   const [probSlot, setProbSlot] = useState<HTMLElement | null>(null); // the status bar's place for the open playbook's problem count
   const [slot, setSlot] = useState<HTMLElement | null>(null); // the Playbooks sidebar, where the open session's list is drawn
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [theme, setTheme] = useState<Theme>(() => readTheme(localStorage));
+  const [theme, setTheme] = useState<Theme>(() => shownTheme(readTheme(localStorage)));
+  useEffect(() => {
+    const on = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    window.addEventListener(THEME_EVENT, on);
+    return () => window.removeEventListener(THEME_EVENT, on);
+  }, []);
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
@@ -600,8 +606,9 @@ export function App() {
   const splitChat = (id: string, side: 'right' | 'bottom') => {
     const l = layoutRef.current;
     const p = paneOf(l, id);
-    const box = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`)?.getBoundingClientRect();
-    if (!p || !box) return;
+    const el = p && document.querySelector<HTMLElement>(`.pane[data-pane="${p}"]`);
+    if (!p || !el) return;
+    const box = rect(el);
     if (side === 'right' ? box.width < 560 : box.height < 400) return say('No room for another pane here.', { calm: true });
     const n = splitAt(l, p, side, id);
     if (n === l) return;
@@ -683,7 +690,7 @@ export function App() {
   const goSide = (s: Side) => { if (s !== 'sessions' && s !== 'playbooks' && s !== 'files') { if (!leave()) return; dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   goRef.current = goSide;
-  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); setTheme(next); };
+  const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); };
   const commands = () => appCommands({
     sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, desktop: isDesktop(navigator.userAgent), panelOpen: panelOpen && !narrow, tabs,
     compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,

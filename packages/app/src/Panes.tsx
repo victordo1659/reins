@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Grip } from './Grip.js';
 import { dropSide, MAX_AT, MAX_PANES, MIN_AT, move, order, paneOf, rects, split, type Layout, type Node, type Rect, type Side } from './layout.js';
+import { at as pointer, rect } from './zoom.js';
 import './panes.css';
 
 const MOVED = 6;   // a press that moves less than this is a click
@@ -59,8 +60,8 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
     const l = lay.current;
     const from = paneOf(l, id);
     if (from === pane && l.panes[pane]!.tabs.length < 2) return null;   // its own only tab: nothing to do
-    const r = el.getBoundingClientRect();
-    const side = dropSide({ x: r.x, y: r.y, w: r.width, h: r.height }, { x, y }, { x: r.width >= 560, y: r.height >= 400 }, order(l).length >= MAX_PANES);
+    const r = rect(el);
+    const side = dropSide({ x: r.x, y: r.y, w: r.width, h: r.height }, pointer({ clientX: x, clientY: y }), { x: r.width >= 560, y: r.height >= 400 }, order(l).length >= MAX_PANES);
     return side === 'center' && from === pane ? null : { pane, side };
   };
 
@@ -83,7 +84,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, render
         live = true;
         document.body.classList.add('pane-dragging');
       }
-      setDrag({ id, x: ev.clientX, y: ev.clientY, over: hit(id, ev.clientX, ev.clientY) });
+      setDrag({ id, ...pointer(ev), over: hit(id, ev.clientX, ev.clientY) });
     };
     const pu = (ev: PointerEvent) => {
       const over = live ? hit(id, ev.clientX, ev.clientY) : null;

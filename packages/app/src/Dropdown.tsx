@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { page, rect } from './zoom.js';
 import './dropdown.css';
 
 /** `short`: the button's words when the list's are longer (a model's price shows only in the list). */
@@ -39,9 +40,9 @@ export function Dropdown({ options, value, onChange, label, placeholder, classNa
   const chosen = options.findIndex((o) => o.value === value);
 
   const show = () => {
-    const r = btn.current!.getBoundingClientRect();
-    const up = window.innerHeight - r.bottom < 240 && r.top > window.innerHeight - r.bottom;
-    setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - 208)), minWidth: Math.max(r.width, 200), ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+    const r = rect(btn.current!), win = page();
+    const up = win.h - r.bottom < 240 && r.top > win.h - r.bottom;
+    setAt({ left: Math.max(8, Math.min(r.left, win.w - 208)), minWidth: Math.max(r.width, 200), ...(up ? { bottom: win.h - r.top + 4 } : { top: r.bottom + 4 }) });
     setCur(chosen >= 0 && !options[chosen]!.disabled ? chosen : stepIndex(options, -1, 1));
     setOpen(true);
   };

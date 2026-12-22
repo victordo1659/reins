@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ApiError, checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { showText } from '../../core/src/display.js';
 import { CopyButton } from './copy.js';
+import { at as pointer } from './zoom.js';
 import { settle, type Pending } from './sending.js';
 import { FileViewer } from './FileViewer.js';
 import './files.css';
@@ -332,7 +333,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
     };
     const touch = (e: TouchEvent) => { y = e.touches[0]!.clientY; };
     const drag = (e: TouchEvent) => { const at = e.touches[0]!.clientY; if (at !== y) hand.current = at < y; y = at; };
-    const bar = (e: PointerEvent) => { if (e.target === el && e.offsetX >= el.clientWidth) hand.current = true; };
+    const bar = (e: PointerEvent) => { if (e.target === el && pointer({ clientX: e.offsetX, clientY: 0 }).x >= el.clientWidth) hand.current = true; };   // offsetX is in window pixels
     el.addEventListener('wheel', wheel, { passive: true });
     el.addEventListener('touchstart', touch, { passive: true });
     el.addEventListener('touchmove', drag, { passive: true });

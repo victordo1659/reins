@@ -4,6 +4,7 @@ import { CHAT_GONE, say } from './appEvents.js';
 import { placeMenu, putInside, type Pt } from './surface.js';
 import { title, type Sess } from './state.js';
 import { clearUnsent } from './unsent.js';
+import { at as pointer, page as page_, rect } from './zoom.js';
 
 type Base = { label: string; danger?: boolean };
 /** `run` acts at once. `confirm` swaps the menu's items for its words, a `yes` button and Keep (focused). */
@@ -16,7 +17,7 @@ export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; a
   const buttons = () => [...el.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
   useLayoutEffect(() => {
     const m = el.current!;
-    if (page) { const p = placeMenu(at, { w: m.offsetWidth, h: m.offsetHeight }, { w: window.innerWidth, h: window.innerHeight }); m.style.left = `${p.x}px`; m.style.top = `${p.y}px`; }
+    if (page) { const p = placeMenu(at, { w: m.offsetWidth, h: m.offsetHeight }, page_()); m.style.left = `${p.x}px`; m.style.top = `${p.y}px`; }
     else putInside(m, at);
     (asking ? buttons().at(-1) : buttons()[0])?.focus();   // a question starts on Keep
   }, [asking]);
@@ -60,8 +61,8 @@ export function useRowMenu(): { open: (e: MouseEvent<HTMLElement>, items: MenuIt
   const open = (e: MouseEvent<HTMLElement>, items: MenuItem[]) => {
     e.preventDefault();
     e.stopPropagation();
-    const row = e.currentTarget, r = row.getBoundingClientRect();
-    set({ items, at: e.button === 2 && (e.clientX || e.clientY) ?{ x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom }, opener: row.querySelector<HTMLElement>('button, [role="tab"]') ?? row });
+    const row = e.currentTarget, r = rect(row);
+    set({ items, at: e.button === 2 && (e.clientX || e.clientY) ? pointer(e) : { x: r.left, y: r.bottom }, opener: row.querySelector<HTMLElement>('button, [role="tab"]') ?? row });
   };
   const node = m && <ContextMenu page items={m.items} at={m.at} onClose={(back) => { set(null); if (back && m.opener.isConnected) m.opener.focus({ preventScroll: true }); }} />;
   return { open, node };
