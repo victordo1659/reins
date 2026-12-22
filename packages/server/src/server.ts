@@ -901,9 +901,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const usd = 'text' in text ? usdIn(text.text) : undefined;
       const purpose = t.description.replace(/\s+/g, ' ').trim().slice(0, 160);
       const raw = mods.registry.get<LoadedMod>('template', t.id)?.manifest;
-      const steps = 'text' in text ? stepsIn(text.text) : undefined;
       const skills = 'text' in text ? skillsIn(text.text) : [];
-      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(skills.length ? { skills } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
+      return { id: t.id, label: t.label, ...(purpose ? { purpose } : {}), get steps() { return 'text' in text ? stepsIn(text.text) : undefined; }, ...(skills.length ? { skills } : {}), ...(t.broken ? { broken: t.broken } : {}), ...(t.needs ? { needs: t.needs } : {}), ...(usd !== undefined ? { usd } : {}), ...(isObject(raw) ? triggersOf(raw) : {}) };
     }),
     templateText: (tid) => templateText(mods, tid),
     skills: (cwd) => findSkills({ ...skillAsk(cwd), ttl: 1000 }),
@@ -913,12 +912,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const mine = list.map((w) => {
         let usd: number | undefined;
         let purpose: string | undefined;
-        let steps: string | undefined;
+        let text = '';
         let skills: string[] = [];
-        try { const text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); steps = stepsIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
+        try { text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(w.path);
-        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), ...(steps ? { steps } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
       const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {

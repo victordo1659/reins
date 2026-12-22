@@ -1268,14 +1268,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // The dir is private to this chat and user (mkdtemp makes it 0700 with a name nobody can guess or pre-create), made on the first copy and removed on close.
   let workDir: string | undefined;
   const workCopies = new Map<string, string[]>();
-  const withWork = (list: Array<Playbook & { path: string }>) => list.map((p) => !p.files?.length ? p : {
-    ...p,
-    get files() {
+  // Descriptors, not a spread: a spread would read the `steps` getter, which parses the file.
+  const withWork = (list: Array<Playbook & { path: string }>) => list.map((p) => !p.files?.length ? p : Object.defineProperties({} as typeof p, {
+    ...Object.getOwnPropertyDescriptors(p),
+    files: { enumerable: true, get: () => {
       let c = workCopies.get(p.id);
       if (!c) workCopies.set(p.id, c = (() => { try { return copyFilesTo(p.path, path.join(workDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'reins-playbooks-')), p.id)); } catch { return []; } })());   // a failed copy shows no files, never a path the shell refuses
       return c;
-    },
-  });
+    } },
+  }));
   // The loader's memory of this chat (W26). ponytail: kept for the life of this session object, not rebuilt from the log; a reopen of the chat after a restart may mark, suggest or ask to load an item once more.
   const loaded = new Set<string>();
   /** The installed items taken at open (W52): the names block and the fit of each message read this list. */

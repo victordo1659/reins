@@ -180,11 +180,21 @@ describe('the smoke run never shows a window', () => {
   });
   it('takes its own home and userData before asking for the single instance lock', () => {
     const lock = main.indexOf('requestSingleInstanceLock');
-    const home = main.indexOf("process.env.REINS_HOME ||= fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'))");
+    const home = main.indexOf("process.env.REINS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'))");
     const data = main.indexOf("app.setPath('userData', path.resolve(process.env.REINS_HOME, 'electron'))");
     expect(home).toBeGreaterThan(-1);
     expect(data).toBeGreaterThan(home);
     expect(lock).toBeGreaterThan(data);
+  });
+  it('leaves the temp home to main.mjs: smoke.mjs sets none', () => {
+    const smoke = readFileSync(new URL('../desktop/smoke.mjs', import.meta.url), 'utf8');
+    expect(smoke).not.toMatch(/REINS_HOME|mkdtemp/);
+  });
+  it('a smoke run that hangs says so and exits 1, before smoke.mjs gives up', () => {
+    const timer = /setTimeout\(\(\) => \{ console\.log\('SMOKE FAIL: timed out'\); app\.exit\(1\); \}, ([\d_]+)\);/.exec(main);
+    expect(timer).not.toBeNull();
+    expect(Number(timer![1]!.replace(/_/g, ''))).toBeLessThan(90_000);
+    expect(timer!.index).toBeLessThan(main.indexOf('requestSingleInstanceLock'));
   });
   it('fails when the window was shown', () => {
     expect(main).toContain('win.isVisible()');

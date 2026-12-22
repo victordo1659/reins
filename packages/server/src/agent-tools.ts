@@ -19,7 +19,7 @@ export const HELPERS_LIMITS: TaskLimits = { min: 2, max: 6, filesOptional: true 
 export const countWords = (n: number, l: TaskLimits = PARALLEL_LIMITS) => no(`${l === HELPERS_LIMITS ? 'helpers take' : 'parallel takes'} ${l.min} to ${l.max} tasks, this has ${n}. Do the job in this chat.`);
 export const noFilesWords = (name: string) => no(`"${name}" lists no folders. Name the folders each task changes, like lib/**.`);
 export const manyStarsWords = (e: string) => no(`"${e}" has more than two **. Name the folders, like lib/**.`);
-export const unknownFieldWords = (f: string, roles = false) => no(`"${f}" is not a task field. Use ${roles ? 'name, prompt, files, role, model and why' : 'name, prompt and files'}.`);
+export const unknownFieldWords = (f: string, fields: string[]) => no(`"${f}" is not a task field. Use ${fields.slice(0, -1).join(', ')} and ${fields.at(-1)}.`);
 const WHY_MAX = 120;
 export const outsideWords = (e: string) => no(`"${e}" is not inside this project. Name the folders each task changes, like lib/**.`);
 export const taskWords = no('each task needs a name, a prompt and a files list.');
@@ -193,7 +193,7 @@ export function checkTasks(raw: unknown, at: { repo: string; cwd: string }, limi
   const fields = ['name', 'prompt', 'files', ...(roles ? ['role', 'model', 'why'] : []), ...(limits === HELPERS_LIMITS ? ['skills'] : [])];
   for (const t of list) {
     const extra = t && typeof t === 'object' ? Object.keys(t).find((k) => !fields.includes(k)) : undefined;
-    if (extra !== undefined) return { refused: unknownFieldWords(extra, roles !== undefined) };
+    if (extra !== undefined) return { refused: unknownFieldWords(extra, fields) };
   }
   const sub = under(at.repo, at.cwd);
   const tasks: AgentTask[] = [];
@@ -260,7 +260,7 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
 
 const SKILL_PLAYBOOK = 'playbook.reins.md';
 /** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */

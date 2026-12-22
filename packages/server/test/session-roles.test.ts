@@ -110,7 +110,7 @@ describe('roles: an empty map is today', () => {
     const w = setup();
     let text = '';
     await w.message(async () => { text = await w.helpers({ tasks: [{ ...TASKS[0], role: 'plan' }, TASKS[1]] }); });
-    expect(text).toContain('"role" is not a task field. Use name, prompt and files.');
+    expect(text).toContain('"role" is not a task field. Use name, prompt, files and skills.');
   });
 
   it('the goal judge and the review stay on the chat model', async () => {

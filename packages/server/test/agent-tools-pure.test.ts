@@ -283,7 +283,8 @@ describe('W34 O3a: the tool specs with roles', () => {
   const at = { repo: '/r', cwd: '/r' };
   const two = (extra: object) => [{ name: 'a', prompt: 'x', ...extra }, { name: 'b', prompt: 'y' }];
   it('checkTasks takes the three fields only when the roles are given', () => {
-    expect(checkTasks(two({ role: 'plan' }), at, HELPERS_LIMITS)).toEqual({ refused: expect.stringContaining('"role" is not a task field. Use name, prompt and files.') });
+    expect(checkTasks(two({ role: 'plan' }), at, HELPERS_LIMITS)).toEqual({ refused: expect.stringContaining('"role" is not a task field. Use name, prompt, files and skills.') });
+    expect(checkTasks(two({ needs: 'a' }), at, HELPERS_LIMITS, IDS)).toEqual({ refused: expect.stringContaining('Use name, prompt, files, role, model, why and skills.') });
     const ok = checkTasks(two({ role: 'plan', model: ' m-1 ', why: ' hard ' }), at, HELPERS_LIMITS, IDS) as unknown as { tasks: Array<Record<string, unknown>> };
     expect(ok.tasks[0]).toMatchObject({ role: 'plan', model: 'm-1', why: 'hard' });
     expect(ok.tasks[1]).not.toHaveProperty('role');

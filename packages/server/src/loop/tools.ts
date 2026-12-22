@@ -165,6 +165,7 @@ const mustRead = (ctx: ToolCtx, t: Target, shown: string): string | undefined =>
 };
 /** Reins' own write counts as a read of the new content. */
 const wrote = (ctx: ToolCtx, t: Target) => {
+  ctx.seenLater?.delete(t.abs);   // a refused Edit's older mark must not replace this one at the end of the reply
   try {
     ctx.reads?.set(t.abs, ms(fs.lstatSync(t.abs, { bigint: true }).mtimeMs));
   } catch {
@@ -218,6 +219,7 @@ const read: Tool = {
     if (homed !== 'ok') return fail(homed === 'home' ? HOME_WORDS : HOME_UNKNOWN_WORDS);
     // Recorded before any refusal below: a file Read will not show (binary, too big) must still be replaceable by Write.
     ctx.reads?.set(t.abs, ms(got.st.mtimeMs));
+    ctx.seenLater?.delete(t.abs);
     if (got.over) return fail(overWords(shown, sendable ? ', too big for Read to send.' : '. Use Grep to find what you need in it.'));
     if (sendable && ctx.putMedia) {
       const m = await ctx.putMedia(buf, path.basename(t.abs));

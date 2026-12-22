@@ -15,14 +15,14 @@ skills: writing-plans
 
 ## phase review the plan
 skills: requesting-code-review
-> 2. Review the plan, once. Load skill:requesting-code-review with reins_load now. Give the plan's path to two helpers that only read (one reins_helpers call, no files): one checks every file and line it names, one looks for missed asks, missing tests and a file in two tasks. Fix the plan.
+> 2. Review the plan, once. Load skill:requesting-code-review with reins_load now. Give the plan's path to two helpers that only read (one reins_helpers call, no files): one checks every file and line it names, one looks for missed asks, missing tests and a file in two tasks. Fix the plan and commit it.
 
 ## phase build
 skills: dispatching-parallel-agents, using-git-worktrees, test-driven-development
 > 3. Build. Load skill:dispatching-parallel-agents and skill:using-git-worktrees with reins_load now. For each task run git worktree add .worktrees/<task> -b <branch>-<task>, and put .worktrees/ in the file that git rev-parse --git-path info/exclude names. Skip the install step of that skill. Then give all tasks of the wave to reins_helpers in ONE call. Each gets files [".worktrees/<task>/**"], skills ["test-driven-development"], and a prompt with its folder, the whole task text and the rules above. Build a wave of one task yourself, and commit it on your branch. If Reins answers "Not now", build the tasks here one at a time and commit each on your branch: load skill:test-driven-development first.
 
 ## phase merge
-> 4. Merge. No skill. Read the diff of each worktree and commit it there, then merge the branches into yours one by one. Remove each worktree right after its merge. Run the tests the merged change touches, then the typecheck. Start the next wave from the merged branch.
+> 4. Merge. No skill. Read the diff of each worktree and commit it there, then merge the branches into yours one by one. Remove each worktree right after its merge. Run the tests the merged change touches, then the typecheck. Commit every change you made here yourself. Start the next wave from the merged branch.
 
 ## phase final review
 skills: requesting-code-review

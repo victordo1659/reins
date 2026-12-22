@@ -391,6 +391,22 @@ describe.each(WIRES)('7. through the engine, on %s', (wire) => {
     expect(fs.readFileSync(file, 'utf8')).toBe('two\n');
   });
 
+  it('a refused Edit, a Read and a good Edit in one reply leave the new file time: the next Edit works', async () => {
+    const r = await rig(wire, { strictPairs: true });
+    rigs.push(r);
+    const file = put('old.txt', 'one\n');
+    fs.utimesSync(file, new Date(2000, 0, 1), new Date(2000, 0, 1));   // the Edit's write is sure to change the time
+    r.push(
+      calls(call('c1', 'Edit', { file_path: 'old.txt', old_string: 'one', new_string: 'two' }), call('c2', 'Read', { file_path: 'old.txt' }), call('c3', 'Edit', { file_path: 'old.txt', old_string: 'one', new_string: 'two' })),
+      calls(call('c4', 'Edit', { file_path: 'old.txt', old_string: 'two', new_string: 'three' })),
+      { text: 'done' },
+    );
+    await (await r.open({ cwd, policy: () => WRITE_MODE })).turn('go');
+    expect(toolResults(r.fake.requests[1]!.body).map((x) => x.content)[2]).toMatch(/^Edited old\.txt/);
+    expect(toolResults(r.fake.requests[2]!.body).slice(-1)[0]!.content).toMatch(/^Edited old\.txt/);
+    expect(fs.readFileSync(file, 'utf8')).toBe('three\n');
+  });
+
   it('TodoWrite runs through the engine with no question asked', async () => {
     let asks = 0;
     const r = await rig(wire, { strictPairs: true, host: { onApprove: async () => (asks++, { behavior: 'deny' as const, message: 'no' }) } });

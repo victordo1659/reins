@@ -17,10 +17,12 @@ const here = import.meta.dirname;
 const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) console.error(String(chunk).trimEnd()); done(); } });
 
 // The smoke run takes its own home and userData before the lock, which lives in userData: else it shares the lock of a
-// running Reins, quits, and that Reins shows its window. resolve: setPath wants an absolute path, smoke.mjs may give '/tmp/...'.
+// running Reins, quits, and that Reins shows its window. A REINS_HOME already set is replaced: it may be the real one.
+// resolve: setPath wants an absolute path, TMPDIR may be relative. The timer: a hidden window nobody can close must not stay.
 if (smoke) {
-  process.env.REINS_HOME ||= fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'));
+  process.env.REINS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-smoke-'));
   app.setPath('userData', path.resolve(process.env.REINS_HOME, 'electron'));
+  setTimeout(() => { console.log('SMOKE FAIL: timed out'); app.exit(1); }, 80_000);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

@@ -112,7 +112,10 @@ describe('the template mods', () => {
     const step = (n: number) => t.split('\n').find((l) => l.startsWith(`> ${n}. `))!;
     expect(step(3)).toContain('Build a wave of one task yourself, and commit it on your branch.');
     expect(step(3)).toContain('build the tasks here one at a time and commit each on your branch');
+    expect(step(2)).toMatch(/Fix the plan and commit it\.\r?$/);
     expect(step(4)).toContain('Remove each worktree right after its merge');
+    expect(step(4).indexOf('Commit every change you made here yourself.')).toBeGreaterThan(0);
+    expect(step(4).indexOf('Commit every change you made here yourself.')).toBeLessThan(step(4).indexOf('Start the next wave'));
     expect(step(5)).toContain('Make the .worktrees folder if it is missing');
     expect(step(6).indexOf('Commit the fixes')).toBeGreaterThan(0);
     expect(step(6).indexOf('Commit the fixes')).toBeLessThan(step(6).indexOf('Report'));

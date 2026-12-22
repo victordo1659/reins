@@ -138,7 +138,7 @@ describe('what a chat is offered', () => {
     const w = await setup({ playbooks: [{ id: 'small', path: 'x', purpose: 'Rename the widget' }] });
     await first(w);
     expect(names(w.opens[0]!)).toEqual(['reins_helpers', 'reins_skill', 'reins_find', 'reins_load', 'reins_call']);
-    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 2 Reins tools, 1 block\. None is loaded\. Find one with reins_find/);
+    expect(w.opens[0]!.skills).toMatch(/^Installed here: 1 skill, 2 playbooks, 1 MCP server \(Fake\), 2 Reins tools, 1 block\. None is loaded\.(\n|$)/);
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel']) expect(w.opens[0]!.skills, n).toContain(n);   // W52: the names block lists them (an MCP tool only once its server is cached); the guidance still names none
     for (const n of ['release-notes', 'small', 'fork', 'reins_parallel', 'echo']) expect(w.opens[0]!.guidance ?? '', n).not.toContain(n);
     const mem = await setup({ files: true });
@@ -459,7 +459,7 @@ describe('playbooks through the loader', () => {
     const l = (await call(w, 'reins_load', { id: 'playbook:small' })).text!;
     expect(l).toContain('small: Rename the widget everywhere. Needs: nothing. Budget: none.');
     expect(l).toContain('Steps of small');
-    expect(l).toContain('Run it with reins_call { id: "playbook:small", input: {} }.');
+    expect(l).toContain('Only when the user asks for a watched run: reins_call { id: "playbook:small", input: {} }.');
     expect(w.questions()).toEqual([]);
   });
 
