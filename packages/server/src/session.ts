@@ -2898,9 +2898,17 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         const effort = child.role ? roleMap()[child.role]?.effort : undefined;
         const on = mapped && child.model ? ` on ${child.role ? `${child.role}: ` : ''}${child.model}${effort ? `, ${effort}` : ''}${t.why ? ` (why: ${redactText(t.why)})` : ''}` : '';
         const hr = deps.projectRules?.(cwd, 'helper');
-        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started${on}.${hr?.ids.length ? ` Rules sent (${hr.ids.join(', ')}).` : ''}` }, rid);
-        const prompt = helperPrompt(t, i, tasks.length);
-        const r = await child.session.turn(hr?.text ? `${hr.text}\n\n---\n\n${prompt}` : prompt);
+        // W56: a helper has no reins_load, so the skills its task names go in front of its prompt. A user-only one is never sent.
+        const texts: string[] = [];
+        const sent: string[] = [];
+        for (const name of t.skills ?? []) {
+          const skill = findCtx().skills().find((s) => s.name === name && !s.userOnly);
+          const got = skill && await skillText(skill);
+          texts.push(!got ? `The skill ${name} is not installed here.` : got.text);
+          if (got && !got.error) sent.push(name);
+        }
+        log('note', { text: `Helper ${first + i + 1} (${redactText(t.name)}) started${on}.${hr?.ids.length ? ` Rules sent (${hr.ids.join(', ')}).` : ''}${sent.length ? ` Skills sent (${sent.join(', ')}).` : ''}` }, rid);
+        const r = await child.session.turn([...(hr?.text ? [hr.text] : []), ...texts, helperPrompt(t, i, tasks.length)].join('\n\n---\n\n'));
         text = r.text;
         paid = r;
       } catch (e) {

@@ -193,7 +193,7 @@ describe('roles: the tool specs', () => {
     const spec = (n: string) => w.opens[0]!.agentTools!.find((t) => t.name === n)!;
     expect(spec('reins_helpers').description).toContain('Roles: plan (');
     const props = ((spec('reins_helpers').schema.properties as { tasks: { items: { properties: Record<string, unknown> } } }).tasks.items.properties);
-    expect(Object.keys(props)).toEqual(['name', 'prompt', 'files', 'role', 'model', 'why']);
+    expect(Object.keys(props)).toEqual(['name', 'prompt', 'files', 'skills', 'role', 'model', 'why']);
     expect(spec('reins_skill').description).toContain('`role:`');
     expect(spec('reins_find').description).toBe(AGENT_TOOL_SPECS.find((t) => t.name === 'reins_find')!.description);
   });

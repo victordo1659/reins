@@ -57,6 +57,17 @@ describe('checkTasks', () => {
     expect(h([task('a', []), { name: 'b', prompt: 'p' }])).toEqual({ refused: noFilesWords('a') });
   });
 
+  it('keeps a helper task\'s skills, without a leading skill: and without doubles; refuses them for parallel and when not a list of texts', () => {
+    const two = (skills: unknown) => [{ name: 'a', prompt: 'p', skills }, { name: 'b', prompt: 'p' }];
+    const h = (s: unknown, roles?: string[]) => checkTasks(two(s), at, HELPERS_LIMITS, roles);
+    const kept = ok(h(['skill:test-driven-development', 'test-driven-development', ' x ']));
+    expect(kept[0]!.skills).toEqual(['test-driven-development', 'x']);
+    expect(kept[1]).not.toHaveProperty('skills');
+    expect(ok(h(['x'], ['plan']))[0]!.skills).toEqual(['x']);
+    for (const bad of ['x', [1], [''], {}]) expect(h(bad), JSON.stringify(bad)).toEqual({ refused: 'Not started: "a" has skills that are not a list of names.' });
+    expect(checkTasks([{ ...task('a', ['a/**']), skills: ['x'] }, task('b', ['b/**']), task('c', ['c/**'])], at)).toEqual({ refused: expect.stringContaining('"skills" is not a task field') });
+  });
+
   it('parallel keeps 3 to 8 and needs files', () => {
     expect(checkTasks(three(['a/**'], ['b/**']), at, PARALLEL_LIMITS)).toEqual({ refused: countWords(2) });
     expect(countWords(2)).toContain('parallel takes 3 to 8');
