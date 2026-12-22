@@ -51,18 +51,22 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
     return page;
   }
 
-  it('shows the chip with the last line, the sidebar mark, and Stop ends it', async () => {
+  it('shows the strip above the text box, its log, the sidebar mark, and Stop ends it', async () => {
     const { w, id } = await boot();
     const page = await open(w, `s=${id}`);
     await toChat(page);
-    const chip = page.getByRole('button', { name: /^1 in background · / });
+    const strip = page.getByRole('region', { name: 'Running in this chat' });
+    const chip = strip.locator('.strip-open');
     await chip.waitFor();
+    expect(await chip.innerText()).toMatch(/node[\s\S]*\d+\s?s[\s\S]*running/i);
+    expect((await strip.boundingBox())!.y).toBeLessThan((await page.locator('.composer').boundingBox())!.y);
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor();
     await chip.click();
-    const list = page.getByRole('dialog', { name: 'Background work' });
-    await list.getByText('waiting', { exact: true }).waitFor();
-    await list.getByRole('button', { name: /^Stop / }).click();
-    await chip.waitFor({ state: 'detached' });
+    const log = page.getByRole('dialog', { name: /^Log of / });
+    await log.getByText('waiting', { exact: true }).waitFor();
+    await strip.getByRole('button', { name: /^Stop / }).click();
+    await strip.locator('[data-mark]').waitFor();   // a finished one stays a moment with its mark
+    await strip.waitFor({ state: 'detached' });
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor({ state: 'detached' });
     expect((await w.api('GET', `/api/background?session=${id}`)).json.items[0].state).toBe('ended');
     await page.context().close();
