@@ -274,6 +274,8 @@ export function canonMain(main: unknown): string | undefined {
   return m;
 }
 
+const optInMod = (f: Found) => f.source === 'bundled' && f.raw?.optIn === true;
+
 /** The checks every kind shares. Returns what is wrong, in plain words. */
 function commonProblems(raw: Record<string, unknown>, f: Pick<Found, 'folder' | 'source'>, id: string, bundledKinds: Map<string, string>): Problem[] {
   const bad = (msg: string): Problem[] => [`\`${id}\`: ${msg}`];
@@ -288,14 +290,16 @@ function commonProblems(raw: Record<string, unknown>, f: Pick<Found, 'folder' | 
   if (!kindOf(kind)) return bad(`\`kind\` is ${show(kind)}, which Reins does not know. Known: ${kindIds().join(', ')}.`);
   const other = bundledKinds.get(id);
   if (f.source === 'user' && other !== undefined && other !== kind) return [`\`${id}\` is the id of a built-in ${other}; pick another id.`];
-  // `pack` and `required` are the built-in mods' own words: a user mod that claims either is refused, whatever the value.
+  // `pack`, `required` and `optIn` are the built-in mods' own words: a user mod that claims one is refused, whatever the value.
   if (f.source === 'user') {
-    for (const key of ['pack', 'required'] as const) {
+    for (const key of ['pack', 'required', 'optIn'] as const) {
       if (raw[key] !== undefined) return bad(`\`${key}\` is for the mods that ship with Reins. A mod of yours cannot say it; take it out of mod.json.`);
     }
   } else {
     if (raw.pack !== undefined && raw.pack !== 'default') return bad(`\`pack\` is ${show(raw.pack)}; it must be "default".`);
     if (raw.required !== undefined && raw.required !== true) return bad(`\`required\` is ${show(raw.required)}; it must be true or left out.`);
+    if (raw.optIn !== undefined && raw.optIn !== true) return bad(`\`optIn\` is ${show(raw.optIn)}; it must be true or left out.`);
+    if (raw.optIn === true && raw.required === true) return bad('`optIn` and `required` cannot both be said: a required mod is always on.');
   }
   const out: Problem[] = [];
   for (const key of ['version', 'label'] as const) {
@@ -367,6 +371,16 @@ function mayShadow(was: LoadedMod | undefined, id: string): May {
     const list = OWN_LIST.get(what);
     if (list) return own?.[list]?.includes(name) === true;
     return what === 'protocol-impl' || what === 'runner-impl' || what === 'memory-impl' || what === 'delivery-impl' || what === 'scheduler-impl' ? name === id : true;
+  };
+}
+
+/** A bundled `optIn` mod may cover only a tool that its `provides.tools` lists and that a bundled mod holds. */
+function mayCover(raw: Record<string, unknown>, registry: Registry, mods: LoadedMod[]): May {
+  const tools = (raw.provides as Provides | undefined)?.tools;
+  return (what, name) => {
+    if (what !== 'tool-impl' || tools?.includes(name) !== true) return false;
+    const holder = registry.get<RegisteredTool>('tool-impl', name)?.mod;
+    return mods.some((m) => m.id === holder && m.source === 'bundled');
   };
 }
 
@@ -466,7 +480,7 @@ const DOORS: { [M in 'registerBlock' | 'registerCondition' | 'registerCard']: Do
  * The api of ONE mod: it can register only what its kind allows and its `provides` lists, and every function member throws once `close()` is
  * called (when `activate` has settled). What a mod puts in core goes in `tx` (the undo list the caller passes), so a failed activation takes it out again.
  */
-function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.ProcessEnv, registry: Registry, tx: Tx, may: May): { api: ModApi; close(): void } {
+function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.ProcessEnv, home: string, registry: Registry, tx: Tx, may: May): { api: ModApi; close(): void } {
   let open = true;
   let hookN = 0;
   const provides =(typeof raw.provides === 'object' && raw.provides !== null ? raw.provides : {}) as Provides;
@@ -493,6 +507,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
   ) as Pick<ModApi, keyof typeof DOORS>;
   const api: ModApi = Object.freeze({
     env,
+    home,
     registerProtocol: live((p: Protocol) => registry.register('protocol-impl', p.id, p)),
     registerRunner: live((r: Runner) => {
       if (kindId !== 'runner') throw new Error(`\`registerRunner\` is for runner mods; this is a ${kindId} mod.`);
@@ -632,7 +647,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
       const carried = carry.get(key); // only startOnly mods are ever written to it
       const was = f.source === 'user' ? active.get(keyOf(kindId, id, 'bundled')) : undefined; // the built-in this mod replaces, if it is in force
       const replacing = was?.source === 'bundled';
-      const may = replacing ? mayShadow(was, id) : NEVER;
+      const may = replacing ? mayShadow(was, id) : optInMod(f) ? mayCover(f.raw!, registry, mods) : NEVER;
       // The user copy of a built-in that is already in core waits for a restart (a live swap of a kind under running workflows is not made).
       const pending = replacing && !carried && carriedBefore.has(keyOf(kindId, id, 'bundled'));
       // The list shows the mod that is in force; the built-in stays registered underneath.
@@ -657,7 +672,8 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         if (stale) mod.problems.push(`\`${id}\`: applies after a restart.`);
       };
       if (o.disabled.has(id) && required.has(id)) forced.add(id); // a required id is never off, whatever the file says
-      else if (o.disabled.has(id)) {
+      // An `optIn` mod is off until the list holds `+<id>`. One that also says `required` goes on, to be refused by name.
+      else if (o.disabled.has(id) || (optInMod(f) && !required.has(id) && !o.disabled.has(`+${id}`))) {
         mod.enabled = false;
         if (carried) keep(true);
         return;
@@ -750,7 +766,7 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         const d = kind.activate(mod, host);
         if (d) tx.undo.push(d);
         if (activate) {
-          const { api, close } = buildApi(kindId, raw, env, tracked, kind.startOnly ? own : tx, may);
+          const { api, close } = buildApi(kindId, raw, env, o.home, tracked, kind.startOnly ? own : tx, may);
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
             // An activate that never settles must not hold the start of the server: after the limit it fails like one that threw.
@@ -788,7 +804,9 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         return 0;
       }
     };
-    for (const f of all.filter((x) => x.raw && x.raw.kind === kind.id).sort((a, b) => rank(a) - rank(b))) await load(f, kind.id);
+    // At the same rank: the bundled mods, then the bundled `optIn` ones (they cover), then the user's.
+    const turn = (f: Found) => (f.source === 'user' ? 2 : optInMod(f) ? 1 : 0);
+    for (const f of all.filter((x) => x.raw && x.raw.kind === kind.id).sort((a, b) => rank(a) - rank(b) || turn(a) - turn(b))) await load(f, kind.id);
   }
   for (const record of previews) record();
   // Whatever no kind took (a kind that is not text, or not known) still gets its words.

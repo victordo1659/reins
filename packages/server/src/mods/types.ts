@@ -455,6 +455,8 @@ export type ChannelFactory = (host: ChannelHost) => Channel;
  */
 export interface ModApi {
   env: NodeJS.ProcessEnv;
+  /** The Reins folder (`~/.reins`), for what a mod keeps between starts (a download). */
+  home: string;
   registerProtocol(p: Protocol): () => void;
   /** Block mods: adds a kind of step to core. Its view is the manifest's `view`, read before the code ran. */
   registerBlock(node: NodeType): () => void;
@@ -521,6 +523,8 @@ export interface Manifest {
   pack?: 'default';
   /** Bundled mods only: the mod cannot be switched off. */
   required?: true;
+  /** Bundled mods only: the mod is off until added, and may then cover a bundled mod's tool it lists in `provides.tools`. */
+  optIn?: true;
   /** Code mods only: a path inside the mod folder; the file default-exports `activate(api: ModApi): void`. */
   main?: string;
   /** Block, condition and card mods: what the mod brings (see `Provides`). */
