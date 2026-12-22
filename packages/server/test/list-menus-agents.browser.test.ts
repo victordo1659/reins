@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { boot, skip, T } from './list-menus-boot.js';
 import { tmpDir } from './http-helpers.js';
+import { choose } from './browser-start.js';
 
 describe.skipIf(skip)('menus on Agents (W42 T10)', () => {
   let close: (() => Promise<void>) | undefined;
@@ -27,13 +28,20 @@ describe.skipIf(skip)('menus on Agents (W42 T10)', () => {
     for (const n of ['Open chat', 'Archive', 'Delete…']) expect(await menu.getByRole('menuitem', { name: n, exact: true }).count()).toBe(1);
     await page.keyboard.press('Escape');
 
-    // 2. a parallel run in the side list: Forget run… asks, then the run leaves the list
-    const run = page.getByRole('complementary', { name: 'Agents' }).getByRole('button', { name: /Migrate 4 packages/ });
-    await run.click({ button: 'right' });
-    await menu.getByRole('menuitem', { name: 'Forget run…', exact: true }).click();
-    await menu.getByText('Forget the run "Migrate 4 packages"? Its chats stay.').waitFor();
-    await menu.getByRole('menuitem', { name: 'Forget', exact: true }).click();
-    await run.waitFor({ state: 'detached' });
+    // 2. a picked parallel run has a Forget run button: it asks, then the run leaves the dropdown
+    const board = page.getByRole('main', { name: 'Agents' });
+    const runPick = board.getByRole('combobox', { name: 'Parallel run' });
+    await choose(runPick, 'Migrate 4 packages · 0 of 2 done');
+    const forget = board.getByRole('button', { name: 'Forget run…' });
+    const asked: string[] = [];
+    page.once('dialog', (d) => { asked.push(d.message()); void d.dismiss(); });
+    await forget.click();
+    expect(asked).toEqual(['Forget the run "Migrate 4 packages"? Its chats stay.']);
+    expect(await forget.count()).toBe(1);   // kept
+    page.once('dialog', (d) => void d.accept());
+    await forget.click();
+    await runPick.waitFor({ state: 'detached' });
+    await row.waitFor();   // the filter is back to all
     expect(w.errors).toEqual([]);
   }, T);
 });

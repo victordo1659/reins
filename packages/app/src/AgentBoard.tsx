@@ -9,7 +9,8 @@ import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type Agent
 import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
 import { quickFor } from './questions.js';
-import { PageHeader, type PageTabs } from './parts.js';
+import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
+import { Dropdown } from './Dropdown.js';
 import { folderName, openQuestions, type State } from './state.js';
 import { brief, costWords } from './unknown.js';
 
@@ -17,33 +18,42 @@ const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
 const same = (a: AgentFilter, b: AgentFilter) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The list at the left of the Agents page: the one filter of the board. */
-function AgentsSide({ rows, runs: all, filter, onFilter }: { rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void }) {
+/** The one filter of the board: the number tiles, a parallel run or a project. The last pick wins. */
+function Filters({ st, rows, runs: all, filter, onFilter }: { st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void }) {
   const n = agentCounts(rows);
-  const menu = useRowMenu();
+  const sum = summary(st, Date.now());
   const [gone, setGone] = useState<string[]>([]);   // runs forgotten here, hidden until the list is read again
   const top = rows.filter((r) => r.role !== 'sub');
-  const item = (f: AgentFilter, words: string, count?: number, dot?: string, hint?: string) => (
-    <button key={JSON.stringify(f)} className="item" aria-current={same(filter, f) ? 'true' : undefined} onClick={() => onFilter(f)} onContextMenu={'group' in f ? (e) => menu.open(e, [forget(f.group)]) : undefined}>
-      {dot !== undefined && <span className={`st ${dot}`} aria-hidden="true" />}
-      <span className="ititle" title={hint ?? words}>{words}</span>{count !== undefined && <span className="ago">{count}</span>}
-    </button>
-  );
-  const forget = (id: string): MenuItem => ({ label: 'Forget run…', danger: true, confirm: { words: `Forget the run "${runs.find((r) => r.id === id)?.title ?? 'this run'}"? Its chats stay.`, yes: 'Forget', go: () => { forgetRun(id).then(() => { setGone((g) => [...g, id]); if ('group' in filter && filter.group === id) onFilter({ show: 'all' }); }).catch((e: Error) => say(e.message)); } } });
   const runs = all.filter((r) => !gone.includes(r.id));
   const projects = [...new Set(top.map((r) => r.project))];
+  const tile = (show: 'all' | AgentState, words: string, tone?: string, hint?: string) => (
+    <button type="button" className={tone} title={hint} aria-pressed={same(filter, { show })} onClick={() => onFilter({ show })}><span className="n">{n[show]}</span><span className="l">{words}</span></button>
+  );
+  const picked = 'group' in filter ? runs.find((r) => r.id === filter.group) : undefined;
+  const forget = ({ id, title }: ParallelView) => {
+    if (!window.confirm(`Forget the run "${title}"? Its chats stay.`)) return;
+    forgetRun(id).then(() => { setGone((g) => [...g, id]); onFilter({ show: 'all' }); }).catch((e: Error) => say(e.message));
+  };
   return (
-    <aside className="inlist" aria-label="Agents">
-      {menu.node}
-      <section className="group"><header><span>Show</span></header>
-        {item({ show: 'all' }, 'All agents', n.all)}
-        {item({ show: 'need' }, 'Needs you', n.need, 'waiting', 'Chats waiting for your answer')}
-        {item({ show: 'running' }, 'Running', n.running, 'running')}
-        {item({ show: 'over' }, 'Done', n.over, '')}
-      </section>
-      {runs.length > 0 && <section className="group"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}
-      {projects.length > 0 && <section className="group"><header><span>Projects</span></header>{projects.map((p) => item({ cwd: p }, folderName(p), top.filter((t) => t.project === p).length))}</section>}
-    </aside>
+    <>
+      <div className="agsum">
+        {tile('all', 'All agents')}
+        {tile('need', 'Needs you', 'need', 'Chats waiting for your answer')}
+        {tile('running', 'Running', 'runn')}
+        {tile('over', 'Done')}
+        <div><span className="n">{sum.doneToday}</span><span className="l">Done today</span></div>
+        <div><span className="n">{brief(sum.spentToday)}</span><span className="l">Spent today</span></div>
+      </div>
+      {(runs.length > 0 || projects.length > 0) && (
+        <div className="agpick">
+          {runs.length > 0 && <Dropdown label="Parallel run" value={'group' in filter ? filter.group : ''} onChange={(v) => onFilter(v ? { group: v } : { show: 'all' })}
+            options={[{ value: '', label: 'All runs' }, ...runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return { value: r.id, label: `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`, short: r.title }; })]} />}
+          {projects.length > 0 && <Dropdown label="Project" value={'cwd' in filter ? filter.cwd : ''} onChange={(v) => onFilter(v ? { cwd: v } : { show: 'all' })}
+            options={[{ value: '', label: 'All projects' }, ...projects.map((p) => ({ value: p, label: `${folderName(p)} (${top.filter((t) => t.project === p).length})`, short: folderName(p) }))]} />}
+          {picked && <button type="button" onClick={() => forget(picked)}>Forget run…</button>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -111,7 +121,6 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
   const [own, setOwn] = useState<{ key: string; file?: string }>();   // the Changes view of one row, in place of the board
   const diff = onChanges ? (changes ? { key: changes } : undefined) : own;
   const setDiff = (v: { key: string; file?: string } | undefined) => (onChanges ? onChanges(v?.key ?? null) : setOwn(v));
-  const sum = summary(st, Date.now());
   // the last output line of each live background item, polled while the board shows one
   const [bgLines, setBgLines] = useState<Record<string, string>>({});
   const anyBg = rows.some((r) => r.bg);
@@ -129,20 +138,13 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
   if (changed && st.sessions[changed.sessionId]) return <ChangesView row={changed} sess={st.sessions[changed.sessionId]!} {...(diff.file ? { file: diff.file } : {})} onBack={() => setDiff(undefined)} />;
   let group: string | undefined;
   return (
-    <main className="chat" aria-label="Agents">
-      {menu.node}
-      <div className="pagehead"><PageHeader title="Agents" line="Your chats and the helpers they started: what each is doing, and which need you." actions={start} tabs={tabs} /></div>
-      <div className="agsplit">
-      <AgentsSide rows={rows} runs={runs} filter={filter} onFilter={onFilter} />
-      <div className="agboard"><div className="agwrap">
-        <div className="agsum">
-          <div className="need" title="Chats waiting for your answer"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>
-          <div className="runn"><div className="n">{sum.running}</div><div className="l">Running</div></div>
-          <div><div className="n">{sum.doneToday}</div><div className="l">Done today</div></div>
-          <div><div className="n">{brief(sum.spentToday)}</div><div className="l">Spent today</div></div>
-        </div>
+    <div className="agsplit">
+      <Page label="Agents" wide>
+        <PageHeader title="Agents" line="Your chats and the helpers they started: what each is doing, and which need you." actions={start} tabs={tabs} />
+        <div className="agwrap">
+        <Filters st={st} rows={rows} runs={runs} filter={filter} onFilter={onFilter} />
         {groupPanel}
-        {shown.length === 0 && <p className="hint">{rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'}</p>}
+        {shown.length === 0 && <Empty words={rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'} />}
         <div className="agents">
           {shown.map((r) => {
             const head = r.runGroup !== group && r.runGroup !== undefined ? runs.find((p) => p.id === r.runGroup)?.title : undefined;
@@ -158,9 +160,10 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
             );
           })}
         </div>
-      </div></div>
+        </div>
+        {menu.node}
+      </Page>
       {open && sess && <AgentPanel key={open.key} row={open} sess={sess} now={Date.now()} onChat={() => onChat(open.sessionId)} onChanges={(file) => setDiff({ key: open.key, file })} onClose={() => onPanel(null)} onError={onError} />}
-      </div>
-    </main>
+    </div>
   );
 }

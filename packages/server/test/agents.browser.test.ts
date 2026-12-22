@@ -9,7 +9,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
-import { chosen, skipWelcome, toBoard } from './browser-start.js';
+import { choose, chosen, skipWelcome, toBoard } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -158,7 +158,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     const rows = board.locator('.ag');
     await expect.poll(() => rows.count(), { timeout: W }).toBe(6);   // 3 sessions, 1 subagent, 2 tasks
     const sum = await board.locator('.agsum').innerText();
-    expect(sum.replace(/\s+/g, ' ')).toMatch(/^1 Needs you 1 Running 0 Done today \$0\.310 Spent today$/);
+    expect(sum.replace(/\s+/g, ' ')).toMatch(/^5 All agents 1 Needs you 1 Running 3 Done 0 Done today \$0\.310 Spent today$/);   // agents, not their subagents
 
     // 2. the rows: the question is the line, the subagent nests, the group title stands over the tasks
     const asking = rows.filter({ has: page.getByRole('button', { name: 'Uploads over 5 GB fail' }) });
@@ -170,22 +170,47 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     expect(await sub.innerText()).toContain('Reviewer');
     await board.locator('.aggroup', { hasText: 'Migrate 4 packages' }).waitFor();
     expect(await board.locator('.ag[data-state="need"]').count()).toBe(1);
+    expect(await page.evaluate(`getComputedStyle(document.querySelector('.ag[data-state="need"] .acts')).opacity`)).toBe('1');   // the row's buttons are seen without hover
 
     await shot('6a-agents');
 
-    // 3. the sidebar is the one filter
-    const side = page.getByRole('complementary', { name: 'Agents' });
-    await side.getByRole('button', { name: /^Needs you/ }).click();
+    // 3. one filter: the number tiles, or a parallel run, or a project; the last pick wins
+    const tile = (words: RegExp) => board.locator('.agsum').getByRole('button', { name: words });
+    const pressed = () => board.locator('.agsum button[aria-pressed="true"] .l').allInnerTexts();
+    const runPick = board.getByRole('combobox', { name: 'Parallel run' });
+    const projectPick = board.getByRole('combobox', { name: 'Project' });
+    expect(await page.getByRole('complementary', { name: 'Agents' }).count()).toBe(0);
+    expect(await pressed()).toEqual(['All agents']);
+    await tile(/Needs you/).click();
     expect(await rows.count()).toBe(1);
-    await side.getByRole('button', { name: /^Running/ }).click();
+    expect(await pressed()).toEqual(['Needs you']);
+    await tile(/Running/).click();
     expect(await rows.count()).toBe(2);   // the running session and its subagent
     await shot('6a-filter');
-    await side.getByRole('button', { name: /^Migrate 4 packages/ }).click();
+    await choose(runPick, 'Migrate 4 packages · 0 of 2 done');
     expect(await rows.count()).toBe(2);
-    await side.getByRole('button', { name: new RegExp(`^${path.basename(other)}`) }).click();
+    expect(await pressed()).toEqual([]);
+    await choose(projectPick, `${path.basename(other)} (1)`);
     expect(await rows.count()).toBe(1);
-    await side.getByRole('button', { name: /^All agents/ }).click();
+    expect(await chosen(runPick)).toBe('');
+    expect(await board.getByRole('button', { name: 'Forget run…' }).count()).toBe(0);
+    await tile(/Needs you/).click();
+    expect(await rows.count()).toBe(1);
+    expect(await rows.first().getAttribute('data-state')).toBe('need');
+    expect(await chosen(projectPick)).toBe('');
+    await tile(/All agents/).click();
     expect(await rows.count()).toBe(6);
+
+    // 3b. at 1100x760 no row is cut off sideways, with and without the detail panel
+    const cut = () => page.evaluate(`[...document.querySelectorAll('.page, .agsum, .ag, .ag .acts')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className)`);
+    await page.setViewportSize({ width: 1100, height: 760 });
+    expect(await cut()).toEqual([]);
+    await rows.first().locator('.agline').click();
+    await page.getByRole('complementary', { name: /^Agent: / }).waitFor();
+    expect(await cut()).toEqual([]);
+    await rows.first().locator('.agline').click();
+    await page.getByRole('complementary', { name: /^Agent: / }).waitFor({ state: 'detached' });
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // 4. Allow from the row answers the question and does not open the session
     await asking.getByRole('button', { name: 'Allow', exact: true }).click();
@@ -258,11 +283,9 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Escape');
     await askPanel.waitFor({ state: 'detached' });
 
-    // 7. the sidebar has one row for the parallel run; picking it puts the group's panel (counts, cost, cap) above its two tasks; a task opens a panel
-    const groupRow = side.getByRole('button', { name: /Migrate 4 packages/ });
-    await groupRow.waitFor();
-    expect(await side.locator('.group.parallel').count()).toBe(0);   // no second block in the sidebar
-    await groupRow.click();
+    // 7. picking the parallel run puts the group's panel (counts, cost, cap) above its two tasks; a task opens a panel
+    expect(await board.locator('.group.parallel').count()).toBe(0);
+    await choose(runPick, 'Migrate 4 packages · 0 of 2 done');
     const group = page.locator('.agwrap .group.parallel', { hasText: 'Migrate 4 packages' });
     await group.waitFor();
     await group.getByRole('spinbutton', { name: 'Cap in USD' }).waitFor();
@@ -274,7 +297,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await task.getByRole('button', { name: 'Open the chat' }).focus();
     await page.keyboard.press('Escape');   // Escape closes the panel
     await task.waitFor({ state: 'detached' });
-    await side.getByRole('button', { name: /^All agents/ }).click();   // the filter back to all, for the rows below
+    await tile(/All agents/).click();   // the filter back to all, for the rows below
 
     // 8. Run in parallel opens the start form in a popover, aimed at the project filter
     const run = page.getByRole('main', { name: 'Agents' }).getByRole('button', { name: 'Run in parallel' });   // W53: in the page's header
