@@ -115,7 +115,7 @@ async function download(url: string, file: string, bytes: number, stallMs: numbe
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     out = await fs.promises.open(file, 'w');
     let got = 0;
-    for await (const chunk of res.body) {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) { // the app's typecheck reads this with the DOM's stream type
       stall.refresh();
       got += chunk.length;
       if (got > bytes) throw new BadFile();
