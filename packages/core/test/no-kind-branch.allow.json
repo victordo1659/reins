@@ -201,7 +201,8 @@
         "const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;",
         "run_finished: endOf('done'),",
         "else k.state = next ? 'done' : live ? 'running' : 'stopped';",
-        "closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');"
+        "closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');",
+        "export const isOpen = (k: Knot, choice: boolean | undefined): boolean => k.asking || (k.type === 'turn' ? k.state !== 'done' || choice === true : choice ?? KNOT[k.state].open);"
       ],
       "packages/app/src/history.ts": [
         "export type History = { done: Entry[]; undone: Entry[] };",
@@ -374,6 +375,12 @@
       ],
       "packages/server/src/usage-backfill.ts": [
         "done: finished,"
+      ],
+      "packages/app/src/RunStrip.tsx": [
+        "<span className=\"strip-state\">{over === undefined ? i.state : over ? 'failed' : 'done'}</span>"
+      ],
+      "packages/app/src/FeedView.tsx": [
+        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;"
       ]
     }
   },
@@ -1083,6 +1090,9 @@
       ],
       "packages/app/src/inboxRows.ts": [
         "export function inboxRows(background: RunningBody['background'], jobs: CronJob[] | undefined, now: number): Done[] {"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "if (held) out.push({ key: 'computer', id: 'computer', source: 'computer', name: 'Reins is using the computer', state: 'now' });"
       ]
     }
   },
@@ -1156,6 +1166,9 @@
       ],
       "packages/server/src/trace.ts": [
         "export function mark(phase: string): void {"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "const GOING: Partial<Record<NonNullable<ParallelView['phase']>, string>> = { setup: 'setting up', running: 'running', merging: 'merging', gating: 'checking' };"
       ]
     }
   },
@@ -1247,6 +1260,15 @@
       ],
       "packages/server/src/finder.ts": [
         "kind: 'playbook', group: 'Playbooks', label: ['playbook', 'playbooks'],"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "export interface RunningItem { key: string; id: string; source: 'playbook' | 'helper' | 'parallel' | 'background' | 'computer'; name: string; state: string; since?: number }",
+        "out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'needs you' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });",
+        "if (item.source === 'playbook') return BAD.has(run.phase);"
+      ],
+      "packages/app/src/RunStrip.tsx": [
+        "playbook: showStop(run, sess) ? () => { void stopSession(sess, say); } : undefined,",
+        "playbook: onPlaybook, helper: onPlaybook,"
       ]
     }
   },
@@ -1574,6 +1596,13 @@
       ],
       "packages/app/src/RunRow.tsx": [
         "id: string; title: string; words: string; tone?: 'need' | 'bad' | 'run'; why?: string; meta: string[]; lead?: ReactNode; actions?: ReactNode;"
+      ],
+      "packages/app/src/runningHere.ts": [
+        "export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held: boolean): RunningItem[] {",
+        "export function endedBadly(sess: Sess, run: RunView, runs: ParallelView[], item: RunningItem): boolean {"
+      ],
+      "packages/app/src/RunStrip.tsx": [
+        "export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; onPlaybook: () => void }) {"
       ]
     }
   },
