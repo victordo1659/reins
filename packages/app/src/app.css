@@ -98,7 +98,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .statusbar .it.bad { color: var(--bad); }
 .statusbar .problems { display: inline-flex; }
 .statusbar .problems:empty { display: none; }
-.statusbar .it[data-key='model'] { font-family: var(--mono); }
 .statusbar .meter { width: 48px; height: 2px; border-radius: 1px; background: var(--line2); overflow: hidden; }
 .statusbar .meter i { display: block; height: 100%; background: var(--accent); }
 .statusbar button:not(.it) { height: 24px; padding-block: 0; line-height: var(--lh-meta); }   /* a plain button is taller than the bar */
@@ -131,7 +130,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .item:hover { background: var(--hover); color: var(--t1); }
 .item[aria-current='true'] { background: var(--sel); color: var(--t1); border-color: transparent; font-weight: 500; }
 .ititle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ago { color: var(--t2); font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.ago { color: var(--t2); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .dim, .dim :is(.item, b, .ago, .pmeta, .pstatus) { color: var(--t2); }
 .badge { background: var(--need); color: var(--on-c); border-radius: var(--r-card); padding: 0 6px; font-size: var(--fs-meta); font-weight: 500; }
 .bgmark { color: var(--t2); font-size: var(--fs-meta); }

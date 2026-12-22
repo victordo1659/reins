@@ -104,7 +104,9 @@ describe('contrast', () => {
 });
 
 describe('W53 sizes', () => {
-  const root = vars((s) => s === ':root');
+  const sheet = bare(read('tokens.css')), at = sheet.indexOf('@media (min-width: 1500px)'), end = sheet.indexOf(":root, [data-theme='dark']");
+  const tokens = (text: string) => new Map([...rules(text).filter((r) => r.sel === ':root').map((r) => r.body).join(';').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((d) => [d[1]!, d[2]!.trim()] as const));
+  const root = tokens(sheet.slice(0, at)), big = tokens(sheet.slice(at, end));
   it('are the bigger ones', () => {
     const want: Record<string, string> = {
       '--fs-meta': '13px', '--lh-meta': '18px', '--fs-sm': '14px', '--lh-sm': '20px', '--fs-ui': '15px', '--lh-ui': '22px', '--fs-read': '16px', '--lh-read': '26px',
@@ -113,6 +115,11 @@ describe('W53 sizes', () => {
       '--w-side': '272px', '--w-bar': '56px',
     };
     for (const [k, v] of Object.entries(want)) expect(root.get(k), k).toBe(v);
+  });
+  it('a big window gets bigger text, rows, corners and pages', () => {
+    expect(big.size).toBeGreaterThan(20);
+    for (const [k, v] of big) expect(parseFloat(v), k).toBeGreaterThan(parseFloat(root.get(k)!));
+    expect(parseFloat(big.get('--fs-ui')!)).toBeGreaterThanOrEqual(18);
   });
   // The blocks of the canvas are a fixed 252 x 80, so the canvas keeps the sizes they were drawn for.
   it('the canvas keeps the five old type sizes', () => {

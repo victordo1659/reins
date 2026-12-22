@@ -80,7 +80,7 @@ button.chip, a.chip { height: auto; }
 
 /* The Reins feed (Chat log). The run is a rein: a stitched strap down the left. Each step is a knot tied over it, in its block's colour;
    the thread after the knot is that colour while the step runs, and fades to a muted tone when it is done. What the agent does hangs off the knot as beads. */
-.sx-feed { display: block; padding: var(--s6) max(var(--s5), calc((100% - 720px) / 2)) var(--s5); }
+.sx-feed { display: block; padding: var(--s6) max(var(--s5), calc((100% - var(--w-chat)) / 2)) var(--s5); }
 .sx-feed:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sx-rein { position: relative; --strap: var(--line2); --stitch: var(--t3); }
 .sx-rein > li { position: relative; margin-top: var(--s5); }
@@ -95,7 +95,7 @@ button.chip, a.chip { height: auto; }
 
 /* a plain chat turn: one quiet meta line, then the beads. The title stays for screen readers and tests. */
 /* ponytail: the meta sits above the reply; `.sx-turn { display: flex; flex-direction: column } .sx-khead { order: 1 }` moves it, DOM unchanged. */
-.sx-turn > .sx-khead { margin: 0 0 var(--s1); overflow: hidden; font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t3); }
+.sx-turn > .sx-khead { margin: 0 0 var(--s1); overflow: hidden; font: 400 var(--fs-sm)/var(--lh-sm) var(--font); color: var(--t2); }
 .sx-turn > .sx-khead .sx-ktitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sx-turn > .sx-khead .sx-kstate { margin-left: -2ch; }   /* clips the middle dot that joined it to the title */
 .sx-turn > .sx-khead :is(.sx-kstate, .sx-krest) { font: inherit; }
@@ -175,7 +175,7 @@ button.chip, a.chip { height: auto; }
 .sx-feed pre { max-height: 240px; overflow: auto; }
 .sx-feed details > summary { cursor: pointer; overflow-wrap: anywhere; }
 .sx-feed details.output > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sx-took { flex: none; margin-left: auto; padding-left: var(--s2); font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t3); white-space: nowrap; }
+.sx-took { flex: none; margin-left: auto; padding-left: var(--s2); font: 400 var(--fs-meta)/var(--lh-meta) var(--font); color: var(--t3); white-space: nowrap; }
 .sx-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--run); border-right-color: transparent; border-radius: 50%; vertical-align: middle; }
 .sx-working { color: var(--t2); font-size: var(--fs-sm); }
 .sx-feed .row.think { font-size: var(--fs-sm); }

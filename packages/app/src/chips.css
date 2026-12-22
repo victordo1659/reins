@@ -3,7 +3,7 @@
 .cv-time[data-open] { color: var(--run); }
 
 /* "Running in this chat" (RunStrip.tsx): one line above the text box, as wide as it. */
-section.strip { position: relative; width: min(720px, calc(100% - 2 * var(--s5))); margin: 0 auto var(--s2); flex: none; }   /* `.side.strip` is the narrow sidebar */
+section.strip { position: relative; width: min(var(--w-chat), calc(100% - 2 * var(--s5))); margin: 0 auto var(--s2); flex: none; }   /* `.side.strip` is the narrow sidebar */
 .strip ul { display: flex; gap: var(--s2); margin: 0; padding: 0; list-style: none; min-width: 0; }
 .strip ul.all { flex-wrap: wrap; max-height: 30vh; overflow: auto; }
 .strip li { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 240px; }
