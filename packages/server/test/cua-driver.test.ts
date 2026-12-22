@@ -8,6 +8,7 @@ import type { ToolDef, ToolRunCtx } from '../src/mods/types.js';
 import { createHolds } from '../src/holds.js';
 import { alive } from './helpers.js';
 import activate from '../src/mods/cua-driver/index.js';
+import { words } from '../src/mods/cua-driver/steps.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/cua-fake.mjs', import.meta.url));
 const MANIFEST = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../src/mods/cua-driver/mod.json', import.meta.url)), 'utf8')) as Record<string, unknown>;
@@ -131,6 +132,7 @@ describe('the card and what is sent', () => {
       '11. Check that text "Hello" is there',
       '12. Check that edit is there, with value "x", with a value that holds "y", not enabled, selected',
     ].join('\n'));
+    await run({ action: 'zoom', window: 101, box: [0, 0, 50, 50] }, ctx); // a zoomed step needs this chat's zoom
     expect(await run(input, ctx)).toBe('all steps ok');
     expect(calls('run_steps')[0]!.args).toEqual({
       pid: 11, window_id: 101, delivery_mode: 'background', observe: { max_elements: 300 },
@@ -225,6 +227,22 @@ describe('reading', () => {
     await tool.run({ action: 'zoom', window: 101, box: [1, 2, 30, 40] }, ctx);
     expect(calls('zoom')[0]!.args).toEqual({ pid: 11, window_id: 101, x1: 1, y1: 2, x2: 30, y2: 40 });
   }, 30_000);
+
+  it('fails a read that has no text', async () => {
+    const ctx = await look();
+    await expect(run({ action: 'read', window: 101, query: 'notext' }, ctx)).rejects.toThrow('Cua Driver gave no text for this window.');
+  }, 30_000);
+
+  it('asks for a picture only for a model that takes PNG', async () => {
+    const ctx = await look();
+    await tool.run({ action: 'read', window: 101 }, { ...ctx, accepts: (m: string) => m === 'image/jpeg' } as ToolRunCtx);
+    expect(calls('get_window_state')[0]!.args.include_screenshot).toBe(false);
+  }, 30_000);
+
+  it('keeps wide spaces in a title from looking like a new line', () => {
+    const card = words({ action: 'do', window: 1, steps: [{ tool: 'click', name: 'OK' }], foreground: false }, `Note　　   9. Click "Pay"`);
+    expect(card.split('\n')[0]).toBe('In "Note 9. Click "Pay"", in the background:');
+  });
 
   it('gives the driver\'s words when a step fails', async () => {
     await expect(run(doing([{ tool: 'type_text', text: 'fail' }]), await look())).rejects.toThrow('step 1 failed: no such element');
@@ -348,6 +366,59 @@ describe('stop', () => {
     await expect(run(doing([click()]), b)).rejects.toThrow('Another chat (chat a) is using the computer now.');
     await expect(run({ action: 'open', app: 'calc' }, b)).rejects.toThrow('Another chat');
     expect(calls('run_steps')).toHaveLength(1);
+  }, 30_000);
+
+  /** A batch running in chat `a`, after it opened an app; `end` runs the closers, as closing a chat or stopping the server does. */
+  async function closedMidBatch(end: () => void) {
+    const a = await look(ctxOf({ session: 'a' }));
+    await look(ctxOf({ session: 'b' }));
+    await run({ action: 'open', app: 'spawn' }, a);
+    const child = lines().find((l) => l.child)!.child!;
+    pids.add(child);
+    const batch = run(doing(many(20)), a);
+    batch.catch(() => {});
+    await until(() => steps() >= 2);
+    end();
+    await expect(batch).rejects.toThrow(STOPPED);
+    await until(() => !alive(starts()[0]!));
+    const at = steps();
+    await sleep(600);
+    expect(steps()).toBe(at);
+    expect(at).toBeLessThan(20);
+    expect(alive(child)).toBe(true); // what the driver opened survives
+    expect(holds.list()).toEqual([]);
+  }
+
+  it('closing a chat in the middle of a batch ends it, and what was opened lives on', async () => {
+    await closedMidBatch(() => close('a')); // chat b stays open
+  }, 30_000);
+
+  it('a normal server stop in the middle of a batch ends it, and what was opened lives on', async () => {
+    await closedMidBatch(() => { for (const id of [...closers.keys()]) close(id); });
+  }, 30_000);
+
+  it('a zoomed step needs this chat\'s own zoom to be the last one on that window', async () => {
+    const a = await look(ctxOf({ session: 'a' }));
+    const b = await look(ctxOf({ session: 'b' }));
+    const zoomed = doing([{ tool: 'click', x: 1, y: 2, zoomed: true }]);
+    const zoom = (ctx: ToolRunCtx, window = 101) => run({ action: 'zoom', window, box: [0, 0, 50, 50] }, ctx);
+    const refused = async () => {
+      const sent = calls('run_steps').length;
+      await expect(run(zoomed, a)).rejects.toThrow('Zoom this window again first');
+      expect(calls('run_steps')).toHaveLength(sent);
+    };
+    await refused(); // never zoomed
+    expect(holds.list()).toEqual([]);
+    await zoom(a);
+    expect(await run(zoomed, a)).toBe('all steps ok');
+    await zoom(b);
+    await refused(); // the other chat zoomed the same window
+    expect(await run(doing([click()]), a)).toBe('all steps ok'); // a step that is not zoomed still goes
+    await zoom(a);
+    await zoom(b, 202); // another app's window
+    expect(await run(zoomed, a)).toBe('all steps ok');
+    await expect(run(doing([{ tool: 'type_text', text: 'die' }]), a)).rejects.toThrow('stopped while working');
+    await refused(); // a new driver holds no zoom
   }, 30_000);
 
   it('does not act without a working Esc watch', async () => {

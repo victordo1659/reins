@@ -28,6 +28,7 @@ if (process.argv[2] === '--esc') {
   async function call(name, a) {
     note({ call: name, args: a });
     if (name === 'list_windows') return text('windows', { structuredContent: { windows: WINDOWS } });
+    if (name === 'get_window_state' && a.query === 'notext') return { content: [], structuredContent: { tree_markdown: 'STRUCTURED' } };
     if (name === 'get_window_state' || name === 'zoom') {
       const r = text(`tree of ${a.window_id}`, { structuredContent: { tree_markdown: 'STRUCTURED' } });
       if (a.include_screenshot !== false) r.content.push({ type: 'image', data: PNG, mimeType: 'image/png' });

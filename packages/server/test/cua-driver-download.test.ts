@@ -1,5 +1,6 @@
 // The Cua Driver download (W54 T2). Every test has its own temp home, a local http server, small made-up bytes and a fake unpack: nothing here
 // reaches the internet, starts tar.exe or runs a driver.
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -167,6 +168,63 @@ describe('ensureDriver', () => {
     await expect(second).resolves.toContain('cua-driver.exe');
     expect(requests).toBe(1);
   });
+
+  it('follows the redirect that github.com answers with', async () => {
+    serve = (res) => {
+      if (requests === 1) { res.writeHead(302, { location: '/elsewhere' }); res.end(); } else res.end(GOOD);
+    };
+    await expect(ensureDriver(home, undefined, opts())).resolves.toContain('cua-driver.exe');
+    expect(requests).toBe(2);
+  });
+
+  it('names the part file after its process, so two processes do not write one file', async () => {
+    let send!: () => void;
+    serve = (res) => { res.write(GOOD.subarray(0, 5)); send = () => res.end(GOOD.subarray(5)); };
+    const job = ensureDriver(home, undefined, opts());
+    await expect.poll(left).toEqual([`${ZIP}.${process.pid}.part`]);
+    send();
+    await job;
+  });
+
+  it('keeps the folder another process finished first', async () => {
+    const theirs = async (zip: string, dir: string) => {
+      await fakeUnpack(zip, dir);
+      fs.mkdirSync(folder(), { recursive: true });
+      fs.writeFileSync(path.join(folder(), 'cua-driver.exe'), 'theirs');
+    };
+    const exe = await ensureDriver(home, undefined, opts({ unpack: theirs }));
+    expect(fs.readFileSync(exe, 'utf8')).toBe('theirs');
+    expect(left()).toEqual(['cua-driver-0.76.3']);
+  });
+
+  /** Another Node process that runs `ensureDriver` against a server that never finishes; resolves with what it printed, when it ends by itself. */
+  function shortCommand(waits: boolean): Promise<string> {
+    serve = (res) => { res.write(GOOD.subarray(0, 5)); };
+    const module_ = new URL('../src/mods/cua-driver/download.ts', import.meta.url).href;
+    const o = { url: url(), bytes: GOOD.length, sha256: sha(GOOD), platform: 'win32', arch: 'x64', stallMs: waits ? 1000 : 60_000 };
+    const code = `const { ensureDriver } = await import(${JSON.stringify(module_)});
+      const job = ensureDriver(${JSON.stringify(home)}, ${waits ? 'new AbortController().signal' : 'undefined'}, ${JSON.stringify(o)});
+      job.catch((e) => console.log(e.message));
+      ${waits ? '' : 'setTimeout(() => {}, 500);'}`;
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      const late = setTimeout(() => { child.kill(); reject(new Error('the process stayed open')); }, 15_000);
+      child.on('close', () => { clearTimeout(late); resolve(out); });
+    });
+  }
+
+  it('does not hold a process open when nobody waits, and leaves no half file', async () => {
+    expect(await shortCommand(false)).toBe('');
+    expect(requests).toBe(1);
+    expect(left()).toEqual([]);
+  }, 30_000);
+
+  it('holds the process open while a caller waits', async () => {
+    expect(await shortCommand(true)).toContain('no new data for 1 s');
+    expect(left()).toEqual([]);
+  }, 30_000);
 
   it('works on Windows x64 only, and asks for nothing elsewhere', async () => {
     for (const where of [{ platform: 'linux' as const }, { platform: 'darwin' as const }, { arch: 'arm64' }]) {

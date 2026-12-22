@@ -35,6 +35,9 @@ interface Watch { ready: Promise<void>; quit(): void }
 
 // Module level: a mod reload runs `activate` again, and must not start a second driver or lose the Esc lock.
 const chats = new Map<string, Chat>();
+// The driver's zoom is shared by every chat, so a `zoomed` point is only sent when this chat's zoom was the last one.
+// Kept by app (pid), which may be wider than the driver needs: it never lets another window's zoom through.
+const zooms = new Map<number, { chat: Chat; window: number; done: boolean }>();
 let driver: Driver | undefined;
 let watch: Watch | undefined;
 let holder: Chat | undefined;
@@ -43,6 +46,7 @@ function endDriver(why = ENDED) {
   const d = driver;
   if (!d) return;
   driver = undefined;
+  zooms.clear();
   d.child.kill(); // this process only, never its tree
   d.ac.abort(new Error(why));
   for (const s of [d.child.stdin, d.child.stdout, d.child.stderr]) s?.destroy(); // an app it opened may still hold the other ends
@@ -55,7 +59,7 @@ function startDriver(prog: Prog, env: NodeJS.ProcessEnv): Driver {
   d.client.catch(() => { if (driver === d) endDriver(); });
   child.on('error', () => {});
   child.on('exit', () => {
-    if (driver === d) driver = undefined;
+    if (driver === d) { driver = undefined; zooms.clear(); }
     setTimeout(() => ac.abort(new Error(DIED)), 200).unref(); // for a pipe something else still holds, so `close` never comes
   });
   return (driver = d);
@@ -148,7 +152,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     const mine: Chat = (c = { windows: new Map(), halts: 0, busy: 0 });
     chats.set(ctx.sessionId, mine);
     ctx.onClose(() => {
-      if (mine.busy) halt(mine); else freeHold(mine);
+      freeHold(mine);
       if (chats.get(ctx.sessionId) === mine) chats.delete(ctx.sessionId);
       if (chats.size === 0) { endDriver(); watch?.quit(); }
     });
@@ -156,7 +160,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
   };
 
   /** One driver call. A halt of this chat while it waits or runs answers with the stop words. */
-  async function drive(ctx: ToolRunCtx, c: Chat, was: number, tool: string, args: Record<string, unknown>): Promise<Answer> {
+  async function drive(ctx: ToolRunCtx, c: Chat, was: number, tool: string, args: Record<string, unknown>, atSend?: () => void): Promise<Answer> {
     const check = () => {
       if (c.halts !== was) throw new Error(c.lock === undefined ? STOPPED : ESC);
       if (ctx.signal.aborted) throw new Error('Interrupted.');
@@ -174,6 +178,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     try {
       const client = await until(d.client, ctx.signal);
       check();
+      atSend?.(); // nothing is awaited between this and the send
       const r = await client.call(tool, args, AbortSignal.any([ctx.signal, d.ac.signal]));
       check();
       return r;
@@ -193,7 +198,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
     const media: Media[] = [];
     for (const b of r.content) {
       if (b.type !== 'image' || !b.data || !ctx.accepts(b.mimeType ?? '')) continue;
-      media.push(await ctx.putMedia(Buffer.from(b.data, 'base64'), `window.${b.mimeType === 'image/jpeg' ? 'jpg' : 'png'}`));
+      media.push(await ctx.putMedia(Buffer.from(b.data, 'base64'), 'window.png')); // the store reads the type from the bytes
     }
     return media.length ? { text, media } : text;
   }
@@ -224,6 +229,13 @@ export default function activate(api: ModApi, o: Options = {}): void {
     if (typed(call).some((t) => ctx.has(t))) throw new Error('That text holds a saved key, so it is not typed.');
     const win = windowOf(c, call);
     if (acting) words(call, win?.title); // too long for a card is refused with auto-approve too
+    const zoomed = call.action === 'do' && call.steps.some((s) => s.zoomed);
+    const ownZoom = () => {
+      if (!zoomed) return;
+      const z = zooms.get(win!.pid);
+      if (!z?.done || z.chat !== c || z.window !== call.window) throw new Error('Zoom this window again first: the last zoom of this app is not this chat\'s own zoom of it.');
+    };
+    ownZoom(); // before the hold is taken; again at the send, for a zoom that came in between
     const was = c.halts;
     // Only the chat that holds the computer ends the driver with its Stop; another one just stops waiting.
     const onStop = () => { if (c.release) halt(c); };
@@ -246,9 +258,13 @@ export default function activate(api: ModApi, o: Options = {}): void {
           throw new Error(`Reins could not start its Esc watch, so it does not act: ${(e as Error).message}`);
         }
       }
-      if (call.action === 'read') args.include_screenshot = call.image && (ctx.accepts('image/png') || ctx.accepts('image/jpeg'));
+      if (call.action === 'read') args.include_screenshot = call.image && ctx.accepts('image/png');
       if (call.action === 'read') args.max_image_dimension = Number(ctx.setting('computer.maxWidth')) || 1366;
-      const r = await drive(ctx, c, was, tool, args);
+      let mine: { chat: Chat; window: number; done: boolean } | undefined;
+      const atSend = call.action === 'zoom' ? () => { zooms.set(win!.pid, (mine = { chat: c, window: call.window, done: false })); } : ownZoom;
+      const r = await drive(ctx, c, was, tool, args, atSend);
+      if (mine && !r.isError) mine.done = true;
+      if (call.action === 'read' && !r.isError && !textOf(r)) throw new Error('Cua Driver gave no text for this window.');
       const out = await answer(ctx, r);
       const found = (r.structuredContent ?? {}) as { windows?: unknown };
       if (call.action === 'windows') {

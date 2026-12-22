@@ -150,6 +150,7 @@ function line(s: Step): string {
 /** The card of `do` and `open`. `title` is the window's, which another program wrote. Throws when it is too long to show whole. */
 export function words(call: Call, title = ''): string {
   let text = '';
+  title = title.replace(/[^\S\r\n\t]+/g, ' '); // a run of wide spaces would push the rest to what looks like a new line
   if (call.action === 'open') text = `Open the app ${q(call.app)}`;
   if (call.action === 'do') {
     const where = title ? q(title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE)}...` : title) : `window ${call.window}`;

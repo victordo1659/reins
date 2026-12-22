@@ -2,6 +2,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 
 const VERSION = '0.76.3';
@@ -50,12 +52,15 @@ export function ensureDriver(home: string, signal?: AbortSignal, o: DriverOption
   return signal ? waitFor(job, signal) : job;
 }
 
+/** The download itself holds no process open, so a caller that waits holds it here. */
 function waitFor<T>(job: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason as Error);
     if (signal.aborted) return stop();
-    signal.addEventListener('abort', stop, { once: true });
-    void job.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    const hold = setInterval(() => {}, 60_000);
+    const done = () => { clearInterval(hold); signal.removeEventListener('abort', stop); };
+    signal.addEventListener('abort', () => { done(); stop(); }, { once: true });
+    void job.then(resolve, reject).finally(done);
   });
 }
 
@@ -72,7 +77,10 @@ async function install(home: string, o: DriverOptions): Promise<string> {
 
   fs.mkdirSync(tools, { recursive: true });
   if (!fs.existsSync(zip)) {
-    const part = `${zip}.part`;
+    const part = `${zip}.${process.pid}.part`; // a terminal and the server may both be downloading
+    // A command that ends first takes its half file along. ponytail: a killed process leaves it; nothing reads it.
+    const drop = () => { try { fs.rmSync(part, { force: true }); } catch { /* it is only litter */ } };
+    process.once('exit', drop);
     try {
       await download(url, part, bytes, o.stallMs ?? STALL_MS);
       fs.renameSync(part, zip);
@@ -81,6 +89,8 @@ async function install(home: string, o: DriverOptions): Promise<string> {
       if (e instanceof BadFile) throw e;
       throw new Error(`Reins could not download Cua Driver (33 MB from github.com): ${reason(e)}. Check the internet connection or the firewall. ` +
         `Or download ${url} yourself and put it in ${tools}. Then try again.`);
+    } finally {
+      process.off('exit', drop);
     }
   }
 
@@ -95,6 +105,11 @@ async function install(home: string, o: DriverOptions): Promise<string> {
     temp = fs.mkdtempSync(path.join(tools, `.${FOLDER}-`));
     await (o.unpack ?? untar)(zip, temp);
     if (!fs.existsSync(path.join(temp, EXE))) throw new Error(`${EXE} is not in it`);
+    if (fs.existsSync(exe)) { // another process finished first, and may be running it
+      fs.rmSync(temp, { recursive: true, force: true });
+      fs.rmSync(zip, { force: true });
+      return exe;
+    }
     fs.rmSync(folder, { recursive: true, force: true }); // a folder without the program, e.g. after an antivirus took it
     fs.renameSync(temp, folder);
   } catch (e) {
@@ -105,22 +120,41 @@ async function install(home: string, o: DriverOptions): Promise<string> {
   return exe;
 }
 
+/**
+ * The 200 answer, after redirects. Not `fetch`: its connection cannot be `unref`'d, and a short command would stay open until the last byte.
+ */
+function get(url: string, signal: AbortSignal, hops = 0): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = (url.startsWith('https:') ? https : http).get(url, { signal, agent: false, headers: { 'user-agent': 'reins' } }, (res) => {
+      const code = res.statusCode ?? 0;
+      const to = res.headers.location;
+      if (code === 200) return resolve(res);
+      res.destroy();
+      if (code >= 300 && code < 400 && to && hops < 5) resolve(get(new URL(to, url).href, signal, hops + 1));
+      else reject(new Error(`HTTP ${code}`));
+    });
+    req.on('socket', (s) => s.unref());
+    req.on('error', reject);
+  });
+}
+
 /** Writes the answer to `file`. Stops as soon as it is longer than expected, and when nothing new arrives for `stallMs`. */
 async function download(url: string, file: string, bytes: number, stallMs: number): Promise<void> {
   const ac = new AbortController();
-  const stall = setTimeout(() => ac.abort(new Error(`no new data for ${stallMs / 1000} s`)), stallMs);
+  const stall = setTimeout(() => ac.abort(new Error(`no new data for ${stallMs / 1000} s`)), stallMs).unref();
   let out: fs.promises.FileHandle | undefined;
   try {
-    const res = await fetch(url, { signal: ac.signal });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    const res = await get(url, ac.signal);
     out = await fs.promises.open(file, 'w');
     let got = 0;
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) { // the app's typecheck reads this with the DOM's stream type
+    for await (const chunk of res as AsyncIterable<Uint8Array>) {
       stall.refresh();
       got += chunk.length;
       if (got > bytes) throw new BadFile();
       await out.writeFile(chunk);
     }
+  } catch (e) {
+    throw ac.signal.aborted ? ac.signal.reason : e; // an aborted answer says only `aborted`
   } finally {
     clearTimeout(stall);
     ac.abort(); // ends a connection that was left early
@@ -145,7 +179,7 @@ function untar(zip: string, dir: string): Promise<void> {
   });
 }
 
-/** fetch says only `fetch failed`; the cause says why. */
+/** Some errors say little by themselves; the cause says why. */
 function reason(e: unknown): string {
   const err = e as Error & { cause?: { message?: string; code?: string } };
   return (err.cause?.message || err.cause?.code || err.message || String(e)).replace(/\.+$/, '');
