@@ -343,7 +343,7 @@ describe('state, probing and sessions (3b.6 1526-1528, 1543)', () => {
 
     it('the server refreshes the catalog at start and closes it with itself', async () => {
       const calls: string[] = [];
-      const catalog = { models: () => [], refresh: async () => { calls.push('refresh'); }, close: () => { calls.push('close'); } };
+      const catalog = { models: () => [], refresh: async () => { calls.push('refresh'); }, writtenAt: () => undefined, close: () => { calls.push('close'); } };
       const w = await bootLoop([], { catalog });
       expect(calls).toEqual(['refresh']);
       await w.srv.close();

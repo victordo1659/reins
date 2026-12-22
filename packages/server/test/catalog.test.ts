@@ -178,6 +178,33 @@ describe('createCatalog', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(DATA);
   });
 
+  it('refresh(0) fetches a fresh file again, where refresh() does not', async () => {
+    const { file } = setup(DATA);
+    const fetch = vi.fn(reply(OTHER));
+    const c = createCatalog({ file, fetch });
+    await c.refresh();
+    expect(fetch).not.toHaveBeenCalled();
+    await c.refresh(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(c.models('acme')[0]!.id).toBe('m-2');
+  });
+
+  it('a failed refresh(0) keeps the old data, and the next refresh(0) does not wait out the back-off', async () => {
+    const { file } = setup(DATA);
+    const fetch = vi.fn(async (): Promise<Response> => { throw new Error('offline'); });
+    const c = createCatalog({ file, fetch });
+    await c.refresh(0);
+    await c.refresh(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(c.models('acme')[0]!.id).toBe('m-1');
+  });
+
+  it('writtenAt is the time of the saved copy, or undefined with none', () => {
+    const { file } = setup(DATA, HOUR);
+    expect(createCatalog({ file }).writtenAt()).toBe(fs.statSync(file).mtimeMs);
+    expect(createCatalog({ file: setup().file }).writtenAt()).toBeUndefined();
+  });
+
   it('with no fetch there is no network: refresh resolves at once and the file is served', async () => {
     const { file } = setup(DATA, 10 * HOUR);
     const c = createCatalog({ file });
