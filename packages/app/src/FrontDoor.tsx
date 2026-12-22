@@ -71,7 +71,7 @@ export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, 
   // The newest answer wins: a slow one for an older text is dropped. A refusal (not a folder yet) just shows nothing.
   useEffect(() => {
     let live = true;
-    if (!suggest || !path.trim()) { setSeen([]); return; }
+    if (!suggest || !path.trim() || typedPathRefusal(path)) { setSeen([]); return; }   // a share is never asked about
     suggest(path).then((r) => { if (live) setSeen(r); }, () => { if (live) setSeen([]); });
     return () => { live = false; };
   }, [path]);

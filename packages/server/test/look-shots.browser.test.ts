@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { shellToolName } from '../src/loop/tools.js';
 import { browserLoop, cleanup } from './browser-loop.js';
-import { skipWelcome } from './browser-start.js';
+import { openRunning, openSetting, skipWelcome, toChat } from './browser-start.js';
 import { request, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
 
@@ -103,10 +103,8 @@ describe.skipIf(skip)('look shots (W53)', () => {
         // the chat remembers its open tab, so a chat may come back on its Playbook tab
         const chat = async (id: string) => {
           await home(`s=${id}`);
-          const tab = page.getByRole('tab', { name: 'Chat', exact: true });
           const log = page.getByRole('region', { name: 'Run log' });
-          await tab.or(log).first().waitFor();
-          if (await tab.count()) await tab.first().click();
+          await toChat(page);
           await log.locator('.msg.user').first().waitFor();
         };
         await step('front-door', () => home());
@@ -118,7 +116,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
           await page.getByRole('main', { name: 'Inbox' }).waitFor();
         });
         for (const name of ['Agents', 'Running', 'Memory', 'Schedule', 'Mods']) {
-          await step(name.toLowerCase(), async () => { await home(`s=${finished}`); await view(name); await page.waitForTimeout(1500); });
+          await step(name.toLowerCase(), async () => { await home(`s=${finished}`); await (name === 'Running' ? openRunning(page) : view(name)); await page.waitForTimeout(1500); });
         }
         await step('schedule-form', async () => { await home(`s=${finished}`); await view('Schedule'); await page.getByRole('button', { name: 'Edit', exact: true }).first().click(); });
         await step('mods-detail', async () => { await home(`s=${finished}`); await view('Mods'); await page.locator('.mpick').first().click(); });
@@ -126,8 +124,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
         for (const name of ['Safety', 'Rules', 'Memory']) {
           await step(`settings-${name.toLowerCase()}`, async () => {
             await home(`s=${finished}`);
-            await view('Settings');
-            await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name, exact: true }).click();
+            await openSetting(page, name);
             await page.waitForTimeout(1000);
           });
         }

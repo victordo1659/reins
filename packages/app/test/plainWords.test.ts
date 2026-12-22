@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { Activity } from '../src/Activity.js';
+import { Sidebar } from '../src/Sidebar.js';
 import { Rail } from '../src/Rail.js';
 import { QuestionCard } from '../src/QuestionCard.js';
 import { workingWords } from '../src/feed.js';
@@ -85,12 +85,12 @@ describe('tool words in the feed', () => {
 describe('chat words in the rails', () => {
   const sessOf = (id: string): Sess => ({ id, cwd: '/shop', status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: 't' });
   const props = { state: { sessions: {} } as State, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null };
-  it('the activity bar shows a word under each icon, and keeps its other labels', () => {
-    const html = renderToStaticMarkup(createElement(Activity, { side: 'sessions', settings: false, needs: false, theme: 'dark', onSide: () => {}, onSettings: () => {}, onMarketplace: () => {}, onTheme: () => {} }));
-    for (const w of ['Chats', 'Playbooks', 'Agents', 'Memory', 'Mods', 'Settings']) expect(html).toMatch(new RegExp(`class="ilabel"[^>]*>${w}<`));
-    expect(html).toContain('aria-label="Views"');
-    expect(html).toContain('aria-label="Settings"');
-    expect(html).toContain('aria-label="Chats"');
+  it('the sidebar has seven places with words; Chats, Running and Files are not places', () => {
+    const html = renderToStaticMarkup(createElement(Sidebar, { side: 'sessions', settings: false, needs: 2, theme: 'dark', onSide: () => {}, onSettings: () => {}, onTheme: () => {}, onNew: () => {}, onSearch: () => {}, asking: false, at: '' }));
+    const nav = /<nav[^>]*aria-label="Views"[\s\S]*?<\/nav>/.exec(html)![0];
+    expect([...nav.matchAll(/class="plabel">([^<]*)</g)].map((m) => m[1])).toEqual(['Inbox', 'Agents', 'Schedule', 'Playbooks', 'Memory', 'Mods', 'Settings']);
+    expect(nav).toContain('aria-label="Inbox, 2 need you"');
+    expect(nav).not.toMatch(/Chats|Running|Files/);
   });
   it('the rail says chat', () => {
     const empty = renderToStaticMarkup(createElement(Rail, props));

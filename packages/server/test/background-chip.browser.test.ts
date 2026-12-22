@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { shellToolName } from '../src/loop/tools.js';
 import type { LogRow } from '../src/store.js';
-import { skipWelcome, toBoard } from './browser-start.js';
+import { skipWelcome, toBoard, toChat } from './browser-start.js';
 import { bootLoop, cleanup, tmpDir, type LoopWorld } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -54,7 +54,7 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
   it('shows the chip with the last line, the sidebar mark, and Stop ends it', async () => {
     const { w, id } = await boot();
     const page = await open(w, `s=${id}`);
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     const chip = page.getByRole('button', { name: /^1 in background · / });
     await chip.waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor();

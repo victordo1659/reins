@@ -10,7 +10,7 @@ import { startServer, type Server } from '../src/server.js';
 import { servedKinds } from '../src/mods/kinds-view.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup } from './http-helpers.js';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -92,7 +92,7 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
     await page.goto(srv.url);
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     const line = page.getByRole('region', { name: 'Run log' }).locator('.sx-working');
     await line.waitFor();
     return { page, line, shown: line.locator('span[aria-hidden=true]'), status: line.getByRole('status') };

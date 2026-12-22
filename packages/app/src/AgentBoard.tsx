@@ -8,7 +8,8 @@ import { ChangesView } from './ChangesView.js';
 import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
 import { Icon } from './icons.js';
 import type { ParallelView } from './parallel.js';
-import { actionsFor } from './questions.js';
+import { quickFor } from './questions.js';
+import { PageHeader, type PageTabs } from './parts.js';
 import { folderName, openQuestions, type State } from './state.js';
 import { brief, costWords } from './unknown.js';
 
@@ -16,8 +17,8 @@ const WORDS: Record<AgentState, string> = { need: 'needs you', running: 'running
 const DOT: Record<AgentState, string> = { need: 'waiting', running: 'running', over: '' };
 const same = (a: AgentFilter, b: AgentFilter) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The sidebar of the Agents view: the one filter of the board. */
-export function AgentsSide({ rows, runs: all, filter, onFilter, start, groups }: { rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void; start?: ReactNode; groups?: ReactNode }) {
+/** The list at the left of the Agents page: the one filter of the board. */
+function AgentsSide({ rows, runs: all, filter, onFilter }: { rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; onFilter: (f: AgentFilter) => void }) {
   const n = agentCounts(rows);
   const menu = useRowMenu();
   const [gone, setGone] = useState<string[]>([]);   // runs forgotten here, hidden until the list is read again
@@ -32,9 +33,8 @@ export function AgentsSide({ rows, runs: all, filter, onFilter, start, groups }:
   const runs = all.filter((r) => !gone.includes(r.id));
   const projects = [...new Set(top.map((r) => r.project))];
   return (
-    <aside className="rail" aria-label="Agents">
+    <aside className="inlist" aria-label="Agents">
       {menu.node}
-      <div className="sidehead"><b>Agents</b><span className="grow" />{start}</div>
       <section className="group"><header><span>Show</span></header>
         {item({ show: 'all' }, 'All agents', n.all)}
         {item({ show: 'need' }, 'Needs you', n.need, 'waiting', 'Chats waiting for your answer')}
@@ -43,7 +43,6 @@ export function AgentsSide({ rows, runs: all, filter, onFilter, start, groups }:
       </section>
       {runs.length > 0 && <section className="group"><header><span>Parallel runs</span></header>{runs.map((r) => { const own = top.filter((t) => t.runGroup === r.id); return item({ group: r.id }, `${r.title} · ${own.filter((t) => t.word === 'done').length} of ${own.length} done`); })}</section>}
       {projects.length > 0 && <section className="group"><header><span>Projects</span></header>{projects.map((p) => item({ cwd: p }, folderName(p), top.filter((t) => t.project === p).length))}</section>}
-      {groups}
     </aside>
   );
 }
@@ -60,8 +59,7 @@ function Meter({ r }: { r: AgentRow }) {
 
 function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges, onMenu }: { r: AgentRow; st: State; busy: boolean; open: boolean; onOpen: () => void; onAnswer: (q: string, a: string) => void; onStop: () => void; onChanges: () => void; onMenu: (e: MouseEvent<HTMLElement>) => void }) {
   const q = r.actions.includes('answer') ? openQuestions(st.sessions[r.sessionId]!)[0] : undefined;
-  // the buttons that need no typing: Allow, Deny (empty reason), Approve
-  const quick = q ? actionsFor((q.data as { kind: string }).kind).filter((a) => a.build('') !== null).slice(0, 2) : [];
+  const quick = q ? quickFor((q.data as { kind: string }).kind) : [];
   const past = r.steps.filter((s) => s.at === 'past').length;
   return (
     <div className={`ag ${r.state}`} data-state={r.state} aria-current={open ? 'true' : undefined} onContextMenu={onMenu} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
@@ -91,8 +89,10 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges, onMenu }:
 }
 
 /** The Agents board: the summary and one row per agent, a subagent nested under its session. */
-export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, onError, group: groupPanel, changes, onChanges, onChatChanges }: {
-  st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onNew: () => void; onError: (message: string) => void;
+export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, onPanel, onChat, onError, group: groupPanel, changes, onChanges, onChatChanges }: {
+  st: State; rows: AgentRow[]; runs: ParallelView[]; filter: AgentFilter; panel: string | null; onPanel: (key: string | null) => void; onChat: (sessionId: string) => void; onError: (message: string) => void;
+  onFilter: (f: AgentFilter) => void; tabs: PageTabs;
+  start?: ReactNode;   // Run in parallel
   group?: ReactNode;   // the panel of the run the filter picks, above its tasks
   changes?: string | null; onChanges?: (c: string | null) => void;   // the address's `c` (a row key) drives the Changes view when given, so Back closes it
   /** The row's Changes link opens that chat's own Changes view (its jobs) when given, in place of the whole folder's. */
@@ -103,7 +103,7 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
   // Right-click, Shift+F10 or the menu key on a row. A helper's row has no Archive or Delete: those are the chat's, on its own row.
   const rowMenu = (r: AgentRow) => (e: MouseEvent<HTMLElement>) => {
     const mine = e.currentTarget.querySelector('.agname');
-    const after = () => { const all = [...document.querySelectorAll<HTMLElement>('.agents .agname')], i = all.findIndex((b) => b === mine); return all[i + 1] ?? all[i - 1] ?? document.querySelector<HTMLElement>('.titlebar .primary'); };
+    const after = () => { const all = [...document.querySelectorAll<HTMLElement>('.agents .agname')], i = all.findIndex((b) => b === mine); return all[i + 1] ?? all[i - 1] ?? document.querySelector<HTMLElement>('.phead [role="tab"][aria-selected="true"]'); };
     const first: MenuItem[] = [{ label: 'Open chat', go: () => onChat(r.sessionId) }, ...(r.actions.includes('halt') ? [{ label: 'Stop', go: () => { void (r.bg ? stopBackground(r.bg).catch((e: Error) => onError(e.message)) : stopSession(st.sessions[r.sessionId]!, onError)); } }] : [])];
     const s = st.sessions[r.sessionId];
     menu.open(e, s && r.role !== 'sub' && !r.bg ? chatItems(s, first, after) : first);
@@ -131,13 +131,9 @@ export function Agents({ st, rows, runs, filter, panel, onPanel, onChat, onNew, 
   return (
     <main className="chat" aria-label="Agents">
       {menu.node}
-      <header className="titlebar">
-        <div className="crumb"><h2 className="s">Agents</h2></div>
-        <span className="grow" />
-        <button className="primary" onClick={onNew}><Icon name="plus" />New chat</button>
-      </header>
-      <p className="hint">Your chats and the helpers they started: what each is doing, and which need you.</p>
+      <div className="pagehead"><PageHeader title="Agents" line="Your chats and the helpers they started: what each is doing, and which need you." actions={start} tabs={tabs} /></div>
       <div className="agsplit">
+      <AgentsSide rows={rows} runs={runs} filter={filter} onFilter={onFilter} />
       <div className="agboard"><div className="agwrap">
         <div className="agsum">
           <div className="need" title="Chats waiting for your answer"><div className="n">{sum.need}</div><div className="l">Needs you</div></div>

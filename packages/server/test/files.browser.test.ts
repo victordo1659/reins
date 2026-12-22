@@ -75,7 +75,7 @@ describe.skipIf(skip)('the Files side (W46 T7)', () => {
     const openA = async () => { if ((await entry('src').getAttribute('aria-expanded')) !== 'true') await entry('src').click(); await entry('a.ts').click(); };
 
     // 1. the tree: folders first, then the files; the key file is dimmed
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Files' }).click();
+    await page.locator('header.titlebar').getByRole('button', { name: 'Files', exact: true }).click();   // W53: Files is a button of the chat's title bar
     await side.waitFor();
     await expect.poll(() => ent.count()).toBe(4);
     expect((await ent.locator('.fname').allInnerTexts()).slice(0, 3)).toEqual(['big', 'src', '.env']);
@@ -149,7 +149,8 @@ describe.skipIf(skip)('the Files side (W46 T7)', () => {
     await search.fill('Split right');
     await page.keyboard.press('Enter');
     await expect.poll(() => page.locator('.pane').count()).toBe(2);
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Files' }).click();
+    const files = page.locator('.pane.on header.titlebar').getByRole('button', { name: 'Files', exact: true });
+    if ((await files.getAttribute('aria-pressed')) !== 'true') await files.click();
     await openA();
     await expect.poll(() => page.locator('.pane.on .cv-row').count()).toBe(3);
     expect(await page.locator('.pane:not(.on) .cv-row').count()).toBe(0);

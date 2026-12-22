@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
-import { skipWelcome } from './browser-start.js';
+import { openChat, skipWelcome } from './browser-start.js';
 import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
 import { testEngine } from './test-engine.js';
 
@@ -64,7 +64,7 @@ describe.skipIf(skip)('the command bar (W42 T11)', () => {
     await search.fill('Settings: Roles');
     await bar.getByRole('option', { name: /^Settings: Roles/ }).click();
     await page.waitForURL(/set=roles/);
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Roles', exact: true }).waitFor();
+    await page.getByRole('main', { name: 'Settings' }).locator('section.mset[aria-label="Roles"]').waitFor();
 
     // 3. Keyboard shortcuts: the dialog lists New chat with its key (a browser: the Alt form)
     await page.keyboard.press('Control+k');
@@ -90,7 +90,7 @@ describe.skipIf(skip)('the command bar (W42 T11)', () => {
 
     // 4. ? opens it when focus is not in a field, and typing ? in the message box does not
     await page.evaluate(`location.hash = 's=${id}&v=sessions'`);
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Chats' }).click();
+    await openChat(page, /./);
     const box = page.getByRole('textbox', { name: 'Message' });
     await box.fill('');
     await box.press('?');

@@ -203,9 +203,9 @@ export function ModStore({ mods, welcome = false, title, onClose, customize, onC
   );
 }
 
-const OPEN = 'reins:marketplace';
-/** Opens the Marketplace dialog (the one `MarketplaceDialog` mounted in the app draws). Any button can call it. */
-export const openMarketplace = (): void => { window.dispatchEvent(new Event(OPEN)); };
+export const OPEN_MARKETPLACE = 'reins:marketplace';
+/** Opens the Mods page (App listens). Any button can call it. */
+export const openMarketplace = (): void => { window.dispatchEvent(new Event(OPEN_MARKETPLACE)); };
 
 function MarketplaceBody({ title, onClose, onChanged }: { title: string; onClose: () => void; onChanged?: () => void }) {
   const { problem, ...mods } = useModsData();
@@ -231,15 +231,4 @@ export function Marketplace({ open, onClose, title = 'Mods', onChanged }: { open
       {open && <MarketplaceBody title={title} onClose={onClose} onChanged={onChanged} />}
     </dialog>
   );
-}
-
-/** Mount once in the app: it opens when `openMarketplace()` is called. `onChanged` runs after a mod is added or removed (the app reads its lists again). */
-export function MarketplaceDialog({ onChanged }: { onChanged?: () => void }): ReactNode {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const on = () => setOpen(true);
-    window.addEventListener(OPEN, on);
-    return () => window.removeEventListener(OPEN, on);
-  }, []);
-  return <Marketplace open={open} onClose={() => setOpen(false)} {...(onChanged ? { onChanged } : {})} />;
 }

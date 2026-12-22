@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PageHeader, type PageTabs } from './parts.js';
+import './running.css';
 import { answerJob, backgroundLog, runningState, sendCard, stopAll, stopBackground, takeBack } from './api.js';
 import { say } from './appEvents.js';
 import { useRowMenu, type MenuItem } from './ContextMenu.js';
@@ -8,7 +10,7 @@ const POLL_MS = 2000;
 const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e));
 
 /** Running: what is working now and what has finished. Polls `/api/running` while mounted and the window is visible. `known` is the chat ids the app has. */
-export function RunningPage({ onOpen, onAgents, known }: { onOpen: (id: string) => void; onAgents: (runId: string) => void; known: Set<string> }) {
+export function RunningPage({ onOpen, onAgents, known, tabs, start }: { onOpen: (id: string) => void; onAgents: (runId: string) => void; known: Set<string>; tabs: PageTabs; start?: ReactNode }) {
   const [body, setBody] = useState<RunningBody | undefined>();
   const [log, setLog] = useState<{ key: string; text: string; cut?: boolean } | undefined>();
   const menu = useRowMenu();
@@ -70,7 +72,7 @@ export function RunningPage({ onOpen, onAgents, known }: { onOpen: (id: string) 
   const rows = body && runningRows(body);
   return (
     <main className="chat schp" aria-label="Running">
-      <h2>Running</h2>
+      <PageHeader title="Running" line="What is working now, and what has finished." actions={start} tabs={tabs} />
       <h3>Now</h3>
       {!rows ? <p className="hint">Loading…</p> : rows.now.length ? <ul className="schp-jobs">{rows.now.map(rowView)}</ul> : <p className="hint">Nothing is running.</p>}
       {rows && rows.finished.length > 0 && <><h3>Finished</h3><ul className="schp-jobs">{rows.finished.map(rowView)}</ul></>}

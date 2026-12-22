@@ -56,7 +56,7 @@ export function FilesSide({ sess, onOpen }: { sess: Sess | undefined; onOpen: (p
     );
   };
   return (
-    <aside className="rail" aria-label="Files">
+    <aside className="inlist" aria-label="Files">
       <div className="sidehead"><b>{sess ? folderName(sess.cwd) : 'Files'}</b>{sess && <button type="button" onClick={reset}>Refresh</button>}</div>
       {sess ? <div className="ftop">{branch('')}</div> : <p className="hint">Open a chat to see its files.</p>}
     </aside>

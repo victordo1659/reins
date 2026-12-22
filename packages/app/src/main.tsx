@@ -6,6 +6,7 @@ import './scroll.css';
 import './app.css';
 import './parts.css';
 import './chat.css';
+import './composer.css';
 import './playbook.css';
 import './providers.css';
 import './agents.css';

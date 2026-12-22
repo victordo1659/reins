@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { keyEnvNames, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer } from '../src/server.js';
@@ -44,9 +44,8 @@ describe.skipIf(skip)('Settings > Roles with the real roles mod (W42 T1)', () =>
     await skipWelcome(page);
     page.setDefaultTimeout(15_000);
     await page.goto(srv.url);
-    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Settings', exact: true }).click();
     const open = async () => {
-      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Roles', exact: true }).click();
+      await openSetting(page, 'Roles');
       const sec = page.getByRole('main', { name: 'Settings' }).locator('section.mset[aria-label="Roles"]');
       await sec.waitFor();
       return sec;

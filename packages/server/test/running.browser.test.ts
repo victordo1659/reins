@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { hashFiles, readFolder } from '../src/mods/loader.js';
 import { shellToolName } from '../src/loop/tools.js';
-import { skipWelcome } from './browser-start.js';
+import { openRunning, skipWelcome } from './browser-start.js';
 import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -62,8 +62,7 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     let polls = 0;
     await page.route('**/api/running', (route) => { polls++; return route.continue(); });
     await page.goto(w.srv.url);
-    const nav = (name: string) => page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: new RegExp(`^${name}(,|$)`) }).click();
-    await nav('Running');
+    await openRunning(page);
     const now = page.getByRole('main', { name: 'Running' });
     const chatRow = now.locator('.runp-row', { hasText: 'working' });
     const bgRow = now.locator('.runp-row', { hasText: 'waiting' });
@@ -86,7 +85,7 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     await bgRow.getByRole('button', { name: /^Actions for/ }).click();
     await page.getByRole('menuitem', { name: 'Open as tab', exact: true }).click();
     await page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab').first().waitFor();
-    await nav('Running');
+    await openRunning(page);
     await bgRow.waitFor();
 
     // 4. Take back control removes the hold

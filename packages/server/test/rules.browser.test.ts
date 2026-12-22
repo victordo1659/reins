@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { shellToolName } from '../src/loop/tools.js';
-import { choose, skipWelcome } from './browser-start.js';
+import { choose, openSetting, skipWelcome, toChat } from './browser-start.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
@@ -44,9 +44,7 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     return page;
   }
   const rulesPage = async (page: Page) => {
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('main', { name: 'Settings' }).waitFor();
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Rules', exact: true }).click();
+    await openSetting(page, 'Rules');
     const rules = page.getByRole('region', { name: 'Rules' });
     await rules.waitFor();
     return rules;
@@ -60,7 +58,6 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
     const rules = await rulesPage(page);
-    expect(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
     await rules.getByText(/^Rules are saved in .*rules\.json\. The agent cannot change them\.$/).waitFor();
     const saved = rules.getByRole('status').filter({ hasText: 'Saved.' });
 
@@ -157,7 +154,7 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     await w.say(id, 'run the tests');
     await w.settled(id, 1, 30_000);
     const page = await open(w, `s=${id}`);
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     await page.getByText(`Blocked by rule: ${WORDS}`, { exact: true }).waitFor();
     expect(await page.getByText(/^refused: Blocked/).count()).toBe(0);
     await page.context().close();
@@ -168,7 +165,7 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     const aid = await a.session();
     await a.say(aid, 'run the tests');
     const apage = await open(a, `s=${aid}`);
-    await apage.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(apage);
     await apage.getByRole('region', { name: /^tool question/ }).getByText('Rule: Ask before tests').waitFor();
     await apage.context().close();
   }, T);

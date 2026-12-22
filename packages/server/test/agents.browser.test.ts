@@ -153,7 +153,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     const board = page.getByRole('main', { name: 'Agents' });
     await toBoard(page);
     expect(await page.getByRole('button', { name: /^Agents/ }).first().getAttribute('aria-pressed')).toBe('true');
-    expect(await page.getByRole('button', { name: 'Agents, needs you' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: /^Inbox, \d+ needs? you$/ }).count()).toBe(1);   // W53: the count is on Inbox
     await board.getByText('Your chats and the helpers they started', { exact: false }).waitFor();
     const rows = board.locator('.ag');
     await expect.poll(() => rows.count(), { timeout: W }).toBe(6);   // 3 sessions, 1 subagent, 2 tasks
@@ -277,8 +277,9 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await side.getByRole('button', { name: /^All agents/ }).click();   // the filter back to all, for the rows below
 
     // 8. Run in parallel opens the start form in a popover, aimed at the project filter
-    expect(await side.getByRole('button', { name: 'Run in parallel' }).getAttribute('title')).toBe('Split one job into tasks and run them at the same time');
-    await side.getByRole('button', { name: 'Run in parallel' }).click();
+    const run = page.getByRole('main', { name: 'Agents' }).getByRole('button', { name: 'Run in parallel' });   // W53: in the page's header
+    expect(await run.getAttribute('title')).toBe('Split one job into tasks and run them at the same time');
+    await run.click();
     const form = page.getByRole('dialog', { name: 'Run in parallel' });
     await form.getByRole('textbox', { name: 'One task per line' }).waitFor();
     expect(await form.getByRole('button', { name: 'Parallel run' }).count()).toBe(0);
@@ -379,7 +380,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.getByRole('main', { name: 'Agents' }).waitFor();
 
     // 13. notifications (B8): opt-in from the status bar, asks only on the click, tells about a session that now waits, a click selects it
-    const bell = page.getByRole('contentinfo').getByRole('button', { name: 'Notifications' });
+    const bell = page.getByRole('contentinfo').getByRole('button', { name: /^Alerts (on|off)$/ });
     expect(await bell.getAttribute('aria-pressed')).toBe('false');
     expect(await page.evaluate('window.__notes.length')).toBe(0);
     expect(await page.evaluate('Notification.permission')).toBe('default');   // nothing asked yet
@@ -400,7 +401,6 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await expect.poll(() => page.evaluate('window.__notes.length'), { timeout: W }).toBe(1);
     expect(await page.evaluate('window.__notes[0].title')).toBe('Explain the fence');
     expect(await page.evaluate('window.__notes[0].tag')).toBe(calm);
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await page.locator('.rail .item', { hasText: 'Refactor the rail' }).click();
     await expect.poll(() => page.url(), { timeout: W }).toContain(`s=${works}`);
     await page.evaluate('window.Notification.last.onclick()');

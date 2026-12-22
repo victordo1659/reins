@@ -1,33 +1,30 @@
-import { Icon } from '../icons.js';
 import { useModsData } from '../ModStore.js';
-import { SECTIONS } from './index.js';
+import { Card, ListRow, Page, PageHeader, PageSection } from '../parts.js';
+import { SECTIONS, type SettingsSection } from './index.js';
 import './settings.css';
 
-/** The open section: `open` is the id from the address, and an unknown one is the first. */
-const current = (open: string | null) => SECTIONS.find((s) => s.id === open) ?? SECTIONS[0]!;
-
-/** The side panel while Settings is open: Close, then the list of sections. */
-export function SettingsSide({ open, onOpen, onClose }: { open: string | null; onOpen: (id: string) => void; onClose: () => void }) {
-  const cur = current(open);
+/** The Settings page: the list of sections (`open` is `all`, or an id nothing has), or one section with Back. */
+export function Settings({ open, onOpen, folders }: { open: string; onOpen: (id: string) => void; folders: string[] }) {
+  const cur = SECTIONS.find((s) => s.id === open);
+  if (cur) return <SectionPage cur={cur} onOpen={onOpen} folders={folders} />;
   return (
-    <aside className="rail">
-      <div className="sidehead">
-        <h2>Settings</h2>
-        <button type="button" className="ibtn" aria-label="Close settings" title="Close settings" onClick={onClose}><Icon name="x" /></button>
-      </div>
-      <nav className="snav" aria-label="Settings sections">
-        {SECTIONS.map((s) => <button key={s.id} type="button" className="item" aria-current={s.id === cur.id ? 'page' : undefined} onClick={() => onOpen(s.id)}>{s.label}</button>)}
-      </nav>
-    </aside>
+    <Page label="Settings">
+      <PageHeader title="Settings" line="How Reins works for you." />
+      {[...new Set(SECTIONS.map((s) => s.group))].map((g) => (
+        <PageSection key={g} title={g}>
+          <Card list>{SECTIONS.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => onOpen(s.id)} />)}</Card>
+        </PageSection>
+      ))}
+    </Page>
   );
 }
 
-/** The Settings page: the open section. */
-export function Settings({ open, folders }: { open: string | null; folders: string[] }) {
+// its own component: what GET /api/mods says is read only while a section shows
+function SectionPage({ cur, onOpen, folders }: { cur: SettingsSection; onOpen: (id: string) => void; folders: string[] }) {
   const { problem, ...mods } = useModsData();
-  const cur = current(open);
   return (
     <main className="providers" aria-label="Settings">
+      <div className="pback"><button type="button" onClick={() => onOpen('all')}>Back</button><span className="pcrumb">Settings &gt; {cur.label}</span></div>
       {problem && <p className="ferr" role="alert">{problem}</p>}
       <cur.Body mods={mods} folders={folders} />
     </main>

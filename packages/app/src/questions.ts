@@ -60,7 +60,9 @@ export const GENERIC: QuestionDef = {
 };
 
 export const actionsFor = (kind: string) => (defs.get(kind) ?? GENERIC).actions;
-export const detailFor = (kind: string) => defs.get(kind)?.detail;
+/** The answers that need no typing, at most two: Allow, Deny (empty reason), Approve. */
+export const quickFor = (kind: string) => actionsFor(kind).filter((a) => a.build('') !== null).slice(0, 2);
+export const detailFor =(kind: string) => defs.get(kind)?.detail;
 /** A prompt that is only the list of typed answers ("approve / changes <note> / stop") reads as the first button's plain line. */
 export const promptWords = (prompt: string, first: string): string => (/^[a-z]+( <[a-z]+>)?( \/ [a-z]+( <[a-z]+>)?)+$/.test(prompt.trim()) ? `${first} to continue` : prompt);
 export const offersStop = (kind: string) => actionsFor(kind).some((a) => a.build('') === 'stop');

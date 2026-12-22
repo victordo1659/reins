@@ -238,7 +238,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await expect.poll(() => called('act').some((c) => c.args[0] === 'restart')).toBe(true);
     await press(page.locator('.memp-state').getByRole('button', { name: 'Settings', exact: true }));
     await expect.poll(() => views.getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
+    await page.getByRole('main', { name: 'Settings' }).locator('section.mset[aria-label="Memory"]').waitFor();
     await press(memoryButton);
     await page.getByText('Memory needs a git folder.', { exact: true }).waitFor();
     await fetch(new URL('/api/memory/settings', srv.url), { method: 'PUT', headers: { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'memory.on', value: false }) });
@@ -250,7 +250,6 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     f.health = { state: 'ready', can: ['pack', 'recall', 'write', 'edit', 'hide', 'feedback', 'history'], kinds: ['alpha', 'beta'], statuses: ['active', 'archived'] };
 
     // 6. an old playbook opens with no recall node, says why, and leaving it writes nothing
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
     await page.getByRole('navigation', { name: 'Chats' }).locator(`section.group:has-text("${path.basename(folderA)}") button.item`).first().click();
     const flow = async (name: string) => {
       await page.getByRole('button', { name: 'Playbooks', exact: true }).click();

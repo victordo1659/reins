@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { choose, chosen, skipWelcome } from './browser-start.js';
+import { choose, chosen, openSetting, skipWelcome } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import { PROBE, tmpDir, cleanup, idleMachine } from './http-helpers.js';
@@ -60,17 +60,12 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
     await page.reload();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();
-    const openSettings = async () => {
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('main', { name: 'Settings' }).waitFor();
-      await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Memory', exact: true }).click();
-    };
+    const openSettings = () => openSetting(page, 'Memory');
 
-    // 1. the section: third in the section list (Providers, Safety, Memory, Mods), every control from the served view
+    // 1. the section, every control from the served view
     await openSettings();
     const mem = page.getByRole('region', { name: 'Memory' });
     await mem.waitFor();
-    expect(await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts()).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
     // the token and hour numbers are in a closed More group
     const adv = mem.locator('details.smore');
     expect(await adv.getAttribute('open')).toBeNull();

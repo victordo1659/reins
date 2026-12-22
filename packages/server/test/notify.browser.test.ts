@@ -72,7 +72,7 @@ describe.skipIf(skip)('notifications (W11 item 1)', () => {
       return page;
     };
     const offer = (page: Page) => page.getByText('Get an alert when the AI needs you?');
-    const bell = (page: Page) => page.getByRole('contentinfo').getByRole('button', { name: 'Notifications' });
+    const bell = (page: Page) => page.getByRole('contentinfo').getByRole('button', { name: /^Alerts (on|off)$/ });
     const reconnect = (page: Page) => page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
 
     // 1. a browser: permission default, nothing asked on load, no offer; the first send shows the offer; No thanks stores '0' and a reload shows no offer

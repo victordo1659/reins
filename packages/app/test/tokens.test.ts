@@ -68,7 +68,7 @@ describe('themes', () => {
     expect(css).not.toMatch(/[^-]color:\s*var\(--ink\)/);
   });
   it('the accent has an allowed set: the logo, the rein bar, the context meter, a learned line, the horse, the canvas start', () => {
-    const allowed = [/(^| )\.logo\b/, /^\.activity \.ibtn\[aria-pressed='true'\]::before$/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/];
+    const allowed = [/(^| )\.logo\b/, /(^| )\.meter i$/, /(^| )\.learnline$/, /^\.horse$/, /^\.cv-start$/];
     const users = Object.entries(sheets()).flatMap(([file, text]) => rules(bare(text)).filter((r) => !isToken(file, r) && /var\(--(accent|brand)\s*[),]/.test(r.body)).map((r) => r.sel));
     expect(users.length).toBeGreaterThan(0);
     expect(users.filter((sel) => !allowed.some((a) => a.test(sel)))).toEqual([]);
@@ -110,8 +110,9 @@ describe('W53 sizes', () => {
       '--fs-meta': '13px', '--lh-meta': '18px', '--fs-sm': '14px', '--lh-sm': '20px', '--fs-ui': '15px', '--lh-ui': '22px', '--fs-read': '16px', '--lh-read': '26px',
       '--fs-title': '22px', '--lh-title': '30px', '--fs-page': '38px', '--lh-page': '46px', '--row': '36px', '--ctl': '36px', '--ctl-sm': '32px',
       '--r-key': '6px', '--r-ctl': '10px', '--r-card': '16px', '--r-panel': '20px', '--w-col': '880px', '--w-wide': '1200px', '--w-list': '240px',
+      '--w-side': '272px', '--w-bar': '56px',
     };
-    for (const [k, v] of Object.entries(want)) expect(root.get(k), k).toBe(v);   // the shell's widths (--w-side, --w-bar) come with the new shell (T1b)
+    for (const [k, v] of Object.entries(want)) expect(root.get(k), k).toBe(v);
   });
   // The blocks of the canvas are a fixed 252 x 80, so the canvas keeps the sizes they were drawn for.
   it('the canvas keeps the five old type sizes', () => {
@@ -122,7 +123,7 @@ describe('W53 sizes', () => {
   });
   // The sidebar sits on --bg, where light --t3 is under 4.5: its small text is --t2.
   it('no sidebar rule in app.css colours text with --t3', () => {
-    const side = /(^|[\s,>+~(])\.(rail|sidehead|search|group|plus|item|ago|dim|activity|pathbox|parallelstart)(?![\w-])/;
+    const side = /(^|[\s,>+~(])\.(rail|sidehead|search|group|plus|item|ago|dim|side|places|brand|strip|newchat|pathbox|parallelstart)(?![\w-])/;
     const mine = rules(bare(read('app.css'))).filter((r) => side.test(r.sel));
     expect(mine.length).toBeGreaterThan(10);
     expect(mine.filter((r) => /(^|[;{\s])color:\s*var\(--t3\)/.test(r.body)).map((r) => r.sel)).toEqual([]);

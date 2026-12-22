@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
 import type { Draft } from '../src/growth-types.js';
@@ -79,8 +79,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     expect(drafts.length).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
     await over.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();   // Save as playbook took the pane to the Blocks tab
+    await toChat(page);   // Save as playbook took the pane to the Blocks tab
 
     // 2. spec 8: a message you sent has no button under it (the receipt's button, found above, proves the selector works)
     const field = page.getByRole('textbox', { name: 'Message' });
@@ -122,8 +121,7 @@ describe.skipIf(skip)('W4 D3b chat rows and navigation', () => {
     await saved.getByRole('button', { name: 'Open', exact: true }).click();
     await page.locator('.ebar b', { hasText: 'alpha-flow.reins.md' }).waitFor();
     // the second row is answered the same way
-    await page.getByRole('button', { name: 'Chats', exact: true }).click();
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await toChat(page);
     const beta = line('Suggested playbook: beta-flow.');
     await beta.waitFor();
     await beta.getByRole('button', { name: 'Accept', exact: true }).click();

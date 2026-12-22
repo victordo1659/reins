@@ -70,35 +70,35 @@ describe.skipIf(skip)('W45 T2 grips', () => {
     };
 
     // a real drag of the side panel grip widens the panel, and a reload keeps it
-    expect(await width(chats)).toBe(256);
+    expect(await width(chats)).toBe(272);
     expect(await grip.getAttribute('aria-orientation')).toBe('vertical');
     await dragBy(grip, 100);
     const dragged = await width(chats);
-    expect(Math.abs(dragged - 356)).toBeLessThanOrEqual(2);
+    expect(Math.abs(dragged - 372)).toBeLessThanOrEqual(2);
     await page.reload();
     await chats.waitFor();
     expect(await width(chats)).toBe(dragged);
 
-    // a narrow window: the dragged width still wins; undragged it is 200 and the grip sits on the panel's edge
+    // a narrow window: the dragged width still wins; undragged it is 240 and the grip sits on the panel's edge
     await page.setViewportSize({ width: 1300, height: 900 });
     expect(await width(chats)).toBe(dragged);
     const fresh = await open(1300);
     const fchats = fresh.getByRole('navigation', { name: 'Chats' });
-    expect(await width(fchats)).toBe(200);
+    expect(await width(fchats)).toBe(240);
     const nb = (await fchats.boundingBox())!;
     const gb = (await fresh.getByRole('separator', { name: 'Resize side panel' }).boundingBox())!;
     expect(Math.abs(gb.x + gb.width / 2 - (nb.x + nb.width))).toBeLessThanOrEqual(1);
     await fresh.context().close();
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // the keys: two Left arrows drop two steps, Enter goes back to 256
+    // the keys: two Left arrows drop two steps, Enter goes back to 272
     await grip.focus();
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
     expect(await width(chats)).toBe(dragged - 32);
     expect(await grip.getAttribute('aria-valuenow')).toBe(String(dragged - 32));
     await page.keyboard.press('Enter');
-    expect(await width(chats)).toBe(256);
+    expect(await width(chats)).toBe(272);
 
     // hidden side panel: no grip
     await page.keyboard.press('Control+b');

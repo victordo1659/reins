@@ -199,7 +199,8 @@ export function railGroups(st: State, grouped: ReadonlySet<string> = new Set()) 
   const waiting = live.filter((s) => s.status === 'waiting').sort(byNew);
   const archived = all.filter((s) => s.archived && !grouped.has(s.id)).sort(byNew);
   const map = new Map<string, Sess[]>();
-  for (const s of live.filter((s) => s.status !== 'waiting' && !grouped.has(s.id))) map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
+  // a chat of a parallel run is listed by its run, except while it waits for you
+  for (const s of live.filter((s) => !grouped.has(s.id) || s.status === 'waiting')) map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
   const groups = [...map].map(([cwd, list]) => ({ cwd, name: folderName(cwd), sessions: list.sort(byNew) }))
     .sort((a, b) => b.sessions[0]!.lastTs - a.sessions[0]!.lastTs);
   return { waiting, groups, archived };

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -64,10 +64,9 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
     await page.goto(srv.url);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const main = page.getByRole('main', { name: 'Settings' });
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Mods', exact: true }).click();
+    const main = page.getByRole('main', { name: 'Mods' });
     await main.waitFor();
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Mods', exact: true }).click();
     // the Marketplace list on the Models group (Providers and Protocols); a row opens its detail with a click
     await main.getByRole('navigation', { name: 'Kinds' }).getByRole('button', { name: /^Models/ }).click();
     const list = main.locator('.mlist');
@@ -146,9 +145,10 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
     expect(fs.existsSync(path.join(dir, 'mods', 'wirey'))).toBe(false);
     expect(ran()).toEqual(['ran']);
     // 6. the provider list is in the Providers section and does not hold the protocol
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Providers' }).click();
-    await main.getByRole('list', { name: 'Providers' }).waitFor();
-    expect(await main.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="openai-chat"]').count()).toBe(0);
+    await openSetting(page, 'Providers');
+    const providers = page.getByRole('main', { name: 'Settings' }).getByRole('list', { name: 'Providers' });
+    await providers.waitFor();
+    expect(await providers.locator('li.prow[data-id="openai-chat"]').count()).toBe(0);
     expect(errors).toEqual([]);
   }, T);
 });

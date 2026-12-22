@@ -14,7 +14,7 @@ describe('the Settings sections', () => {
     }
   });
   it('are in the order a person needs them', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'mods']);
-    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Mods']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps']);
+    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps']);
   });
 });

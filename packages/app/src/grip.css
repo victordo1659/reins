@@ -5,8 +5,9 @@
 .grip:hover, .grip:active { background: var(--line2); }
 .grip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-.sgrip { bottom: var(--h-status); left: calc(var(--w-bar) + var(--w-side)); }
-.shell.lone > .sgrip, [data-side='hidden'] .sgrip { display: none; }
+.sgrip { bottom: var(--h-status); left: var(--w-side); }
+[data-side='hidden'] .sgrip { display: none; }
+@media (max-width: 879px) { .sgrip { display: none; } }
 
 .igrip { bottom: 0; right: var(--w-pb); margin-left: 0; margin-right: calc(var(--s1) * -1); }
 .canvaswrap > .igrip { display: none; }

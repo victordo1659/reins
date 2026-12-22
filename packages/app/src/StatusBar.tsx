@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import type { Provider } from './Chat.js';
-import { Icon } from './icons.js';
 import { ProviderBanner } from './ProviderBanner.js';
 import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
 import type { Sess } from './state.js';
@@ -38,7 +37,7 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
       <span className="grow" />
       {offer && <span className="notify-offer" role="group" aria-label="Alerts">Get an alert when the AI needs you? <button onClick={offer.on}>Turn on</button><button onClick={offer.no}>No thanks</button></span>}
       {onPark && <button className="park-btn" title={parked ? 'New work is held. Start it again.' : 'Stop work at a safe point and note where each chat is'} aria-pressed={!!parked} onClick={onPark}>{parked ? 'Unpark' : 'Park'}</button>}
-      {bell && <button className="ibtn bell" aria-label="Notifications" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}><Icon name="bell" /></button>}
+      {bell && <button className="it bell" title={bell.on ? 'Notifications are on' : 'Tell me when an agent needs me or ends'} aria-pressed={bell.on} onClick={bell.toggle}>{bell.on ? 'Alerts on' : 'Alerts off'}</button>}
       {right.filter((i) => i.key !== 'model').map((i) => item(i))}
       <ProviderBanner providers={providers} engine={sess?.engine} />
       {right.filter((i) => i.key === 'model').map((i) => item(i))}

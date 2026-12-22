@@ -1,8 +1,5 @@
 /* agents board */
-/* One left edge at --s6: the title, the line, the summary and the list. */
-main[aria-label='Agents'] > .titlebar { padding-left: var(--s6); }
-main[aria-label='Agents'] > .hint { margin: 0; padding: 0 var(--s6); color: var(--t2); font-size: var(--fs-ui); line-height: var(--lh-ui); }
-.agboard { flex: 1; overflow: auto; }
+.agboard { flex: 1; min-width: 0; overflow: auto; }
 .agwrap { max-width: calc(880px + 2 * var(--s6)); padding: var(--s2) var(--s6) var(--s6); }
 .agsum { display: flex; gap: var(--s6); padding: var(--s2) 0 var(--s4); }
 .agsum .n { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }

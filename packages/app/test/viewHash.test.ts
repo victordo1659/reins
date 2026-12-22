@@ -68,6 +68,23 @@ describe('the address holds the session and the side', () => {
   });
 });
 
+describe('the new pages and the open detail (W53)', () => {
+  it('schedule, inbox and mods survive a round trip (F1)', () => {
+    for (const v of ['schedule', 'inbox', 'mods'] as const) expect(readView(`#${writeView('', null, v)}`).v).toBe(v);
+  });
+  it('writes and reads d, and drops an old one unless given', () => {
+    expect(writeView('#token=t0k', null, 'schedule', { d: 'job1' })).toBe('v=schedule&d=job1&token=t0k');
+    expect(readView('#v=schedule&d=job1').d).toBe('job1');
+    expect(writeView('#v=schedule&d=job1', null, 'mods')).toBe('v=mods');
+  });
+  it('set=mods is the Mods page', () => {
+    expect(readView('#s=a&v=agents&set=mods')).toMatchObject({ v: 'mods', set: null });
+  });
+  it('opening a detail is a new entry, so Back closes it', () => {
+    expect(newEntry(readView('#v=mods'), readView('#v=mods&d=x'))).toBe(true);
+  });
+});
+
 describe('a new history entry', () => {
   const at = (hash: string) => readView(hash);
   it('opening Settings, switching section and Close only replace', () => {

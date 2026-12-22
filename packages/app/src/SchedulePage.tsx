@@ -209,7 +209,11 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
 }
 
 /** The Schedule page: the mode line, the jobs, the form. */
-export function SchedulePage({ folders, providers, onOpen }: { folders: string[]; providers: Provider[]; onOpen: (sessionId: string) => void }) {
+export function SchedulePage({ folders, providers, onOpen }: {
+  folders: string[]; providers: Provider[]; onOpen: (sessionId: string) => void;
+  /** The open job (`d` of the address). Read by the detail page (W53 T2). */
+  detail?: string | null; onDetail?: (id: string | null) => void;
+}) {
   const [list, setList] = useState<CronList>({ jobs: [], tray: true, autoApprove: false });
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [workflows, setWorkflows] = useState<Array<{ path: string; name: string }>>([]);
@@ -243,7 +247,7 @@ export function SchedulePage({ folders, providers, onOpen }: { folders: string[]
     { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
   ];
   return (
-    <main className="chat schp">
+    <main className="chat schp" aria-label="Schedule">
       <h2>Schedule</h2>
       <p className="hint">{modeLine(list.tray, isDesktop(navigator.userAgent))}</p>
       <p className="hint">{autoLine(list.autoApprove)}</p>

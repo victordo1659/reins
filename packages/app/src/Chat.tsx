@@ -66,7 +66,9 @@ function FileView({ sess, file, onBack }: { sess: Sess; file: string; onBack: ()
 /** The Edit event: the text goes to the box of chat `id` only. */
 export const editEvent = (id: string, text: string) => new CustomEvent<{ id: string; text: string }>(EDIT_MESSAGE, { detail: { id, text } });
 
-export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, focused = true, jump }: {
+export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, files, focused = true, jump }: {
+  /** The title bar's Files button (the folder's tree beside the chat). */
+  files?: { open: boolean; toggle: () => void };
   /** A search hit to show: the row `seq` comes into view and takes the focus; `n` changes on every ask, so the same row shows again. */
   jump?: { seq: number; n: number };
   /** Only the focused pane's chat stops on Esc and takes the focus. */
@@ -297,7 +299,7 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
   if (shownFile != null && tab === 'chat') return <FileView sess={sess} file={shownFile} onBack={() => onFile?.(null)} />;
   return (
     <main className="chat">
-      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} run={runFile} compress={cb} onRename={onRename}
+      <TitleBar sess={sess} tab={tab} onTab={(t) => onTab(t === 'chat' ? t : lastView.current)} {...(files ? { files } : {})} run={runFile} compress={cb} onRename={onRename}
         onCompress={() => { post(`${base}/compress`).catch((e) => onError(e.message)); }} />
       {tab === 'chat' ? (
         <>

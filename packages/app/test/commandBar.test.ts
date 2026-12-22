@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { appCommands, matchCommands, type AppCtx, type Cmd } from '../src/commandBar.js';
-import type { Side } from '../src/Activity.js';
+import type { Side } from '../src/Sidebar.js';
 import type { Sess } from '../src/state.js';
 
 const cmd = (label: string, group = 'Actions'): Cmd => ({ id: label, group, label, run: () => {} });
@@ -31,7 +31,7 @@ describe('appCommands', () => {
   it('the views, settings, panel, tabs and help lines', () => {
     const list = appCommands(ctx());
     const by = (g: string) => list.filter((c) => c.group === g).map((c) => [c.label, c.hint]);
-    expect(by('Views')).toEqual([['Playbooks', undefined], ['Agents', undefined], ['Memory', undefined], ['Schedule', undefined], ['Running', undefined], ['Files', undefined], ['Mods', undefined]]);
+    expect(by('Views')).toEqual([['Playbooks', undefined], ['Agents', undefined], ['Inbox', undefined], ['Memory', undefined], ['Schedule', undefined], ['Running', undefined], ['Files', undefined], ['Mods', undefined]]);
     expect(by('Settings').map((x) => x[0])).toEqual(['Settings: Providers', 'Settings: Roles', 'Settings: Safety', 'Settings: Memory', 'Settings: Mods']);
     expect(by('Panels')).toEqual([['Hide side panel', 'Ctrl B']]);
     expect(by('Tabs')).toEqual([['Close tab', undefined], ['Next tab', 'Ctrl Tab'], ['Previous tab', 'Ctrl Shift Tab']]);
@@ -93,7 +93,7 @@ describe('appCommands', () => {
       expect(list.find((c) => c.label === 'Next pane')!.hint).toBeTruthy();
     });
   });
-  it('Mods opens the Mods dialog, not a side', () => {
+  it('Mods opens the Mods page through openMods', () => {
     const calls: string[] = [];
     appCommands(ctx({ openMods: () => calls.push('mods') })).find((c) => c.id === 'v:mods')!.run();
     expect(calls).toEqual(['mods']);

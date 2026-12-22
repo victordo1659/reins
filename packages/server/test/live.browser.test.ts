@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
-import { choose, chosen, optionTexts, skipWelcome } from './browser-start.js';
+import { choose, chosen, optionTexts, skipWelcome, toChat, toPlaybook } from './browser-start.js';
 import { shellToolName } from '../src/loop/tools.js';
 import type { Server } from '../src/server.js';
 import type { Store } from '../src/store.js';
@@ -101,12 +101,13 @@ describe.skipIf(skip)('live run e2e', () => {
     const rail = page.getByRole('navigation', { name: 'Chats' });
     // The Playbook is one tab with Visual and Code inside it (Text is Code, Blocks is Visual); its list of playbooks is the sidebar's Playbooks view.
     const playbooks = () => page.getByRole('button', { name: 'Playbooks', exact: true }).click();
-    const sessions = () => page.getByRole('button', { name: 'Chats', exact: true }).click();
     const pbView = (name: 'Visual' | 'Code') => ({
-      click: async () => { await page.getByRole('tab', { name: 'Playbook', exact: true }).click(); await page.getByRole('tab', { name, exact: true }).click(); },
+      click: async () => { await toPlaybook(page); await page.getByRole('tab', { name, exact: true }).click(); },
       getAttribute: (a: string) => page.getByRole('tab', { name, exact: true }).getAttribute(a),
     });
-    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? page.getByRole('tab', { name: 'Chat', exact: true }) : pbView(name === 'Text' ? 'Code' : 'Visual'));
+    // the chat shows while its title bar offers "Playbook"
+    const chatView = { click: () => toChat(page), getAttribute: async (_a: string) => String((await page.locator('header.titlebar').getByRole('button', { name: 'Playbook', exact: true }).count()) > 0) };
+    const tab = (name: 'Chat' | 'Text' | 'Blocks') => (name === 'Chat' ? chatView : pbView(name === 'Text' ? 'Code' : 'Visual'));
     const card = (kind: string) => page.getByRole('region', { name: `${kind} question` });
     // Run is in the title bar on both tabs ("Run live"); the run line (Chat and Playbook) sends you to the open question
     const runBtn = (name?: string) => page.getByRole('button', name ? { name: `Run ${name}`, exact: true } : { name: /^Run\b/ }); // with a name: wait for the title bar to say that playbook
@@ -120,7 +121,6 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L0. Run from the Text tab: Chat comes up, the trust and gate questions, marks on the Text list, a reload, the second gate, the receipt
     await page.goto(srv.url);
-    await sessions();
     await rail.waitFor();
     await page.keyboard.press('ControlOrMeta+O');
     await rail.getByText(path.basename(folderA)).waitFor();
@@ -129,7 +129,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^live$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'live.reins.md' }).waitFor();
     await runBtn().click();
-    await page.locator('header.titlebar').locator('[role="tab"][aria-selected="true"]', { hasText: 'Chat' }).waitFor();
+    await page.locator('header.titlebar').getByRole('button', { name: 'Playbook', exact: true }).waitFor();
     const trust = card('trust');
     await trust.waitFor();
     await trust.getByRole('button', { name: 'Trust', exact: true }).click();
@@ -567,7 +567,7 @@ describe.skipIf(skip)('live run e2e', () => {
 
     // L5. Two sessions at once: B waits on a gate while A sits finished. Neither shows the other's run; the page title counts the waiting one.
     const sid = () => page.evaluate(`new URLSearchParams(location.hash.slice(1)).get('s')`) as Promise<string>;
-    const goA = async () => { await sessions(); await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click(); };
+    const goA = async () => { await rail.locator('.group', { has: page.locator('header', { hasText: path.basename(folderA) }) }).locator('button.item').click(); };
     const idA = await sid();
     await page.keyboard.press('ControlOrMeta+O');
     await expect.poll(sid).not.toBe(idA);
@@ -598,7 +598,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await log.getByRole('button', { name: 'Approve' }).count()).toBe(0);
     expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('');
     // B, waiting: its own run, none of A's
-    await page.getByRole('list', { name: 'Waiting for you' }).locator('button.item').click();
+    await rail.locator('button.item', { hasText: 'Needs you' }).click();
     expect(await sid()).toBe(idB);
     await tab('Chat').click();
     await knot(/^Step solo · done/).waitFor();

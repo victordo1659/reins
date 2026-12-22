@@ -56,7 +56,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    const dialog = page.getByRole('dialog', { name: 'Mods' });
+    const dialog = page.getByRole('main', { name: 'Mods' });   // W53: Mods is a page
     const open = async () => {
       // The welcome (no provider is ready here) can come up and be dismissed at the same moment: ask again until the Marketplace shows.
       for (let i = 0; ; i++) {
@@ -64,7 +64,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
         try { await dialog.waitFor({ timeout: 2000 }); return; } catch (e) { if (i >= 9) throw e; }
       }
     };
-    const close = async () => { await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' }); };
+    const close = async () => { await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click(); await dialog.waitFor({ state: 'hidden' }); };
     const rowOf = () => dialog.locator('li.mrow[data-id="fake"]');
 
     await page.goto(srv.url);
