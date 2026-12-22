@@ -31,7 +31,7 @@ describe('appCommands', () => {
   it('the views, settings, panel, tabs and help lines', () => {
     const list = appCommands(ctx());
     const by = (g: string) => list.filter((c) => c.group === g).map((c) => [c.label, c.hint]);
-    expect(by('Views')).toEqual([['Playbooks', undefined], ['Agents', undefined], ['Memory', undefined], ['Schedule', undefined], ['Running', undefined], ['Files', undefined], ['Mods', undefined]]);
+    expect(by('Views')).toEqual([['Playbooks', undefined], ['Agents', undefined], ['Memory', undefined], ['Schedule', undefined], ['Running', undefined], ['Usage', undefined], ['Files', undefined], ['Mods', undefined]]);
     expect(by('Settings').map((x) => x[0])).toEqual(['Settings: Providers', 'Settings: Roles', 'Settings: Safety', 'Settings: Memory', 'Settings: Mods']);
     expect(by('Panels')).toEqual([['Hide side panel', 'Ctrl B']]);
     expect(by('Tabs')).toEqual([['Close tab', undefined], ['Next tab', 'Ctrl Tab'], ['Previous tab', 'Ctrl Shift Tab']]);
