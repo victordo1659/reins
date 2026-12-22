@@ -1,5 +1,5 @@
 // What the Marketplace shows (spec 4.1), from `GET /api/mods`. Pure: no network, no React.
-import { isProvider, rowInfo, type ModRow, type Served } from './providersStatus.js';
+import { isProvider, nextDefault, rowInfo, type ModRow, type Served } from './providersStatus.js';
 
 /** A catalog provider that is not installed yet, as the server sends it in `chooser`. */
 export interface ChooserEntry {
@@ -66,8 +66,24 @@ export type Tab = 'installed' | 'browse';
 /** A mod's `icon` that names a logo file in its folder (the server serves it at `/api/mods/<id>/icon`); anything else is a code point. */
 export const isLogo = (icon: string | undefined): icon is string => icon !== undefined && /^[A-Za-z0-9][A-Za-z0-9_-]*\.svg$/.test(icon);
 
-/** Installed is the first tab, Browse the second. */
-export const inTab = (c: Pick<Card, 'installed'>, tab: Tab): boolean => c.installed === (tab === 'installed');
+/** A mod Reins ships, with no copy in its place. Turning it off keeps everything, so only these have a switch. */
+const shipped = (c: Pick<Card, 'row' | 'replaces'>): boolean => c.row?.bundled === true && c.replaces === undefined;
+
+/** Installed is the first tab, Browse the second. A built-in that is off stays in Installed, where its switch is. */
+export const inTab = (c: Pick<Card, 'installed' | 'row' | 'replaces'>, tab: Tab): boolean => (c.installed || shipped(c)) === (tab === 'installed');
+
+/** `why`: the switch is grey, and this is the reason. `ask`: the words to confirm before turning it off. */
+export interface Switch { on: boolean; why?: string; ask?: string }
+export function switchOf(c: Card, rows: ModRow[], defaultProvider: string): Switch | undefined {
+  if (!shipped(c)) return undefined;
+  if (!c.installed) return { on: false };
+  if (c.row!.required) return { on: true, why: 'Reins cannot run without it.' };
+  // The server's rule (mods/actions.ts neededBy): any mod that is on and requires this one.
+  const users = rows.filter((r) => r.enabled && r.id !== c.id && r.requires?.includes(c.id)).map((r) => r.label);
+  if (users.length) return { on: true, why: `Needed by ${users.join(', ')}.` };
+  const next = nextDefault(rows, c.id, defaultProvider);
+  return next ? { on: true, ask: `New chats will use ${next}.` } : { on: true };
+}
 
 /** The groups the cards hold, in the order of GROUPS, each with its label and how many cards it has. A group with no card is left out. */
 export function kindNav(pool: Card[], kinds: ServedKind[]): Array<{ id: string; label: string; count: number }> {
