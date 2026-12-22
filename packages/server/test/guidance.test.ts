@@ -164,7 +164,8 @@ describe('the shipped guidance mod', () => {
     expect(text.indexOf('Use `reins_helpers`')).toBeGreaterThan(-1);
     expect(text).not.toContain('load tool:reins_helpers');
     expect(text.indexOf('Use `reins_helpers`')).toBeLessThan(text.indexOf('`reins_parallel` is for'));
-    expect(tool('reins_helpers')).toContain('without it a helper only reads');    expect(text).toContain('reins_run_playbook');
+    expect(tool('reins_helpers')).toContain('without it a helper only reads');
+    expect(text).toContain('reins_run_playbook');
     expect(text).toContain('reins_skill');
     expect(text).toContain('reins_memory');
     expect(text).toContain('without asking');
@@ -173,7 +174,7 @@ describe('the shipped guidance mod', () => {
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8 * 1024);
   });
 
-  it('says nothing twice: at most 2,700 characters', async () => {
+  it('is at most 2,700 characters', async () => {
     const m = await open();
     expect((guidanceOf(m, PROTOCOL) ?? '').length).toBeLessThanOrEqual(2700);
   });

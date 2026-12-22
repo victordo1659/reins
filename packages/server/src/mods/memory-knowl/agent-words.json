@@ -20,7 +20,7 @@
     "fields": {
       "repo": "Only when you finish another linked repo's work from here: that repo's name.",
       "category": "What kind of note it is.",
-      "title": "A short title.",
+      "title": "A short title. It can retire an active item whose title names the same subject.",
       "content": "The finding and why it matters. One finding per item, about 2,000 characters at most; text past 8,000 is not found by a search. Write paths with forward slashes.",
       "reasoning": "Why.",
       "alternatives": "For a decision: what else was weighed.",
@@ -52,7 +52,7 @@
       "source": "Where it comes from.",
       "sourceCommit": "The commit it was checked at.",
       "affectedPaths": "The files it is about, relative to the repo.",
-      "freshness": "Default: fresh.",
+      "freshness": "Set to fresh by itself when you change the text, source or paths.",
       "supersedeId": "The id of the old item to retire. Not the item you are changing."
     }
   }

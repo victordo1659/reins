@@ -651,7 +651,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
           if (slot?.state !== 'ready' || !slot.client) return last ?? (key ? { pending: (slot?.state === 'error' || slot?.state === 'unsupported' ? slot.words : undefined) ?? PENDING_NOTE } : undefined);
         }
         touch(slot);
-        const words = JSON.parse(dataFile('agent-words.json')) as Record<string, AgentWords | undefined>;
+        let words: Record<string, AgentWords | undefined> = {};
+        try { words = JSON.parse(dataFile('agent-words.json')) as typeof words; } catch { /* no words: the agent gets Knowl's own */ }
         const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => forAgent(t, words[n])));
         const cfg = { tools, guidance: dataFile('guidance.md').trim() };
         lastHost.set(key!, cfg);

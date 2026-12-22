@@ -314,6 +314,7 @@ describe('the agent tool specs', () => {
     expect(spec('reins_helpers').description).toContain('runs no commands');
     expect(spec('reins_helpers').description).toContain('build files, module lists');
     expect(spec('reins_parallel').description).toContain('Do not ask the user in the chat first');
+    expect(spec('reins_memory').description).toContain('who the user is');
   });
   it('reins_skill is fixed, asks a card (not readOnly), and its description and schema stay within 1,500 characters', () => {
     const s = spec('reins_skill');

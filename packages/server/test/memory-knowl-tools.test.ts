@@ -120,6 +120,9 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     }
     expect(c.guidance).toBe(fs.readFileSync(path.join(DIR, 'guidance.md'), 'utf8').trim());
   });
+  it('the title words say that a title can retire an older item', () => {
+    expect(WORDS.knowl_store!.fields.title).toContain('retire');
+  });
   it('every field of the recorded list has words, and every word entry has a field', () => {
     expect(Object.keys(WORDS)).toEqual(AGENT);
     for (const n of AGENT) expect(Object.keys(WORDS[n]!.fields).sort()).toEqual(Object.keys(liveOf(n).inputSchema.properties).sort());

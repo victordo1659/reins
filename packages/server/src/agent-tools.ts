@@ -105,7 +105,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
     name: 'reins_memory',
     readOnly: true,
     words: 'Change the memory files.',
-    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences; facts, decisions and history go to the memory store tool when the chat has one, never both. user: every project. project: this one. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. One call per turn.',
+    description: 'Save to your memory files, which are in your instructions in every later chat. Only short always-on rules and preferences; facts, decisions and history go to the memory store tool when the chat has one, never both. user: who the user is and how they want you to work, in every project. project: this one. add needs text; replace needs old_text (a unique part of one entry) and text; remove needs old_text. One call per turn.',
     schema: closed({
       ops: {
         type: 'array',
