@@ -1336,9 +1336,6 @@
       "packages/app/src/TextTab.tsx": [
         "sess: Sess; models: Array<{ id: string; label: string }>; efforts: Array<{ id: string; label: string }>; sessionModel?: { id: string; label: string }; sessionEffort?: { id: string; label: string }; run: RunView; act: Actions; restore?: EditorState; onState: (patch: Partial<EditorState>) => void; onDirty: (dirty: boolean) => void;"
       ],
-      "packages/app/src/TitleBar.tsx": [
-        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
-      ],
       "packages/server/src/approve-fence.ts": [
         "{ words: ['node', 'node_modules/vitest/vitest.mjs', 'run'], paths: true, min: 1, flags: [] },",
         "{ words: ['npm', 'run', 'typecheck'], paths: false, flags: [] },",
@@ -1489,6 +1486,12 @@
       ],
       "packages/app/src/parts.tsx": [
         "onOpen?: () => void; onMenu?: (e: MouseEvent<HTMLElement>) => void; tone?: 'need' | 'bad' | 'run'; id?: string; children?: ReactNode;"
+      ],
+      "packages/app/src/TitleBar.tsx": [
+        "sess: Sess; tab: Tab; onTab: (t: Tab) => void; files?: { open: boolean; toggle: () => void }; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
+      ],
+      "packages/app/src/Rail.tsx": [
+        "const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
       ]
     }
   },
