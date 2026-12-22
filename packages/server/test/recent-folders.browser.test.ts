@@ -82,6 +82,7 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     // the per-folder + still works
     await page.getByRole('button', { name: `New chat in ${path.basename(A)}` }).click();
     await expect.poll(() => posts.length).toBe(2);
+    await expect.poll(async () => (await names()).length).toBe(3);
 
     // 3. close every tab, go to Playbooks: the folders show; pick B: its newest chat is selected and the list shows
     for (let n = (await names()).length; n > 0; n--) await strip.getByRole('tab').first().click({ button: 'middle' });

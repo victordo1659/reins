@@ -75,6 +75,7 @@ describe.skipIf(skip)('the bottom is reached by hand, and the text box is small 
       await page.getByText('THE-END').waitFor();
       await expect.poll(() => gap(page), { timeout: 10_000 }).toBeLessThanOrEqual(2);
       const tool = logOf(page).locator('.sx-turn').last().locator('details.tool');
+      await logOf(page).locator('.sx-turn').last().locator('.sx-worked button').click();   // a finished turn is folded
       await tool.locator('summary').click();
       await tool.locator('pre.result').waitFor();
       await page.waitForTimeout(500);

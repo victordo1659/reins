@@ -5,8 +5,7 @@ import { say } from './appEvents.js';
 import { duration } from './elapsed.js';
 import type { ParallelView } from './parallel.js';
 import { endedBadly, runningHere, type RunningItem } from './runningHere.js';
-import { stopSession } from './RunLine.js';
-import { showStop, type RunView } from './runState.js';
+import type { RunView } from './runState.js';
 import type { Sess } from './state.js';
 import { writeView } from './viewHash.js';
 import './chips.css';
@@ -83,9 +82,8 @@ export function RunStrip({ sess, run, onPlaybook }: { sess: Sess; run: RunView; 
     computer: undefined,
   };
   const stopOf = (i: RunningItem): (() => void) | undefined => ({
-    helper: undefined,
+    helper: undefined, playbook: undefined,   // the run line above has the one Stop
     background: () => { stopBackground(i.id).catch(fail); },
-    playbook: showStop(run, sess) ? () => { void stopSession(sess, say); } : undefined,
     parallel: () => { if (armed !== i.key) return setArmed(i.key); setArmed(''); stopAll(i.id).catch(fail); },
     computer: () => { takeBack(i.id).catch(fail); },
   })[i.source];
