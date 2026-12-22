@@ -49,44 +49,93 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await page.goto(srv.url);
     const views = (name: string) => page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: new RegExp(`^${name}(,|$)`) }).click();
     await views('Schedule');
-    const job = page.locator('.schp-job', { hasText: 'Nightly check' });
-    await job.waitFor();
+    const main = page.getByRole('main', { name: 'Schedule' });
+    const row = main.locator('.lrow', { hasText: 'Nightly check' });
+    const open = main.getByRole('button', { name: 'Nightly check', exact: true });
+    const button = (name: string) => main.getByRole('button', { name, exact: true });
+    const title = (name: string) => main.getByRole('heading', { level: 1, name, exact: true });
+    const focused = () => page.evaluate('document.activeElement?.textContent') as Promise<string>;
+    await row.waitFor();
 
-    // 1. Run now: "Started." and a link that opens the chat as a tab
-    await job.getByRole('button', { name: 'Run now', exact: true }).click();
-    await job.getByText('Started.').waitFor();
-    await job.getByRole('button', { name: 'Open the chat', exact: true }).first().click();
+    // 1. Run now from the row: "Started." and a link that opens the chat as a tab
+    await row.getByRole('button', { name: 'Run now', exact: true }).click();
+    await row.getByText('Started.').waitFor();
+    await row.getByRole('button', { name: 'Open the chat', exact: true }).click();
     await page.getByRole('tablist', { name: 'Open chats' }).getByText(/Nightly check/).waitFor();
 
-    // 2. the chat is deleted: its run says so
+    // 2. the chat is deleted: its run says so in the detail; Back returns the focus to the row
     const runs = (await (await fetch(new URL('/api/cron', srv.url), { headers: auth })).json() as { jobs: Array<{ runs: Array<{ sessionId?: string }> }> }).jobs[0]!.runs;
     const chat = runs[0]!.sessionId!;
     const gone = await fetch(new URL(`/api/sessions/${chat}`, srv.url), { method: 'DELETE', headers: auth });
     expect(gone.ok).toBe(true);
     await page.reload();
     await views('Schedule');
-    await job.waitFor();
-    await job.locator('summary', { hasText: 'Runs (1)' }).click();
-    await job.getByText('chat deleted').waitFor();
+    await open.focus();
+    await page.keyboard.press('Enter');
+    await title('Nightly check').waitFor();
+    await main.getByText('chat deleted').waitFor();
+    await main.getByText('look around').waitFor();
+    await button('Back').click();
+    await row.waitFor();
+    await expect.poll(focused).toBe('Nightly check');
 
-    // 3. Approvals: Ask me, save, "Saved.", and a reload keeps it
-    await job.getByRole('button', { name: 'Edit', exact: true }).click();
+    // 3. a reload stays on the detail; Run now from there
+    await open.click();
+    await title('Nightly check').waitFor();
+    expect(page.url()).toMatch(/[#&]d=/);
+    await page.reload();
+    await title('Nightly check').waitFor();
+    await button('Run now').click();
+    await main.getByText('Started.').waitFor();
+    await main.getByRole('region', { name: 'Run history' }).locator('.lrow').nth(1).waitFor();
+
+    // 4. pause and resume by keyboard
+    await button('Pause').focus();
+    await page.keyboard.press('Enter');
+    await button('Resume').focus();
+    await page.keyboard.press('Enter');
+    await button('Pause').waitFor();
+
+    // 5. Approvals: Ask me, save, "Saved.", and a reload keeps it
+    await button('Edit').click();
     await page.getByRole('combobox', { name: 'Approvals' }).click();
     await page.getByRole('option', { name: 'Ask me' }).click();
-    await page.getByRole('button', { name: 'Save job', exact: true }).click();
-    await page.getByText('Saved.', { exact: true }).waitFor();
+    await button('Save job').click();
+    await main.getByText('Saved.', { exact: true }).waitFor();
     await page.reload();
-    await views('Schedule');
-    await job.getByText('asks', { exact: true }).waitFor();
+    await main.getByRole('definition').filter({ hasText: 'Ask me' }).waitFor();
+    await button('Back').click();
+    await row.getByText('asks', { exact: true }).waitFor();
 
-    // 4. a refused save shows the server's words
-    await job.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.locator('.schp-form').getByLabel('Schedule').fill('soon');
-    await page.getByRole('button', { name: 'Save job', exact: true }).click();
+    // 6. a refused save shows the server's words
+    await open.click();
+    await button('Edit').click();
+    await main.locator('.schp-form').getByLabel('Schedule').fill('soon');
+    await button('Save job').click();
     await page.getByRole('alert').filter({ hasText: /Not saved/ }).waitFor();
+    await button('Cancel').click();
+    await title('Nightly check').waitFor();
+    await button('Back').click();
+
+    // 7. add a job by keyboard, then remove it from its detail (it asks first)
+    await button('New job').focus();
+    await page.keyboard.press('Enter');
+    await title('New job').waitFor();
+    await main.getByLabel('Name').fill('Second job');
+    await main.getByLabel('Schedule').fill('every 2h');
+    await main.getByLabel('Prompt').fill('sweep');
+    await button('Add job').focus();
+    await page.keyboard.press('Enter');
+    await button('Second job').click();
+    page.once('dialog', (d) => void d.accept());
+    await button('Remove').focus();
+    await page.keyboard.press('Enter');
+    await row.waitFor();
+    await button('Second job').waitFor({ state: 'detached' });
 
     // plain words
-    const text = await page.locator('main.schp').innerText();
+    await open.click();
+    const text = await main.innerText();
     expect(text).not.toMatch(/session/i);
     expect(text).not.toContain('—');
     expect(errors).toEqual([]);

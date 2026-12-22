@@ -16,7 +16,7 @@ describe.skipIf(skip)('menus on Schedule (W42 T10)', () => {
 
     // a job: Run now, Pause, Edit, Delete…; Delete asks, then the job leaves Schedule
     await w.views('Schedule');
-    const job = (n: string) => page.locator('.schp-job', { hasText: n });
+    const job = (n: string) => page.locator('main .lrow', { hasText: n });
     await job('Nightly check').waitFor();
     await job('Nightly check').click({ button: 'right' });
     for (const n of ['Run now', 'Pause', 'Edit', 'Delete…']) expect(await menu.getByRole('menuitem', { name: n, exact: true }).count()).toBe(1);
@@ -24,7 +24,8 @@ describe.skipIf(skip)('menus on Schedule (W42 T10)', () => {
     await menu.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await job('Nightly check').waitFor({ state: 'detached' });
     expect(await job('Weekly sweep').count()).toBe(1);
-    expect(await job('Weekly sweep').getByRole('button', { name: 'Remove', exact: true }).count()).toBe(1);   // the button stays for a mouse
+    await page.getByRole('button', { name: 'Weekly sweep', exact: true }).click();
+    await page.getByRole('main').getByRole('button', { name: 'Remove', exact: true }).waitFor();   // the button stays for a mouse, on the job's page
     expect(w.errors).toEqual([]);
   }, T);
 });

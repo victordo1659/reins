@@ -1,35 +1,12 @@
-/* The Memory page's frame: title, lead, one card of rows, left aligned. */
-.schp { overflow-y: auto; padding: var(--s5) var(--s6); gap: var(--s3); }
-.schp > * { flex-shrink: 0; max-width: 880px; }
-.schp h2 { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 500; color: var(--t1); }
-.schp h3 { margin: 20px 0 0; font-size: var(--fs-read); line-height: var(--lh-read); font-weight: 500; color: var(--t1); }
-.schp > .hint { margin: 0; color: var(--t2); font-size: var(--fs-ui); line-height: var(--lh-ui); }
-.schp > h2 + .hint + .hint { margin-top: calc(-1 * var(--s2)); }
-.schp-jobs { list-style: none; margin: 0; padding: 0; background: var(--side); border: 1px solid var(--line); border-radius: var(--r-card); }
-[data-theme='light'] .schp-jobs { background: var(--main); }
-.schp-job { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
-.schp-job + .schp-job { border-top: 1px solid var(--line); }
-.schp-main { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: baseline; }
-.schp-main b { font-weight: 500; }
-.schp-when, .schp-next { font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t3); }
-.schp-last { color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.schp-last::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: middle; box-shadow: inset 0 0 0 1px var(--t3); }
-.schp-last:is(.running, .done)::before { background: var(--run); box-shadow: none; }
-.schp-last:is(.stopped, .needs-you, .missed) { color: var(--need); }
-.schp-last.failed { color: var(--bad); }
-.schp-last:is(.failed, .stopped, .needs-you, .missed)::before { background: currentColor; box-shadow: none; }
-.schp-why { margin: var(--s1) 0 0; color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.schp-btns { display: flex; gap: 6px; margin-top: var(--s2); }
-.schp-btns button, .schp-main button { height: var(--ctl-sm); padding: 0 var(--s3); }
-.schp .schp-form { display: flex; flex-direction: column; gap: var(--s3); max-width: 720px; }
+/* Schedule: what is not already in parts.css, the job's two columns and the form. */
+.schp-detail { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s5); align-items: start; }
+.rmore > .hint { margin: 0; }
+.schp-prompt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@container page (max-width: 640px) { .schp-detail { grid-template-columns: minmax(0, 1fr); } }
+.schp-form { display: flex; flex-direction: column; gap: var(--s3); max-width: 720px; }
 .schp-form label, .schp-field { display: flex; flex-direction: column; gap: var(--s1); }
 .schp-form .schp-check { flex-direction: row; align-items: center; gap: 6px; }
 .schp-form fieldset { display: grid; gap: var(--s2); margin: 0; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r-card); }
 .schp-form > button { align-self: flex-start; }
 .schp-pick { display: flex; gap: var(--s2); }
 .schp-error { color: var(--bad); margin: 0; }
-.schp-runs { margin-top: var(--s2); color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-.schp-runs summary { cursor: pointer; }
-.schp-runs ul { list-style: none; margin: var(--s1) 0 0; padding: 0; display: grid; gap: var(--s1); }
-.schp-runs li { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: baseline; }
-.schp-runs .schp-why { margin: 0; }
