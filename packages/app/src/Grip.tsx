@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { SIZE, setSize, type SizeName } from './panels.js';
+import { at as pointer } from './zoom.js';
 import './grip.css';
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -14,7 +15,7 @@ export function Grip({ label, dir, value, min, max, step, sign, scale, reset, te
   text: (v: number) => string; onChange: (v: number) => void; onDone?: () => void; className?: string; style?: React.CSSProperties;
 }) {
   const from = useRef<{ at: number; v: number } | null>(null);
-  const at = (e: PointerEvent) => (dir === 'x' ? e.clientX : e.clientY);
+  const at = (e: PointerEvent) => pointer(e)[dir];
   const go = (v: number) => { onChange(clamp(v, min, max)); onDone?.(); };
   const key = (e: KeyboardEvent) => {
     const fwd = dir === 'x' ? 'ArrowRight' : 'ArrowDown', back = dir === 'x' ? 'ArrowLeft' : 'ArrowUp';

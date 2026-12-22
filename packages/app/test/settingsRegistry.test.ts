@@ -8,7 +8,7 @@ describe('the Settings sections', () => {
   });
   it('each have a group, a plain sentence and words to search', () => {
     for (const s of SECTIONS) {
-      expect(['AI', 'Safety', 'Memory', 'Voice and alerts'], s.id).toContain(s.group);
+      expect(['Look', 'AI', 'Safety', 'Memory', 'Voice and alerts'], s.id).toContain(s.group);
       expect(s.line, s.id).toMatch(/^[A-Z][^—]*\.$/);
       expect((s.words ?? '').split(/\s+/).filter(Boolean).length, s.id).toBeGreaterThan(1);
     }
@@ -17,6 +17,7 @@ describe('the Settings sections', () => {
     const ids = (text: string) => findSections(text).map((s) => s.id);
     expect(ids('key')).toEqual(['providers']);
     expect(ids('Speech')).toEqual(['voice']);
+    expect(ids('dark')).toEqual(['look']);
     for (const w of ['learning', 'lessons', 'corrections']) expect(ids(w), w).toEqual(['memory']);
     expect(ids('tokens cost spent money')).toEqual(['usage']);
     expect(ids('spent')).toEqual(['usage']);
@@ -24,7 +25,7 @@ describe('the Settings sections', () => {
     expect(ids('  ')).toEqual([...SECTIONS.map((s) => s.id), 'usage']);
   });
   it('are in the order a person needs them', () => {
-    expect(SECTIONS.map((s) => s.id)).toEqual(['providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps']);
-    expect(SECTIONS.map((s) => s.label)).toEqual(['Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps']);
+    expect(SECTIONS.map((s) => s.id)).toEqual(['look', 'providers', 'roles', 'safety', 'rules', 'memory', 'voice', 'apps']);
+    expect(SECTIONS.map((s) => s.label)).toEqual(['Appearance', 'Providers','Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps']);
   });
 });

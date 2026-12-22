@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
-import { applyTheme, readTheme } from './theme.js';
+import { applySize, applyTheme, followSystem, readSize, readTheme } from './theme.js';
 import './tokens.css';
 import './scroll.css';
 import './app.css';
@@ -20,4 +20,6 @@ document.addEventListener('contextmenu', (e) => {
 });
 
 applyTheme(readTheme(localStorage));
+followSystem();
+applySize(readSize(localStorage));
 createRoot(document.getElementById('root')!).render(<App />);
