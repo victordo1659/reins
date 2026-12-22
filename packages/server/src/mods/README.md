@@ -530,7 +530,7 @@ export default function activate(api) {
 - `host` is `{ dir, chat(id), findText(q, limit), redact(s), has(s) }`: the Reins home, a chat's folder and title by id, the chat lines that hold `q` (newest first, redacted), and the key tests.
 - Core wins. A mod route is tried only where Reins has no path of its own, so it can never cover one. A name Reins uses (`state`, `sessions`, `cron`, ...) is refused when the mod loads. A name must be small letters, digits and dashes, starting with a letter, as the address needs.
 - A name belongs to one mod: a second mod that lists it is refused, naming the first.
-- A route gets nothing the token does not already guard. The Host, Origin and token checks run before it, as for every `/api` path. The reply goes through the key hider. A throw answers 500 "Internal error." with no words from the error.
+- A route gets nothing the token does not already guard. The Host, Origin and token checks run before it, as for every `/api` path. The reply goes through the key hider. A throw answers 500 "Internal error. The reason is in server.log in the Reins home folder." with no words from the error.
 - A step, scheduler or channel mod cannot list routes.
 
 ### Hooks in code (`provides.hooks`)

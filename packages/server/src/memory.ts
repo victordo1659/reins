@@ -526,7 +526,7 @@ export function createMemory(o: {
     async hostConfig(host, cwd, o) {
       if (!backend?.hostConfig || !readMemory(store).on || await gated(cwd)) return undefined;
       const get = backend.hostConfig.bind(backend);
-      try { return await within(() => (o ? get(host, { cwd }, o) : get(host, { cwd })), ROUTE_MS); } catch { return undefined; }
+      try { return await within(() => (o ? get(host, { cwd }, o) : get(host, { cwd })), ROUTE_MS); } catch (e) { return { pending: `Memory failed. ${why(e, ROUTE_MS)}` }; }
     },
 
     writes: (name) => !!backend?.writeTools.includes(name),
@@ -540,7 +540,10 @@ export function createMemory(o: {
       if (!isOpen(cwd)) return NOT_OPEN;
       const wait = await gated(cwd);
       if (wait) return wait;
-      try { return red(await within((s) => run({ cwd }, name, input, s), ROUTE_MS, signal)); } catch (e) { return why(e, ROUTE_MS); }
+      try { return red(await within((s) => run({ cwd }, name, input, s), ROUTE_MS, signal)); } catch (e) {
+        if ((e as { down?: boolean }).down) throw Object.assign(new Error(why(e, ROUTE_MS)), { down: true });   // the session says it in the chat
+        return why(e, ROUTE_MS);
+      }
     },
 
     release() {

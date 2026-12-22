@@ -203,7 +203,7 @@ describe('MCP tools reach the agent through the approvals', () => {
   it('a memory hostConfig throw does not stop the loader: the MCP tool still loads and runs', async () => {
     const w = await setup({ memory: 'throws', auto: true });
     await first(w);
-    expect(await w.made[0]!.hostConfig!('reins')).toBeUndefined();
+    expect(await w.made[0]!.hostConfig!('reins')).toEqual({ pending: 'Memory failed. memory is down' });
     expect((await call(w, ECHO)).text).toContain('echo');
   });
 

@@ -29,6 +29,8 @@ export interface BgItem {
   lastLine: string;
   log: string;
   stoppedBy?: 'agent' | 'person' | 'close';
+  /** W58: some output could not be written to `log`; the chat was told once. */
+  lost?: boolean;
 }
 
 /** What a shell item is handed at `start` (`held`): the held child, and the per-stream decoders and redactors the shell had already begun with. */
@@ -77,20 +79,31 @@ export function createBackground(o: BackgroundOptions) {
     const item: BgItem = { id, sessionId, kind: a.kind, name: a.name, ...(a.command !== undefined ? { command: a.command } : {}), cwd: a.cwd, startedAt: now(), lastLine: '', log };
     const live: Live = { item, buf: '', held: a.held as Live['held'], timers: [], finish: () => undefined };
     items.set(id, live);
+    let lostWhy: string | undefined;
+    let announced = false;   // the note comes after the item's `bg_started` row
+    const lostNote = () => o.log(sessionId, 'note', { text: `The output of background ${id} could not be saved: ${lostWhy}` });
+    const lose = (e: unknown) => {
+      if (item.lost) return;
+      item.lost = true;
+      lostWhy = e instanceof Error ? e.message : String(e);
+      if (announced) lostNote();
+    };
     // ponytail: the log is written with appendFileSync; a very chatty command blocks the loop a little. A write stream would not.
     const write = (text: string) => {
       if (text === '') return;
-      try { fs.appendFileSync(log, text); } catch { /* a full disk must not end the chat */ }
+      try { fs.appendFileSync(log, text); } catch (e) { lose(e); }   // a full disk must not end the chat
       live.buf = (live.buf + text).slice(-BUFFER);
       item.lastLine = lastLineOf(live.buf) || item.lastLine;
     };
     try {
       fs.mkdirSync(a.outDir, { recursive: true, mode: 0o700 });
       fs.writeFileSync(log, '');
-    } catch { /* Read of the log will say it */ }
+    } catch (e) { if (a.kind === 'shell') lose(e); }
     const held = a.held as HeldShell | undefined;
     if (a.kind === 'shell' && held?.child) write(held.initial);
     o.log(sessionId, 'bg_started', { bg: id, kind: a.kind, name: a.name, ...(a.command !== undefined ? { command: a.command } : {}), cwd: a.cwd, log });
+    announced = true;
+    if (item.lost) lostNote();
 
     live.finish = (by) => {
       if (item.endedAt !== undefined) return;

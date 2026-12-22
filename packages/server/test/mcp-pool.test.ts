@@ -31,8 +31,11 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+let died: Array<[string, string, string]> = [];
 const pool = () => {
+  died = [];
   const p = createMcpPool({
+    onDied: (cwd, id, words) => { died.push([cwd, id, words]); },
     env: () => ({ ...process.env, MCP_FAKE_FILE: path.join(dir, 'cancelled.txt') }),
     key: (id, name) => keys[`${id}:${name}`],
     redact: (s) => s.replaceAll('sk-fake-123', '[hidden]'),
@@ -122,6 +125,31 @@ describe('the MCP pool', () => {
     expect(Date.now() - t).toBeGreaterThanOrEqual(2900);
     await until(() => !alive(grand), 15_000);
     expect(held[0]!.child.exitCode !== null || held[0]!.child.signalCode !== null).toBe(true);
+  });
+
+  it('W58 a server that dies while idle is told once, starts again at the next use, and the first result says so', async () => {
+    const p = pool();
+    await p.sync([fake()]);
+    await ready(p, folder, live());
+    held[0]!.link.destroy();   // no call is open
+    await until(() => died.length === 1, 15_000);
+    expect(died[0]).toEqual([folder, 'fake', expect.stringMatching(/^MCP server Fake stopped\..* Reins starts it again with the next message\.$/)]);
+    expect(p.status('fake')).toMatchObject({ state: 'failed', ran: true });
+    // No tools() first: the call itself starts it and waits.
+    const first = await p.call(folder, 'mcp__fake__echo', { text: 'a' }, live());
+    expect(first.text).toBe('[Reins: MCP server Fake had stopped and was started again. What it held in memory is gone.]\necho {"text":"a"} key=');
+    expect((await p.call(folder, 'mcp__fake__echo', { text: 'b' }, live())).text).toBe('echo {"text":"b"} key=');
+    expect(held).toHaveLength(2);
+    expect(died).toHaveLength(1);
+  });
+
+  it('W58 a death under a call is told by the call alone', async () => {
+    const p = pool();
+    await p.sync([fake(['--die'])]);
+    await ready(p, folder, live());
+    await expect(p.call(folder, 'mcp__fake__die', {}, live())).rejects.toThrow(/MCP server Fake stopped/);
+    await until(() => p.status('fake').state === 'failed', 15_000);
+    expect(died).toEqual([]);
   });
 
   it('5 --crash is failed with its stderr line, a note in the chat, and a chat opening tries again', async () => {

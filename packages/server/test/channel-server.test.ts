@@ -30,11 +30,12 @@ interface Toy {
 const toyNow = () => (globalThis as { __toyChannel?: Toy }).__toyChannel;
 
 /** A server whose home holds the toy channel as a trusted user mod, and a second data mod whose Remove is a reload. */
-async function boot(turns: Parameters<typeof bootLoop>[0] = [], o: { auto?: boolean; dir?: string; store?: Store } = {}) {
+async function boot(turns: Parameters<typeof bootLoop>[0] = [], o: { auto?: boolean; dir?: string; store?: Store; main?: string } = {}) {
   delete (globalThis as { __toyChannel?: Toy }).__toyChannel;
   const dir = o.dir ?? tmpDir();
   const folder = path.join(dir, 'mods', 'toy-channel');
   fs.cpSync(FIX, folder, { recursive: true });
+  if (o.main) fs.writeFileSync(path.join(folder, 'index.js'), o.main);
   fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ 'toy-channel': hashFiles(readFolder(folder, 'toy-channel')) }));
   fs.mkdirSync(path.join(dir, 'mods', 'toy-other'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'mods', 'toy-other', 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-other', kind: 'command', version: '1', label: 'Other', commands: [{ name: 'other', line: 'x', category: 'Chat', call: { action: 'compress' } }] }));
@@ -52,6 +53,13 @@ async function boot(turns: Parameters<typeof bootLoop>[0] = [], o: { auto?: bool
 const seqsOf = (a: ChannelAck) => { expect(a).toMatchObject({ ok: true }); return (a as { seqs: number[] }).seqs; };
 
 describe('the channel mod in the server', () => {
+  it('W58: a channel that cannot start says why on its Mods row', async () => {
+    const w = await boot([], { main: "export default (api) => api.registerChannel(() => ({ start() { throw new Error('no token here'); }, stop() {} }));" });
+    const mods = (await w.api('GET', '/api/mods')).json.mods as Array<{ id: string; status?: unknown }>;
+    expect(mods.find((m) => m.id === 'toy-channel')!.status).toEqual({ text: 'The chat channel did not start: no token here.', tone: 'warn' });
+    expect(fs.readFileSync(path.join(w.dir, 'server.log'), 'utf8')).toContain('no token here');
+  });
+
   it('starts after boot, once, with exactly the host of the spec', async () => {
     const w = await boot();
     expect(w.toy().started).toBe(1);

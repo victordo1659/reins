@@ -379,6 +379,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // The agent's tools (W13): the tools the user (or auto-approve) said yes to, one use each; and the playbook the agent asked for, which starts when its turn ends well.
   const approved = new Set<string>();
   let after: (() => Promise<void>) | undefined;
+  let afterName = '';   // the label of the playbook in `after`
   let turnOk = true;
   let runId: string | undefined;
   // The USD budget the workflow itself carries (a playbook's own, which the user wrote): the chat limit does not hold a run that has one.
@@ -615,13 +616,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
   let hosted = new Set<string>();
-  let toldPending = false;
+  let toldPending = '';   // the last words said, so a failure that follows "still starting" is said too
   /** The tools the loop gets from the host at each turn: the memory backend's only (W26: an MCP tool is found with reins_find and called with reins_call). */
   async function hostTools(host: string): Promise<HostConfig | undefined> {
     let cfg: HostConfig | undefined;
-    try { cfg = await deps.memory!.hostConfig(host, cwd); } catch { /* the memory side is down: the chat goes on without its tools */ }
+    try { cfg = await deps.memory!.hostConfig(host, cwd); } catch (e) { cfg = { pending: `Memory failed. ${redactText(msg(e))}` }; }   // the chat goes on without its tools
     hosted = new Set((cfg?.tools ?? []).map((t) => t.name));
-    if (cfg?.pending && !toldPending) { toldPending = true; log('note', { text: cfg.pending }); }
+    if (cfg?.pending && cfg.pending !== toldPending) { toldPending = cfg.pending; log('note', { text: cfg.pending }); }
     return cfg;
   }
 
@@ -2041,7 +2042,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         await pointTake?.();
         jobDirty = true;
         await go();
-      }
+      } else if (go) log('note', { text: `The playbook "${afterName}" did not start, because the reply ${stopping || stopAsked ? 'was stopped' : 'failed'}.` });
     }, false, true);
     return OK;
   }
@@ -2851,7 +2852,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const ac = new AbortController();
     memTurns.add(ac);
     let answer: string;
-    try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } finally { memTurns.delete(ac); }
+    try { answer = await deps.memory!.callTool(cwd, name, args, ac.signal); } catch (e) {
+      // W58: memory is down. Told to both: a red row, and the same words as the result.
+      if (!(e as { down?: boolean }).down) throw e;
+      const words = `Memory failed. ${redactText(msg(e))}`;
+      log('watch', watchRow('died', 'memory', 'Memory', words) as unknown as Record<string, unknown>, runId);
+      return words;
+    } finally { memTurns.delete(ac); }
     const made = deps.memory!.storedId?.(answer);
     if (made) {
       const title = (args as { title?: unknown } | null)?.title;
@@ -2977,6 +2984,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       let child: SubagentOpened | undefined;
       let text: string;
       let paid: { cost?: number; unknownCost?: boolean } = {};
+      let broke: string | undefined;
       try {
         // A foreground helper obeys the sets that run in the background; a background set's own files are its own.
         // W34 (D8): with a role map, a helper's model is its own `model`, else its `role`, else the helpers role; an empty map changes nothing.
@@ -3005,8 +3013,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         text = r.text;
         paid = r;
       } catch (e) {
-        text = `Not finished: ${redactText(msg(e))}`;
-        failed.push(`${redactText(t.name)}: ${redactText(msg(e))}`);
+        broke = redactText(msg(e));
+        text = `Not finished: ${broke}`;
+        failed.push(`${redactText(t.name)}: ${broke}`);
         paid = (e as { paid?: typeof paid } | null)?.paid ?? { unknownCost: true };
       } finally {
         if (child) kids.delete(child);
@@ -3014,7 +3023,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         bgSteps.delete(step);
       }
       // As each lands, the parent's next call is judged with the room that is really left.
-      const doneWords = `Helper ${first + i + 1} (${redactText(t.name)}) done${paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`}.`;
+      const spentWords = paid.cost === undefined ? '' : `, $${+paid.cost.toFixed(4)}`;
+      const doneWords = `Helper ${first + i + 1} (${redactText(t.name)}) ${broke === undefined ? `done${spentWords}` : `did not finish: ${broke.replace(/\.$/, '')}${spentWords}`}.`;
       log('note', { text: doneWords }, rid);
       if (background) {
         bgChat.note(item.id, doneWords);   // the item's last line in the helpers list
@@ -3040,14 +3050,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms).map((g): [string, string] => [g, redactText(t.name)])));
     for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
     bgChat.note(item.id, `${tasks.length} helper${tasks.length === 1 ? '' : 's'} started.`);
+    let unsaved: string | undefined;   // W58: the wake reads the answers from this file
     void Promise.all(tasks.map(one)).then((results) => {
-      try { fs.appendFileSync(item.log, handback(results)); } catch { /* the wake reads this file: a full disk leaves it empty */ }
+      try { fs.appendFileSync(item.log, handback(results)); } catch (e) { unsaved = `the answers could not be saved: ${redactText(msg(e))}`; }
     }).finally(() => {
       bgFiles.delete(item.id);
       // W49 T9: a helper that failed is told to both: a row in the chat now, and the failure in the item's end (the wake message reads it).
-      const broke = !stopped && failed.length > 0;
-      if (broke) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, failed[0]), { last: failed[0]! }) as unknown as Record<string, unknown>);
-      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : broke ? { why: `a helper failed: ${failed[0]}`, failed: true } : {}) });
+      const why = stopped ? undefined : unsaved ?? (failed.length ? `a helper failed: ${failed[0]}` : undefined);
+      const last = unsaved ?? failed[0]!;
+      if (why) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, last), { last }) as unknown as Record<string, unknown>);
+      deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : why ? { why, failed: true } : {}) });
     });
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }
@@ -3072,6 +3084,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if ('ack' in x) return x.ack.ok ? 'Not started.' : x.ack.error;
       after = x.work;
     }
+    afterName = redactText(label);
     return `The playbook "${label}" starts when you end this turn.${filesNote(found.entry.files)}${found.entry.files?.length ? '\n\n' : ' '}End your turn now with one line for the user.`;
   }
 

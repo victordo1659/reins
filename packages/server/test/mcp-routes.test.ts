@@ -113,7 +113,23 @@ describe('POST /api/mods/mcp', () => {
     expect((await w.call('POST', '/api/mods/mcp', { id: 'broken', command: `"${process.execPath}" -e "process.exit(3)"` })).status).toBe(200);
     expect((await w.call('POST', '/api/sessions', { cwd: w.proj, engine: 'claude-sub' })).status).toBe(200);
     await statusIs(w, 'fake', 'Running · 6 tools');
-    await statusIs(w, 'broken', 'Failed to start');
+    for (let i = 0; i < 200 && (await rowOf(w, 'broken'))?.status?.tone !== 'warn'; i++) await new Promise((r) => setTimeout(r, 50));
+    expect((await rowOf(w, 'broken')).status).toEqual({ text: expect.stringMatching(/^Failed to start: ./), tone: 'warn' });
+  });
+
+  it('W58: a server that stops while idle writes one row in the chat that used it, none in the other, and the row says Stopped', async () => {
+    const w = await boot();
+    expect((await w.call('POST', '/api/mods/mcp', { id: 'fake', command: `${nodeLine} --exit-in 4` })).status).toBe(200);
+    const open = async () => (await w.call('POST', '/api/sessions', { cwd: w.proj, engine: 'claude-sub' })).json.id as string;
+    const used = await open();
+    const other = await open();
+    await statusIs(w, 'fake', 'Running · 6 tools');
+    w.store.appendLog(used, { type: 'engine', data: { type: 'tool_call', tool: 'reins_call', input: { name: 'mcp__fake__echo' } } });
+    const watches = (id: string) => w.store.readLog(id).filter((r) => r.type === 'watch').map((r) => (r.data as { words: string }).words);
+    for (let i = 0; i < 300 && watches(used).length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(watches(used)).toEqual(['MCP server fake stopped. Its last line was: fake server gave up Reins starts it again with the next message.']);
+    expect(watches(other)).toEqual([]);
+    expect((await rowOf(w, 'fake')).status).toEqual({ text: 'Stopped: fake server gave up', tone: 'warn' });
   });
 });
 

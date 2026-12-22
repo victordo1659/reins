@@ -97,6 +97,39 @@ describe('the injected block', () => {
   });
 });
 
+describe('W58: memory that fails is said', () => {
+  const notes = (x: ReturnType<typeof setup>) => x.data('note').map((d) => d.text as string).filter((t) => t.startsWith('Memory'));
+
+  it('the pending note is said again when its words change, and a hostConfig that throws is said', async () => {
+    const x = setup([{}], { fake: { hostConfig: { pending: 'Memory is still starting.' } } });
+    x.s.message('hello');
+    await x.s.idle();
+    const ask = () => x.made[0]!.hostConfig!('reins');
+    await ask();
+    await ask();
+    x.fake.throws.set('hostConfig', 'the store is locked');
+    await ask();
+    await ask();
+    expect(notes(x)).toEqual(['Memory is still starting.', 'Memory failed. the store is locked']);
+  });
+
+  it('a call that fails because memory is down gives a red row and the words; any other error gives no row', async () => {
+    const x = setup([{}], { fake: { hostConfig: { tools: [{ name: 'knowl_query', description: 'q', schema: { type: 'object' } }] } } });
+    x.store.putSetting('autoApprove', true);
+    x.s.message('hello');
+    await x.s.idle();
+    await x.made[0]!.hostConfig!('reins');
+    const call = async () => { await x.made[0]!.onApprove({ tool: 'knowl_query', input: {}, agent: 'knowl_query' }); const r = await x.t.opens[0]!.onAgentTool!('knowl_query', {}); return typeof r === 'string' ? r : r.text; };
+    x.fake.throws.set('callTool', 'no such item');
+    expect(await call()).toBe('no such item');
+    expect(x.rows('watch')).toEqual([]);
+    const backend = x.fake.factory(undefined as never);
+    backend.callTool = async () => { throw Object.assign(new Error('Memory stopped.'), { down: true }); };
+    expect(await call()).toBe('Memory failed. Memory stopped.');
+    expect(x.data('watch').map((d) => d.words)).toEqual(['Memory failed. Memory stopped.']);
+  });
+});
+
 describe('Stop during the memory wait (P3)', () => {
   it('plain chat: nothing is sent, no turn_ended row, the session goes idle', async () => {
     const x = setup([{}], { fake: { hang: new Set(['recall']), items: [NOTE] } });

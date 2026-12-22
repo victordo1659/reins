@@ -126,8 +126,9 @@ describe('body cap, errors and headers (3b.6 1520-1521, 1552)', () => {
     expect(broken.status).toBe(500);
     expect(broken.headers['referrer-policy']).toBe('no-referrer');
     expect(Object.keys(broken.json)).toEqual(['error']);
-    expect(broken.json.error).toBe('Internal error.');
+    expect(broken.json.error).toBe('Internal error. The reason is in server.log in the Reins home folder.');
     expect(broken.text).not.toMatch(/\n\s+at |\.ts:\d+/);
+    expect(fs.readFileSync(path.join(w.dir, 'server.log'), 'utf8')).toMatch(/GET \/api\/sessions\/.+\/log failed: ./);
   });
 
   it('bad input is 400, an unknown session or route is 404, and nothing is logged for them', async () => {
