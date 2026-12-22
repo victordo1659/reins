@@ -5,15 +5,17 @@
 :root {
   --font: Geist, "Segoe UI Variable Text", -apple-system, system-ui, sans-serif;
   --mono: "Geist Mono", "Cascadia Code", ui-monospace, monospace;
-  --fs-meta: 12px; --lh-meta: 16px;
-  --fs-sm: 13px; --lh-sm: 20px;
-  --fs-ui: 14px; --lh-ui: 20px;
-  --fs-read: 15px; --lh-read: 24px;
-  --fs-title: 20px; --lh-title: 28px;
+  --fs-meta: 13px; --lh-meta: 18px;
+  --fs-sm: 14px; --lh-sm: 20px;
+  --fs-ui: 15px; --lh-ui: 22px;
+  --fs-read: 16px; --lh-read: 26px;
+  --fs-title: 22px; --lh-title: 30px;
+  --fs-page: 38px; --lh-page: 46px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
-  --row: 32px; --ctl: 32px; --ctl-sm: 28px;
+  --row: 36px; --ctl: 36px; --ctl-sm: 32px;
   --w-bar: 64px; --w-side: 256px; --w-insp: 300px; --w-pb: var(--w-insp);--h-title: 48px; --h-status: 28px;
-  --r-key: 4px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
+  --w-col: 880px; --w-wide: 1200px; --w-list: 240px;
+  --r-key: 6px; --r-ctl: 10px; --r-card: 16px; --r-panel: 20px;
   --ease: cubic-bezier(.22, 1, .36, 1); --fast: 140ms; --slow: 240ms;
 }
 :root, [data-theme='dark'] {

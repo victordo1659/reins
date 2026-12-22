@@ -95,7 +95,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .ok { color: var(--run); }
 
 .rail { background: var(--side); padding: 0 var(--s3) var(--s3); overflow-y: auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); border-radius: var(--r-card) 0 0 0; box-shadow: inset 1px 1px 0 var(--line); }
-.group header { display: flex; justify-content: space-between; align-items: center; min-height: var(--row); color: var(--t3); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; padding: 0 var(--s2); }
+.group header { display: flex; justify-content: space-between; align-items: center; min-height: var(--row); color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; padding: 0 var(--s2); }
 .group header .sstate { flex: none; }
 .group.parallel .counts, .group.parallel .cost { margin: 0 2px; font-size: var(--fs-meta); color: var(--t2); }
 .group.parallel .actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 2px; font-size: var(--fs-meta); }
@@ -103,13 +103,13 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .group.parallel .approve, .group.parallel .why, .group.parallel .words { margin: 0 2px; font-size: var(--fs-meta); color: var(--t2); }
 .group.parallel .words { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto; }
 .group.parallel .over { color: var(--bad); font-weight: 500; }
-.plus { padding: 0 var(--s2); background: none; border-color: transparent; color: var(--t3); }
+.plus { padding: 0 var(--s2); background: none; border-color: transparent; color: var(--t2); }
 .item { width: 100%; height: var(--row); display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s2); font-weight: 400; text-align: left; color: var(--t2); background: none; border-color: transparent; border-radius: var(--r-ctl); }
 .item:hover { background: var(--hover); color: var(--t1); }
 .item[aria-current='true'] { background: var(--sel); color: var(--t1); border-color: transparent; font-weight: 500; }
 .ititle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ago { color: var(--t3); font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); }
-.dim, .dim :is(.item, b, .ago, .pmeta, .pstatus) { color: var(--t3); }
+.ago { color: var(--t2); font-family: var(--mono); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.dim, .dim :is(.item, b, .ago, .pmeta, .pstatus) { color: var(--t2); }
 ul.waiting { border-radius: var(--r-ctl); padding: 2px; }
 .badge { background: var(--need); color: var(--on-c); border-radius: var(--r-card); padding: 0 6px; font-size: var(--fs-meta); font-weight: 500; }
 .bgbtn { height: 24px; padding: 0 10px; border-radius: var(--r-card); font-size: var(--fs-sm); color: var(--t2); font-variant-numeric: tabular-nums; }
@@ -131,7 +131,7 @@ ul.waiting { border-radius: var(--r-ctl); padding: 2px; }
 .parallelstart input { width: 100%; }
 .parallelstart .preview p { margin: 0; overflow-wrap: break-word; }
 .parallelstart .preview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 8px; margin: 4px 0; }
-.parallelstart .preview dt { color: var(--t3); font-size: var(--fs-meta); }
+.parallelstart .preview dt { color: var(--t2); font-size: var(--fs-meta); }
 .parallelstart .preview dd { margin: 0; min-width: 0; color: var(--t1); overflow-wrap: break-word; }
 .parallelstart .preview dd.cmd { grid-column: 1 / -1; white-space: pre-wrap; }
 
@@ -143,7 +143,7 @@ ul.waiting { border-radius: var(--r-ctl); padding: 2px; }
 [data-side='hidden'] .shell > .rail { display: none; }
 .search { display: flex; align-items: center; gap: var(--s2); width: 100%; height: var(--ctl); flex: none; margin-bottom: var(--s2); padding: 0 10px; font-weight: 400; border: 0; border-radius: var(--r-ctl); background: var(--hover); color: var(--t2); text-align: left; }
 .search span { flex: 1; }
-.search kbd { margin: 0; }
+.search kbd { margin: 0; color: var(--t2); }
 .statusbar .bell { width: 24px; height: 24px; }
 .statusbar .bell .ico { width: 14px; height: 14px; }
 .t2 { color: var(--t2); }

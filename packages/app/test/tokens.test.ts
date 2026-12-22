@@ -103,6 +103,33 @@ describe('contrast', () => {
   }
 });
 
+describe('W53 sizes', () => {
+  const root = vars((s) => s === ':root');
+  it('are the bigger ones', () => {
+    const want: Record<string, string> = {
+      '--fs-meta': '13px', '--lh-meta': '18px', '--fs-sm': '14px', '--lh-sm': '20px', '--fs-ui': '15px', '--lh-ui': '22px', '--fs-read': '16px', '--lh-read': '26px',
+      '--fs-title': '22px', '--lh-title': '30px', '--fs-page': '38px', '--lh-page': '46px', '--row': '36px', '--ctl': '36px', '--ctl-sm': '32px',
+      '--r-key': '6px', '--r-ctl': '10px', '--r-card': '16px', '--r-panel': '20px', '--w-col': '880px', '--w-wide': '1200px', '--w-list': '240px',
+    };
+    for (const [k, v] of Object.entries(want)) expect(root.get(k), k).toBe(v);   // the shell's widths (--w-side, --w-bar) come with the new shell (T1b)
+  });
+  // The blocks of the canvas are a fixed 252 x 80, so the canvas keeps the sizes they were drawn for.
+  it('the canvas keeps the five old type sizes', () => {
+    const body = rules(bare(read('playbook.css'))).filter((r) => r.sel === '.canvaswrap').map((r) => r.body).join(';');
+    for (const d of ['--fs-meta: 12px', '--lh-meta: 16px', '--fs-sm: 13px', '--lh-sm: 20px', '--fs-ui: 14px', '--lh-ui: 20px', '--fs-read: 15px', '--lh-read: 24px', '--fs-title: 20px', '--lh-title: 28px']) expect(body, d).toContain(`${d};`);
+    expect(body).toContain('font-size: var(--fs-ui)');   // what inherits from body is re-read here
+    expect(body).toContain('line-height: var(--lh-ui)');
+  });
+  // The sidebar sits on --bg, where light --t3 is under 4.5: its small text is --t2.
+  it('no sidebar rule in app.css colours text with --t3', () => {
+    const side = /(^|[\s,>+~(])\.(rail|sidehead|search|group|plus|item|ago|dim|activity|pathbox|parallelstart)(?![\w-])/;
+    const mine = rules(bare(read('app.css'))).filter((r) => side.test(r.sel));
+    expect(mine.length).toBeGreaterThan(10);
+    expect(mine.filter((r) => /(^|[;{\s])color:\s*var\(--t3\)/.test(r.body)).map((r) => r.sel)).toEqual([]);
+    expect(mine.find((r) => r.sel === '.search kbd')?.body).toMatch(/color:\s*var\(--t2\)/);   // the key hint would take kbd's --t3
+  });
+});
+
 // Every stylesheet of the app, not only app.css: a new component brings its own .css (plan D22). Raw text, so the marker can be read.
 const src = new URL('../src/', import.meta.url);
 const files = (ext: string) => readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((x) => x.endsWith(ext)).map((x) => x.replace(/\\/g, '/'));

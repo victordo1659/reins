@@ -1,0 +1,64 @@
+/* The parts of a page (parts.tsx). The page is a size container: its narrow rules follow the frame, not the window. */
+.page { container: page / inline-size; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+.pcol { max-width: var(--w-col); margin: 0 auto; padding: var(--s6) var(--s5) var(--s7); display: flex; flex-direction: column; gap: var(--s5); }
+.page.wide .pcol { max-width: var(--w-wide); }
+
+.phead { display: flex; flex-direction: column; gap: var(--s3); }
+.pback { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.pcrumb { color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptop { display: flex; align-items: flex-start; gap: var(--s4); }
+.pwords { flex: 1; min-width: 0; }
+.phead h1 { font-size: var(--fs-page); line-height: var(--lh-page); font-weight: 600; overflow-wrap: anywhere; }
+.phead p { margin: var(--s1) 0 0; color: var(--t2); }
+.pactions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.ptabs { display: flex; flex-wrap: wrap; gap: var(--s1); border-bottom: 1px solid var(--line); }
+.ptabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--t2); padding: var(--s2) var(--s3); }
+.ptabs button:hover { color: var(--t1); }
+.ptabs button[aria-selected='true'] { color: var(--t1); border-bottom-color: var(--t1); }
+.ptabs .n { margin-left: 6px; color: var(--t2); font-size: var(--fs-meta); }
+
+.psec { display: flex; flex-direction: column; gap: var(--s2); }
+.psechead { display: flex; align-items: center; gap: var(--s2); min-height: var(--ctl-sm); }
+.pcount { color: var(--t2); font-size: var(--fs-sm); }
+.psechead .pactions { margin-left: auto; }
+
+.card { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--raised); box-shadow: var(--hi); padding: var(--s4); }
+.card.list { padding: 0; }
+
+/* One row. The label's button stretches over the row; what else can be pressed sits above it. */
+.lrow { position: relative; padding: var(--s3) var(--s4); }
+.lrow + .lrow { border-top: 1px solid var(--line); }
+.lrow:first-child { border-radius: var(--r-card) var(--r-card) 0 0; }
+.lrow:last-child { border-radius: 0 0 var(--r-card) var(--r-card); }
+.lrow:only-child { border-radius: var(--r-card); }
+.lrow.opens:hover { background: var(--hover); }
+.rmain { display: flex; align-items: center; gap: var(--s3); min-height: var(--row); }
+.rlead { display: flex; flex: none; }
+.rtext { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; }
+.rlabel, .ropen { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ropen { border: 0; background: none; padding: 0; text-align: left; }
+.ropen::after { content: ''; position: absolute; inset: 0; }
+button.ropen:active { transform: none; }   /* a moved button would move its click area with it */
+.ropen:focus-visible { outline: none; }
+.ropen:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--r-ctl); }
+.rline { color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); max-width: 100%; overflow-wrap: anywhere; }
+.rend { flex: none; color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); white-space: nowrap; }
+.lrow[data-tone='need'] .rend { color: var(--need); }
+.lrow[data-tone='bad'] .rend { color: var(--bad); }
+.lrow[data-tone='run'] .rend { color: var(--run); }
+.ractions, .rmore { position: relative; z-index: 1; }
+.ractions { display: flex; flex: none; align-items: center; gap: var(--s2); }
+.rmore { margin-top: var(--s2); }
+.rchev { display: flex; flex: none; color: var(--t2); }
+
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0; }
+.facts dt { color: var(--t2); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.pempty { display: flex; flex-direction: column; align-items: center; gap: var(--s3); padding: var(--s6) var(--s4); text-align: center; color: var(--t2); }
+.pempty p { margin: 0; }
+
+@container page (max-width: 640px) {
+  .ptop { flex-direction: column; }
+  .phead h1 { font-size: var(--fs-title); line-height: var(--lh-title); }
+}

@@ -4,6 +4,7 @@ import { applyTheme, readTheme } from './theme.js';
 import './tokens.css';
 import './scroll.css';
 import './app.css';
+import './parts.css';
 import './chat.css';
 import './playbook.css';
 import './providers.css';

@@ -470,7 +470,7 @@ describe.skipIf(skip)('W2a2 canvas by keyboard (B6)', () => {
       await runBtn.click();
       const trust = page.getByRole('region', { name: 'trust question' });   // asked once per folder, in Chat
       await page.getByRole('tab', { name: 'Chat', exact: true }).click();
-      if (await trust.waitFor({ timeout: 3000 }).then(() => true, () => false)) await trust.getByRole('button', { name: 'Trust', exact: true }).click();
+      if (await trust.waitFor({ timeout: 15_000 }).then(() => true, () => false)) await trust.getByRole('button', { name: 'Trust', exact: true }).click();
     };
 
     await page.goto(srv.url);

@@ -203,8 +203,9 @@ describe.skipIf(skip)('chat look (W50)', () => {
           expect.soft(await box.getAttribute('placeholder')).toBe('Steer the agent: it reads this at its next step');
           const kids = await page.locator('.cfoot > *').evaluateAll((els: any[]) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
           for (const h of kids) expect.soft(h).toBeLessThanOrEqual(32);
-          expect.soft(idleH, 'idle composer height at 520 px').toBeLessThanOrEqual(140);
-          expect.soft((await page.locator('.composer').boundingBox())!.height, 'busy composer height at 520 px').toBeLessThanOrEqual(140);
+          // W53: two chip rows of --ctl-sm (32) and the bigger type make it 156
+          expect.soft(idleH, 'idle composer height at 520 px').toBeLessThanOrEqual(156);
+          expect.soft((await page.locator('.composer').boundingBox())!.height, 'busy composer height at 520 px').toBeLessThanOrEqual(156);
           console.log('cfoot child heights: ' + kids.join(','));
           console.log(`composer height idle/busy at 520 px: ${Math.round(idleH)}/${Math.round((await page.locator('.composer').boundingBox())!.height)}`);
           await shot(page, 'running');
