@@ -18,7 +18,13 @@
 .sdetails .ssaved { position: static; }   /* inside Speech and Discord: next to their own field, not at the top of the Mods section */
 .prow > details > summary { cursor: pointer; }
 .prow > details > summary .pstatus { margin-left: auto; }
-/* Rules page: a plain list, one rule a line that wraps; the forms are a column. */
+/* Limits page: one card a group, two boxes a row. */
+.smore > .card { margin-bottom: var(--s3); }
+.lim-head { margin: 0 0 var(--s3); font-size: var(--fs-read); line-height: var(--lh-read); font-weight: 500; color: var(--t1); }
+.lim-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s3) var(--s4); align-items: start; }
+.lim-field input { width: 100%; max-width: 200px; }
+.lim-field .hint { margin: var(--s1) 0 0; padding: 0; }
+/* Rules page:a plain list, one rule a line that wraps; the forms are a column. */
 .rules-list { list-style: none; margin: 0; padding: 0; }
 .rules-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
 .rules-words { flex: 1 1 100%; color: var(--t1); }

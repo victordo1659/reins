@@ -88,10 +88,7 @@ function FallbackSettings() {
       <Dropdown label="Goal judge model" value={judge as string} options={[{ value: '', label: 'Automatic (the judge role, else the small model)' }, ...(judge && !options.some((o) => o.value === judge) ? [{ value: judge as string, label: judge as string }] : []), ...options]}
         onChange={(v) => void save('goal.judgeModel', v)} />
       {number('goal.stall', 'Checks with no change before a pause')}
-      {number('goal.rounds', 'Most goal rounds')}
-      <p className="hint">0 means off for the pause and no limit for the rounds.</p>
-      {number('parallel.fixRounds', 'Fix rounds per parallel copy')}
-      <p className="hint">After this many fix rounds a parallel copy stops and your chat decides what to do. 0 means no cap.</p>
+      <p className="hint">0 means off for the pause.</p>
     </fieldset>
   );
 }

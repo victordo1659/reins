@@ -19,7 +19,7 @@ export const command: CliCommand = {
   usage: [
     '  reins "<prompt>"                 (one job in this folder, in the terminal; reins ask "<prompt>" does the same)',
     '    --yes        say yes to file edits here and to a short list of check commands; refuse the rest',
-    '    --cap <usd>  this chat\'s dollar limit (default: Settings > Safety)',
+    '    --cap <usd>  this chat\'s dollar limit (default: Settings > Limits)',
     '    --file <path>  attach a file (an image, a PDF, any file); repeat it for more',
     '    --engine <id>  the provider for this chat (default: the one in Settings)',
     '    --model <id>   the model for this chat (default: the last one used here)',

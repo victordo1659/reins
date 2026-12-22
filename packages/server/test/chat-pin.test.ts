@@ -53,13 +53,15 @@ describe('pinned chats (W57 T5)', () => {
     const ears = await listen(w);
     await w.post(id, 'close');
     expect(await viewOf(w, id)).toMatchObject({ archived: true, pinned: at });
+    await expect.poll(ears.count).toBe(1); // W59: the other windows hear of archive
     await w.post(id, 'unarchive');
     expect((await viewOf(w, id)).pinned).toBe(at);
-    expect(ears.count()).toBe(0); // the event is for pins only
-    await ears.stop();
+    await expect.poll(ears.count).toBe(2);
     const gone = await fetch(new URL(`/api/sessions/${id}`, w.srv.url), { method: 'DELETE', headers: { Authorization: `Bearer ${w.srv.token}` } });
     expect(gone.status).toBe(200);
     expect(w.store.getSession(id)).toBeUndefined();
+    await expect.poll(ears.count).toBe(3); // and of delete
+    await ears.stop();
   }, T);
 
   it('is kept after a restart, and a database made before the column gets it', () => {

@@ -113,34 +113,20 @@ describe('What Reins learned', () => {
 
 describe('the Learning group', () => {
   const values = { 'learn.on': true, 'learn.dayMax': 5, 'learn.dayPasses': 20, 'learn.dayUsd': 0.5 };
-  it('reads the four settings and writes each through the settings route', async () => {
+  it('reads the switch and writes it through the settings route; the day limits are on the Limits page', async () => {
     vi.mocked(get).mockResolvedValue(values);
     const draw = mount(LearningSettings);
     draw(); await settle();
     const t = draw();
     expect(get).toHaveBeenCalledWith('/api/restore/settings');
     const out = words(t);
-    for (const w of ['Learning', 'Learn from my corrections', 'After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.', 'Most lessons a day (0 is no limit)', 'Most lesson checks a day (0 is no limit)', 'Most spend a day in $ (0 is no limit)']) expect(out).toContain(w);
+    for (const w of ['Learning', 'Learn from my corrections', 'After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.']) expect(out).toContain(w);
+    expect(out).not.toContain('a day');
     const inputs = flat(t).filter((e) => e.type === 'input');
-    expect(inputs.map((e) => e.props.checked ?? e.props.value)).toEqual([true, '5', '20', '0.5']);
+    expect(inputs.map((e) => e.props.checked)).toEqual([true]);
     inputs[0]!.props.onChange({ target: { checked: false } });
-    for (const [n, v] of [[1, '7'], [2, '30'], [3, '1.5']] as const) {
-      flat(draw()).filter((e) => e.type === 'input')[n]!.props.onChange({ target: { value: v } });
-      flat(draw()).filter((e) => e.type === 'input')[n]!.props.onBlur();
-    }
     await settle();
-    expect(vi.mocked(put).mock.calls).toEqual([
-      ['/api/restore/settings', { key: 'learn.on', value: false }], ['/api/restore/settings', { key: 'learn.dayMax', value: 7 }],
-      ['/api/restore/settings', { key: 'learn.dayPasses', value: 30 }], ['/api/restore/settings', { key: 'learn.dayUsd', value: 1.5 }],
-    ]);
-  });
-  it('an emptied number box is not saved', async () => {
-    vi.mocked(get).mockResolvedValue(values);
-    const draw = mount(LearningSettings);
-    draw(); await settle();
-    flat(draw()).filter((e) => e.type === 'input')[3]!.props.onChange({ target: { value: '' } });
-    flat(draw()).filter((e) => e.type === 'input')[3]!.props.onBlur();
-    expect(put).not.toHaveBeenCalled();
+    expect(vi.mocked(put).mock.calls).toEqual([['/api/restore/settings', { key: 'learn.on', value: false }]]);
   });
   it('the Memory page holds the list; the group moved to Settings', () => {
     const t = mount(() => MemoryPage({ sessions: [], onSettings: () => undefined, onOpen: () => undefined, detail: null, onDetail: () => undefined }))();

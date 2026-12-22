@@ -44,5 +44,3 @@
 .card > .mset + .memp-learning { margin-top: var(--s4); }
 .memp-card { display: grid; justify-items: start; gap: var(--s3); }
 .memp-learning-what { margin: 0; color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); max-width: 62ch; }
-.memp-learn-fields { justify-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 160px)); gap: var(--s2) var(--s4); align-items: end; }
-.memp-learn-fields input { width: 100%; }

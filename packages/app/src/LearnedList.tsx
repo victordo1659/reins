@@ -43,26 +43,18 @@ export function LearnedList() {
   );
 }
 
-interface Learn { 'learn.on': boolean; 'learn.dayMax': number; 'learn.dayPasses': number; 'learn.dayUsd': number }
+interface Learn { 'learn.on': boolean }
 const SETTINGS_ROUTE = '/api/restore/settings';
-const NUMBERS = [
-  ['learn.dayMax', 'Most lessons a day (0 is no limit)', 0, 1000],
-  ['learn.dayPasses', 'Most lesson checks a day (0 is no limit)', 0, 1000],
-  ['learn.dayUsd', 'Most spend a day in $ (0 is no limit)', 0, 1000],
-] as const;
-
-/** The "Learning" group: the four `learn.*` settings. The words of a refusal come from the server. */
+/** The "Learning" group: the `learn.on` switch (its day limits are on Settings > Limits). The words of a refusal come from the server. */
 export function LearningSettings() {
   const [values, setValues] = useState<Learn>();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
   const [saved, mark] = useSaved();
   const load = () => get<Learn>(SETTINGS_ROUTE).then(setValues, (e) => setProblem(say(e)));
   useEffect(() => { void load(); }, []);
-  const save = async (key: keyof Learn, value: boolean | number) => {
+  const save = async (key: keyof Learn, value: boolean) => {
     try { await put(SETTINGS_ROUTE, { key, value }); setProblem(''); mark(); } catch (e) { setProblem(say(e)); }
     await load();   // puts the server's value back when it refused
-    setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
   };
   return (
     <fieldset className="memp-learning">
@@ -73,15 +65,6 @@ export function LearningSettings() {
         <div className="memp-card">
           <label><input type="checkbox" checked={values['learn.on']} onChange={(e) => void save('learn.on', e.target.checked)} /> Learn from my corrections</label>
           <p className="memp-learning-what">After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.</p>
-          <div className="memp-learn-fields">
-            {NUMBERS.map(([key, label, min, max]) => (
-              <label key={key} className="memp-field">{label}
-                <input type="number" min={min} max={max} aria-label={label} value={drafts[key] ?? String(values[key])}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                  onBlur={() => { const v = drafts[key]; if (v !== undefined && v.trim() !== '') void save(key, Number(v)); }} />
-              </label>
-            ))}
-          </div>
         </div>
       )}
     </fieldset>

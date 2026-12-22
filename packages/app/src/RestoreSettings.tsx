@@ -62,17 +62,6 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
               );
             })}
           </div>
-          <label className="ffield">Stop each chat at $
-            <input type="number" step="0.01" min="0" aria-label="Stop each chat at $" value={drafts.chatCapUsd ?? String(values.chatCapUsd ?? '')}
-              onChange={(e) => setDrafts((d) => ({ ...d, chatCapUsd: e.target.value }))}
-              onBlur={() => {
-                if (drafts.chatCapUsd === undefined) return;
-                const v = drafts.chatCapUsd.trim() === '' ? NaN : Number(drafts.chatCapUsd);
-                if (Number.isFinite(v)) save('chatCapUsd', v);
-                setDrafts((d) => { const { chatCapUsd: _gone, ...rest } = d; return rest; });
-              }} />
-          </label>
-          <p className="hint">0 means no limit. Reins asks before it spends more.</p>
           <label className="ffield">Leave these out (one per line)
             <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
               onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />

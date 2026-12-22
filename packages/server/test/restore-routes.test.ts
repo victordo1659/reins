@@ -173,11 +173,11 @@ describe.skipIf(!git)('restore routes (real git)', () => {
   it('13: restore settings: the 7 defaults, 0 days refused, 30 days kept', async () => {
     const { w } = await world();
     const got = await w.api('GET', '/api/restore/settings');
-    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'check.timeoutMs': 600000, 'silence.stopSecs': 600, chatCapUsd: 0, 'loader.pinned': [], 'suggest.onMessage': true, 'start.atLogin': false, 'desktop.tray': true, 'bg.wake': true, 'browser.show': false, 'browser.cdpUrl': '', 'computer.cursor': true, 'fallback.models': [], 'goal.judgeModel': '', 'goal.stall': 3, 'parallel.fixRounds': 3, 'goal.rounds': 0, 'roles.map': {}, 'media.order': [], 'media.rows': {}, 'media.speed': 1, 'discord.showReasoning': false, 'discord.statusReactions': true, 'learn.on': true, 'learn.dayMax': 0, 'learn.dayPasses': 0, 'learn.dayUsd': 0 });   // W33 added bg.wake..computer.cursor, W34 the next five, W40 the four learn keys
+    expect(got.json).toEqual({ 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/'], 'check.afterJob': true, 'check.timeoutMs': 600000, 'silence.stopSecs': 600, chatCapUsd: 0, 'loader.pinned': [], 'suggest.onMessage': true, 'start.atLogin': false, 'desktop.tray': true, 'bg.wake': true, 'browser.show': false, 'browser.cdpUrl': '', 'computer.cursor': true, 'fallback.models': [], 'goal.judgeModel': '', 'goal.stall': 3, 'parallel.fixRounds': 3, 'goal.rounds': 0, 'roles.map': {}, 'media.order': [], 'media.rows': {}, 'media.speed': 1, 'discord.showReasoning': false, 'discord.statusReactions': true, 'learn.on': true, 'learn.dayMax': 0, 'learn.dayPasses': 0, 'learn.dayUsd': 0, maxCallsPerTurn: 0, 'bg.maxMinutes': 0, 'cron.capUsd': 0, 'cron.dayUsd': 0, 'cron.maxMinutes': 0, 'cron.maxRunning': 0, 'jobs.fixTries': null, 'jobs.redirects': null });   // W33 added bg.wake..computer.cursor, W34 the next five, W40 the four learn keys, W59 the last eight
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 0 } })).status).toBe(400);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'restore.keepDays', value: 30 } })).status).toBe(200);
     expect((await w.api('GET', '/api/restore/settings')).json['restore.keepDays']).toBe(30);
-    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'jobs.fixTries', value: 3 } })).status).toBe(400);
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'jobs.stall', value: 3 } })).status).toBe(400);
     // Every key the PUT takes, the GET answers: Settings pages save one key on top of what the GET gave them.
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'media.rows', value: { 'speech-edge': { 'voice.vi': 'vi-VN-HoaiMyNeural' } } } })).status).toBe(200);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'media.speed', value: 1.2 } })).status).toBe(200);
@@ -188,6 +188,16 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'discord.showReasoning', value: true } })).status).toBe(200);
     expect((await w.api('GET', '/api/restore/settings')).json).toMatchObject({ 'discord.showReasoning': true });
     expect(back['media.order']).toEqual([]);
+  });
+
+  it('13b: the eight limits of W59 are saved by the PUT and answered by the GET', async () => {
+    const { w } = await world();
+    const set: Record<string, number> = { maxCallsPerTurn: 40, 'bg.maxMinutes': 5, 'cron.capUsd': 1.5, 'cron.dayUsd': 4, 'cron.maxMinutes': 30, 'cron.maxRunning': 2, 'jobs.fixTries': 0, 'jobs.redirects': 10 };
+    for (const [key, value] of Object.entries(set)) expect((await w.api('PUT', '/api/restore/settings', { body: { key, value } })).status, key).toBe(200);
+    expect((await w.api('GET', '/api/restore/settings')).json).toMatchObject(set);
+    for (const key of ['jobs.fixTries', 'jobs.redirects']) expect((await w.api('PUT', '/api/restore/settings', { body: { key, value: null } })).status, key).toBe(200);
+    expect((await w.api('GET', '/api/restore/settings')).json).toMatchObject({ 'jobs.fixTries': null, 'jobs.redirects': null });
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'jobs.fixTries', value: 11 } })).status).toBe(400);
   });
 
   it('14: the default provider is set to an installed one; an unknown id is 400', async () => {
