@@ -97,7 +97,7 @@ describe('the tool', () => {
   it('tells the agent about dialog buttons and list rows', () => {
     const { description, schema } = tool.spec as unknown as { description: string; schema: { properties: { foreground: { description: string } } } };
     expect(description).toContain('A button that opens a dialog goes in its own do with foreground: true.');
-    expect(description).toContain('After picking a list row, check that the app reacted; if not, click the row by x,y.');
+    expect(description).toContain('A list row clicked by name may only look selected, and the app does not notice: click it by name to bring it into view, read again, then click it by x,y.');
     expect(schema.properties.foreground.description).toContain('dialog');
   });
 

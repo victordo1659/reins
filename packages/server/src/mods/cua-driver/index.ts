@@ -296,7 +296,7 @@ export default function activate(api: ModApi, o: Options = {}): void {
       description: 'See and use the apps on this computer. Use it only for app windows; for web pages use the browser tool.\n'
         + '1. windows, then read one window once. 2. Plan the whole job and send it as one do: steps run in order and stop at the first failure. Target by role and name from the read; x,y (pixels of that window\'s picture) only when there is no name. 3. End with an expect that proves the result. 4. For a small target, zoom first and use its x,y with zoomed: true. After a failure or a stop, read again before you act.\n'
         + 'Steps: click, double_click, right_click, set_value (value), type_text (text), press_key (key), hotkey (keys), scroll (direction, amount), drag (from, to), wait_for, expect (gone, value, value_contains, enabled, selected).\n'
-        + 'A button that opens a dialog goes in its own do with foreground: true. After picking a list row, check that the app reacted; if not, click the row by x,y.\n'
+        + 'A button that opens a dialog goes in its own do with foreground: true. A list row clicked by name may only look selected, and the app does not notice: click it by name to bring it into view, read again, then click it by x,y.\n'
         + 'One card holds 1000 characters: split a long type_text.',
       schema: {
         type: 'object',
