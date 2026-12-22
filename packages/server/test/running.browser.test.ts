@@ -64,9 +64,9 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     await page.goto(w.srv.url);
     await openRunning(page);
     const now = page.getByRole('main', { name: 'Running' });
-    const chatRow = now.locator('.runp-row', { hasText: 'working' });
-    const bgRow = now.locator('.runp-row', { hasText: 'waiting' });
-    const holdRow = now.locator('.runp-row', { hasText: 'Using the computer' });
+    const chatRow = now.locator('.lrow', { hasText: 'working' });
+    const bgRow = now.locator('.lrow', { hasText: 'waiting' });
+    const holdRow = now.locator('.lrow', { hasText: 'Using the computer' });
 
     // 1. the three kinds show, with elapsed time and cost
     await chatRow.waitFor();
@@ -93,13 +93,19 @@ describe.skipIf(skip)('the Running page (W44 T5)', () => {
     await page.getByRole('menuitem', { name: 'Take back control', exact: true }).click();
     await holdRow.waitFor({ state: 'detached' });
 
-    // 5. Stop on the background row moves it to Finished
+    // 5. Stop on the background row takes it off this page; the Inbox lists it under Finished, with its log
     await bgRow.getByRole('button', { name: /^Actions for/ }).click();
     await page.getByRole('menuitem', { name: 'Stop', exact: true }).click();
     await bgRow.waitFor({ state: 'detached' });
-    await now.getByRole('heading', { name: 'Finished' }).waitFor();
-    await now.locator('.runp-row', { hasText: /ended|stopped/i }).first().waitFor();
+    expect(await now.getByRole('heading', { name: 'Finished' }).count()).toBe(0);
     expect((await w.api('GET', `/api/background?session=${b}`)).json.items[0].state).toBe('ended');
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: /^Inbox/ }).click();
+    const ended = page.getByRole('main', { name: 'Inbox' }).getByRole('region', { name: 'Finished' }).locator('.lrow', { hasText: /ended/i }).first();
+    await ended.getByRole('button', { name: 'Open log', exact: true }).click();
+    await ended.locator('pre', { hasText: 'waiting' }).waitFor();
+    await ended.getByRole('button', { name: 'Close log', exact: true }).click();
+    await ended.locator('pre').waitFor({ state: 'detached' });
+    await openRunning(page);
 
     // 6. Stop on the running chat takes it off Now
     await chatRow.getByRole('button', { name: /^Actions for/ }).click();

@@ -159,7 +159,7 @@ describe('the shell and the registry', () => {
         vi.advanceTimersByTime(60_000 * 100);
         expect(bg.count()).toBe(endsAt ? 0 : 1);
         if (endsAt) {
-          expect(bg.list()[0]).toMatchObject({ why: 'ran over 2 minutes' });
+          expect(bg.list()[0]).toMatchObject({ why: 'ran over 2 minutes', failed: true });
           expect(link.destroy).toHaveBeenCalled();
         } else expect(link.destroy).not.toHaveBeenCalled();
       }

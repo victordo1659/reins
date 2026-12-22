@@ -42,4 +42,12 @@ describe('rollUp', () => {
     expect(JSON.stringify(body)).not.toContain('secret');
     expect(body.scheduled).toEqual([{ id: 'j1', name: 'Nightly job', sessionId: 'c2', at: 5 }]);
   });
+
+  it('failed: a bad exit nobody asked for, or the item says so', () => {
+    const item = (id: string, o: Record<string, unknown>) => ({ id, sessionId: 's', kind: 'shell', name: id, cwd: '/x', startedAt: 1, endedAt: 2, lastLine: '', log: '', ...o });
+    const body = rollUp(base({
+      background: [item('b1', { exit: 1 }), item('b2', { exit: 1, stoppedBy: 'person' }), item('b3', { kind: 'helpers', failed: true }), item('b4', { exit: 0 }), item('b5', {})] as RunningInput['background'],
+    }), NOW);
+    expect(body.background.map((b) => b.failed === true)).toEqual([true, false, true, false, false]);
+  });
 });

@@ -35,6 +35,17 @@ describe('recover and background rows', () => {
     store.close();
   });
 
+  it('an item that had failed is still failed after a restart', () => {
+    const store = openStore(':memory:');
+    const id = store.createSession({ id: 's1', cwd: '/x', engine: 'fake' }).id;
+    store.appendLog(id, { type: 'bg_started', data: { bg: 'b1', kind: 'helpers', name: 'h', cwd: '/x', log: '' } });
+    store.appendLog(id, { type: 'bg_ended', data: { bg: 'b1', secs: 1, why: 'a helper failed: x', failed: true } });
+    const past: any[] = [];
+    recover(store, past);
+    expect(past[0]).toMatchObject({ failed: true });
+    store.close();
+  });
+
   it('past gets the ended pairs, the newest 50, once each; restore keeps them out of list', () => {
     const store = openStore(':memory:');
     const id = store.createSession({ id: 's1', cwd: '/x', engine: 'fake' }).id;
