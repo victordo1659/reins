@@ -177,6 +177,12 @@ describe('the Memory page', () => {
     expect(out).not.toContain('role="tab"');
     expect(out).toContain(PAGE_LINE);
   });
+  it('the header and the folder dropdown are there before any data, with the words in a card', () => {
+    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined }));
+    expect(out).toContain('<h1>Memory</h1>');
+    expect(out).toContain('aria-label="Folder"');
+    expect(out).toMatch(/class="card memp-state"[^]*Loading memory\.\.\./);
+  });
   it('PAGE_LINE is the pinned string', () => {
     expect(PAGE_LINE).toBe('Notes the memory program keeps for this project. Reins recalls them when they are relevant.');
   });

@@ -6,6 +6,7 @@ import { LearnLine } from '../src/LearnLine.js';
 import { when } from '../../server/src/learn-words.js';
 import { LearnedList, LearningSettings } from '../src/LearnedList.js';
 import { MemoryPage } from '../src/MemoryPage.js';
+import { PageSection } from '../src/parts.js';
 import { render } from '../src/rows/note.js';
 import type { Ctx } from '../src/rows.js';
 import { SkillLine } from '../src/SkillLine.js';
@@ -71,7 +72,8 @@ describe('What Reins learned', () => {
     draw(); await settle();
     const t = draw();
     const out = words(t);
-    for (const w of ['What Reins learned', 'Why: you said "no man, pnpm"', '(undo on the Memory page)']) expect(out).toContain(w);
+    expect(flat(t).some((e) => e.type === PageSection && e.props.title === 'What Reins learned')).toBe(true);
+    for (const w of ['Why: you said "no man, pnpm"', '(undo on the Memory page)']) expect(out).toContain(w);
     const first = words(flat(t).find((e) => e.type === 'li') as never);
     expect(first).toContain('Jan 02 09:30');
     expect(first).toContain('a rule in About you: "Use pnpm."');
@@ -140,9 +142,11 @@ describe('the Learning group', () => {
     flat(draw()).filter((e) => e.type === 'input')[3]!.props.onBlur();
     expect(put).not.toHaveBeenCalled();
   });
-  it('the Memory page holds the list and the group', () => {
+  it('the Memory page holds the list; the group moved to Settings', () => {
     const t = mount(() => MemoryPage({ sessions: [], onSettings: () => undefined, onOpen: () => undefined }))();
-    expect(flat(t).map((e) => e.type)).toEqual(expect.arrayContaining([LearnedList, LearningSettings]));
+    const types = flat(t).map((e) => e.type);
+    expect(types).toContain(LearnedList);
+    expect(types).not.toContain(LearningSettings);
   });
 });
 

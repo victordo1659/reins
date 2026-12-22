@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Listed } from '@reins/server/learn-log.js';
 import { when, why } from '../../server/src/learn-words.js';
 import { get, post, put } from './api.js';
+import { Card, PageSection } from './parts.js';
 import { useSaved } from './settings/Section.js';
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -19,14 +20,13 @@ export function LearnedList() {
     await load();
   };
   return (
-    <section className="memp-learned" aria-label="What Reins learned">
-      <h3>What Reins learned</h3>
+    <PageSection title="What Reins learned">
       {problem && <p role="alert" className="bad">{problem}</p>}
       {rows?.length === 0 && <p className="hint">Nothing yet. When you correct Reins, what it learns shows here.</p>}
       {rows && rows.length > 0 && (
-        <ul className="memp-ledger">
+        <Card list>
           {rows.map((r) => (
-            <li key={r.id}>
+            <li key={r.id} className="lrow memp-change">
               <span className="memp-when">{when(r.at)}</span>
               <div>
                 <p className="memp-what">{r.what}</p>
@@ -37,9 +37,9 @@ export function LearnedList() {
                 : r.undoable && <button type="button" onClick={() => void undo(r.id)}>Undo</button>}
             </li>
           ))}
-        </ul>
+        </Card>
       )}
-    </section>
+    </PageSection>
   );
 }
 
@@ -70,7 +70,7 @@ export function LearningSettings() {
       {problem && <p role="alert" className="bad">{problem}</p>}
       {saved && <p className="hint" role="status">Saved.</p>}
       {values && (
-        <div className="memp-card">
+        <div className="card memp-card">
           <label><input type="checkbox" checked={values['learn.on']} onChange={(e) => void save('learn.on', e.target.checked)} /> Learn from my corrections</label>
           <p className="memp-learning-what">After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.</p>
           <div className="memp-learn-fields">
