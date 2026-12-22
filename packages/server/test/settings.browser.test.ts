@@ -23,8 +23,8 @@ const INDEX = path.join(APP, 'index.html');
 const skip = !fs.existsSync(INDEX) && !process.env.CI;
 const T = 240_000;
 const W = 15_000;
-const SECTION_LABELS = ['Appearance', 'Providers', 'Roles', 'Safety', 'Rules', 'Memory', 'Voice', 'Chat apps'];
-const SECTION_IDS = ['look', 'providers','roles', 'safety', 'rules', 'memory', 'voice', 'apps'];
+const SECTION_LABELS = ['Appearance', 'Providers', 'Roles', 'Safety', 'Limits', 'Rules', 'Memory', 'Voice', 'Chat apps'];
+const SECTION_IDS = ['look', 'providers','roles', 'safety', 'limits', 'rules', 'memory', 'voice', 'apps'];
 
 describe.skipIf(skip)('Settings page (W9)', () => {
   const opened: Array<() => Promise<unknown> | unknown> = [];
@@ -143,7 +143,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       if (label === 'Roles') await sec.getByRole('combobox', { name: /provider$/ }).first().waitFor();
       const s = await size(page);
       expect(s.w, `${label}: sideways scroll`).toBeLessThanOrEqual(s.cw);
-      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual((label === 'Memory' ? 3 : label === 'Safety' || label === 'Roles' ? 2 : 1) * s.ch);   // Memory grows with the memory files group and Learning; Safety and Roles scroll since the W53 type and page header
+      expect(s.h, `${label}: scrolls (${s.h} > ${s.ch})`).toBeLessThanOrEqual((label === 'Memory' ? 3 : label === 'Safety' || label === 'Roles' || label === 'Limits' ? 2 : 1) * s.ch);   // Memory grows with the memory files group and Learning; Safety and Roles scroll since the W53 type and page header; Limits has four boxes before More
     }
     await openSection(page, 'Memory');
     await page.reload();
@@ -214,16 +214,24 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await prov2.getByRole('list', { name: 'Providers' }).locator('li.prow[data-id="alpha"]').waitFor();
     // T12: Fallback and goal says "Saved." too, after a number is saved
     await unfold(prov2, 'smore');
-    const rounds = prov2.getByRole('spinbutton', { name: 'Most goal rounds' });
-    await rounds.fill('7');
-    await rounds.blur();
+    const stall = prov2.getByRole('spinbutton', { name: 'Checks with no change before a pause' });
+    await stall.fill('4');
+    await stall.blur();
     await prov2.getByText('Saved.', { exact: true }).waitFor();
     // T12: so does Learning, under Settings > Memory
     await openSection(page, 'Memory');
-    const lessons = main.getByRole('spinbutton', { name: 'Most lessons a day' });
+    const learn = main.getByRole('checkbox', { name: 'Learn from my corrections' });
+    await learn.click();
+    await main.getByRole('group', { name: 'Learning' }).getByText('Saved.', { exact: true }).waitFor();
+    // W59: the limits, one of them in the folded part
+    const limits = await openSection(page, 'Limits');
+    await unfold(limits, 'smore');
+    const lessons = limits.getByRole('spinbutton', { name: 'Lessons a day' });
+    expect(await lessons.getAttribute('placeholder')).toBe('None');
     await lessons.fill('9');
     await lessons.blur();
-    await main.getByRole('group', { name: 'Learning' }).getByText('Saved.', { exact: true }).waitFor();
+    await limits.getByText('Saved.', { exact: true }).waitFor();
+    await vi.waitFor(async () => expect((await w.api('/api/restore/settings'))['learn.dayMax']).toBe(9));
     await openSettings(page);
     // 4. Safety: the two switches, then the numbers under More
     const safety = await openSection(page, 'Safety');

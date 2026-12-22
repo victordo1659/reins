@@ -3,7 +3,7 @@
 **Let the AI code without fear.** Reins lets an AI work in a folder on your computer. You watch each step, see every change, and can put files back.
 
 - **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds, saves older than 14 days, or parallel tasks (they work on copies).
-- **Cost.** The cost is always shown. Every chat stops at a dollar limit ($2 unless you change it in Settings > Safety) and asks before it spends more; a run can have its own limit. The reply in progress finishes, so the total can go a little over.
+- **Cost.** The cost is always shown. There is no dollar limit unless you set one in Settings > Limits; a chat then stops at it and asks before it spends more. A run can have its own limit. The reply in progress finishes, so the total can go a little over.
 - **Asking.** Reins asks before it runs a shell command. The exceptions: Auto-approve is on; the commands of a playbook you trusted once; the tests of a "run several tasks" job (anything else there is refused); and the check commands of `reins --yes`.
 
 ## Install
@@ -29,7 +29,7 @@ Reins runs its own agent loop. Log in with your Claude subscription (Settings > 
 - **Blocks**: the steps as a nested list. Add from a palette, drag to move.
 - **Text**: the file itself. The other views edit this text, nothing else.
 
-The **Agents** board lists every chat and task with its state. **Notifications**: allow them and the app tells you when an AI needs you, when a job is done and when it failed (the desktop app asks for itself; in a browser a line offers it after your first message).
+The **Agents** board lists every chat and task with its state. **Several windows**: right-click a chat and pick "Open in new window". In a browser, about 5 windows work at once: each holds one connection, and a browser allows 6 to one address. **Notifications**: allow them and the app tells you when an AI needs you, when a job is done and when it failed (the desktop app asks for itself; in a browser a line offers it after your first message).
 
 **Run several tasks at once**: in the Agents board, press Run in parallel, type one task per line, press Start. Each task works on its own copy of your project and the results are merged. This needs a git project. If your folder has changes that are not saved, Reins can save them in git for you with one click, after it shows the list; it cannot make the git project, and for that or a missing git name it says what to ask the AI for. Give the run a dollar limit before you start (the form fills in $5 for all tasks together).
 
@@ -295,7 +295,7 @@ reins                          open the app
 reins "fix the failing test"   one job in this folder, in the terminal
 reins ask "<prompt>"           the same; use it for a one-word prompt or one that starts with a command word
   --yes        say yes to file edits here and to a short list of check commands; refuse the rest
-  --cap <usd>  this chat's dollar limit (default: Settings > Safety, $2)
+  --cap <usd>  this chat's dollar limit (default: Settings > Limits)
 reins history                  jobs with changes in this folder
 reins undo [<id>]              put the files of a job back (the newest by default)
 reins parallel <tasks.txt>     one task per line, each on its own copy, merged after its check
@@ -324,8 +324,9 @@ reins serve [--port <n>]       the local server, without opening a browser
 
 ## Limits
 
+- The limits you can set are on one page, Settings > Limits. An empty box means no limit.
 - Background work has no time or count limit unless you set one (`bg.maxMinutes`). A wake loop is bounded only by the chat's dollar cap.
-- A scheduled job has no dollar, time or count limit unless you set one. A cap on the job itself (the form, `--cap`, or `cap_usd` from the agent) applies to that job. Four settings are read by the scheduler and are 0, meaning none: `cron.capUsd` (a default cap for each run, and the most an agent may set), `cron.dayUsd` (all scheduled runs in a day), `cron.maxMinutes` (one run's time, not counting time spent waiting for you) and `cron.maxRunning` (runs at once). There is no page or route for these four yet; they are saved settings in the Reins database.
+- A scheduled job has no dollar, time or count limit unless you set one. A cap on the job itself (the form, `--cap`, or `cap_usd` from the agent) applies to that job. Four settings are read by the scheduler and are 0, meaning none: `cron.capUsd` (a default cap for each run, and the most an agent may set), `cron.dayUsd` (all scheduled runs in a day), `cron.maxMinutes` (one run's time, not counting time spent waiting for you) and `cron.maxRunning` (runs at once). All four are on Settings > Limits.
 - A task started from "run several tasks" runs under a budget of 20 turns and 30 minutes. A longer task stops and waits for Resume all.
 - Run several tasks at once needs a git project and a git name set up.
 - The Windows app is unsigned. There is no macOS or Linux download in this release.

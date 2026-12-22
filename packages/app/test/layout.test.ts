@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeIn, dropSide, join, LAYOUT_KEY, move, one, openIn, order, paneOf, prune, readLayout, rects, resize, split, writeLayout, type Layout } from '../src/layout.js';
+import { closeIn, dropSide, join, LAYOUT_KEY, move, one, openIn, order, paneOf, prune, readLayout, rects, resize, split, windowStore, writeLayout, type Layout } from '../src/layout.js';
 
 const mem = (init: Record<string, string> = {}) => {
   const m = { ...init };
@@ -190,5 +190,31 @@ describe('layout', () => {
       const bad = { getItem: () => null, setItem: () => { throw new Error('full'); } };
       expect(writeLayout(bad, one([], null))?.message).toBe('full');
     });
+  });
+});
+
+describe('windowStore (W59)', () => {
+  it('two windows each read back their own layout', () => {
+    const shared = mem();
+    const a = windowStore(mem(), shared, null), b = windowStore(mem(), shared, null);
+    writeLayout(a, one(['a'], 'a'));
+    writeLayout(b, one(['b'], 'b'));
+    expect(readLayout(a).panes.p1!.tabs).toEqual(['a']);
+    expect(readLayout(b).panes.p1!.tabs).toEqual(['b']);
+  });
+  it('a window of one chat starts with that chat and never writes the shared copy', () => {
+    const shared = mem();
+    writeLayout(shared, one(['a', 'b'], 'a'));
+    const w = windowStore(mem(), shared, 'c');
+    expect(readLayout(w)).toEqual(one(['c'], 'c'));
+    expect(w.getItem('reins-tabs')).toBeNull();
+    writeLayout(w, one(['c', 'd'], 'd'));
+    expect(readLayout(w).panes.p1!.tabs).toEqual(['c', 'd']);
+    expect(readLayout(shared).panes.p1!.tabs).toEqual(['a', 'b']);
+  });
+  it('a new normal window starts from the shared copy', () => {
+    const shared = mem();
+    writeLayout(windowStore(mem(), shared, null), one(['a', 'b'], 'b'));
+    expect(readLayout(windowStore(mem(), shared, null))).toEqual(one(['a', 'b'], 'b'));
   });
 });

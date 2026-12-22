@@ -13,7 +13,7 @@ describe('W40 learn words', () => {
     expect(W.skillFix('release-notes', 'SKILL.md')).toBe('a fix to the skill release-notes (SKILL.md)');
     expect(W.newSkill('skill', 'knockback')).toBe('a new skill knockback');
     expect(W.newSkill('playbook', 'ship')).toBe('a new playbook ship');
-    expect(W.dayCapLine(5)).toBe('Reins did not save more lessons today: it already made 5. Change the limit on the Memory page, under Learning.');
+    expect(W.dayCapLine(5)).toBe('Reins did not save more lessons today: it already made 5. Change the limit in Settings > Limits.');
     expect(W.DAY_LIMIT).toBe("Reins did not look for lessons in this chat: today's limit for learning is reached.");
     expect(W.NO_CHEAP).toBe('Learning is off for this chat: no cheap model found. Pick one under Models > roles (bgreview).');
     expect(W.failed(W.BAD_ANSWER)).toBe('Reins could not look for lessons in this chat: the answer was not in the expected form');

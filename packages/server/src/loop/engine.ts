@@ -22,7 +22,8 @@ import { callsOf, flattenRounds, INTERRUPTED, pairUp, resultBlock, type Call } f
 import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, fallbackWhy, resetMsOf, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
-import { readInstructions, systemPrompt } from './system.js';
+import { bodyLine, countLine, sizeLines } from './sizes.js';
+import { readInstructions, systemPrompt, type PromptParts } from './system.js';
 import { loneFile } from './shell-guard.js';
 import { checkInput, cutText, noTool, offered, shellToolName, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, NativeOpen, ToolSpec, Usage, WireEvent } from './types.js';
@@ -266,6 +267,12 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   let turnAbort: AbortController | undefined;
   let closed = false;
 
+  // REINS_SIZES=1: the first call of this chat is told on stderr (sizes.ts). `sizeBody`: its body is still to be told; `bodyChars`: how long it was.
+  let sizeNext = process.env.REINS_SIZES === '1';
+  let sizeBody = false;
+  let bodyChars = 0;
+  const tellSizes = (lines: string[]) => void process.stderr.write(`${lines.join('\n')}\n`);
+
   /**
    * Writes to the conversation file (a fresh session takes its lock with the first write). A write that fails (disk, permissions, a key the
    * redaction missed) never fails the turn: one `hook` event tells the host, and nothing more is written this session. History in memory carries
@@ -372,7 +379,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     };
     const notice = (): Reply => ({ blocks: [{ type: 'text', text: cut! }], usage: NO_USAGE, unknownUsage: true, cutOff: cut! });
     const send = h.send;
-    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { trace('request sent'); const res = await send(...a); seen.started = true; sw?.touch(); trace('first byte'); return res; }) as SendWithKey } : {};
+    const watched = send ? { send: (async (...a: Parameters<SendWithKey>) => { const body = a[2]?.body; if (sizeBody && typeof body === 'string') { sizeBody = false; bodyChars = body.length; tellSizes([bodyLine(body)]); } trace('request sent');const res = await send(...a); seen.started = true; sw?.touch(); trace('first byte'); return res; }) as SendWithKey } : {};
     try {
       const blocks: Block[] = [];
       let usage: Usage | undefined;
@@ -772,7 +779,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       }
     }
     // Once per turn, not per model call: the project's files as the file tools would read them.
-    const { system, tail } = systemPrompt({
+    const parts: PromptParts = {
       cwd,
       platform,
       tools: toolsOn ? [...offered(platform).map((t) => t.name), ...listed().map((t) => t.name)] : [],
@@ -782,7 +789,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       instructions: opts.instructions === false ? [] : readInstructions({ cwd, home: h.home, platform, fs: deps.fs, redact: red, redactAll: redAll, names: p.instructions }),
       skills: opts.skills,
       memory: opts.memory,
-    });
+    };
+    const { system, tail } = systemPrompt(parts);
 
     /**
      * `error`: the turn failed (an `error` event, which the session reads as a dead engine). `budget`: the turn stopped because a USD limit cannot
@@ -844,6 +852,12 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
           ...(native ? { native } : {}),
         };
+        const sized = sizeNext;
+        if (sized) {
+          sizeNext = false;
+          sizeBody = true;
+          tellSizes(sizeLines(parts, req));
+        }
         const reply = await callWithRetry(req, signal, usdStop, {
           repair: true,
           // A "too long" answer compacts once in the whole turn, however many calls the turn makes; a second one is the final error.
@@ -872,6 +886,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
         const spent = charge(reply.usage, reply.unknownUsage, reply.extraUsd);
         const used = sizeOf(reply.usage, lastUnknown);
+        if (sized) tellSizes([countLine(lastUnknown ? undefined : reply.usage, bodyChars)]);
         const at = report(spent, lastUnknown ? undefined : reply.usage, { ...(used !== undefined ? { used } : {}), ...(info?.context !== undefined ? { window: info.context } : {}) });
         if (reply.sources) sources.push(...reply.sources);
 

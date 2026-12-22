@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
-import { changes, isDesktop, shouldNotify } from '../src/notify.js';
+import { changes, holdFocus, isDesktop, noteTag, notifyChosen, otherFocused, shouldNotify } from '../src/notify.js';
 import { finishReplay, initial, reduceAll } from '../src/state.js';
 
 let seq = 0;
@@ -96,6 +96,66 @@ describe('isDesktop', () => {
   it('is true for an Electron user agent and false for Chrome', () => {
     expect(isDesktop('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Electron/45.0.0 Safari/537.36')).toBe(true);
     expect(isDesktop('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Safari/537.36')).toBe(false);
+  });
+});
+
+describe('otherFocused (W59)', () => {
+  // A browser's lock list, shared by the windows: `others` are the locks other windows hold.
+  const browser = (others: number) => {
+    const mine: Array<{ name: string }> = [];
+    const on: Record<string, () => void> = {};
+    vi.stubGlobal('navigator', { locks: {
+      request: (name: string, _o: unknown, f: () => Promise<void>) => { const l = { name }; mine.push(l); return f().then(() => { mine.splice(mine.indexOf(l), 1); }); },
+      query: async () => ({ held: [...mine, ...Array.from({ length: others }, () => ({ name: 'reins-focus' })), { name: 'other-lock' }] }),
+    } });
+    vi.stubGlobal('window', { addEventListener: (k: string, f: () => void) => { on[k] = f; }, removeEventListener: () => {} });
+    vi.stubGlobal('document', { hasFocus: () => true });
+    return { mine, on };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is true for another window's lock", async () => {
+    browser(1);
+    const stop = holdFocus();
+    expect(await otherFocused()).toBe(true);
+    stop();
+  });
+  it('is false for our own lock only, and the lock goes on blur and comes back on focus', async () => {
+    const b = browser(0);
+    const stop = holdFocus();
+    expect(b.mine).toHaveLength(1);
+    expect(await otherFocused()).toBe(false);
+    b.on.blur!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(b.mine).toHaveLength(0);
+    b.on.focus!();
+    b.on.focus!();
+    expect(b.mine).toHaveLength(1);
+    stop();
+  });
+  it('is false with no navigator.locks', async () => {
+    vi.stubGlobal('navigator', {});
+    holdFocus()();
+    expect(await otherFocused()).toBe(false);
+  });
+});
+
+describe('the choice and the tag (W59)', () => {
+  it('on when chosen; the desktop app is on with no choice', () => {
+    const desktop = 'x Electron/45.0.0 y';
+    expect(notifyChosen('1', 'Chrome')).toBe(true);
+    expect(notifyChosen('0', desktop)).toBe(false);
+    expect(notifyChosen(null, desktop)).toBe(true);
+    expect(notifyChosen(null, 'Chrome')).toBe(false);
+  });
+  it('an alert with no chat has a tag too, so two windows show it once', () => {
+    expect(noteTag({ sessionId: 's1', title: 'Run', body: 'Task A failed' })).toBe('s1');
+    expect(noteTag({ sessionId: '', title: 'Run', body: 'Task A failed' })).toBe('RunTask A failed');
+  });
+  it('a failed lock check counts as no other window with the focus', async () => {
+    vi.stubGlobal('navigator', { locks: { query: async () => { throw new Error('no'); } } });
+    await expect(otherFocused()).resolves.toBe(false);
+    vi.unstubAllGlobals();
   });
 });
 

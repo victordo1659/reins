@@ -239,7 +239,7 @@ describe('GET and PUT /api/restore/settings for desktop.tray', () => {
     expect((await w.api('GET', '/api/restore/settings')).json['desktop.tray']).toBe(false);
     expect(readSetting(w.store, 'desktop.tray')).toBe(false);
     expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'desktop.tray', value: 'off' } })).status).toBe(400);
-    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'cron.capUsd', value: 1 } })).status).toBe(400);   // not a Safety setting
+    expect((await w.api('PUT', '/api/restore/settings', { body: { key: 'cron.deliver', value: ['delivery-app'] } })).status).toBe(400);   // not a setting of this route
   });
 });
 

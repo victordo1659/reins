@@ -1,11 +1,11 @@
 // W12: the per-chat dollar limit in the built app against a real server. A plain chat at its limit shows the usd question; Allow goes on;
-// Settings > Safety holds the field (under More), and a saved value is read back after a reload. No network, no real key.
+// Settings > Limits holds the field, and a saved value is read back after a reload. No network, no real key.
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Locator, type Page } from 'playwright';
+import { chromium, type Page } from 'playwright';
 import { openSetting, skipWelcome } from './browser-start.js';
 import { startMods } from '../src/engines.js';
 import { startServer } from '../src/server.js';
@@ -25,13 +25,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     for (const f of opened.splice(0).reverse()) { try { await f(); } catch { /* closing */ } }
   }, T);
 
-  const unfold = async (sec: Locator, cls: string) => {
-    const d = sec.locator(`details.${cls}`);
-    if ((await d.getAttribute('open')) === null) await d.locator('summary').first().click();
-    return d;
-  };
-
-  it('a chat at its limit asks; Allow goes on; the Safety field saves and reads back', async () => {
+  it('a chat at its limit asks; Allow goes on; the Limits field saves and reads back', async () => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-chatcap-b-')));
     const dir = path.join(root, '.reins');
     fs.mkdirSync(dir, { recursive: true });
@@ -82,25 +76,26 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     expect(engine.turns).toHaveLength(2);
     await page.getByText('answered: allow $1').waitFor();
 
-    // Settings > Safety: the field is under More, shows the saved value, saves, and reads back after a reload
-    await openSetting(page, 'Safety');
+    // Settings > Limits: the box shows the saved value, saves, and reads back after a reload
+    await openSetting(page, 'Limits');
     const main = page.getByRole('main', { name: 'Settings' });
-    const safety = main.locator('section.mset[aria-label="Safety"]');
-    await safety.waitFor();
-    expect(await safety.getByRole('spinbutton').first().isVisible()).toBe(false);   // nothing numeric before More is unfolded
-    await unfold(safety, 'smore');
-    const box = safety.getByRole('spinbutton', { name: 'Stop each chat at $' });
+    const limits = main.locator('section.mset[aria-label="Limits"]');
+    const box = limits.getByRole('spinbutton', { name: 'Dollars per chat' });
     await box.waitFor();
     expect(await box.inputValue()).toBe('0.3');
-    await safety.getByText('0 means no limit. Reins asks before it spends more.').waitFor();
+    await limits.getByText('Reins asks before it spends more.').waitFor();
+    // the mouse wheel over a focused box changes nothing
+    await box.focus();
+    await box.hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(300);
+    expect(await box.inputValue()).toBe('0.3');
     await box.fill('0.75');
     await box.blur();
     await vi.waitFor(async () => expect((await api('/api/restore/settings')).chatCapUsd).toBe(0.75));
     await page.reload();
     await main.waitFor();
-    await main.locator('section.mset[aria-label="Safety"]').waitFor();
-    await unfold(main.locator('section.mset[aria-label="Safety"]'), 'smore');
-    expect(await main.getByRole('spinbutton', { name: 'Stop each chat at $' }).inputValue()).toBe('0.75');
+    await expect.poll(() => box.inputValue()).toBe('0.75');
     expect(errors).toEqual([]);
   }, T);
 });

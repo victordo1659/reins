@@ -10,7 +10,7 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, parkByHand, quitWords, readBackground, readStart, seedLogin, showAtStart, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, opensWindow, parkByHand, quitWords, readBackground, readStart, sameOrigin, seedLogin, showAtStart, stopHold, trayMenu, trayTip } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
@@ -117,26 +117,39 @@ async function check() {
   } catch { /* offline or odd answer: do nothing */ }
 }
 
+const look = () => ({ backgroundColor: '#0f0f11', title: 'Reins', autoHideMenuBar: true, icon: path.join(here, 'build', 'icon.png') });
+
+// Links to other sites go to the user's browser; a window only ever shows the local server.
+const external = (url) => /^https?:/.test(url) && !sameOrigin(url, address) && shell.openExternal(url);
+
+// What every window of Reins gets. A chat opened in a new window is made here, as a normal window that really closes.
+function guard(w) {
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (!opensWindow(url, address)) external(url);
+    else if (!smoke) {
+      const more = new BrowserWindow({ ...look(), width: 1100, height: 800, minWidth: 900, minHeight: 600 });
+      guard(more);
+      // the error's text holds the address, and the address holds the token: it is not logged
+      more.loadURL(url).catch(() => console.error('The new window did not load.'));
+    }
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    if (new URL(url).origin !== new URL(w.webContents.getURL() || url).origin) { e.preventDefault(); external(url); }
+  });
+  // Electron's default menu (hidden, accelerators live) closes the window on Ctrl+W; the page uses it to close a chat tab. Ignore the menu for that key only.
+  w.webContents.on('before-input-event', (_e, i) => { w.webContents.setIgnoreMenuShortcuts((i.control || i.meta) && !i.alt && !i.shift && i.key.toLowerCase() === 'w'); });
+}
+
 async function start() {
   const { main } = await import(pathToFileURL(path.join(here, 'stage', 'server', 'dist', 'cli.js')).href);
   app.setAppUserModelId(APP_ID);
-  win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 900, minHeight: 600, show: false,
-    backgroundColor: '#0f0f11', title: 'Reins', autoHideMenuBar: true,
-    icon: path.join(here, 'build', 'icon.png'),
-  });
+  win = new BrowserWindow({ ...look(), width: 1360, height: 860, minWidth: 900, minHeight: 600, show: false });
   win.once('ready-to-show', () => {
     if (showAtStart(process.argv)) win.show();
     if (!smoke && process.env.REINS_NO_UPDATE_CHECK !== '1') setTimeout(check, 10_000);
   });
-  // Links to other sites go to the user's browser; the window only ever shows the local server.
-  const external = (url) => /^https?:/.test(url) && shell.openExternal(url);
-  win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => {
-    if (new URL(url).origin !== new URL(win.webContents.getURL() || url).origin) { e.preventDefault(); external(url); }
-  });
-  // Electron's default menu (hidden, accelerators live) closes the window on Ctrl+W; the page uses it to close a chat tab. Ignore the menu for that key only.
-  win.webContents.on('before-input-event', (_e, i) => { win?.webContents.setIgnoreMenuShortcuts((i.control || i.meta) && !i.alt && !i.shift && i.key.toLowerCase() === 'w'); });
+  guard(win);
   if (smoke) win.webContents.once('did-finish-load', async () => {
     const ok = await win.webContents.executeJavaScript(
       `new Promise((r) => { let n = 0; const t = setInterval(() => { if (document.querySelector('#root')?.children.length || ++n > 100) { clearInterval(t); r(n <= 100); } }, 200); })`);
@@ -182,7 +195,8 @@ async function start() {
       else { quitting = true; tray?.destroy(); win?.close(); }
     });
   });
-  win.on('closed', () => { win = undefined; stop(); });
+  // The main window really closing ends Reins, so the other windows go with it.
+  win.on('closed', () => { win = undefined; for (const w of BrowserWindow.getAllWindows()) w.destroy(); stop(); });
   // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park in-process, so park.json is written
   // before the handler returns (final review B6). Before the server has opened there is neither a hook nor an address: nothing happens.
   if (!smoke) {
@@ -193,7 +207,8 @@ async function start() {
   }
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
-    open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url); }, stop: stopped,
+    // the server does not wait for this load, and its error's text holds the address with the token: it is not logged
+    open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url).catch(() => console.error('The window did not load.')); }, stop: stopped,
     onPark: (park) => { parkHook = park; },
   });
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.

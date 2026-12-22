@@ -44,9 +44,9 @@ import { ChatTabs } from './ChatTabs.js';
 import { archiveWithUndo, togglePin, type MenuItem } from './ContextMenu.js';
 import { pruneUnsent } from './unsent.js';
 import { next, nth } from './tabs.js';
-import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, writeLayout, type Layout } from './layout.js';
+import { closeIn, join as joinPanes, MAX_PANES, move as moveTo, openIn, order, paneOf, prune, readLayout, resize, split as splitAt, windowStore, writeLayout, type Layout } from './layout.js';
 import { Panes } from './Panes.js';
-import { changes, failedNotes, isDesktop, NOTIFY_KEY, shouldNotify, type Note } from './notify.js';
+import { changes, failedNotes, holdFocus, isDesktop, noteTag, NOTIFY_KEY, notifyChosen, otherFocused, shouldNotify, type Note } from './notify.js';
 import { applyTheme, readTheme, shownTheme, THEME_EVENT, type Theme } from './theme.js';
 import { rect } from './zoom.js';
 import { newEntry, readView, writeView } from './viewHash.js';
@@ -89,7 +89,11 @@ export function App() {
   }, []);
   const [selected, setSelected] = useState<string | null>(fromHash);
   // The panes and the open chats in each (reins-layout). Changed through setLayout, which keeps layoutRef current at once, so a handler never reads a stale layout.
-  const [layout, setLayoutState] = useState(() => readLayout(localStorage));
+  // Each window has its own copy (W59). Made once: `w=1` in the address marks a window opened for one chat.
+  const [store] = useState(() => windowStore(sessionStorage, localStorage, new URLSearchParams(location.hash.slice(1)).get('w') === '1' ? (fromHash() ?? '') : null));
+  const [layout, setLayoutState] = useState(() => readLayout(store));
+  const [onePane, setOnePane] = useState(false); // the window is too small for all panes
+  useEffect(() => holdFocus(), []);
   const layoutRef = useRef(layout);
   const setLayout = (f: (l: Layout) => Layout) => { const n = f(layoutRef.current); if (n !== layoutRef.current) { layoutRef.current = n; setLayoutState(n); } };
   const tabs = layout.panes[layout.focus]!.tabs; // the focused pane's open chats, in order
@@ -133,19 +137,24 @@ export function App() {
   // Notifications: opt-in, asked for on the click only. Where the browser has none, or the page is not a secure context, the bell is not drawn.
   const canNotify = typeof Notification !== 'undefined' && window.isSecureContext;
   // On when chosen; the desktop app is on by default (stored is null) once the permission is granted.
-  const [notifyOn, setNotifyOn] = useState(() => { const stored = canNotify ? localStorage.getItem(NOTIFY_KEY) : null; return canNotify && Notification.permission === 'granted' && (stored === '1' || (stored === null && isDesktop(navigator.userAgent))); });
+  const chosen = () => canNotify && Notification.permission === 'granted' && notifyChosen(localStorage.getItem(NOTIFY_KEY), navigator.userAgent);
+  const [notifyOn, setNotifyOn] = useState(chosen);
   const [offer, setOffer] = useState(false);   // the one-line ask for the browser, shown at the first send
   const offered = useRef(false);
-  const notifyRef = useRef(notifyOn);
-  notifyRef.current = notifyOn;
   const selectRef = useRef<(id: string) => void>(() => {});   // the latest select, for a click on a notification
   const showRef = useRef<(id: string) => void>(() => {});     // the latest show, for the effects that were set up once
   const tell = (notes: () => Note[]) => {
-    if (!shouldNotify({ enabled: notifyRef.current, supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
-    for (const n of notes()) {
-      const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true });
-      note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
-    }
+    // the choice is read now, not at load: another window may have changed it
+    if (!shouldNotify({ enabled: chosen(), supported: canNotify, granted: canNotify && Notification.permission === 'granted', focused: document.hasFocus() })) return;
+    const list = notes(); // read now: the caller changes the state right after
+    if (!list.length) return;
+    void otherFocused().then((other) => {
+      if (other) return; // the person looks at another window of Reins
+      for (const n of list) {
+        const note = new Notification(n.title, { body: n.body, tag: noteTag(n), silent: true });
+        note.onclick = () => { window.focus(); selectRef.current(n.sessionId); note.close(); };
+      }
+    });
   };
   // The first message the user sends in this page load, with nothing decided yet: offer the alert once (the browser only; the desktop app has it on).
   const firstSend = (prev: State, next: State) => next.replayed && Object.values(next.sessions).some((s) => { const was = prev.sessions[s.id]; return !!was && s.rows.some((r) => r.seq > was.lastSeq && r.type === 'message' && (r.data as { role?: string } | undefined)?.role === 'user'); });
@@ -292,12 +301,13 @@ export function App() {
 
   // A chat was archived, unarchived or deleted (the title bar, T9, T10), or pinned (W57, no id): read the chats again. One that the server no longer has is dropped, and the front door shows if it was open.
   useEffect(() => {
-    const on = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
+    const on = () => {
       get<{ sessions: SessionView[] }>('/api/state').then((r) => {
         const gone = Object.keys(stRef.current.sessions).filter((x) => !r.sessions.some((v) => v.id === x));
         commit(dropSessions(loadSessions(stRef.current, r.sessions), gone));
-        if (gone.includes(id) && view.current.selected === id) {
+        // Asked of the open chat, not of `id` (W59): the `chats` event, which has no id, may be read first.
+        const id = view.current.selected;
+        if (id && gone.includes(id)) {
           // its tab goes; the focused pane shows its next chat, or the front door when none is left
           const l = layoutRef.current;
           const p = paneOf(l, id);
@@ -559,7 +569,7 @@ export function App() {
   useEffect(() => { if (ready) pruneUnsent(Object.keys(stRef.current.sessions)); }, [ready]); // text of chats the server no longer has
   const saidLayout = useRef(false);
   useEffect(() => {
-    const e = writeLayout(localStorage, layout);
+    const e = writeLayout(store, layout);
     if (e && !saidLayout.current) { saidLayout.current = true; say(`Could not keep the panes: ${e.message}`); }
   }, [layout]);
   const tabsRef = useRef(tabs);
@@ -710,8 +720,8 @@ export function App() {
   const chatShown = !settings && !front && (side === 'sessions' || side === 'playbooks' || side === 'files');
   // Changes or a file over the chat hide its question card and run line: the focused chat is not on screen then.
   const covered = tab === 'chat' && (changed !== null || file !== null);
-  // the chats on screen: the one in front in each pane. The Inbox badge counts the others.
-  const onScreen = new Set(chatShown && sess ? order(layout).flatMap((p) => (p !== layout.focus ? [layout.panes[p]!.active] : covered ? [] : [sess.id])) : []);
+  // the chats on screen: the one in front in each pane (in a small window, the focused pane only). The Inbox badge counts the others.
+  const onScreen = new Set(chatShown && sess ? order(layout).flatMap((p) => (p !== layout.focus ? (onePane ? [] : [layout.panes[p]!.active]) : covered ? [] : [sess.id])) : []);
   const needs = Object.values(st.sessions).filter((s) => !s.archived && !onScreen.has(s.id) && stateOf(s) === 'need').length + (queueAsk ? 1 : 0);
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
@@ -771,7 +781,7 @@ export function App() {
       ) : sess ? withCard(
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
-          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} dragRef={dragRef}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} onOne={setOnePane} dragRef={dragRef}
           render={(p, n, drag) => {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;

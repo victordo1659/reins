@@ -166,7 +166,7 @@ const MAX_BODY = 1024 * 1024;
 const STOPPED_BEFORE = 'Stopped before the tasks started.';
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -364,8 +364,8 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
   // W42: Close archives. The engine stops as before; the chat is hidden under Archived until a message or Unarchive.
-  close: async (s, _b, { store }) => { await s.close(); store.setArchived(s.id, Date.now()); return ok(); },
-  unarchive: (s, _b, { store }) => { store.setArchived(s.id, null); return ok(); },
+  close: async (s, _b, { store, pinsChanged }) => { await s.close(); store.setArchived(s.id, Date.now()); pinsChanged(); return ok(); },
+  unarchive: (s, _b, { store, pinsChanged }) => { store.setArchived(s.id, null); pinsChanged(); return ok(); },
   // W57: a second Pin (another window was first) keeps the chat's place in the list.
   pin: (s, _b, { store, pinsChanged }) => { store.setPinned(s.id, store.getSession(s.id)?.pinnedAt ?? Date.now()); pinsChanged(); return ok(); },
   unpin: (s, _b, { store, pinsChanged }) => { store.setPinned(s.id, null); pinsChanged(); return ok(); },
@@ -2143,6 +2143,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
       sessions.delete(s.id);
       calls.drop(s.id);
+      for (const f of pinSubs) f();   // W59: the other windows drop it too
       return ok({ ok: true });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);

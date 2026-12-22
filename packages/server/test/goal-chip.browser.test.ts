@@ -116,7 +116,8 @@ describe.skipIf(skip)('goal chip, rows and settings (W34 U1)', () => {
     await stall.fill('5');
     await stall.blur();
     await vi.waitFor(() => expect(saved['goal.stall']).toBe(5));
-    const rounds = box.getByRole('spinbutton', { name: 'Most goal rounds' });
+    await openSetting(page, 'Limits');
+    const rounds = page.getByRole('spinbutton', { name: 'Goal rounds' });
     await rounds.fill('7');
     await rounds.blur();
     await vi.waitFor(() => expect(saved['goal.rounds']).toBe(7));

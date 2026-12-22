@@ -34,6 +34,11 @@ describe('waveLines for the fix loop', () => {
   it('says redirected when no tries are spent', () => {
     expect(line({ fix: { 'Task A': { tries: 0, redirects: 1, limit, state: 'fixing' } } })).toBe('Task A: redirected (1 of 2)');
   });
+  it('leaves out "of N" when there is no limit', () => {
+    const none = { tries: null, redirects: null };
+    expect(line({ fix: { 'Task A': { tries: 1, redirects: 0, limit: none, state: 'fixing' } } })).toBe('Task A: fixing (try 1)');
+    expect(line({ fix: { 'Task A': { tries: 0, redirects: 1, limit: none, state: 'fixing' } } })).toBe('Task A: redirected (1)');
+  });
   it('says redirecting while the planner works', () => {
     expect(line({ fix: { 'Task A': { tries: 2, redirects: 0, limit, state: 'planning' } } })).toBe('Task A: redirecting');
   });
