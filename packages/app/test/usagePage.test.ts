@@ -18,7 +18,7 @@ const report = (o: Partial<UsageReport> = {}): UsageReport => ({
   from: '2026-12-16', to: '2026-12-22',
   days: [{ ...sums({ input: 20_000_000 }), day: '2026-12-20', model: 'a', label: 'Model A' }, { ...sums({ input: 3000, cost: 0, noCost: 1 }), day: '2026-12-21', model: 'b', label: 'Model B' }],
   who: [{ ...sums(), who: 'chat', label: 'Your chats' }, { ...sums({ calls: 0, input: 0, cost: 0 }), who: 'learn', label: 'Learning' }],
-  chats: [{ ...sums(), chat: 'c1', cwd: '/w' }, { ...sums(), chat: 'gone', cwd: '/w' }, { ...sums(), chat: null, cwd: null, who: 'step' }, { ...sums(), chat: null, cwd: null, who: 'other' }],
+  chats: [{ ...sums(), chat: 'c1' }, { ...sums(), chat: 'gone' }, { ...sums(), chat: null, who: 'step' }, { ...sums(), chat: null, who: 'other' }],
   chatCount: 2, unsure: 0, unread: 0, ...o,
 });
 const chats = { c1: { id: 'c1', rows: [], explicitTitle: 'Fix the shop' } as unknown as Sess };
@@ -76,7 +76,11 @@ describe('the words of each state', () => {
 describe('the numbers', () => {
   const h = draw({ days: 7, report: report() });
   it('totals, who, models and the note about prices', () => {
-    for (const w of ['At least $1.0000', 'Cost is what the tokens would cost at API prices. With a subscription you do not pay this amount.', 'Your chats', 'Learning', 'Model A', 'Model B', 'Not known', '1 call has no known price']) expect(h).toContain(w);
+    for (const w of ['At least $1.00', 'Cost is what the tokens would cost at API prices. With a subscription you do not pay this amount.', 'Your chats', 'Model A', 'Model B', 'Not known', '1 call has no known price']) expect(h).toContain(w);
+  });
+  it('who used it leaves out a row with no calls', () => {
+    expect(h).toContain('>Your chats</td>');
+    expect(h).not.toContain('Learning');
   });
   it('the graph is an image with a summary, and every number of it is in its table', () => {
     expect(h).toMatch(/role="img" aria-label="Tokens per day, last 7 days\. [^"]*20M/);

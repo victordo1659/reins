@@ -43,8 +43,7 @@ export function report(
     add(who.get(s.who) ?? who.get('other')!, s);
     if (s.chat !== null) chatIds.add(s.chat);
     // Calls with no chat have one row for each `who`, so the page can say where they came from.
-    const row = into(perChat, JSON.stringify([s.chat, s.chat === null ? s.who : null]), () => ({ chat: s.chat, cwd: null, ...(s.chat === null ? { who: s.who } : {}), ...zero() }), s);
-    if (s.chat !== null) row.cwd ??= s.cwd;
+    into(perChat, JSON.stringify([s.chat, s.chat === null ? s.who : null]), () => ({ chat: s.chat, ...(s.chat === null ? { who: s.who } : {}), ...zero() }), s);
   }
   return {
     from, to, unsure, chatCount: chatIds.size,

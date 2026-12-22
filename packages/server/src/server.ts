@@ -674,7 +674,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (c.chat !== undefined && sessions.get(c.chat)?.status() !== 'idle') calls.call(c);
     const man = mods.registry.get<LoadedMod>('provider', c.provider)?.manifest as ProviderManifest | undefined;
     // The catalog's own file age holds this to once an hour.
-    if (catalog && man && unknownModel(man, c.model, man.catalog ? catalog.models(man.catalog) : [])) void catalog.refresh(3_600_000);
+    if (catalog && man?.catalog && unknownModel(man, c.model, catalog.models(man.catalog))) void catalog.refresh(3_600_000);
   };
   let backfill: ReturnType<typeof startBackfill> | undefined = undefined;   // set once the server listens; `close` may run before
   // W33 D3: the background registry. Its rows go in the chat like a note; an item that ends wakes its chat (below).

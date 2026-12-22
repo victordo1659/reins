@@ -225,7 +225,7 @@ export async function bootLoop(turns: LoopTurn[] = [], o: LoopBootOptions = {}) 
   const srv = await startServer({
     store, dir, mods, env,
     probe: o.probe ?? (async () => { probes++; return PROBE; }), // a real probe would spend a queued reply
-    makeEngine: makeEngineFrom(mods, host, (id, origin) => store.hasConsent(id, origin)),
+    makeEngine: makeEngineFrom(mods, host, (id, origin) => store.hasConsent(id, origin), undefined, o.catalog ? (key) => o.catalog!.models(key) : undefined),
     ...(o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {}),
     ...(o.catalog ? { catalog: o.catalog } : {}),
     ...(o.redactor ? { redactor: o.redactor } : {}),

@@ -169,8 +169,10 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
     };
 
     const rowsOf = async ({ conv, file, mtime }: Todo): Promise<CallRow[] | undefined> => {
-      const lines = await read(file);
-      if (!lines || stopped) return undefined;
+      const all = await read(file);
+      if (!all || stopped) return undefined;
+      // A file read before has its lines with no time in the table already (they were written before the calls carried one).
+      const lines = store.usageFile(conv) === undefined ? all : all.filter((l) => l.at !== undefined);
       const own = byConv.get(conv);
       let chat = own;
       let who: Who = own ? ownWho(own) : 'other';
@@ -220,7 +222,7 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
         }
       }
       const dated = lines.flatMap((l) => { const at = l.at ?? times.get(l); return at === undefined ? [] : [{ n: l.n, at }]; });
-      const provider = lines.find((l) => l.provider)?.provider ?? chat?.engine ?? 'unknown';
+      const provider = all.find((l) => l.provider)?.provider ?? chat?.engine ?? 'unknown';
       return lines.map((l): CallRow => {
         const { n, at: ownAt, tools: _tools, text: _text, ...figures } = l;
         const found = ownAt ?? times.get(l);
@@ -231,7 +233,7 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
           at: near ?? mtime,
           sure: ownAt !== undefined || (found !== undefined && sure),
           who,
-          ...(chat ? { chat: chat.id, cwd: chat.cwd } : {}),
+          ...(chat ? { chat: chat.id } : {}),
         };
       });
     };
@@ -253,7 +255,12 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
     }
   };
 
-  const finished = run().catch((e: unknown) => log(`Usage: could not count older chats (${(e as { code?: string }).code ?? 'error'}).`));
+  const finished = run().catch((e: unknown) => {
+    // The page asks again while files are left, so the count has to end.
+    unread += total - done;
+    done = total;
+    log(`Usage: could not count older chats (${(e as { code?: string }).code ?? 'error'}).`);
+  });
   return {
     progress: () => ({ done, total, unread }),
     stop: () => { stopped = true; },

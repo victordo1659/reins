@@ -571,9 +571,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let openedFor: string | undefined;
   // The same for the generation of its manifest: a change of the settings on the same address retires it as well.
   let openedGen: string | undefined;
+  // W55: an engine keeps the prices it was made with, so one made before its price arrived is retired too.
+  let openedPriced: boolean | undefined;
   /** W55: the `onCall` of one engine of this chat. `sized`: its size is the chat's own; any other engine's size is left out. */
   const callsOf = (who: () => Who, joins: boolean, sized = false): Pick<Parameters<MakeEngine>[0], 'onCall'> => (deps.onCall ? {
-    onCall: ({ used, window, ...c }) => deps.onCall!({ ...c, ...(sized ? { ...(used !== undefined ? { used } : {}), ...(window !== undefined ? { window } : {}) } : {}), chat: id, cwd, who: who(), joins }),
+    onCall: ({ used, window, ...c }) => deps.onCall!({ ...c, ...(sized ? { ...(used !== undefined ? { used } : {}), ...(window !== undefined ? { window } : {}) } : {}), chat: id, who: who(), joins }),
   } : {});
   /** Read as each call is made: a chat made by a schedule (the test the app uses, Rail.tsx). */
   const ownWho = (): Who => (store.getSession(id)?.title?.startsWith('Scheduled: ') ? 'scheduled' : 'chat');
@@ -582,6 +584,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cur = store.getSession(id)!; // the model can change after the session was opened
     openedFor = deps.origin?.(cur.engine);
     openedGen = deps.generation?.(cur.engine);
+    openedPriced = deps.priced?.(cur.engine, cur.model ?? undefined);
     return (engine = deps.makeEngine({
       provider: cur.engine,
       ...(cur.model ? { model: cur.model } : {}),
@@ -1052,8 +1055,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** Retires an engine that was made for another address than the provider has now; the next use opens a new one, which asks first. */
   function dropIfStale() {
     if (!engine || opening) return;
-    const provider = store.getSession(id)!.engine;
-    if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen)) dropEngine();
+    const { engine: provider, model } = store.getSession(id)!;
+    if ((deps.origin && deps.origin(provider) !== openedFor) || (deps.generation && deps.generation(provider) !== openedGen) || deps.priced?.(provider, model ?? undefined) !== openedPriced) dropEngine();
     // W38: a rules file made, edited or deleted since the last open goes into the next open's system prompt.
     if (!live || !deps.projectRules) return;
     const now = deps.projectRules(cwd, 'chat');
@@ -1295,7 +1298,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let attach: Skill[] = [];
 
   /** Compresses first when the known context is at or over autoCompressAt of the window; the reply's cost then includes the compaction's. */
-  // ponytail: the window is the stream's (the usage row's); a model whose window is only in the catalog never auto-compresses; the compaction's cost is added to the reply it preceded.
+  // ponytail: the window is the stream's (the usage row's); the compaction's cost is added to the reply it preceded.
   async function turnWithAutoCompress(text: string, media?: Media[]): Promise<TurnResult> {
     beforeTurn();
     try {

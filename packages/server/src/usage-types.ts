@@ -8,15 +8,15 @@ export interface UsageCall {
 }
 export type Who = 'chat' | 'scheduled' | 'helper' | 'step' | 'review' | 'learn' | 'other';
 /** What a chat adds. `joins`: the cost will be in this turn's `turn_ended`. */
-export interface ChatCall extends UsageCall { chat?: string; cwd?: string; who: Who; joins: boolean }
-export interface CallRow extends Omit<UsageCall, 'used' | 'window'> { chat?: string; cwd?: string; who: Who; sure: boolean }
+export interface ChatCall extends UsageCall { chat?: string; who: Who; joins: boolean }
+export interface CallRow extends Omit<UsageCall, 'used' | 'window'> { chat?: string; who: Who; sure: boolean }
 
 export interface Sums { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; noTokens: number; noCost: number }
 export interface UsageReport {
   from: string; to: string;                               // local days, YYYY-MM-DD, both counted
   days: Array<Sums & { day: string; model: string; label: string }>;
-  who: Array<Sums & { who: Who; label: string }>;         // always all of them, whatever the filter
-  chats: Array<Sums & { chat: string | null; cwd: string | null; who?: Who }>;   // top 10; `who` on rows with no chat, grouped by it
+  who: Array<Sums & { who: Who; label: string }>;         // always all of them
+  chats: Array<Sums & { chat: string | null; who?: Who }>;// top 10; `who` on rows with no chat, grouped by it
   chatCount: number; unsure: number;
   filling?: { done: number; total: number }; unread: number;           // files still to read; files that could not be read
   catalogAt?: number;                                                  // when the price list was last written

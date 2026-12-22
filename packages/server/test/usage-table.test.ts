@@ -26,7 +26,7 @@ afterEach(() => {
 const at = (month: number, day: number, h = 12, min = 0) => new Date(2026, month - 1, day, h, min).getTime();
 let n = 0;
 const call = (over: Partial<CallRow> = {}): CallRow => ({
-  id: `c:${++n}`, at: at(12, 22), provider: 'p', model: 'm', who: 'chat', chat: 'a', cwd: 'C:\\p', sure: true,
+  id: `c:${++n}`, at: at(12, 22), provider: 'p', model: 'm', who: 'chat', chat: 'a', sure: true,
   input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cost: 1, ...over,
 });
 const ask = (s: ReturnType<typeof openStore>, days = 7, now = at(12, 22, 18)) => report(s, { days, now, labelOf: (m) => m.toUpperCase() });
@@ -87,11 +87,11 @@ describe('usage table', () => {
   it('keeps the top 10 chats by cost then tokens, and groups calls with no chat by who', () => {
     const s = open();
     s.addCalls([
-      ...Array.from({ length: 12 }, (_, i) => call({ chat: `k${i}`, cwd: `C:\\${i}`, cost: i + 1 })),
-      call({ chat: 'k11', cwd: 'C:\\11', who: 'helper', cost: 1, at: at(12, 21) }),
-      call({ chat: undefined, cwd: undefined, who: 'step', cost: 100 }),
-      call({ chat: undefined, cwd: 'C:\\x', who: 'step', cost: 100 }),
-      call({ chat: undefined, cwd: undefined, who: 'other', cost: 50 }),
+      ...Array.from({ length: 12 }, (_, i) => call({ chat: `k${i}`, cost: i + 1 })),
+      call({ chat: 'k11', who: 'helper', cost: 1, at: at(12, 21) }),
+      call({ chat: undefined, who: 'step', cost: 100 }),
+      call({ chat: undefined, who: 'step', cost: 100 }),
+      call({ chat: undefined, who: 'other', cost: 50 }),
       call({ chat: 'big', cost: 12.5, input: 1 }),
       call({ chat: 'bigger', cost: 12.5, input: 1000 }),
     ]);
@@ -100,7 +100,8 @@ describe('usage table', () => {
       [null, 'step', 200], [null, 'other', 50], ['k11', undefined, 13], ['bigger', undefined, 12.5], ['big', undefined, 12.5],
       ['k10', undefined, 11], ['k9', undefined, 10], ['k8', undefined, 9], ['k7', undefined, 8], ['k6', undefined, 7],
     ]);
-    expect([r.chats[0].cwd, r.chats[2].cwd, r.chats[2].calls]).toEqual([null, 'C:\\11', 2]);
+    expect(r.chats[2].calls).toBe(2);
+    expect(r.chats.some((c) => 'cwd' in c)).toBe(false);
     expect(r.chatCount).toBe(14);
   });
 
@@ -159,10 +160,10 @@ describe('usage table', () => {
     open(file);
     const db = new DatabaseSync(file);
     const cols = (t: string) => (db.prepare(`pragma table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols('usage_calls')).toEqual(['id', 'at', 'day', 'chat', 'cwd', 'who', 'provider', 'model', 'input', 'output', 'cache_read', 'cache_write', 'cost', 'sure']);
+    expect(cols('usage_calls')).toEqual(['id', 'at', 'day', 'chat', 'who','provider', 'model', 'input', 'output', 'cache_read', 'cache_write', 'cost', 'sure']);
     expect(cols('usage_files')).toEqual(['conv', 'size']);
     expect((db.prepare('pragma index_info(usage_calls_read)').all() as Array<{ name: string }>).map((c) => c.name))
-      .toEqual(['day', 'model', 'who', 'chat', 'cwd', 'input', 'output', 'cache_read', 'cache_write', 'cost']);
+      .toEqual(['day', 'model', 'who', 'chat', 'input','output', 'cache_read', 'cache_write', 'cost']);
     db.close();
   });
 });
@@ -172,14 +173,14 @@ describe('usage table behind the redactor', () => {
   const hide = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v).replaceAll(KEY, '[key]')));
   const redactor = (known: () => boolean) => ({ has: (t: string) => known() && t.includes(KEY), redactJson: <T>(v: T) => (known() ? hide(v) : v) });
 
-  it('saves a folder with a key as null, hides it in a model name, and drops a row whose id or chat holds one', () => {
+  it('hides a key in a model name, and drops a row whose id or chat holds one', () => {
     const raw = open();
     const s = redactingStore(raw, redactor(() => true));
     expect(s.addCalls([
-      call({ cwd: `C:\\${KEY}`, model: `m-${KEY}` }), call({ id: `${KEY}:1` }), call({ chat: KEY }),
+      call({ model: `m-${KEY}` }), call({ id: `${KEY}:1` }), call({ chat: KEY }),
     ])).toBe(true);
     const r = ask(raw);
-    expect(r.chats.map((c) => [c.chat, c.cwd, c.calls])).toEqual([['a', null, 1]]);
+    expect(r.chats.map((c) => [c.chat, c.calls])).toEqual([['a', 1]]);
     expect(r.days.map((d) => d.model)).toEqual(['m-[key]']);
   });
 
@@ -187,7 +188,7 @@ describe('usage table behind the redactor', () => {
     const raw = open();
     let known = false;
     const s = redactingStore(raw, redactor(() => known));
-    s.addCalls([call({ cwd: `C:\\${KEY}`, model: KEY })]);
+    s.addCalls([call({ model: KEY })]);
     known = true;
     expect(JSON.stringify(ask(s))).not.toContain(KEY);
     expect(() => s.putUsageFile(KEY, 1)).toThrow();
