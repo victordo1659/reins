@@ -124,6 +124,7 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     await box.press('Enter');
     await page.getByText('It is green.').waitFor();
     await idle();
+    await page.getByRole('button', { name: /^Worked for / }).first().click();   // W53: a finished turn folds its work
     const tool = page.locator('details.tool').first();
     await tool.locator('summary').click();
     await tool.locator('img.mimg').waitFor();

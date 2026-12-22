@@ -58,6 +58,7 @@ describe.skipIf(skip)('chatgpt-sub in the browser', () => {
     await box.fill('What does note.txt say?');
     await box.press('Enter');
     await page.locator('.msg.agent', { hasText: 'It says 42.' }).waitFor();
+    await page.getByRole('button', { name: /^Worked for / }).first().click();   // W53: a finished turn folds its work
     await page.locator('details.tool').first().waitFor();
     await page.locator('.statusbar [data-status="idle"]').waitFor();
     // two replies at $2 in and $10 out per million: 2 x (10,000 x 2 + 1,000 x 10) / 1e6 = $0.06

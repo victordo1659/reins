@@ -96,7 +96,7 @@ for (const n of counts.length ? counts : [50, 200]) {
   console.log(JSON.stringify({ state: 'collapsed', turns: n, rows, nodes, mountMs, heapMB: +(m1.JSHeapUsedSize / 1048576).toFixed(1), ...collapsed }));
   // worst case: every knot toggle pressed open and every <details> (tool runs, outputs) open
   const t2 = Date.now();
-  for (let k = 0; k < 6; k++) await page.evaluate(() => { document.querySelectorAll('.sx-kbtn[aria-expanded="false"]').forEach((b) => b.click()); document.querySelectorAll('details:not([open])').forEach((d) => { d.open = true; }); });
+  for (let k = 0; k < 6; k++) await page.evaluate(() => { document.querySelectorAll('.sx-kbtn[aria-expanded="false"], .sx-worked button[aria-expanded="false"]').forEach((b) => b.click()); document.querySelectorAll('details:not([open])').forEach((d) => { d.open = true; }); });
   await page.waitForTimeout(1500);
   const expandMs = Date.now() - t2;
   const m3 = await metrics();

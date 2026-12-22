@@ -252,24 +252,28 @@ export function Chat({ sess, autoApprove = false, providers, takeRefill, tab, on
     setAsked(0);
   }, [asked, tab]);
 
-  // A search hit: its knot opens, then on the next frame the row comes to the middle, takes the focus and shows the outline for 2 s.
+  // A search hit: its knot or folded turn opens; once that is drawn, on the next frame the row comes to the middle, takes the focus and shows the outline for 2 s.
+  const [hit, setHit] = useState<{ seq: number }>(); // set with `open`, so its effect runs with the row already in the page
   useEffect(() => {
     if (!jump || tab !== 'chat') return;
     const k = knotOf(f, jump.seq);
     if (k) setOpen((o) => ({ ...o, [k.key]: true }));
+    setHit({ seq: jump.seq });
+  }, [jump?.n, tab]);
+  useEffect(() => {
+    if (!hit) return;
     let off: ReturnType<typeof setTimeout> | undefined;
     let el: HTMLElement | null | undefined;
     const frame = requestAnimationFrame(() => {
-      el = log.current?.querySelector<HTMLElement>(`[data-seq="${jump.seq}"]`);
-      if (!el) return;
-      el.scrollIntoView({ block: 'center' });
+      el = log.current?.querySelector<HTMLElement>(`[data-seq="${hit.seq}"]`);
+      if (!el) return;      el.scrollIntoView({ block: 'center' });
       el.tabIndex = -1;
       el.focus({ preventScroll: true });
       el.classList.add('sx-hit');
       off = setTimeout(() => el?.classList.remove('sx-hit'), 2000);
     });
     return () => { cancelAnimationFrame(frame); clearTimeout(off); };
-  }, [jump?.n, tab]);
+  }, [hit]);
 
   const lastTop = useRef(0);
   useLayoutEffect(() => {

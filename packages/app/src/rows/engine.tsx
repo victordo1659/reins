@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { EngineEvent, Media } from '@reins/core';
+import type { EngineEvent } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
 import { Icon, type IconName } from '../icons.js';
@@ -7,6 +7,7 @@ import { Horse } from '../Horse.js';
 import { CopyButton } from '../copy.js';
 import { Md } from '../Md.js';
 import { STATE_OF } from '../feed.js';
+import { shortWords, splitMedia } from '../feedGroups.js';
 import { answerWords } from '../questions.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
@@ -25,13 +26,6 @@ const TOOL_ICON: Record<string, IconName> = { Grep: 'search', Glob: 'search', re
 const toolIcon = (tool: string): IconName => TOOL_ICON[tool] ?? TOOL_ICON[STATE_OF[tool] ?? ''] ?? 'gear';
 
 // ponytail: tool timing is the gap between the call row and its result row, as logged; a result after its turn ended loses its call (state.ts:72-74).
-/** A shown call's media (and every sound) sit outside the closed bead; the rest stays inside. */
-export const splitMedia = (call?: { media?: Media[]; show?: true }) => {
-  const all = call?.media ?? [];
-  const shown = (m: Media) => call?.show === true || m.kind === 'audio';
-  return { out: all.filter(shown), inside: all.filter((m) => !shown(m)) };
-};
-
 function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const [seen, setSeen] = useState(false);
   const call = ctx.sess.calls[row.seq];
@@ -41,9 +35,11 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const secs = `${((call?.ms ?? 0) / 1000).toFixed(1)} s`;
   const mark = ctx.asked?.get(row.seq);
   const line = typeof e.plain === 'string' ? e.plain : `${e.tool} ${summary(e.input)}`;
+  // the row alone is short; the server's full words stay in the title (and on the question card)
+  const words = typeof e.plain === 'string' ? shortWords(e.tool, e.input, ctx.sess.cwd) ?? e.plain.replace(/^Use the tool /, '') : undefined;
   return (
     <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} data-state={state} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool)} />{typeof e.plain === 'string' ? <span className="sx-plain" title={line}>{e.plain}</span> : <span className="arg" title={line}><b>{e.tool}</b> {summary(e.input)}</span>}
+      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool)} />{words !== undefined ? <span className="sx-plain" title={line}>{words}</span> : <span className="arg" title={line}><b>{e.tool}</b> {summary(e.input)}</span>}
         {mark !== undefined && <span className="sx-asked">{answerWords(mark)}</span>}<span className="sx-took">
           {state === 'blocked' ? '✗ blocked' : state === 'failed' ? <><span className="sx-tick">✗</span> failed · {secs}</> : state === 'stopped' ? <>stopped · {secs}</> : state === 'done' ? <><span className="sx-tick">✓</span> {secs}</>
             : state === 'running' ? <span className="sx-spin" role="img" aria-label="running" /> : null}
@@ -81,7 +77,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
   const open = mine ?? live;
   return (
     <details className="row think" open={open} onToggle={(ev) => { if (ev.currentTarget.open !== open) setMine(ev.currentTarget.open); }}>
-      <summary title={typeof e.tokens === 'number' ? `about ${e.tokens.toLocaleString('en-US')} tokens` : undefined}>How the AI reasoned</summary>
+      <summary title={typeof e.tokens === 'number' ? `about ${e.tokens.toLocaleString('en-US')} tokens` : undefined}>Reasoning</summary>
       <div className="reasoning"><Md text={e.text} /></div>
     </details>
   );

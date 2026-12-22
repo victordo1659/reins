@@ -232,7 +232,8 @@ describe('feed: strands and knots', () => {
     expect(k2.asking).toBe(false);
     expect(isOpen(k2, false)).toBe(false);
     expect(isOpen(knots(lone(answered))[0]!, undefined)).toBe(false);
-    expect(isOpen(knot({ type: 'turn', state: 'done' }), false)).toBe(true);
+    expect(isOpen(knot({ type: 'turn', state: 'done' }), false)).toBe(false);   // a finished turn folds its work
+    expect(isOpen(knot({ type: 'turn', state: 'stopped' }), false)).toBe(true);
     expect(isOpen(knot({ state: 'failed' }), undefined)).toBe(true);
     expect(isOpen(knot({ state: 'done' }), true)).toBe(true);
   });
