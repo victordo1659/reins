@@ -107,9 +107,9 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
 
-    // 6. pair: with a chat in the list the Agents view has its sidebar again
+    // 6. pair: with a chat in the list Agents is its page again, not the front door
     await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
-    await page.getByRole('complementary', { name: 'Agents' }).waitFor();
+    await page.getByRole('main', { name: 'Agents' }).waitFor();
 
     // the front door and the first chat made no console error and no 4xx answer, except the browser's note on the refused path of step 2 (none: it never left the page)
     expect(bad).toEqual([]);

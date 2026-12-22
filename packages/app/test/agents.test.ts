@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { LogRow } from '@reins/server/store.js';
+import { Agents } from '../src/AgentBoard.js';
+import type { AgentFilter } from '../src/agents.js';
 import { initial, reduceAll, type State } from '../src/state.js';
 import { registerView } from '../src/canvasKinds.js';
 import type { ParallelView } from '../src/parallel.js';
@@ -189,6 +193,34 @@ describe('filters', () => {
   });
   it('the counts the sidebar shows count agents, not subagents', () => {
     expect(agentCounts(rows)).toEqual({ all: 4, need: 1, running: 1, over: 2 });
+  });
+});
+
+describe('the Agents page (W53)', () => {
+  seq = 0;
+  const st = state([created('a', '/w/one'), plain('a', 'status', { status: 'waiting' }), plain('a', 'question', { id: 'q', kind: 'gate', prompt: 'p' }), created('t1', '/w/two')]);
+  const runs: ParallelView[] = [{ id: 'p1', title: 'Migrate', createdAt: 1, tasks: [{ name: 'x', sessionId: 't1' }] }];
+  const page = (filter: AgentFilter) => renderToStaticMarkup(createElement(Agents, {
+    st, rows: agentRows(st, runs, {}), runs, filter, onFilter: () => {}, tabs: { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }], value: 'agents', onPick: () => {} },
+    panel: null, onPanel: () => {}, onChat: () => {}, onError: () => {},
+  }));
+  const tiles = (html: string) => [...html.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*><span class="n">([^<]*)<\/span><span class="l">([^<]*)<\/span>/g)].map((m) => [m[3], m[2], m[1]]);
+
+  it('the number tiles are buttons with aria-pressed, one pressed for the filter; there is no side list', () => {
+    expect(tiles(page({ show: 'need' }))).toEqual([['All agents', '2', 'false'], ['Needs you', '1', 'true'], ['Running', '0', 'false'], ['Done', '1', 'false']]);
+    expect(page({ show: 'all' })).not.toContain('<aside');
+    expect(page({ show: 'need' }).match(/class="ag need"/g)).toHaveLength(1);
+    expect(page({ show: 'need' })).not.toContain('class="ag over"');
+  });
+  it('one filter at a time: a picked project or run presses no tile; Forget run only with a run picked', () => {
+    const project = page({ cwd: '/w/one' });
+    expect(tiles(project).filter((t) => t[2] === 'true')).toEqual([]);
+    expect(project).toContain('data-value="/w/one"');
+    expect(project).not.toContain('Forget run');
+    const run = page({ group: 'p1' });
+    expect(run).toContain('data-value="p1"');
+    expect(run).toContain('Forget run');
+    expect(page({ show: 'need' })).not.toContain('data-value="/w/one"');
   });
 });
 
