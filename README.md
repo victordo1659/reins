@@ -105,10 +105,30 @@ The `browser` tool (loadable on request) drives a real browser: open a page, rea
 The `computer` tool lets the agent see and use your screen: a screenshot of a window or the whole screen, the list of windows and controls, click, drag, move, scroll, type and keys. Windows only for now; elsewhere it says so.
 
 - Every acting call asks, and the card shows a screenshot with the click ringed. If the window changed after the card, the call is refused and the agent takes a new screenshot.
-- Only one chat uses it at a time. While it does, a frame and a banner show on every screen (`computer.overlay` false turns them off; they are not in the model's screenshots).
+- Only one chat uses it at a time. A cursor shows where Reins clicks (`computer.cursor` false turns it off).
 - Esc stops it. Esc ends the running action and the chat's turn, and the agent cannot act again until you write a new message (a wake does not count). If Esc does not reach Reins, the tray icon has a Stop item while the computer is held. Use it when an administrator window or the UAC prompt has focus: Windows does not let a normal program send input to those windows (UIPI), so Reins refuses the call and says so. Run Reins as administrator to act on them.
 - Typing is one character at a time (about 40 seconds for 1,000 characters). `computer.maxWidth` (1366) is the widest screenshot sent.
 - The first call takes about 3 seconds while the helper starts.
+
+### Cua Driver (optional)
+
+A mod puts another `computer` tool in place of the one above. It runs on [Cua Driver](https://github.com/trycua/cua) 0.76.3, made by Cua (MIT). It reads an app's controls by name, sends a whole list of steps in one call, and by default leaves your mouse and keys alone.
+
+**Add it:** Settings > Mods, under Browse, press Add on `Computer (Cua Driver)`, or run `reins mods add cua-driver`.
+
+**The download:** Reins downloads 33 MB from github.com as soon as the mod is on, checks its size and SHA-256 before unpacking, and keeps it in `<home>/tools/cua-driver-0.76.3/` (about 85 MB). It is not part of the npm package, and a Cua Driver you already have is not used. If the download fails, the answer says why and where to put the file yourself; the next call tries again.
+
+**Telemetry and settings:** telemetry and the update check are off for the copy Reins runs, and its data is in `<home>/tools/cua-driver-home`. One file cannot be moved: `~/.cua-driver/config.json`, shared with any other Cua Driver on this computer. Reins does not change it.
+
+**What asks:** listing windows, reading a window and zooming do not ask. Opening an app and each list of steps ask once, and the card names every step. A card that says `with your real mouse and keys` takes them over while it runs; the agent asks for that when an app ignores background input. A list too long for one card (1,000 characters) is refused. Reins does not stop typing into password boxes: read the card. A saved key is never typed, and a fenced chat with auto-approve off cannot act.
+
+**Stop:** the Stop button, the tray's Stop and Esc end Reins' own Cua Driver, so no later step starts. Apps it opened stay open. One click or key already on its way may still land, and a stop in the middle of a key chord may leave Ctrl, Alt or Shift down (press it once). The next call starts the driver again, and the agent has to read the window again first. After Esc the agent cannot act until you write a new message. If the Esc watch cannot start, Reins does not act.
+
+**What the built-in tool does and this one does not:** a screenshot of the whole screen, moving the pointer, bringing a window to the front, middle click, a plain wait, numbered marks, a screenshot after an action, the picture on the card, and clear words about administrator windows.
+
+**Go back:** press Remove on the mod (or `reins mods remove cua-driver`) and the built-in tool is back. It is also back if the mod fails to load. The downloaded folder is kept so that Add is quick; you can delete it.
+
+Not checked yet, taken from reading the driver's source or from estimates: that it ignores a cancel request (the reason Stop ends it), that `--direct` keeps it from sharing a running Cua Driver, and that the agent is sent about 580 tokens for this tool.
 
 ## Images, speech and transcripts
 
