@@ -79,6 +79,7 @@ describe.skipIf(skip)('look shots (W53)', () => {
     browser = await chromium.launch();
     const missed: string[] = [];
     const cut: string[] = [];
+    const broken: string[] = [];
     const errors: string[] = [];
     for (const size of SIZES) {
       for (const theme of THEMES) {
@@ -148,6 +149,9 @@ describe.skipIf(skip)('look shots (W53)', () => {
         await step('playbook-visual', async () => {
           await book('Visual');
           await page.locator('.cv-start').waitFor();
+          // with no block picked the canvas reaches the bottom of its box: no empty row kept for the step panel
+          const blank = await page.locator('.canvaswrap').evaluate((el: any) => (el.querySelector(':scope > .bpanel') ? 0 : Math.round(el.getBoundingClientRect().bottom - el.firstElementChild.getBoundingClientRect().bottom)));
+          if (blank > 4) broken.push(`${tag}: ${blank} px blank under the canvas`);
           // a block is a fixed box: text that reaches past it, or past its own box, is cut
           // the start block is left out: its model circle hangs under it on purpose
           const over = await page.locator('.canvaswrap .blk').filter({ hasNotText: /^Start/ }).evaluateAll((els: any[]) => els.filter((e) => {
@@ -163,8 +167,13 @@ describe.skipIf(skip)('look shots (W53)', () => {
         await step('playbook-code', () => book('Code'));
         await step('two-panes', async () => {
           await chat(finished);
-          await page.keyboard.press('Control+Backslash');
+          // a split needs a second chat in the pane
+          await page.getByRole('navigation', { name: 'Chats' }).locator('button.item', { hasText: 'Start the dev server' }).first().click();
+          await page.keyboard.press('ControlOrMeta+K');
+          await page.getByRole('option', { name: /^Split right/ }).click();
+          await expect.poll(() => page.locator('.pane').count()).toBe(2);
         });
+        if (await page.locator('.pane').count() !== 2) broken.push(`${tag}: two-panes shows one pane`);
         await context.close();
       }
     }
@@ -173,5 +182,6 @@ describe.skipIf(skip)('look shots (W53)', () => {
     console.log(`page errors: ${errors.join(' | ') || 'none'}`);
     expect(fs.readdirSync(OUT).length).toBeGreaterThan(SIZES.length * THEMES.length);
     expect(cut).toEqual([]);
+    expect(broken).toEqual([]);
   }, T);
 });

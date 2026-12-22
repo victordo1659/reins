@@ -26,7 +26,7 @@ export const SECTIONS: SettingsSection[] = [
   { id: 'roles', label: 'Roles', group: 'AI', line: 'Which model does which kind of work.', words: 'model main small review effort reasoning', Body: RolesBody },
   { id: 'safety', label: 'Safety', group: 'Safety', line: 'Restore points and the check that runs after a change.', words: 'restore undo backup check test command wait', Body: SafetyBody },
   { id: 'rules', label: 'Rules', group: 'Safety', line: 'What the AI must ask about first, or may never do.', words: 'block ask allow forbid command approve permission', Body: RulesBody },
-  { id: 'memory', label: 'Memory', group: 'Memory', line: 'What Reins remembers from one chat to the next.', words: 'notes remember learn recall tokens', Body: MemoryBody },
+  { id: 'memory', label: 'Memory', group: 'Memory', line: 'What Reins remembers from one chat to the next.', words: 'notes remember learn learning lessons corrections recall tokens', Body: MemoryBody },
   { id: 'voice', label: 'Voice', group: 'Voice and alerts', line: 'How Read aloud sounds: the speed and the voices.', words: 'speech speak read aloud speed microphone', Body: VoiceBody },
   { id: 'apps', label: 'Chat apps', group: 'Voice and alerts', line: 'What shows in the chat apps you connected.', words: 'discord thread reasoning reaction message', Body: AppsBody },
 ];

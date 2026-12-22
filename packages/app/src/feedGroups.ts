@@ -84,11 +84,11 @@ export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<
   return out;
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export function packWords(p: Pick<Packed, 'reads' | 'searches' | 'ms'>): string {
   return `Worked: ${[
-    ...(p.reads ? [count(p.reads, 'read', 'reads')] : []),
-    ...(p.searches ? [count(p.searches, 'search', 'searches')] : []),
+    ...(p.reads ? [plural(p.reads, 'read', 'reads')] : []),
+    ...(p.searches ? [plural(p.searches, 'search', 'searches')] : []),
     ...(p.ms >= 1000 ? [duration(p.ms)] : []),
   ].join(', ')}`;
 }
@@ -118,7 +118,7 @@ export function turnParts(k: Knot, calls: Sess['calls']): TurnParts {
 export function workedWords(k: Knot, p: TurnParts): string {
   return [
     `Worked for ${duration(Math.max(0, (k.end ?? k.start) - k.start))}`,
-    count(p.steps, 'step', 'steps'),
+    plural(p.steps, 'step', 'steps'),
     ...(k.cost > 0 ? [brief(k.cost)] : []),
     ...(p.failed ? [`${p.failed} failed`] : []),
   ].join(', ');

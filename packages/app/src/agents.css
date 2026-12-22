@@ -30,7 +30,7 @@
 .agmeter .bar { height: 2px; border-radius: 1px; background: var(--hover); margin-top: 6px; overflow: hidden; }
 .agmeter .bar i { display: block; height: 100%; background: var(--t3); border-radius: 1px; }
 .agmeter .bar i.warn { background: var(--need); }
-.ag .acts { display: flex; gap: 6px; justify-content: flex-end; opacity: 1; }   /* chat.css hides `.acts` until a message is hovered */
+.ag .acts { display: flex; gap: 6px; justify-content: flex-end; }
 .ag .acts button { height: var(--ctl-sm); padding: 0 var(--s2); }
 .ag .acts .quiet { background: none; border-color: var(--line2); color: var(--t1); }
 .ag .acts .quiet:hover:not(:disabled) { background: var(--hover); }

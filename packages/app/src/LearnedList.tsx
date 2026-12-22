@@ -70,7 +70,7 @@ export function LearningSettings() {
       {problem && <p role="alert" className="bad">{problem}</p>}
       {saved && <p className="hint" role="status">Saved.</p>}
       {values && (
-        <div className="card memp-card">
+        <div className="memp-card">
           <label><input type="checkbox" checked={values['learn.on']} onChange={(e) => void save('learn.on', e.target.checked)} /> Learn from my corrections</label>
           <p className="memp-learning-what">After a chat, a small model reads only your messages and saves what you want done differently. It tells you in the chat, with Undo.</p>
           <div className="memp-learn-fields">

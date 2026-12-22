@@ -38,6 +38,21 @@ describe.skipIf(skip)('the Inbox (W53 T4)', () => {
     return { page, errors, views, inbox: page.getByRole('main', { name: 'Inbox' }) };
   };
 
+  it('the badge and the page count the queue question the same', async () => {
+    const w = await bootLoop([]);
+    await w.session();
+    const { page, inbox, views } = await open(w.srv.url);
+    const ask = { id: 'q1', words: 'A job waits to start.' };
+    await page.route('**/api/jobs', async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, json: { ...(await res.json() as object), ask } }); });
+    await page.route('**/api/running', async (route) => { const res = await route.fetch(); const body = await res.json() as { queue: object }; await route.fulfill({ response: res, json: { ...body, queue: { ...body.queue, ask } } }); });
+    await page.reload();
+    await views('Inbox');
+    await inbox.getByRole('region', { name: 'Needs you' }).getByRole('button', { name: 'Start now' }).waitFor();
+    await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Inbox, 1 needs you', exact: true }).waitFor();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.context().close();
+  }, T);
+
   it('both empty states show their words, and New job goes to Schedule', async () => {
     const w = await bootLoop([]);
     await w.session();

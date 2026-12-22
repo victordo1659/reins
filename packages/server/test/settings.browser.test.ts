@@ -169,24 +169,23 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     await sectionList(page).first().waitFor();
     expect((await w.put('/api/memory/settings', 'memory.on', true)).status).toBe(200);
 
-    // 2. history: Settings never leaves an entry that reopens it
+    // 2. history: Settings is an entry of its own, so Back walks the pages as they were seen
     await openChat(page, /./);
     await views(page).getByRole('button', { name: 'Agents', exact: true }).click();
     await openSettings(page);
     await views(page).getByRole('button', { name: 'Schedule', exact: true }).click();
     await main.waitFor({ state: 'detached' });
     await page.goBack();
-    await vi.waitFor(async () => expect(await hash(page)).toContain('v=agents'));
-    expect(await hash(page)).not.toContain('set=');
-    expect(await main.count()).toBe(0);
-    await page.reload();
-    await views(page).waitFor();
-    expect(await main.count()).toBe(0);
+    await main.waitFor();
+    expect(await hash(page)).toContain('set=all');
+    await page.goBack();
+    await main.waitFor({ state: 'detached' });
+    expect(await hash(page)).toContain('v=agents');
     expect(await hash(page)).not.toContain('set=');
     await openSettings(page);
     await page.goBack();
     await main.waitFor({ state: 'detached' });
-    expect(await hash(page)).toContain('v=sessions');
+    expect(await hash(page)).toContain('v=agents');
     expect(await hash(page)).not.toContain('set=');
 
     // 3. Providers: the short line shows; the long lines wait in Details; no chooser here: the Mods page has the catalog, and Add puts the fake provider in the list

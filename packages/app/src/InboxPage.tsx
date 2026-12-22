@@ -1,5 +1,5 @@
 // W53: what needs you, and what finished while you were away.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { stateOf } from './agents.js';
 import { answerJob, answerQuestion, ApiError, backgroundLog, get, runningState } from './api.js';
 import { say } from './appEvents.js';
@@ -20,8 +20,8 @@ const fail = (e: unknown) => say(words(e));
 let lastRunning: RunningBody | undefined;
 let lastCron: CronList | undefined;
 
-export function InboxPage({ st, onOpen, onSchedule, parked }: {
-  st: State; onOpen: (chatId: string) => void; onSchedule: () => void; parked: ReactNode;
+export function InboxPage({ st, onOpen, onSchedule }: {
+  st: State; onOpen: (chatId: string) => void; onSchedule: () => void;
 }) {
   const [busy, setBusy] = useState<string>();
   const [running, setRunning] = useState(lastRunning);
@@ -69,7 +69,6 @@ export function InboxPage({ st, onOpen, onSchedule, parked }: {
     <Page label="Inbox" wide>
       <PageHeader title="Inbox" line="What needs you, and what finished while you were away." />
       {error && <p className="runp-error" role="alert">{error}</p>}
-      {parked}
       <PageSection title="Needs you" count={needs || undefined}>
         {needs === 0 ? <Empty words="Nothing needs you." /> : (
           <Card list>

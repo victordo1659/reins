@@ -118,6 +118,7 @@ describe.skipIf(skip)('the Mods page', () => {
     await detail.getByRole('button', { name: 'Remove', exact: true }).click();
     await detail.getByRole('button', { name: 'Remove Beta' }).click();
     await detail.getByRole('button', { name: 'Add', exact: true }).waitFor();   // back in the catalog: the detail now offers it
+    expect(await detail.locator('.acts').evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).opacity), 'Add can be seen').toBe('1');
     expect(fs.existsSync(path.join(w.dir, 'mods', 'beta'))).toBe(false);
     await back(market);
     // a removed mod is back in Browse; add everything

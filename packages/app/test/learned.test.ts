@@ -143,7 +143,7 @@ describe('the Learning group', () => {
     expect(put).not.toHaveBeenCalled();
   });
   it('the Memory page holds the list; the group moved to Settings', () => {
-    const t = mount(() => MemoryPage({ sessions: [], onSettings: () => undefined, onOpen: () => undefined }))();
+    const t = mount(() => MemoryPage({ sessions: [], onSettings: () => undefined, onOpen: () => undefined, detail: null, onDetail: () => undefined }))();
     const types = flat(t).map((e) => e.type);
     expect(types).toContain(LearnedList);
     expect(types).not.toContain(LearningSettings);

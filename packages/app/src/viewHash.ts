@@ -24,12 +24,5 @@ export function writeView(hash: string, s: string | null, v: Side, more: { c?: s
   return new URLSearchParams([...(keep === null ? [] : [['s', keep]]), ['v', more.start ? 'start' : v], ...(more.c === undefined ? [] : [['c', more.c]]), ...(more.t === undefined ? [] : [['t', more.t]]), ...(more.f === undefined ? [] : [['f', more.f]]), ...(more.d === undefined ? [] : [['d', more.d]]),...(more.set === undefined ? [] : [['set', more.set]]), ...h]).toString();
 }
 
-/** The address without `set`, everything else as it was. */
-export function withoutSet(hash: string): string {
-  const h = new URLSearchParams(hash.replace(/^#/, ''));
-  h.delete('set');
-  return h.toString();
-}
-
-/** Whether a move from `at` to `to` is a new history entry. Only the side, the front door, the Changes view, the file, the open detail and the tab make one; the chat and `set` alone only replace, so Settings never makes an entry of its own. */
-export const newEntry = (at: View, to: View): boolean => !(at.v === to.v && at.start === to.start && at.c === to.c && at.t === to.t && at.f === to.f && at.d === to.d);
+/** Whether a move from `at` to `to` is a new history entry. The side, the front door, the Changes view, the file, the open detail, the tab and the Settings section make one; the chat alone only replaces. */
+export const newEntry = (at: View, to: View): boolean => !(at.v === to.v && at.start === to.start && at.c === to.c && at.t === to.t && at.f === to.f && at.d === to.d && at.set === to.set);

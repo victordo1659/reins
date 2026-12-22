@@ -173,13 +173,13 @@ describe('the tidy words', () => {
 
 describe('the Memory page', () => {
   it('has no tab row, and the one line under the head', () => {
-    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined }));
+    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined, detail: null, onDetail: () => undefined }));
     expect(out).not.toContain('role="tablist"');
     expect(out).not.toContain('role="tab"');
     expect(out).toContain(PAGE_LINE);
   });
   it('the header and the folder dropdown are there before any data, with the words in a card', () => {
-    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined }));
+    const out = html(createElement(MemoryPage, { sessions: [{ id: 's', cwd: '/a' }], onSettings: () => undefined, onOpen: () => undefined, detail: null, onDetail: () => undefined }));
     expect(out).toContain('<h1>Memory</h1>');
     expect(out).toContain('aria-label="Folder"');
     expect(out).toMatch(/class="card memp-state"[^]*Loading memory\.\.\./);

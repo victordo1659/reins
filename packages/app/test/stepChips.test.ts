@@ -18,18 +18,18 @@ describe('StepChips', () => {
     expect(html).toContain('title="running, on Opus 5.5"');
     expect(chips({ i: running })).not.toContain(' on ');
   });
-  it('a done step reads as a tick and two decimals, the exact cost in the words', () => {
+  it('a done step reads as a tick and the cost in the short money form', () => {
     const html = chips({ i: { state: 'done', refusals: 0, cost: 0.02, model: 'x' } });
-    expect(html).toContain('>✓ $0.0200<');
-    expect(html).toContain('aria-label="done, on x, cost $0.0200"');
-    expect(chips({ i: { state: 'done', refusals: 0, cost: 0.004 } })).toContain('>✓ $0.0040<');
+    expect(html).toContain('>✓ $0.020<');
+    expect(html).toContain('aria-label="done, on x, cost $0.020"');
+    expect(chips({ i: { state: 'done', refusals: 0, cost: 0.004 } })).toContain('>✓ $0.004<');
   });
   it('a block that wears the Running or Needs you badge keeps its words for a reader and shows no chip', () => {
     const html = chips({ i: running, badged: true });
     expect(html).toContain('sx-sr');
     expect(html).toContain('aria-label="running"');
     expect(html).not.toContain('>running<');
-    expect(chips({ i: { state: 'done', refusals: 0, cost: 0.06 }, badged: true })).toContain('>✓ $0.0600<');
+    expect(chips({ i: { state: 'done', refusals: 0, cost: 0.06 }, badged: true })).toContain('>✓ $0.060<');
   });
   it('names the three ended marks', () => {
     expect(Object.values(ENDED)).toEqual(['stopped here', 'failed here', 'left paused here']);

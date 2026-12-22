@@ -17,6 +17,7 @@ describe('the Settings sections', () => {
     const ids = (text: string) => findSections(text).map((s) => s.id);
     expect(ids('key')).toEqual(['providers']);
     expect(ids('Speech')).toEqual(['voice']);
+    for (const w of ['learning', 'lessons', 'corrections']) expect(ids(w), w).toEqual(['memory']);
     expect(ids('tokens cost spent money')).toEqual(['usage']);
     expect(ids('spent')).toEqual(['usage']);
     expect(ids('zzz')).toEqual([]);

@@ -37,7 +37,7 @@ function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadC
     {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
 }
-// Reasoning, reads and searches in one row: open while it is the newest thing of a running turn, then the user's choice. The rows are always inside, so a search hit can open it.
+// Reasoning, reads and searches in one row: open while it is the newest thing of a running turn, then the user's choice.
 function Pack({ p, live, ctx }: { p: Packed; live: boolean; ctx: BeadCtx }) {
   const [mine, setMine] = useState<boolean>();
   const open = mine ?? live;

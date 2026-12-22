@@ -27,10 +27,13 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the click counts 
       id: 'j1', name: 'Nightly check', schedule: 'every 24h', prompt: 'look around', cwd: tmpDir(), deliver: [], paused: false, by: 'user', nextAt: Date.now() + 86_400_000,
       runs: [{ at, endedAt: at + 2000, status: 'failed', why: 'The model stopped with an error.' }],
     }]));
+    const catalogDir = tmpDir();
+    fs.mkdirSync(path.join(catalogDir, 'beta'));
+    fs.writeFileSync(path.join(catalogDir, 'beta', 'mod.json'), fs.readFileSync(fileURLToPath(new URL('./fixtures/catalog/beta/mod.json', import.meta.url)), 'utf8').replaceAll('__PORT__', '9'));   // nothing is ever called
     const w = await browserLoop([
       { text: 'hello' },
       { tools: [{ name: shellToolName(process.platform), input: { command: 'echo hi' } }], text: 'done' },
-    ], { dir, server: { appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'), pickFolder: async () => '' } });
+    ], { dir, server: { appDir: APP, catalogDir, pickFolder: async () => '' } });
     close = w.close;
     const chat = async (text: string, until_: string) => {
       const id = ((await request(w.srv, 'POST', '/api/sessions', { body: { cwd: w.cwd, engine: w.engine } })).json as { id: string }).id;
@@ -76,6 +79,18 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the click counts 
       const sw = page.locator('li.lrow[data-id="chatgpt-sub"]').getByRole('switch');
       await click(sw);
       await expect.poll(() => sw.isChecked()).toBe(false);
+    });
+    // the button on a mod's page must be seen: Playwright also clicks one with opacity 0
+    await job('add a mod from its page', 4, async (click) => {
+      await click(views.getByRole('button', { name: 'Mods', exact: true }));
+      const mods = page.getByRole('main', { name: 'Mods' });
+      await click(mods.getByRole('tab', { name: /^Browse/ }));
+      await click(mods.locator('li.lrow[data-id="beta"] .ropen'));
+      const acts = mods.locator('aside.mdetail .acts');
+      const add = acts.getByRole('button', { name: 'Add', exact: true });
+      await add.waitFor();
+      expect(await acts.evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).opacity), 'Add can be seen').toBe('1');
+      await click(add);
     });
     await job('start a chat in a folder you use', 1, async (click) => {
       const before = await chats.locator('button.item').count();
