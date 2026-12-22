@@ -12,7 +12,7 @@ const GOING: Partial<Record<NonNullable<ParallelView['phase']>, string>> = { set
 export function runningHere(sess: Sess, run: RunView, runs: ParallelView[], held: boolean): RunningItem[] {
   const out: RunningItem[] = [];
   if (run.live && run.runId) {
-    out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'needs you' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });
+    out.push({ key: `play:${run.runId}`, id: run.runId, source: 'playbook', name: run.workflow ?? 'Playbook', state: run.phase === 'waiting' ? 'waiting' : 'running', ...(run.startedAt !== undefined ? { since: run.startedAt } : {}) });
   }
   for (const r of agentRows({ sessions: { [sess.id]: sess } }, [], {})) {
     if (r.role !== 'sub' || r.bg !== undefined || r.state !== 'running') continue;

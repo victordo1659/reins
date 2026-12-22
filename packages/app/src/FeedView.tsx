@@ -8,7 +8,7 @@ import { packRows, packWords, turnParts, workedWords, type Packed } from './feed
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
-import { PHASE, type RunView } from './runState.js';
+import { PHASE, waitsForPerson, type RunView } from './runState.js';
 import type { Pending } from './sending.js';
 import { isFresh, type Sess } from './state.js';
 import { useTick } from './timeChips.js';
@@ -23,8 +23,7 @@ type BeadCtx = Ctx & { animated: Set<number>; start?: number };
 function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   const [fresh] = useState(() => isFresh(ctx.sess, row.seq, ctx.seenSeq) && !ctx.animated.has(row.seq));
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
-  const waiting = row.type === 'question' && ctx.sess.open.includes((row.data as { id: string }).id);
-  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{waiting && <div className="row waitline"><Horse state="wait" /> Waiting for your answer</div>}{renderRow(row, ctx)}</li>;
+  return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{renderRow(row, ctx)}</li>;
 }
 function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadCtx; working?: boolean }) {
   const last = rows.at(-1);
@@ -67,7 +66,7 @@ const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overf
 function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
   const vibe = useVibe();
   const now = workingNow(sess.rows);
-  const state = sess.open.length ? 'waiting' : now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
+  const state = now?.state ?? (isScheduled(sess) ? 'scheduled' : 'thinking');
   const check = sess.rows.at(-1)?.type === 'check_started' ? workingWords(sess.rows) : undefined;
   const own = check ?? (now?.specific === 'Taking a restore point' ? now.specific : undefined);
   const since = sentAt ?? newestMessage(sess) ?? now?.since ?? sess.rows.at(-1)?.ts ?? Date.now();
@@ -79,6 +78,7 @@ function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
     const turn = setInterval(() => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTick((n) => n + 1); }, vibe?.everyMs ?? 4000);
     return () => { clearInterval(beat); clearInterval(turn); };
   }, [vibe?.everyMs]);
+  if (waitsForPerson(sess)) return null;   // the question card says it; a background helper's card leaves the turn working
   const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(own ? [own] : []), duration(Math.max(0, clock - since))].join(' · ');
   return <li className="sx-bead sx-working"><Horse state="gallop" /> <span className="sx-wtext" aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
 }
@@ -99,7 +99,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
         <button ref={toggle} className="sx-kbtn" aria-label={knotName(k, !newest)} aria-expanded={open} aria-controls={open ? id(k.key) : undefined}
           aria-disabled={k.asking || undefined} title={k.asking ? 'Answer the question below first' : undefined}
           onClick={() => { if (!k.asking) onToggle(k.key, !open); }}>
-          <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{p.state}</span><span className="sx-krest">{p.rest}</span>
+          <span className="sx-ktitle">{p.title}</span><span className="sx-kstate">{k.asking && k.state === 'waiting' ? '' : p.state}</span><span className="sx-krest">{p.rest}</span>
           <span className="sx-chev" aria-hidden="true" />
         </button>
         <button className="sx-kblk" aria-label={`Show ${title} in Playbook${newest ? '' : ' (earlier run)'}`} aria-disabled={!newest || undefined} aria-describedby={newest ? undefined : note}
@@ -125,7 +125,7 @@ function Strand({ s, run, ctx, open, onToggle, onBlock }: {
     <li className="sx-strand" data-run={s.runId} data-state={s.state}>
       <div className="sx-head">
         <span className="sx-hmark" aria-hidden="true" />
-        <b>Playbook {s.workflow}</b><span className="sx-hwords"> · {words.replace(/`/g, '')}</span>
+        <b>Playbook {s.workflow}</b>{!(s.state === 'live' && run.phase === 'waiting') && <span className="sx-hwords"> · {words.replace(/`/g, '')}</span>}
         {!s.newest && <span className="sx-hnote" id={note}>{EARLIER}</span>}
       </div>
       <ol className="sx-knots">
@@ -188,7 +188,8 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
       retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (text: string) => handlers.current.act.edit?.(text) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
-  const now = f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
+  // the one place a screen reader hears it: the working line's own status goes with the line
+  const now = sess.open.length ? 'Waiting for your answer' : f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span></div>

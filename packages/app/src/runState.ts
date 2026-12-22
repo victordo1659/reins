@@ -290,8 +290,27 @@ export function meter(v: RunView, budget: Workflow['budget'], now: number): Mete
   });
 }
 
+/** The chat's own turn holds on the person: an open question that is not a background helper's. A helper's card outside a run is the turn's own only while the helpers call is still open. */
+// ponytail: a background helper that asks during a later foreground helpers call reads as the turn's own; the server would have to mark the card to tell them apart.
+export function waitsForPerson(s: Sess): boolean {
+  return openQuestions(s).some((q) => q.runId !== undefined || !data(q).owner) || (s.open.length > 0 && helpersCallOpen(s.rows));
+}
+const helpersCallOpen = (rows: LogRow[]) => {
+  const closed = new Set<unknown>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    const x = data(r);
+    if (r.type === 'message') return false;
+    if (r.type !== 'engine' || x.tool !== 'reins_helpers') continue;
+    if (x.type === 'tool_result' || x.type === 'refusal') closed.add(x.id);
+    else if (x.type === 'tool_call' && !closed.has(x.id)) return true;
+  }
+  return false;
+};
+
 export interface RunLineView {
   head: string; pos?: string; attempt?: string; tail: string;
+  title?: string;                    // the step's title, only while a question is open: the Chat tab shows it in place of the words
   progress?: number;                 // 0 to 1, the step's place in the list
   cue?: MeterItem;                   // the first budget item that is near or over
   asking: boolean;
@@ -314,6 +333,7 @@ export function runLineOf(v: RunView, now: number): RunLineView | undefined {
   const cue = v.budget && v.phase === 'running' ? meter(v, v.budget, now).find((m) => m.level !== 'ok') : undefined;
   return {
     head: v.phase === 'waiting' || title === undefined ? words : title,
+    ...(asking && title !== undefined ? { title } : {}),
     ...(i < 0 ? {} : { pos: `step ${i + 1} of ${total}`, progress: (i + 1) / total }),
     ...(attempts === undefined ? {} : { attempt: `attempt ${attempts}` }),
     tail: [`${v.turns} turn${v.turns === 1 ? '' : 's'}`, ...(v.startedAt === undefined ? [] : [clock(now - v.startedAt)]),

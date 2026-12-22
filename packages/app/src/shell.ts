@@ -25,7 +25,7 @@ export const withElapsed = (items: StatusItem[], since: number | undefined, at: 
 export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }
 
 /** The status bar's items: the selected session's state on the left, the connection and the model on the right. The provider problem is `problemOf`. */
-export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true } }): { left: StatusItem[]; right: StatusItem[] } {
+export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true }; onScreen?: boolean }): { left: StatusItem[]; right: StatusItem[] } {
   const t = extra.totals;
   const busy = sess?.status === 'running' || sess?.status === 'waiting';
   // a reply's cost is saved when it ends, so while one is open the figure says so; `live` is what its calls have cost up to now
@@ -38,7 +38,8 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
     { key: 'totals', text: t.running ? `${t.running} running` : 'None running' },
     { key: 'totals', text: `${brief(t.spentToday)} today` },
   ] : sess ? [
-    { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
+    // a waiting chat on screen says it with its question card: no second word here
+    ...(extra.onScreen && sess.status === 'waiting' ? [] : [{ key: 'status' as const, text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status }]),
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
     { key: 'cost', text: cost, label: 'Chat cost', ...(unknown ? { title: UNKNOWN_TITLE } : live ? { title: 'What this chat has cost so far. The reply is still going.' } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
   ] : [];
