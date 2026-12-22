@@ -40,10 +40,11 @@ export function ChatTabs({ list, sessions, selected, onSelect, onClose, onCloseO
         const s = sessions[id];
         if (!s) return null;
         const on = id === selected;
+        const asksHere = on && s.status === 'waiting'; // the tab in front shows the question itself
         return (
           <div key={id} className={on ? 'ctab on' : 'ctab'} onContextMenu={onMenu(id, s)} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(id); } }} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
-            <button id={`ctab-${id}`} role="tab" type="button" aria-selected={on} tabIndex={on ? 0 : -1} title={`${title(s)} (${s.status})`} onClick={() => onSelect(id)} onPointerDown={(e) => { if (e.button === 0) onDrag?.(id, e.nativeEvent); }} onKeyDown={(e) => move(e, at)}>
-              <span className={`dot ${s.status}`} aria-hidden="true" />
+            <button id={`ctab-${id}`} role="tab" type="button" aria-selected={on} tabIndex={on ? 0 : -1} title={asksHere ? title(s) : `${title(s)} (${s.status})`} onClick={() => onSelect(id)} onPointerDown={(e) => { if (e.button === 0) onDrag?.(id, e.nativeEvent); }} onKeyDown={(e) => move(e, at)}>
+              <span className={asksHere ? 'dot' : `dot ${s.status}`} aria-hidden="true" />
               <span className="ctitle">{title(s)}</span>
             </button>
             <button type="button" className="cclose" aria-label={`Close tab ${title(s)}`} tabIndex={-1} onClick={() => onClose(id)}><Icon name="x" /></button>

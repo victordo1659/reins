@@ -137,8 +137,8 @@ describe.skipIf(skip)('live run e2e', () => {
     // L0+ctx. The first turn's context is in the header
     await page.locator('.statusbar').getByText(/^Chat (at least )?\d+% full$/).waitFor();
 
-    // LC. The run line in Chat: it says who is waited for (plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
-    await runline.getByText('Waiting for you · gate question').waitFor();
+    // LC. The run line in Chat: it names the step (the card says it waits; plain text, the feed keeps the one live region); "Go to the question" focuses the card in the log
+    await runline.locator('.what b', { hasText: 'gate-1' }).waitFor();
     expect(await page.locator('main.chat [role="status"]').count()).toBe(1);
     await toQuestion();
     await expect.poll(() => page.evaluate('!!(document.activeElement && document.activeElement.closest(".log [data-qid]"))'), { timeout: W }).toBe(true);
@@ -308,7 +308,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await runBtn().click();
     const firstGate = log.locator('li.sx-knot', { has: page.getByRole('button', { name: /^Step wait until \(gate-1\)/ }) }).last();
     await firstGate.getByRole('region', { name: 'gate question' }).waitFor();
-    expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Now: wait until · waiting for you');
+    expect(await log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Waiting for your answer');
     expect(await log.locator('.sx-nowbar').evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).position)).toBe('sticky');
     await firstGate.locator('.sx-kbtn').click({ force: true });
     expect(await firstGate.locator('.sx-kbtn').getAttribute('aria-expanded')).toBe('true');
@@ -604,7 +604,7 @@ describe.skipIf(skip)('live run e2e', () => {
     await tab('Chat').click();
     await knot(/^Step solo · done/).waitFor();
     expect(await knot(/^Step plan/).count()).toBe(0);
-    await expect.poll(() => log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Now: wait until · waiting for you');
+    await expect.poll(() => log.locator('.sx-nowbar [role="status"]').innerText()).toBe('Waiting for your answer');
     expect(await log.getByRole('button', { name: 'Approve' }).count()).toBe(1);
     // live regions: the feed's Now line is the only one in the log, no row announces itself, and a knot's name holds its visible text
     await knot(/^Step solo · done/).click(); // open, so its rows are mounted and the check below can fail
@@ -724,7 +724,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const modelQ = card('switch');
     await modelQ.waitFor();
     expect(await modelQ.locator('.qdetail').innerText()).toMatch(/Asked by the playbook's model block `model-1`\.$/);
-    await runline.getByText('Waiting for you · switch question', { exact: false }).waitFor(); // on Chat the feed holds the live region
+    await runline.getByRole('button', { name: 'Go to the question', exact: true }).waitFor(); // on Chat the card says it waits; the feed holds the live region
     await modelQ.getByRole('button', { name: 'Switch', exact: true }).click();
     const usdQ = card('usd');
     await usdQ.waitFor();

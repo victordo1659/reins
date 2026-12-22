@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import { initial, reduceAll } from '../src/state.js';
 import { setQuestions } from '../src/questions.js';
-import { runLineOf, runView, showStop } from '../src/runState.js';
+import { runLineOf, runView, showStop, waitsForPerson } from '../src/runState.js';
 
 let seq = 0;
 const row = (type: string, data?: unknown, runId = 'r1'): LogRow => ({
@@ -59,6 +59,25 @@ describe('the run line', () => {
     const l = runLineOf(v, NOW)!;
     expect(l.head).toBe('Waiting for you · gate question');
     expect(l.asking).toBe(true);
+    expect(l.title).toBe('gate-1'); // W57: the Chat tab shows this in place of the words
+  });
+  it('a waiting step with a title gives the title; with no run there is none', () => {
+    seq = 0;
+    expect(runLineOf(view([status('waiting'), started(), ss('fix'), ask('q1', 'tool')]), NOW)!.title).toBe('Fix');
+    seq = 0;
+    expect(runLineOf(view([status('waiting'), plain('question', { id: 't1', kind: 'trust', prompt: 'p' })]), NOW)!.title).toBeUndefined();
+  });
+  it('the chat\'s own turn waits for the person, unless only a background helper asks', () => {
+    seq = 0;
+    const q = (data: object, runId = '') => row('question', { id: 'q', kind: 'tool', prompt: 'p', ...data }, runId);
+    const call = plain('engine', { type: 'tool_call', id: 'h', tool: 'reins_helpers', input: {} });
+    const done = plain('engine', { type: 'tool_result', id: 'h', tool: 'reins_helpers', output: 'Started' });
+    const waits = (rows: LogRow[]) => waitsForPerson(sess([...rows, status('waiting')]));
+    expect(waits([])).toBe(false);
+    expect(waits([q({})])).toBe(true);
+    expect(waits([q({ owner: 'helper-1' }, 'r1')])).toBe(true);                 // a run's own helper
+    expect(waits([call, q({ owner: 'helper-1' })])).toBe(true);                 // the turn holds on its helpers
+    expect(waits([call, done, q({ owner: 'helper-1' })])).toBe(false);          // a background helper
   });
   it('tracks: the words say how many run at once', () => {
     seq = 0;

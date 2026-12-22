@@ -1,4 +1,4 @@
-// W33 V1: the horse replaces the glyph. A running turn gallops, live thinking thinks, an open question waits (lifts once, the halo loops), and reduced motion is a still horse.
+// W33 V1: the horse replaces the glyph. A running turn gallops, live thinking thinks, an open question has no horse (its card says it), and reduced motion is a still horse.
 // Headless Chromium against a real server; sessions are seeded in the log (no engine starts), as agents.browser.test does.
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -28,7 +28,7 @@ describe.skipIf(skip)('the horse (W33 V1)', () => {
     await cleanup();
   }, T);
 
-  it('gallops on a running turn, thinks while thinking, waits on a question, is still under reduced motion', async () => {
+  it('gallops on a running turn, thinks while thinking, has no horse on a question, is still under reduced motion', async () => {
     store = openStore(':memory:');
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
@@ -79,13 +79,14 @@ describe.skipIf(skip)('the horse (W33 V1)', () => {
     await log.locator('.row.think svg.horse.think').waitFor();
     expect(await log.locator('.sx-working').count()).toBe(0);
 
+    // W57 T3: an open question has its card and no line of its own, so no horse
     log = await open(asking);
-    await log.locator('.sx-bead svg.horse.wait').waitFor();
-    await page.waitForTimeout(1000);
-    const body = log.locator('svg.horse.wait .body');
-    expect((await bodyStyle(body)).transform).not.toBe('none');
-    expect(await names(log.locator('svg.horse.wait .halo'))).toContain('w-halo');
+    await log.getByRole('region', { name: 'tool question' }).waitFor();
+    expect(await log.locator('svg.horse').count()).toBe(0);
 
+    log = await open(running);
+    const body = log.locator('svg.horse.gallop .body');
+    await body.waitFor();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect((await bodyStyle(body)).animation).toBe('none');
     // app.css also stops every animation under reduced motion, so the horse's own rule is checked too: no horse animation sits outside the no-preference block

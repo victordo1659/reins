@@ -15,7 +15,9 @@ const item = (i: StatusItem, pct?: number) => (
 );
 
 /** `bell`: the opt-in for notifications; absent where the browser has none. `offer`: the one-line ask at the first send, while nothing is decided. `totals`: the board's numbers, shown while no session is. `problems`: gets the place for the open playbook's problem count. */
-export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, problems, parked, onPark }: {
+export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, problems, parked, onPark, onScreen = false }: {
+  /** The chat of `sess` is the one the person looks at. */
+  onScreen?: boolean;
   sess: Sess | undefined; providers: Provider[]; reconnecting: boolean; bell?: { on: boolean; toggle: () => void }; offer?: { on(): void; no(): void };
   totals?: { need: number; running: number; spentToday: number }; problems?: (el: HTMLElement | null) => void;
   /** W48: the Park button (Unpark while parked). */
@@ -33,7 +35,7 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
   const running = sess?.status === 'running';
   const at = useTick(running);
   const since = running ? busySince(sess.rows) : undefined;
-  const shownItems = statusItems(sess, reconnecting, { ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}), ...(live?.cost !== undefined ? { live: { cost: live.cost, ...(live.noCost ? { noCost: true as const } : {}) } } : {}) });
+  const shownItems = statusItems(sess, reconnecting, { onScreen, ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}), ...(live?.cost !== undefined ? { live: { cost: live.cost, ...(live.noCost ? { noCost: true as const } : {}) } } : {}) });
   const left = withElapsed(shownItems.left, since, at);
   const { right } = shownItems;
   return (
