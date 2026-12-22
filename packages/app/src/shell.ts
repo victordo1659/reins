@@ -25,11 +25,13 @@ export const withElapsed = (items: StatusItem[], since: number | undefined, at: 
 export interface StatusItem { key: 'status' | 'context' | 'cost' | 'reconnecting' | 'model' | 'totals'; text: string; title?: string; label?: string; status?: string }
 
 /** The status bar's items: the selected session's state on the left, the connection and the model on the right. The provider problem is `problemOf`. */
-export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number } }): { left: StatusItem[]; right: StatusItem[] } {
+export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> | undefined, reconnecting: boolean, extra: { context?: { text: string; title?: string }; model?: string; totals?: { need: number; running: number; spentToday: number }; live?: { cost: number; noCost?: true } }): { left: StatusItem[]; right: StatusItem[] } {
   const t = extra.totals;
   const busy = sess?.status === 'running' || sess?.status === 'waiting';
-  // a reply's cost is added when it ends, so while one is open the figure says so
-  const cost = !sess ? '' : busy && !sess.costUnknown ? (sess.cost === 0 ? 'Cost shows after this reply' : `${brief(sess.cost)} + this reply`) : briefWords(sess.cost, sess.costUnknown);
+  // a reply's cost is saved when it ends, so while one is open the figure says so; `live` is what its calls have cost up to now
+  const live = busy ? extra.live : undefined;
+  const unknown = !!(sess?.costUnknown || live?.noCost);
+  const cost = !sess ? '' : live ? (unknown ? briefWords(sess.cost + live.cost, true) : `${brief(sess.cost + live.cost)} so far`) : busy && !sess.costUnknown ? (sess.cost === 0 ? 'Cost shows after this reply' : `${brief(sess.cost)} + this reply`) : briefWords(sess.cost, sess.costUnknown);
   // no session (the Agents view): the board's totals, so the bar never looks broken
   const left: StatusItem[] = !sess && t ? [
     { key: 'totals', text: t.need ? `${t.need} need you` : 'Nothing needs you' },
@@ -38,7 +40,7 @@ export function statusItems(sess: Pick<Sess, 'status' | 'cost' | 'costUnknown'> 
   ] : sess ? [
     { key: 'status', text: STATUS_WORD[sess.status] ?? sess.status, status: sess.status },
     ...(extra.context ? [{ key: 'context' as const, text: extra.context.text, ...(extra.context.title ? { title: extra.context.title } : {}) }] : []),
-    { key: 'cost', text: cost, label: 'Chat cost', ...(sess.costUnknown ? { title: UNKNOWN_TITLE } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
+    { key: 'cost', text: cost, label: 'Chat cost', ...(unknown ? { title: UNKNOWN_TITLE } : live ? { title: 'What this chat has cost so far. The reply is still going.' } : busy ? { title: "Reins adds a reply's cost when the reply ends." } : {}) },
   ] : [];
   const right: StatusItem[] = [
     ...(reconnecting ? [{ key: 'reconnecting' as const, text: 'Reconnecting to the server…' }] : []),
