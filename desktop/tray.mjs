@@ -14,14 +14,41 @@ export async function readTray(url, fetchFn) {
 const tokenOf = (u) => new globalThis.URLSearchParams(u.hash.replace(/^#/, '')).get('token') ?? '';
 
 // desktop.tray and start.atLogin together. atLogin is undefined when the server does not give it (not saved, or an older server).
+// `ok` false: the server did not answer, so nothing is known about the login item and it must stay as it is.
 export async function readStart(url, fetchFn) {
   try {
     const u = new globalThis.URL(url);
     const r = await fetchFn(`${u.origin}/api/restore/settings`, { headers: { authorization: `Bearer ${tokenOf(u)}` }, signal: globalThis.AbortSignal.timeout(5000) });
-    if (!r.ok) return { tray: true, atLogin: undefined };
+    if (!r.ok) return { ok: false, tray: true, atLogin: undefined };
     const j = await r.json();
-    return { tray: j['desktop.tray'] !== false, atLogin: typeof j['start.atLogin'] === 'boolean' ? j['start.atLogin'] : undefined };
-  } catch { return { tray: true, atLogin: undefined }; }
+    return { ok: true, tray: j['desktop.tray'] !== false, atLogin: typeof j['start.atLogin'] === 'boolean' ? j['start.atLogin'] : undefined };
+  } catch { return { ok: false, tray: true, atLogin: undefined }; }
+}
+
+// Whether the server the window was opened on is still there. A slow one is; another server on its port (which refuses our token) is not.
+export async function answering(url, fetchFn) {
+  try {
+    const u = new globalThis.URL(url);
+    return (await fetchFn(`${u.origin}/api/background/count`, { headers: { authorization: `Bearer ${tokenOf(u)}` }, signal: globalThis.AbortSignal.timeout(5000) })).ok;
+  } catch (e) { return e?.name === 'TimeoutError'; }
+}
+
+// The PC woke: take back the park its sleep made at `since`, so jobs and chats go on. A park from before that is the person's own and stays.
+// More than one look: a park sent as a request may land only after the wake. True when it was taken back.
+export async function unparkAfterSleep(url, since, fetchFn, { tries = 5, waitMs = 1000 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((r) => globalThis.setTimeout(r, waitMs));
+    try {
+      const u = new globalThis.URL(url);
+      const headers = { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' };
+      const r = await fetchFn(`${u.origin}/api/park`, { headers, signal: globalThis.AbortSignal.timeout(5000) });
+      const s = r.ok ? await r.json() : {};
+      if (!s.parked) continue;
+      if (!(s.at >= since)) return false;
+      if ((await fetchFn(`${u.origin}/api/park/unpark`, { method: 'POST', headers, body: '{}', signal: globalThis.AbortSignal.timeout(5000) })).ok) return true;
+    } catch { /* the next look */ }
+  }
+  return false;
 }
 
 // Save start.atLogin once, from the old tray choice. True when the server took it.
@@ -142,3 +169,6 @@ export function afterMain(code) {
 export function onBeforeQuit(app, setQuitting) {
   app.on('before-quit', () => setQuitting());
 }
+
+// The links the system opens: web pages and mail addresses.
+export const opensOutside = (url) => /^(https?|mailto):/i.test(url);

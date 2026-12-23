@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { releaseLock, takeLock } from '../src/lock.js';
+import { bootTime, healLock, releaseLock, runningLock, takeLock } from '../src/lock.js';
 
 const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-lock-')), 'serve.lock');
 const me = { pid: process.pid, port: 4000, token: 't1' };
@@ -42,6 +44,26 @@ describe('serve.lock (3b.3)', () => {
     const f = file();
     takeLock(f, me);
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+  it('a clock put right does not make a running server look gone: healLock asks it', async () => {
+    const srv = http.createServer((q, r) => { r.statusCode = q.headers.authorization === 'Bearer t1' ? 200 : 401; r.end('{}'); });
+    await new Promise<void>((r) => { srv.listen(0, '127.0.0.1', r); });
+    const port = (srv.address() as AddressInfo).port;
+    const old = { pid: process.pid, port, token: 't1', boot: bootTime() - 3_600_000 };
+    const f = file();
+    fs.writeFileSync(f, JSON.stringify(old));
+    expect(runningLock(f)).toBeUndefined();
+    await healLock(f);
+    expect(runningLock(f)).toMatchObject({ pid: process.pid, port, token: 't1' });
+    // another program's pid, and a server that is not ours: still stale
+    fs.writeFileSync(f, JSON.stringify({ ...old, token: 'other' }));
+    await healLock(f);
+    expect(runningLock(f)).toBeUndefined();
+    await new Promise((r) => { srv.close(r); });
+    fs.writeFileSync(f, JSON.stringify(old));
+    await healLock(f);
+    expect(runningLock(f)).toBeUndefined();
+    expect(fs.readdirSync(path.dirname(f))).toEqual(['serve.lock']);
   });
   it('releaseLock removes only its own lock', () => {
     const f = file();

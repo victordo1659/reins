@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { EngineProbe } from '@reins/core';
 import { createCatalog } from './catalog.js';
-import type { LockInfo } from './lock.js';
+import { answers, healLock, runningLock, type LockInfo } from './lock.js';
 import type { Mods } from './mods/types.js';
 import { startServer, type Active } from './server.js';
 import type { MakeEngine } from './session.js';
@@ -28,6 +28,8 @@ export interface ServeOptions {
   warmPicker?: () => void;
   stopPicker?: () => void;
   open?: (url: string) => void;
+  /** How long to wait for a running server that does not answer before saying so (10 s). */
+  waitMs?: number;
   /** Gets the in-process auto park once the server serves (cli-command.ts `Io.onPark`). */
   onPark?: (park: () => void) => void;
   /** The network fetch for the model catalog; none = the cached copy only, no network call. */
@@ -44,6 +46,7 @@ export interface Hosted { url: string; port: number; token: string; close(): Pro
 export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark'>): Promise<Hosted> {
   const dir = path.join(o.home, '.reins');
   const { redactor } = o;
+  await healLock(path.join(dir, 'serve.lock'));
   const store = redactingStore(openStore(path.join(dir, 'reins.db')), redactor);
   // An explicit port is that port or nothing. Otherwise: the last start's port and token, moving only if the port is taken.
   const last = o.port === undefined ? readLast(dir) : undefined;
@@ -72,21 +75,39 @@ export async function hostServer(o: Omit<ServeOptions, 'stop' | 'open' | 'onPark
 
 /** `reins serve`: one server per machine (serve.lock), until `stop`. Returns the exit code. */
 export async function runServe(o: ServeOptions): Promise<number> {
-  let host: Hosted;
-  try {
-    host = await hostServer(o);
-  } catch (e) {
-    const running = (e as { running?: LockInfo }).running;
-    if (!running) throw e;
-    const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
-    o.out(url);
-    if (o.open) {
-      o.open(url);
-      return 0;
+  const lockFile = path.join(o.home, '.reins', 'serve.lock');
+  const end = Date.now() + (o.waitMs ?? 10_000);
+  let got: Hosted | undefined;
+  while (!got) {
+    try {
+      got = await hostServer(o);
+    } catch (e) {
+      const running = (e as { running?: LockInfo }).running;
+      if (!running) throw e;
+      if (o.open) {
+        // The window is only opened on a server that answers. One that is closing gives its lock up soon: then this start serves.
+        let up = await answers(running);
+        while (!up && runningLock(lockFile) && Date.now() < end) {
+          await new Promise((r) => setTimeout(r, 250));
+          up = await answers(running);
+        }
+        if (!up && !runningLock(lockFile)) continue;
+        if (!up) {
+          o.err(`Reins seems to be running (pid ${running.pid}) but does not answer. Close it, or delete ${lockFile} and start Reins again.`);
+          return 1;
+        }
+      }
+      const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
+      o.out(url);
+      if (o.open) {
+        o.open(url);
+        return 0;
+      }
+      o.err(`Reins is already serving (pid ${running.pid}). Open the address printed above.`);
+      return 1;
     }
-    o.err(`Reins is already serving (pid ${running.pid}). Open the address printed above.`);
-    return 1;
   }
+  const host = got;
   // W58: only now, with the lock ours, so a second start never writes over the file of the running one. Only here, not in
   // `hostServer`: `reins ask` and the other commands that host a server leave no trace.
   const trace = startTrace(path.join(o.home, '.reins'), { redact: (s) => o.redactor.redact(s) });

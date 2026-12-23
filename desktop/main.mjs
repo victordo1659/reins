@@ -10,11 +10,12 @@ import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { APP_ID, LATEST, latestOf, newer } from './update.mjs';
-import { afterMain, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, opensWindow, parkByHand, quitWords, readBackground, readStart, sameOrigin, seedLogin, showAtStart, stopHold, trayMenu, trayTip } from './tray.mjs';
+import { afterMain, answering, autoPark, dropPlainLogin, loginItem, onBeforeQuit, onClose, opensOutside, opensWindow, parkByHand, quitWords, readBackground, readStart, sameOrigin, seedLogin, showAtStart, stopHold, trayMenu, trayTip, unparkAfterSleep } from './tray.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const here = import.meta.dirname;
-const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) console.error(String(chunk).trimEnd()); done(); } });
+let said = ''; // the server's last error line: why it did not start, for the box
+const sink = (log) => new Writable({ write(chunk, _enc, done) { if (log) { said = String(chunk).trimEnd() || said; console.error(String(chunk).trimEnd()); } done(); } });
 
 // The same guard as cli.ts: a parent or terminal that is gone must not stop the app before it parks.
 for (const out of [process.stdout, process.stderr]) out?.on('error', (e) => { if (!['EPIPE', 'EIO', 'EOF'].includes(e.code)) throw e; });
@@ -38,19 +39,37 @@ let tray; // the tray icon, which stays for the whole run so a hidden window can
 let address; // the server's address with its token, from the first open
 let parkHook; // the server's in-process auto park (main's io.onPark); none when the window opened a server already running
 let quitting = false;
+let serving = false; // our own server runs, so quitting waits for its clean stop
+let again = false; // Reins was started once more while it was closing: start it when this one has ended
+let sleptAt; // when the PC went to sleep
+let loginSet; // the login item as we last set it
 
 const show = () => { if (!smoke && win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } };
+
+const restart = () => app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') });
+
+// The person asks for the window. When it was opened on another Reins (a `reins serve`) and that one has ended, the page
+// is dead for good: start again, which brings up a server of our own.
+async function reopen() {
+  if (smoke) return;
+  if (!win) { again = quitting; return; }
+  if (address && !parkHook && !(await answering(address, globalThis.fetch))) { restart(); app.exit(0); return; }
+  show();
+}
 
 // Read desktop.tray and start.atLogin from the server and set the login item to match start.atLogin; returns the tray value.
 // The first time, start.atLogin is saved from desktop.tray so a person who had the tray on keeps starting at login.
 async function applyTray() {
-  const { tray: on, atLogin } = await readStart(address, globalThis.fetch);
+  const { ok, tray: on, atLogin } = await readStart(address, globalThis.fetch);
+  if (!ok) return on;
   const marker = path.join(app.getPath('userData'), 'login-seeded');
   let login = atLogin === true;
-  if (!fs.existsSync(marker) && atLogin !== true && await seedLogin(address, on, globalThis.fetch)) {
-    login = on;
+  if (!fs.existsSync(marker) && (login || await seedLogin(address, on, globalThis.fetch))) {
+    login ||= on;
     fs.writeFileSync(marker, '1');
   }
+  if (login === loginSet) return on;
+  loginSet = login;
   const item = loginItem(login, process.platform);
   if (item) app.setLoginItemSettings(item);
   if (login) void dropPlainLogin(address, globalThis.fetch);
@@ -67,6 +86,7 @@ function quit() {
 
 // Quit with live background items asks first: Quit stops them.
 async function askQuit() {
+  await applyTray(); // a choice made just before Quit counts too
   const words = quitWords((await readBackground(address, globalThis.fetch)).count);
   if (!words) return quit();
   const { response } = await dialog.showMessageBox({ type: 'warning', message: words, buttons: ['Quit', 'Cancel'], defaultId: 1, cancelId: 1 });
@@ -75,7 +95,7 @@ async function askQuit() {
 
 function paintTray() {
   tray.setToolTip(trayTip(bg.count, bg.holds));
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: show, quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => void parkClick() })));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(bg.count, bg.holds, { open: () => void reopen(), quit: () => void askQuit(), stopComputer: () => void stopHold(address, 'computer', globalThis.fetch), park: () => void parkClick() })));
 }
 
 // A manual Park from the tray: a failure is shown, since nothing else would tell the person.
@@ -91,7 +111,7 @@ async function setupTray() {
   await applyTray();
   tray = new Tray(nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
   paintTray();
-  tray.on('click', show);
+  tray.on('click', () => void reopen());
   const poll = globalThis.setInterval(() => {
     if (!tray || tray.isDestroyed()) return globalThis.clearInterval(poll);
     void readBackground(address, globalThis.fetch).then((now) => { bg = now; if (tray && !tray.isDestroyed()) paintTray(); });
@@ -120,7 +140,7 @@ async function check() {
 const look = () => ({ backgroundColor: '#0f0f11', title: 'Reins', autoHideMenuBar: true, icon: path.join(here, 'build', 'icon.png') });
 
 // Links to other sites go to the user's browser; a window only ever shows the local server.
-const external = (url) => /^https?:/.test(url) && !sameOrigin(url, address) && shell.openExternal(url);
+const external = (url) => opensOutside(url) && !sameOrigin(url, address) && shell.openExternal(url);
 
 // What every window of Reins gets. A chat opened in a new window is made here, as a normal window that really closes.
 function guard(w) {
@@ -195,6 +215,8 @@ async function start() {
       else { quitting = true; tray?.destroy(); win?.close(); }
     });
   });
+  // Leaving the window: a login choice just made in Settings holds even when the PC is shut down with Reins still open.
+  if (!smoke) win.on('blur', () => { if (address && !quitting) void applyTray(); });
   // The main window really closing ends Reins, so the other windows go with it.
   win.on('closed', () => { win = undefined; for (const w of BrowserWindow.getAllWindows()) w.destroy(); stop(); });
   // The OS is going away (Windows shutdown or log off, macOS sleep or shutdown): park in-process, so park.json is written
@@ -202,22 +224,37 @@ async function start() {
   if (!smoke) {
     const onOsEvent = () => autoPark(() => parkHook, address, globalThis.fetch);
     win.on('session-end', onOsEvent);
-    powerMonitor.on('suspend', onOsEvent);
+    powerMonitor.on('suspend', () => { sleptAt ??= Date.now(); onOsEvent(); });
+    powerMonitor.on('resume', () => {
+      const since = sleptAt;
+      sleptAt = undefined;
+      if (since !== undefined && address) void unparkAfterSleep(address, since, globalThis.fetch);
+    });
     powerMonitor.on('shutdown', onOsEvent);
   }
+  serving = true;
   const code = await main([], {
     stdout: sink(false), stderr: sink(true), stdin: Readable.from([]), env: process.env, fetch: globalThis.fetch,
     // the server does not wait for this load, and its error's text holds the address with the token: it is not logged
     open: (url) => { address = url; if (!smoke) void setupTray(); return win?.loadURL(url).catch(() => console.error('The window did not load.')); }, stop: stopped,
     onPark: (park) => { parkHook = park; },
   });
+  serving = false;
   // 0 with the window still open = a Reins server was already running and we opened its address: stay until the window closes.
-  if (afterMain(code) === 'exit') app.exit(code);
-  else { await stopped; app.quit(); }
+  if (afterMain(code) === 'exit') failed(said, code);
+  else { await stopped; if (again) restart(); app.quit(); }
 }
 
-app.on('second-instance', show);
-app.on('activate', show); // macOS: a click on the dock icon brings a hidden window back
+// Reins did not start: say why, since nothing else would show.
+function failed(why, code) {
+  if (!smoke) dialog.showErrorBox('Reins could not start', why || 'No reason was given.');
+  app.exit(code);
+}
+
+app.on('second-instance', () => void reopen());
+app.on('activate', () => void reopen()); // macOS: a click on the dock icon brings a hidden window back
 onBeforeQuit(app, () => { quitting = true; });
+// Cmd+Q and the menu's Exit end the app once its windows are closed: hold that until the server has stopped, as the tray's Quit does.
+app.on('will-quit', (e) => { if (serving) { e.preventDefault(); stop(); } });
 app.on('window-all-closed', () => stop());
-app.whenReady().then(start).catch((e) => { console.error(e); app.exit(1); });
+app.whenReady().then(start).catch((e) => { console.error(e); failed(e instanceof Error ? e.message : String(e), 1); });
