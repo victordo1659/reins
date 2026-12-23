@@ -11,6 +11,24 @@ export type LoginDeps = PlanPaths & {
 };
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+/**
+ * W61: the script waits for the server and starts it again when it dies. It ends when the server was stopped on purpose or
+ * one already runs (exit code 0), when the setting was turned off (the script file is gone), and after five short runs in a row.
+ */
+const vbsText = (p: PlanPaths) => [
+  'Set sh = CreateObject("WScript.Shell")',
+  'Set files = CreateObject("Scripting.FileSystemObject")',
+  'quick = 0',
+  'Do',
+  '  began = Now',
+  `  code = sh.Run("""${p.node}"" ""${p.cli}"" serve", 0, True)`,
+  '  If code = 0 Then Exit Do',
+  '  If DateDiff("s", began, Now) < 60 Then quick = quick + 1 Else quick = 0',
+  '  If quick >= 5 Then Exit Do',
+  '  WScript.Sleep 5000',
+  'Loop While files.FileExists(WScript.ScriptFullName)',
+  '',
+].join('\r\n');
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function loginPlan(platform: string, p: PlanPaths): Plan | { unsupported: string } | { error: string } {
@@ -19,7 +37,7 @@ export function loginPlan(platform: string, p: PlanPaths): Plan | { unsupported:
   if (platform === 'win32') {
     const vbs = path.win32.join(p.dir, 'start-reins.vbs');
     return {
-      files: [{ path: vbs, text: `CreateObject("WScript.Shell").Run """${p.node}"" ""${p.cli}"" serve", 0, False\r\n` }],
+      files: [{ path: vbs, text: vbsText(p) }],
       on: [{ cmd: 'reg', args: ['add', RUN_KEY, '/v', 'Reins', '/t', 'REG_SZ', '/d', `wscript.exe "${vbs}"`, '/f'] }],
       off: { run: [{ cmd: 'reg', args: ['delete', RUN_KEY, '/v', 'Reins', '/f'] }], remove: [vbs] },
     };

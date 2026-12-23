@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { applyLogin, loginPlan, type LoginDeps } from '../src/mods/park/login.js';
 
@@ -10,7 +14,7 @@ describe('loginPlan', () => {
     const p = loginPlan('win32', win);
     const vbs = 'C:\\Users\\a b\\.reins\\start-reins.vbs';
     expect(p).toEqual({
-      files: [{ path: vbs, text: 'CreateObject("WScript.Shell").Run """C:\\Program Files\\nodejs\\node.exe"" ""C:\\Users\\a b\\reins\\dist\\cli.js"" serve", 0, False\r\n' }],
+      files: [{ path: vbs, text: expect.stringContaining('sh.Run("""C:\\Program Files\\nodejs\\node.exe"" ""C:\\Users\\a b\\reins\\dist\\cli.js"" serve", 0, True)') }],
       on: [{ cmd: 'reg', args: ['add', RUN, '/v', 'Reins', '/t', 'REG_SZ', '/d', `wscript.exe "${vbs}"`, '/f'] }],
       off: { run: [{ cmd: 'reg', args: ['delete', RUN, '/v', 'Reins', '/f'] }], remove: [vbs] },
     });
@@ -72,4 +76,37 @@ describe('applyLogin', () => {
     expect(applyLogin(true, { ...deps, run: () => ({ status: 1, error: 'denied' }) })).toEqual({ ok: false, note: 'Reins could not set the login item: denied' });
     expect(applyLogin(false, { ...deps, run: () => ({ status: 1 }) })).toEqual({ ok: true });
   });
+});
+
+// The real script in Windows' own script host, hidden, with a small stand-in for the server. The registry is not touched.
+describe.skipIf(process.platform !== 'win32')('the start script starts Reins again (W61)', () => {
+  /** `ends`: what each start does. A number is its exit code; 'kill' ends it by force; 'off' removes the script (the setting turned off), then ends by force. */
+  async function starts(ends: (number | 'kill' | 'off')[]): Promise<number> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins login '));
+    try {
+      const cli = path.join(dir, 'cli.mjs');
+      const log = path.join(dir, 'log');
+      const plan = loginPlan('win32', { node: process.execPath, cli, dir, home: dir }) as { files: { path: string; text: string }[] };
+      const vbs = plan.files[0]!;
+      fs.writeFileSync(vbs.path, vbs.text.replace(/Sleep \d+/, 'Sleep 50'));
+      fs.writeFileSync(cli, `import fs from 'node:fs';
+fs.appendFileSync(${JSON.stringify(log)}, 'x');
+const end = ${JSON.stringify(ends)}[fs.readFileSync(${JSON.stringify(log)}, 'utf8').length - 1] ?? 0;
+if (end === 'off') fs.rmSync(${JSON.stringify(vbs.path)});
+if (typeof end === 'number') process.exit(end);
+process.kill(process.pid, 'SIGKILL');
+`);
+      await new Promise<void>((resolve, reject) => spawn('cscript.exe', ['//nologo', vbs.path], { stdio: 'ignore', windowsHide: true }).on('error', reject).on('close', () => resolve()));
+      return fs.readFileSync(log, 'utf8').length;
+    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+  }
+  it('after a kill and after an error, until it is stopped on purpose', async () => {
+    expect(await starts(['kill', 1, 0])).toBe(3);
+  }, 30_000);
+  it('not once the setting is off', async () => {
+    expect(await starts(['off', 0])).toBe(1);
+  }, 30_000);
+  it('not without end when it dies at once each time', async () => {
+    expect(await starts(Array(20).fill(1))).toBe(5);
+  }, 30_000);
 });
