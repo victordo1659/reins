@@ -592,4 +592,16 @@ describe('callTool: an engine with no MCP client runs a backend tool', () => {
     await vi.advanceTimersByTimeAsync(10_100);
     expect(await p).toBe('Memory took longer than 10 s.');
   });
+  it('a save gets longer, and one that is still late says it may be there, so the agent does not save it twice', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.hang.add('callTool');
+    let answer: string | undefined;
+    const p = a.mem.callTool(cwd, 'fake_write', {}, sig()).then((t) => { answer = t; });
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await p;
+    expect(answer).toBe('Memory took longer than 30 s. The change may still have been saved: look for it before you send it again.');
+  });
 });

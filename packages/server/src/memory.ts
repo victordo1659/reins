@@ -101,6 +101,7 @@ const NOT_OPEN = 'cwd must be the folder of an open session.';
 const OFF = 'Memory is off. Turn it on in Settings.';
 const ROUTE_MS = 10_000;
 const START_MS = 30_000;
+const WRITE_MS = 30_000;   // an agent's save
 const FIRST_MS = 100;   // W49 F1: the first message of a chat never waits on a memory that is still starting; the standing tier goes with the next message (`late`)
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
@@ -540,9 +541,12 @@ export function createMemory(o: {
       if (!isOpen(cwd)) return NOT_OPEN;
       const wait = await gated(cwd);
       if (wait) return wait;
-      try { return red(await within((s) => run({ cwd }, name, input, s), ROUTE_MS, signal)); } catch (e) {
-        if ((e as { down?: boolean }).down) throw Object.assign(new Error(why(e, ROUTE_MS)), { down: true });   // the session says it in the chat
-        return why(e, ROUTE_MS);
+      // A save the backend already began goes on after Reins stops waiting: it gets longer, and a late one says it may be there, so the agent does not save it twice.
+      const writes = b.writeTools.includes(name);
+      const ms = writes ? WRITE_MS : ROUTE_MS;
+      try { return red(await within((s) => run({ cwd }, name, input, s), ms, signal)); } catch (e) {
+        if ((e as { down?: boolean }).down) throw Object.assign(new Error(why(e, ms)), { down: true });   // the session says it in the chat
+        return why(e, ms) + (writes && e instanceof Late ? ' The change may still have been saved: look for it before you send it again.' : '');
       }
     },
 
