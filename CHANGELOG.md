@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Reins starts again by itself (W61, Windows): with "Start Reins when I log in" on, a Reins started at login comes back a few seconds after it dies. Not in the desktop app. It stays off when you stop it on purpose or turn the setting off, and gives up after five quick failures in a row.
 - A smaller start for every chat (W60): the memory tools and the guidance say the same in fewer words. No tool and no field is gone. The size script (`scripts/prompt-sizes.mjs`) names Reins' own tools.
 - Settings > Limits (W59): every limit you can set is on one page, empty means none, and the ones few people need are under More. The old fields left Safety, Providers and Memory. Fix rounds is still 3 unless you change it.
 - Open in new window (W59): a chat's menu opens it in a window of its own, which keeps its own tabs. A browser can hold about 5 Reins windows. Typed text follows between the windows of one browser, and alerts stay quiet while any of them has the focus.
