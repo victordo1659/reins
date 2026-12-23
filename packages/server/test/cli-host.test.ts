@@ -170,7 +170,10 @@ describe('hostServer', () => {
     const b = await ctxFor(home, cwd);
     const first = await hostServer(serveOptions(a.c));
     closers.push(() => first.close());
+    // W62: the desktop app stays open after this throw, so a timer left behind would go on reading the closed store.
+    const timers = vi.spyOn(globalThis, 'setInterval');
     await expect(hostServer(serveOptions(b.c))).rejects.toMatchObject({ running: { port: first.port } });
+    expect(timers).not.toHaveBeenCalled();
     expect((await request(first, 'GET', '/api/state')).status).toBe(200);
   }, 30_000);
 });
