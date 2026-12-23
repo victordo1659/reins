@@ -432,6 +432,12 @@ function sendJson(res: http.ServerResponse, r: Reply) {
 }
 
 export async function startServer(o: ServerOptions): Promise<Server> {
+  // Before anything starts (W62): the desktop app stays open after this throw, and a timer left running would read a closed store.
+  // Also before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
+  // The old lock is read first: `takeLock` below replaces a stale one, and a stale one means the last server did not shut down cleanly.
+  const sudden = o.lockFile ? staleLock(o.lockFile) : false;
+  const already = o.lockFile ? runningLock(o.lockFile) : undefined;
+  if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
   const ownMods = o.mods ? undefined : await startMods({ dir: o.dir, env: {} });
   const mods = (o.mods ?? ownMods)!;
   dropWebPins(o.store);
@@ -2667,12 +2673,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const live = new Set(activeChannels(mods).map((c) => c.id));
     await Promise.all([...channels.keys()].filter((id) => !live.has(id)).map(stopChannel));
   };
-
-  // Before listen: with a fixed --port the second instance would die on EADDRINUSE instead of naming the first.
-  // The old lock is read first: `takeLock` below replaces a stale one, and a stale one means the last server did not shut down cleanly.
-  const sudden = o.lockFile ? staleLock(o.lockFile) : false;
-  const already = o.lockFile ? runningLock(o.lockFile) : undefined;
-  if (already) throw Object.assign(new Error(`Reins is already serving on port ${already.port}.`), { running: already });
 
   const trail = requestTrail();
   const server = http.createServer((req, res) => {
