@@ -112,7 +112,7 @@ describe.skipIf(skip)('the bottom is reached by hand, and the text box is small 
     await page.mouse.wheel(0, -400);
     await expect.poll(() => gap(page)).toBeGreaterThan(200);
     await page.waitForTimeout(300);
-    await logOf(page).evaluate((el: any) => { el.querySelector('.sx-rein > li').style.minHeight = '1500px'; });
+    await logOf(page).evaluate((el: any) => { el.querySelector('.sx-part > li').style.minHeight = '1500px'; });
     await page.waitForTimeout(500);
     expect(await gap(page)).toBeGreaterThan(200);
     await page.context().close();
@@ -123,11 +123,11 @@ describe.skipIf(skip)('the bottom is reached by hand, and the text box is small 
     const { id } = await chat();
     const page = await open(id);
     await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
-    await logOf(page).evaluate((el: any) => { el.querySelector('.sx-rein > li').style.minHeight = '900px'; });
+    await logOf(page).evaluate((el: any) => { el.querySelector('.sx-part > li').style.minHeight = '900px'; });
     await page.waitForTimeout(300);
     await expect.poll(() => gap(page)).toBeLessThanOrEqual(2);
     await logOf(page).evaluate((el: any) => {
-      el.querySelector('.sx-rein > li').style.minHeight = '';
+      el.querySelector('.sx-part > li').style.minHeight = '';
       const li = el.ownerDocument.createElement('li');
       li.style.height = '300px';
       el.querySelector('.sx-rein').append(li);

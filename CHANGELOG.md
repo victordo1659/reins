@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- A huge chat opens at once (W64): only the part near the screen is in the page, and it comes and goes as you scroll. Rows you opened, a selection, the focus and an open question stay. The browser's own Ctrl+F finds only what is drawn in a chat of more than 100 pieces; Search (Ctrl+K) finds all of it.
+- The steps of a helper that works on after the reply fold into one line, like the agent's own (W64).
+- "Go to the end" shows when you are more than a screen away from it (W64).
+- Fixed (W64): each new row of a very long chat cost the page about 0.2 s, and loading one copied its list of calls once per call.
 - Fixed (W63): a very long chat (over 48 MB) was still read whole at every step. The chat in use now always stays in memory.
 - Fixed (W63): an "Ask" rule on a tool called through `reins_call` always opens the question.
 - Fixed (W63): a skill saved while the skill list was being read could be missing from the list for up to a second.

@@ -82,10 +82,11 @@ button.chip, a.chip { height: auto; }
 .sx-feed { display: block; padding: var(--s6) max(var(--s5), calc((100% - var(--w-chat)) / 2)) var(--s5); }
 .sx-feed:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sx-rein { position: relative; --strap: var(--line2); --stitch: var(--t3); }
-.sx-rein > li { position: relative; margin-top: var(--s5); }
-.sx-rein > li:first-child { margin-top: 0; }
+.sx-part { display: flow-root; }   /* the margins count in its height, which stands for it while it is not drawn */
+.sx-part > li { position: relative; margin-top: var(--s5); }
+.sx-part:first-child > li:first-child { margin-top: 0; }
 .sx-hit { outline: 2px solid var(--focus); outline-offset: 2px; }
-.sx-rein > .sx-note + li { margin-top: var(--s4); }
+.sx-part > .sx-note + li { margin-top: var(--s4); }
 
 /* a message you sent: a raised card on the right */
 .sx-note .msg.user .txt { color: var(--t1); }
@@ -168,7 +169,7 @@ button.chip, a.chip { height: auto; }
 .sx-nowbar > [role='status'] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sx-kbtn { flex: 0 1 auto; }
 .sx-knotrow { flex-wrap: wrap; }
-.sx-track { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+.sx-knot > .sx-track { content-visibility: auto; contain-intrinsic-size: auto 120px; }   /* a run is one part however long it is; a turn needs no guess, its part comes and goes whole */
 .sx-feed :is(.muted, .faint, .hint, .arg, .output, .tool pre, .receipt dt) { color: var(--t2); }
 .sx-feed pre { max-height: 240px; overflow: auto; }
 .sx-feed details > summary { cursor: pointer; overflow-wrap: anywhere; }

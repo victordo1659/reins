@@ -6,7 +6,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { initial, mergeOutput, reduceAll } from '../src/state.js';
 import { runView } from '../src/runState.js';
 import { feed, isOpen, type Piece } from '../src/feed.js';
-import { packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
+import { holdsRow, packPieces, packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
 import { renderRow } from '../src/rows.js';
 
 let seq = 0;
@@ -24,6 +24,22 @@ const build = (rows: LogRow[]) => {
   return { s, f, k };
 };
 const name = (r: LogRow) => { const d = r.data as { type?: string; id?: string; text?: string }; return r.type === 'engine' ? `${d.type}${d.id ? `:${d.id}` : d.text ? `:${d.text}` : ''}` : r.type; };
+
+describe('packPieces: loose rows pack too (W64)', () => {
+  it("a helper's steps after the reply become one line between its words; messages and turns stay as they are", () => {
+    seq = 0;
+    const of = (r: LogRow): LogRow => ({ ...r, data: { ...(r.data as object), step: 'helper-1' } });
+    const { s, f } = build([
+      row('message', { role: 'user', text: 'go' }), text('started'), row('turn_ended', { cost: 0.01 }),
+      ...[...done('Read', 'a'), ...done('Bash', 'b'), ...done('Edit', 'c')].map(of), of(text('halfway')), ...[...done('Read', 'd'), ...done('Read', 'e')].map(of),
+    ]);
+    const items = packPieces(f.pieces, { calls: s.calls });
+    expect(items.map((p) => (p.type === 'pack' ? packWords({ ...p.p, ms: 0 }) : p.type))).toEqual(['note', 'turn', 'Worked: 1 read, 1 command, 1 edit', 'bead', 'Worked: 2 reads']);
+    const inPack = s.rows.find((r) => (r.data as { id?: string }).id === 'b')!.seq;
+    expect(items.map((p) => holdsRow(p, inPack))).toEqual([false, false, true, false, false]);
+    expect(holdsRow(items[0]!, 1)).toBe(true);
+  });
+});
 
 describe('turnParts: a finished turn splits into work, what stays, and the answer', () => {
   it('splits, and keeps questions, notes and shown media out of the work', () => {

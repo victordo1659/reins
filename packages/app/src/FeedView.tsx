@@ -5,7 +5,7 @@ import { Horse } from './Horse.js';
 import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { useGone } from './link.js';
-import { packRows, packWords, turnParts, workedWords, type Packed } from './feedGroups.js';
+import { holdsRow, packPieces, packRows, packWords, turnParts, workedWords, type Item, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
@@ -162,7 +162,8 @@ function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice
 
 interface PieceProps { ctx: BeadCtx; run: RunView; open: Record<string, boolean>; onToggle(key: string, next: boolean): void; onBlock(runId: string, step: string): void }
 // One renderer per piece type (feed.ts): a table, not a chain.
-const PIECES: { [T in Piece['type']]: (p: Extract<Piece, { type: T }>, c: PieceProps) => ReactNode } = {
+const PIECES: { [T in Item['type']]: (p: Extract<Item, { type: T }>, c: PieceProps) => ReactNode } = {
+  pack: ({ p }, c) => <Pack key={`pack-${p.rows[0]!.seq}`} p={p} ctx={c.ctx} />,
   note: (p, c) => <li className="sx-note" key={p.row.seq} data-seq={p.row.seq}>{renderRow(p.row, c.ctx)}</li>,
   bead: (p, c) => <Bead row={p.row} ctx={c.ctx} key={p.row.seq} />,
   turn: ({ knot: k }, c) => <TurnPiece key={k.key} k={k} ctx={c.ctx} choice={c.open[k.key]} onToggle={c.onToggle} />,
@@ -178,8 +179,36 @@ function PastRows({ sess, rows, draw }: { sess: Sess; rows: Sess['rows']; draw(p
   return <>{draw(pf)}</>;
 }
 
+const PART = 20, WHOLE = 100;
+/** Something of the person's is in here: the focus, a selection, a row they opened, a sound that plays. It stays in the page. */
+const inUse = (el: HTMLElement): boolean => {
+  const s = getSelection();
+  return el.contains(document.activeElement) || (!!s && !s.isCollapsed && s.containsNode(el, true)) || !!el.querySelector('details[open]') || [...el.querySelectorAll('audio, video')].some((m) => !(m as HTMLMediaElement).paused);
+};
+/** `PART` pieces of the feed. They are in the page only while they are near the screen; otherwise an empty box of the same height stands for them.
+ *  `keep`: they must be there now (an open question, a row to show). ponytail: a piece is never cut, so one playbook run with hundreds of open steps is drawn whole. */
+function Part({ near: first, keep, count, logRef, children }: { near: boolean; keep: boolean; count: number; logRef: RefObject<HTMLDivElement | null>; children: () => ReactNode }) {
+  const [near, setNear] = useState(first);
+  const el = useRef<HTMLOListElement>(null);
+  const height = useRef(count * 60);   // a guess until it was drawn once; the browser holds the view still when the real height differs
+  const on = near || keep;
+  useEffect(() => { if (keep) setNear(true); }, [keep]);
+  useEffect(() => {
+    const seen = new IntersectionObserver((all) => {
+      const e = all.at(-1)!, box = el.current;
+      if (!box || !e.rootBounds?.height) return;   // the pane is hidden: nothing has a size
+      if (!e.isIntersecting) { if (inUse(box)) return; height.current = box.offsetHeight; }
+      setNear(e.isIntersecting);
+    }, { root: logRef.current, rootMargin: '1500px 0px' });
+    seen.observe(el.current!);
+    return () => seen.disconnect();
+  }, [logRef]);
+  return <ol className="sx-part" ref={el} {...(on ? {} : { 'aria-hidden': true, style: { height: height.current } })}>{on && children()}</ol>;
+}
+
 /** The Chat log as a rein: notes, plain turns and workflow strands of knots, beads under each knot. Thin: the grouping is feed.ts. */
-export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], folds = [], open, onToggle, onBlock, logRef, onScroll }: {
+export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending = [], folds = [], open, onToggle, onBlock, logRef, onScroll }: {
+  show?: { seq?: number | undefined; knot?: string | undefined }; // a row or a knot the chat goes to: its part of the feed is drawn
   folds?: Fold[]; // what edits replaced: each is one line before the message that replaced it
   pending?: Pending[]; // messages sent that no server row shows yet: drawn dimmed as the person's own message
   sentAt?: number; // Send was pressed at this time and no row has come back yet: the working line shows already
@@ -202,29 +231,39 @@ export function Feed({ f, sess, run, act, thinking, calm, sentAt, pending = [], 
       retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (seq: number) => handlers.current.act.edit?.(seq) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
-  const draw = (p: Piece, c: PieceProps) => (PIECES[p.type] as (p: Piece, c: PieceProps) => ReactNode)(p, c);
+  const draw = (p: Item, c: PieceProps) => (PIECES[p.type] as (p: Item, c: PieceProps) => ReactNode)(p, c);
   // A replaced row has no Edit, Resend or Retry; Restore on its point card stays.
   const past = (pf: FeedData) => {
     const { retry: _r, resend: _s, edit: _e, ...kept } = stable.act;
     return pf.pieces.map((p) => draw(p, { ...c, ctx: { ...c.ctx, act: kept, card: pf.cards, asked: pf.asked } }));
   };
-  const foldBefore = (p: Piece) => {
+  const foldBefore = (p: Item) => {
     const fold = p.type === 'note' ? folds.find((x) => x.to === p.row.seq) : undefined;
     if (!fold) return null;
     const key = `cut:${fold.from}`;
     return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => <PastRows sess={sess} rows={fold.rows} draw={past} />}</FoldLine>;
   };
+  const items = useMemo(() => packPieces(f.pieces, { calls: sess.calls, heads: thinking.heads, asked: f.asked, now: thinking.now }), [f, sess.calls, thinking]);
+  const parts = useMemo(() => Array.from({ length: Math.ceil(items.length / PART) }, (_, i) => items.slice(i * PART, (i + 1) * PART)), [items]);
+  const waits = useMemo(() => sess.rows.filter((r) => r.type === 'question' && sess.open.includes(String((r.data as { id?: unknown }).id))).map((r) => r.seq), [sess.rows, sess.open]);
+  const must = (p: Item): boolean => waits.some((seq) => holdsRow(p, seq))
+    || (show?.seq !== undefined && (holdsRow(p, show.seq) || (p.type === 'note' && folds.some((x) => x.to === p.row.seq && x.from <= show.seq! && show.seq! <= x.to))))
+    || (show?.knot !== undefined && ((p.type === 'turn' && p.knot.key === show.knot) || (p.type === 'run' && p.items.some((i) => 'knot' in i && i.knot.key === show.knot))));
   // the one place a screen reader hears it: the working line's own status goes with the line
   const now = sess.open.length ? 'Waiting for your answer' : f.now ? `Now: ${f.now.title} · ${KNOT[f.now.state].words}` : '';
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span></div>
       {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
-      <ol className="sx-rein">
-        {f.pieces.map((p) => [foldBefore(p), draw(p, c)])}
+      <div className="sx-rein">
+        {parts.map((part, i) => (
+          <Part key={i} near={items.length <= WHOLE || i >= parts.length - 2} keep={items.length <= WHOLE || part.some(must)} count={part.length} logRef={logRef}>{() => part.map((p) => [foldBefore(p), draw(p, c)])}</Part>
+        ))}
+        {(pending.length > 0 || f.pending || sentAt !== undefined) && <ol className="sx-part">
         {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}
         {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
-      </ol>
+        </ol>}
+      </div>
     </div>
   );
 }
