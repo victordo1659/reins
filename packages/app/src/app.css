@@ -122,6 +122,12 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .rail { padding: 0 var(--s3) var(--s3); overflow-y: auto; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); }
 .group header { display: flex; justify-content: space-between; align-items: center; min-height: var(--row); color: var(--t2); font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: 500; padding: 0 var(--s2); }
 .group header .sstate { flex: none; }
+.gfold { display: flex; align-items: center; gap: var(--s1); flex: 1; min-width: 0; height: var(--row); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.gfold:hover { color: var(--t1); }
+.gfold .ico { flex: none; width: 14px; height: 14px; transition: transform var(--fast) var(--ease); }
+.gfold[aria-expanded='false'] .ico { transform: rotate(-90deg); }
+.gname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gcount { flex: none; margin-left: var(--s1); font-size: var(--fs-meta); font-weight: 400; }
 .group.parallel .counts, .group.parallel .cost { margin: 0 2px; font-size: var(--fs-meta); color: var(--t2); }
 .group.parallel .actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 2px; font-size: var(--fs-meta); }
 .group.parallel .actions input { width: 5em; }

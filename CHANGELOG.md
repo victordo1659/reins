@@ -4,6 +4,20 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- New models show up by themselves (W63): a model the provider lists is never cut from a picker, comes newest first, and reads as a name (`claude-opus-5-6` is Opus 5.6). Open windows get a changed list without a reload, and a provider that only a role uses is asked too.
+- What waits in the message box stays (W63): files, pictures, chips and the template are kept with the text when you leave the chat, reload or restart.
+- A click on a picture in the message box opens it full size, with zoom (W63).
+- The folders of the chat list are closed at first (W63). The open chat always shows, and Reins remembers which folders you opened.
+- Chat without a project (W63): in the New chat menu, the command bar and the front door. Such chats work in `Reins/Chats` in your user folder.
+- Your messages have their own colour, also the ones sent while the agent works (W63).
+- Finished steps fold into one line while the agent still works (W63): commands, edits and other calls too, not only reads and searches. The call at work stays on screen, and the line counts what failed.
+- The jobs above the message box can be read (W63): the name gets the room, and starts at the command itself instead of `cmd /c` or a folder change.
+- Fixed (W63): a working chat kept the app busy, and more so the longer the chat was. The running horse no longer repaints the page on every frame, and the rows of a closed "Worked" line are not in the page until you open it.
+- Fixed (W63): the server froze for seconds at a time while a long chat worked. It read, parsed and checked the chat's whole log for keys again at each step; now it does that once and then only for the new rows.
+- When Reins itself has stopped, the app says so and what to do (W63): "Reins has stopped. Open Reins again." No chat says "Working" while nothing answers, and a message that could not be sent stays in the box, with plain words in place of "TypeError: Failed to fetch".
+- Fixed (W63): "No output for 40 s" and "is writing again" no longer fill a chat. Only a silence that goes on now shows.
+- The app opens with the chat on screen first (W63): the other chats load after it in small steps, so many or long chats do not hold the server.
+- Fixed (W63): the tray icon of the installed desktop app was empty.
 - Fixed (W62): opening the desktop app while Reins was already running showed "statement has been finalized" every few seconds.
 - Reins starts again by itself (W61, Windows): with "Start Reins when I log in" on, a Reins started at login comes back a few seconds after it dies. Not in the desktop app. It stays off when you stop it on purpose or turn the setting off, and gives up after five quick failures in a row.
 - A smaller start for every chat (W60): the memory tools and the guidance say the same in fewer words. No tool and no field is gone. The size script (`scripts/prompt-sizes.mjs`) names Reins' own tools.

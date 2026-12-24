@@ -8,6 +8,7 @@ import { AgentPanel } from './AgentPanel.js';
 import { ChangesView } from './ChangesView.js';
 import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type AgentRow, type AgentState } from './agents.js';
 import type { ParallelView } from './parallel.js';
+import { useGone } from './link.js';
 import { quickFor } from './questions.js';
 import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
 import { Dropdown } from './Dropdown.js';
@@ -75,9 +76,10 @@ function Row({ r, st, busy, open, onOpen, onAnswer, onStop, onChanges, onMenu }:
   const q = r.actions.includes('answer') ? openQuestions(st.sessions[r.sessionId]!)[0] : undefined;
   const quick = q ? quickFor((q.data as { kind: string }).kind) : [];
   const past = r.steps.filter((s) => s.at === 'past').length;
+  const gone = useGone() && r.state !== 'over';   // no server: nobody knows what it does
   return (
     <div className={`ag ${r.state}`} data-state={r.state} aria-current={open ? 'true' : undefined} onContextMenu={onMenu} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
-      <Face id={r.role === 'sub' ? r.key : r.sessionId} dot={`st ${DOT[r.state]}`} label={WORDS[r.state]} />
+      <Face id={r.role === 'sub' ? r.key : r.sessionId} dot={gone ? 'st' : `st ${DOT[r.state]}`} label={gone ? 'no answer' : WORDS[r.state]} />
       <div className="who">
         <button className="agname" aria-expanded={open} onClick={onOpen}>{r.name}</button>{r.role === 'sub' && !r.bg && <span className="agtag">subagent</span>}{r.word && <span className={`agtag${r.word === 'needs you' ? ' need' : ''}`}>{r.word}</span>}
         <span>{whereOf(r)}</span>

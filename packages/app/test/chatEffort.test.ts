@@ -84,9 +84,11 @@ describe('a session whose provider is gone', () => {
   });
   it('is greyed in the rail, with the words as its title', () => {
     const s = sess({ missing: words, status: 'closed' });
+    vi.stubGlobal('localStorage', { getItem: () => '{"all":true,"not":[]}' });   // W63: a folder is closed at first; this one was opened
     const html = renderToStaticMarkup(createElement(Rail, {
       state: { sessions: { s1: { ...s, status: 'idle' }, s2: { ...sess({ id: 's2' }) } } }, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null,
     }));
+    vi.unstubAllGlobals();
     expect(html).toContain('class="dim"');
     expect(html.match(/class="dim"/g)).toHaveLength(1);
     expect(html).toContain(`title="${words.replace('>', '&gt;')}"`);

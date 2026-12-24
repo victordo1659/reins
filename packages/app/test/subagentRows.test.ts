@@ -33,7 +33,7 @@ function log(withStep = true) {
 }
 
 describe("a subagent's rows in the feed", () => {
-  it("land in its knot: its tools count there, nothing else does; the text, reasoning and tool draw when the knot is open", () => {
+  it("land in its knot: its tools count there, nothing else does; the text draws when the knot is open, the reasoning and the tool as one line", () => {
     const s = reduceAll(initial(), log(), 0).sessions.s1!;
     const run = runView(s);
     const f = feed(mergeOutput(s.rows), run, new Set());
@@ -45,9 +45,9 @@ describe("a subagent's rows in the feed", () => {
     const open = Object.fromEntries(knots.map((x) => [x.key, true]));
     const html = renderToStaticMarkup(createElement(Feed, { f, sess: s, run, act: { answer: async () => {}, resume: () => {} }, thinking: { heads: thinkingHeads(s.rows) }, open, onToggle: () => {}, onBlock: () => {}, logRef: { current: null }, onScroll: () => {} }));
     expect(html).toContain('<div class="msg agent txt"><div class="md"><p>found it</p></div><button class="chip speaker"');
-    expect(html).toContain('<summary title="about 50 tokens">Reasoning</summary>');
-    expect(html).toContain('because');
-    expect(html).toContain('<b>Read</b>');
+    // W63: the reasoning and the read are one closed line, which draws its rows when it opens (chat-look.browser.test.ts)
+    expect(html).toContain('<summary>Worked: 1 read, ');
+    expect(html).not.toContain('because');
   });
 
   it("do not move the parent's context figure or the run's last reply", () => {

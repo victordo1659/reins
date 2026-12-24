@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { readUnsent, writeUnsent, clearUnsent, flushUnsent, onUnsent, pruneUnsent, takesUnsent } from '../src/unsent.js';
+import { readUnsent, writeUnsent, clearUnsent, flushUnsent, onUnsent, pruneUnsent, readBox, takesUnsent, unpackBox, writeBox } from '../src/unsent.js';
 
 const mem = () => {
   const m = new Map<string, string>();
@@ -74,6 +74,26 @@ describe('unsent text', () => {
     fresh.writeUnsent('a', 'typed');
     on.blur!();
     expect(localStorage.getItem('reins-unsent:a')).toBe('typed');
+  });
+
+  it('files, chips and the template are kept beside the text, and pruned with it', () => {
+    const media = [{ sha: 'f'.repeat(64), name: 'a.png', mime: 'image/png', kind: 'image' as const, size: 9, tokens: 5 }];
+    const box = { chips: [{ name: 'goal', kind: 'tags' as const, arg: 'x' }], media, template: { id: 't', label: 'T' } };
+    writeBox('a', box);
+    vi.advanceTimersByTime(300);
+    expect(readBox('a')).toEqual(box);
+    expect(readUnsent('a')).toBe('');
+    pruneUnsent(['a']);
+    expect(readBox('a')).toEqual(box);
+    pruneUnsent([]);
+    expect(readBox('a')).toEqual({ chips: [], media: [] });
+  });
+
+  it('an empty box leaves no key, and broken storage reads as empty', () => {
+    writeBox('a', { chips: [], media: [] });
+    vi.advanceTimersByTime(300);
+    expect(localStorage.length).toBe(0);
+    for (const s of ['{oops', '[]', '{"media":[{"sha":1}],"chips":"no"}']) expect(unpackBox(s)).toEqual({ chips: [], media: [] });
   });
 
   it('prune keeps only the chats named', () => {

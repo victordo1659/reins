@@ -351,7 +351,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await page.keyboard.press('Control+k');
     await find.waitFor();
     expect(await page.evaluate("document.activeElement.getAttribute('role')")).toBe('combobox');
-    expect(await options.filter({ hasText: /^New chat/ }).count()).toBe(2);   // New chat (Ctrl+T) and New chat in another folder
+    expect(await options.filter({ hasText: /^New chat/ }).count()).toBe(3);   // New chat (Ctrl+T), New chat in another folder and New chat without a project
     expect(await options.filter({ hasText: 'Explain the fence' }).count()).toBe(1);
     await shotOpen('8-ctrlk');
     await page.keyboard.press('Escape');

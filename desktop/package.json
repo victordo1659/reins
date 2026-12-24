@@ -29,6 +29,8 @@
       "update.mjs",
       "tray.mjs",
       "package.json",
+      "build/icon.png",
+      "build/icon.ico",
       "stage/**"
     ],
     "directories": {

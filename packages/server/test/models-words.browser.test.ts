@@ -61,7 +61,7 @@ describe.skipIf(skip)('model words, the last model of a folder, money (W5 8.4, 8
     // 1. price words on every option, rank words on the cheapest and the dearest; the line under the pickers says the chosen model's price and the effort's hint
     await model.waitFor();
     expect(await chosen(model)).toBe('claude-sub:claude-sonnet-5-5');
-    expect(await optionTexts(model)).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
+    expect(await optionTexts(model)).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Fake Model 1', 'Fake Model 2', 'Other model...']); // the fake server's live list follows the catalog
     expect(await model.innerText()).toBe('Sonnet 5.5'); // the button says the model only; the price is in the list
     expect(await picked.count()).toBe(0); // the line right of the pickers says only the context size, and these models name no window
     await shot('01-options');

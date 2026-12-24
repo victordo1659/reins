@@ -144,10 +144,22 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     await expect.poll(() => calls().length, { timeout: W }).toBe(before + 1); // the first call is in flight and its reply is slow: the agent is busy
     await paste(RED_PNG(), 'steer.png');
     await page.locator('.mchip img.mthumb').waitFor();
+    // a click on the waiting picture opens it full size, and it zooms
+    await page.getByRole('button', { name: 'Open steer.png full size' }).click();
+    const zoomed = page.locator('.mviewer .mzoom-win img');
+    await zoomed.waitFor();
+    const width = async () => (await zoomed.boundingBox())!.width;
+    const fit = await width();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await expect.poll(width, { timeout: W }).toBeGreaterThan(fit * 1.4);
+    await page.getByRole('button', { name: 'Fit to the window' }).click();
+    await expect.poll(async () => Math.round(await width()), { timeout: W }).toBe(Math.round(fit));
+    await page.keyboard.press('Escape');
+    await page.locator('.mviewer').waitFor({ state: 'detached' });
     await box.fill('and look at this');
     await box.press('Enter');
     await page.getByText('Got the steer.').waitFor();
-    const steer = page.locator('.row', { hasText: 'and look at this' }).filter({ has: page.locator('img.mimg') });
+    const steer = page.locator('.msg.user', { hasText: 'and look at this' }).filter({ has: page.locator('img.mimg') });
     await steer.locator('img.mimg').waitFor();
     await isBlob(steer.locator('img.mimg'));
     const after = calls().slice(before + 1).find((c) => asList(lastUser(c).content).some((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_note'))!;

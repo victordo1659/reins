@@ -3,7 +3,9 @@ import { chatItems, useRowMenu } from './ContextMenu.js';
 import type { Recent } from './FrontDoor.js';
 import { Face } from './Face.js';
 import { Icon } from './icons.js';
+import { useGone } from './link.js';
 import { groupedIds, type ParallelView } from './parallel.js';
+import { isOpen, readFolds, toggled, writeFolds, type Folds } from './railFold.js';
 import { railGroups, title, type Sess, type State } from './state.js';
 
 const ago = (ts: number) => {
@@ -34,12 +36,13 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
     const el = row.current;
     return () => { if (el && document.activeElement === el) lost.current = s.id; };
   }, []);
-  const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];
+  const gone = useGone() && (s.status === 'running' || s.status === 'waiting');   // no server: nobody knows what it does
+  const [tone, state] = gone ? ['', 'No answer'] : s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];
   return (
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
       {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
         <button ref={row} className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
-          <Face id={s.id} dot={`dot ${s.status}`} label={s.status} />
+          <Face id={s.id} dot={gone ? 'dot idle' : `dot ${s.status}`} label={gone ? 'no answer' : s.status} />
           <span className="ititle">{title(s)}</span>
           {badge && <span className="badge">{s.open.length || 1}</span>}
           {Object.keys(s.bg ?? {}).length > 0 && <span className="bgmark" title="Background work running">{Object.keys(s.bg!).length} bg</span>}
@@ -50,7 +53,9 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
   );
 }
 
-export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [], onDrag, onStartPage }: {
+export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRename, renaming = null, onRenaming = () => {}, pathBox, parallel = [], recent = [], onDrag, onStartPage, plain, onPlain }: {
+  /** The folder of chats without a project, and a new chat there. */
+  plain?: string; onPlain?: () => void;
   /** The front door, from the menu beside New chat. */
   onStartPage?: () => void;
   /** Called on a left-button press on a chat; the caller tracks the drag into a pane. */
@@ -62,7 +67,12 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   const { pinned, groups, archived } = railGroups(state, groupedIds(parallel));
   // a scheduled chat that waits for you is not tucked into the closed fold
   const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
+  const [folds, setFolds] = useState(readFolds);
+  const fold = (f: Folds) => { setFolds(f); writeFolds(f); };
+  // a closed folder still shows what you need now: the open chat, one that works, one that waits for you
+  const stays = (s: Sess) => s.id === selected || s.id === renaming || s.status === 'waiting' || s.status === 'running';
   const menu = useRowMenu();
+  const foldMenu = (e: MouseEvent<HTMLElement>) => menu.open(e, [{ label: 'Open all folders', go: () => fold({ all: true, not: [] }) }, { label: 'Close all folders', go: () => fold({ all: false, not: [] }) }]);
   const lost = useRef<string | undefined>(undefined);   // the chat whose row had the focus when it was taken out
   // Right-click, Shift+F10 or the menu key on a row. After a delete the focus goes to the next visible row, else the one before, else New chat.
   const onMenu = (s: Sess) => (e: MouseEvent<HTMLElement>) => {
@@ -75,19 +85,28 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
     <nav className="rail" aria-label="Chats">
       {menu.node}
       <div className="railhead">
-        <div className="sidehead"><button className="newchat" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /><span>New chat</span></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }, ...(onStartPage ? [{ label: 'Start page', go: onStartPage }] : [])])}><Icon name="down" /></button></div>
+        <div className="sidehead"><button className="newchat" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /><span>New chat</span></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), ...(onPlain ? [{ label: 'Chat without a project', go: onPlain }] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }, ...(onStartPage ? [{ label: 'Start page', go: onStartPage }] : [])])}><Icon name="down" /></button></div>
         {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       </div>
       {pathBox}
       {groups.length === 0 && archived.length === 0 && parallel.length === 0 && <p className="hint">No chats yet. New chat, or Ctrl+O</p>}
       {pinned.length > 0 && <section className="group pinned"><header><span>Pinned</span></header><ul>{pinned.map(item)}</ul></section>}
-      {groups.map((g) => (
-        <section key={g.cwd} className="group">
-          <header title={g.cwd}><span>{g.name}</span><button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button></header>
-          <ul>{g.sessions.filter((s) => !folded(s)).map(item)}</ul>
-          {g.sessions.some(folded) && <details className="sched"><summary>Scheduled ({g.sessions.filter(folded).length})</summary><ul>{g.sessions.filter(folded).map(item)}</ul></details>}
-        </section>
-      ))}
+      {groups.map((g) => {
+        const open = isOpen(folds, g.cwd);
+        return (
+          <section key={g.cwd} className="group">
+            <header title={g.cwd} onContextMenu={foldMenu}>
+              <button className="gfold" aria-expanded={open} onClick={() => fold(toggled(folds, g.cwd))}><Icon name="down" /><span className="gname">{g.name}</span>{!open && g.sessions.length > 0 && <span className="gcount">{g.sessions.length}</span>}</button>
+              <button className="plus" aria-label={`New chat in ${g.name}`} onClick={() => onPlus(g.cwd)}>+</button>
+            </header>
+            <ul>{g.sessions.filter((s) => (open ? !folded(s) : stays(s))).map(item)}</ul>
+            {open && g.sessions.some(folded) && <details className="sched"><summary>Scheduled ({g.sessions.filter(folded).length})</summary><ul>{g.sessions.filter(folded).map(item)}</ul></details>}
+          </section>
+        );
+      })}
+      {onPlain && plain && !groups.some((g) => g.cwd === plain) && (
+        <section className="group"><header title="Chats that need no project folder"><span className="gname">Chats</span><button className="plus" aria-label="New chat without a project" onClick={onPlain}>+</button></header></section>
+      )}
       {archived.length > 0 && <section className="group"><details className="sched"><summary>Archived ({archived.length})</summary><ul>{archived.map(item)}</ul></details></section>}
     </nav>
   );

@@ -365,6 +365,7 @@ export class Redactor {
     for (const [v, name] of this.live) add(v, name);
     for (const [v, h] of this.held) add(v, h.name);
     for (const [v, name] of this.retired) add(v, name);
+    if (names.size !== this.names.size || [...names].some(([v, name]) => this.names.get(v) !== name)) this.made++;
     this.names = names;
     // Longest first: at one position the regex takes the first alternative that matches, so a secret that contains another is removed whole.
     this.variants = [...names.keys()].sort((a, b) => b.length - a.length);
@@ -426,6 +427,13 @@ export class Redactor {
     flush();
     return out + text.slice(at);
   }
+
+  private made = 0;
+  /** Another number when what is masked, or its marker, changed. A text redacted at one version needs no second pass while the number stays. */
+  version = (): number => {
+    this.fresh();
+    return this.made;
+  };
 
   // Arrow properties, so a caller can pass `redactor.redact` around without binding it.
   redact = (text: string): string => {

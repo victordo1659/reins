@@ -11,6 +11,7 @@ import { ChangesView } from './ChangesView.js';
 import { Composer, type EditMessage } from './Composer.js';
 import { EditBar, foldsOf } from './replaced.js';
 import { inCut, liveRows } from '../../server/src/live-rows.js';
+import { modelName } from '../../server/src/model-name.js';
 import { knotOf, readFile } from './find.js';
 import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
@@ -127,7 +128,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
   const models = providers.find((p) => p.id === sess.engine)?.models ?? [];
   const shown = shownModel(sess, usage, providers) ?? '';
-  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (this chat)` };
+  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? modelName(shown, models)} (this chat)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);

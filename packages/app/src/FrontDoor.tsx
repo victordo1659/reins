@@ -55,7 +55,9 @@ export function aiLine(defaultProvider: string, providers: ProviderLabel[]): AiL
 }
 
 /** The first screen (spec 6.1). `onStart` answers the server's words when a folder is refused. */
-export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, suggest, onOpen, onStart, onSettings, onUse }: {
+export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, suggest, onOpen, onPlain, onStart, onSettings, onUse }: {
+  /** A chat that needs no project folder. */
+  onPlain?(): void;
   recent: Recent[]; defaultProvider: string; providers: ProviderLabel[]; line?: ReactNode;
   /** The folders that start with the typed path (the server lists them); none = no suggestions. */
   suggest?: (typed: string) => Promise<string[]>;
@@ -92,7 +94,7 @@ export function FrontDoor({ recent, defaultProvider, providers, line, focusBox, 
           <path className="head" fillRule="evenodd" d={HEAD} />
           <path className="rein" fillRule="evenodd" d={REIN} />
         </svg>
-        <PageHeader title="Let the AI code without fear" actions={<button className="primary fd-open" onClick={onOpen}>Open a project folder</button>} />
+        <PageHeader title="Let the AI code without fear" actions={<>{onPlain && <button onClick={onPlain}>Chat without a project</button>}<button className="primary fd-open" onClick={onOpen}>Open a project folder</button></>} />
         <ul className="fd-proofs">
           <li>Before each job, Reins saves your project folder. Put it back with one click, even after commands.</li>
           <li>You see the cost as it goes. Give a run a dollar limit and it pauses when the limit is reached.</li>

@@ -89,7 +89,8 @@ async function parkClick() {
 
 async function setupTray() {
   await applyTray();
-  tray = new Tray(nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
+  // Windows picks the size it needs from the .ico, whose small ones are drawn thicker.
+  tray = new Tray(process.platform === 'win32' ? path.join(here, 'build', 'icon.ico') : nativeImage.createFromPath(path.join(here, 'build', 'icon.png')).resize({ width: 16, height: 16 }));
   paintTray();
   tray.on('click', show);
   const poll = globalThis.setInterval(() => {
@@ -183,6 +184,9 @@ async function start() {
       keys = keys && !!win && !win.isDestroyed();
     }
     const shown = !!win && !win.isDestroyed() && win.isVisible();
+    // The pictures of the tray and the window are in the package: a missing file gives an empty icon and no error.
+    const icons = ['icon.png', ...(process.platform === 'win32' ? ['icon.ico'] : [])].every((f) => !nativeImage.createFromPath(path.join(here, 'build', f)).isEmpty());
+    if (!icons) { console.log('SMOKE FAIL: icons'); app.exit(1); return; }
     console.log(shown ? 'SMOKE FAIL: the window was shown' : !ok ? 'SMOKE FAIL: the UI did not render' : !memory ? 'SMOKE FAIL: memory' : !web ? 'SMOKE FAIL: web deps' : keys ? 'SMOKE OK' : 'SMOKE FAIL: keys');
     app.exit(!shown && ok && memory && web && keys ? 0 : 1);
   });

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 import './horse.css';
 
 // The horse of docs/design/logo/anim/horse.js as JSX (no runtime script). Each horse carries its own defs, so ids never collide or vanish with a hidden sibling.
@@ -8,16 +8,29 @@ export const REIN = 'M58.1 982.5C55.9 982.0 54.6 979.2 54.2 974.1C54.0 972.5 53.
 
 export type HorseState = 'gallop' | 'think';
 
+/** How many still poses make one stride (horse.css: the same number in `steps()` and in the strip's width). */
+const FRAMES = 12;
+
+/** The horse as a strip of still poses that slides behind a window. Moving the parts themselves made the page paint on every frame of the screen
+ *  (measured at a 60-turn chat: 42% of the page's thread, 4% with a still horse); a sliding strip is painted once and moved by the graphics layer. */
 export function Horse({ state, size = 16 }: { state: HorseState; size?: number }) {
   const id = useId().replace(/\W/g, '');
   return (
-    <svg className={`horse ${state}`} viewBox="0 0 1024 1024" width={size} height={size} aria-hidden="true">
-      <defs>
+    <span className={`horse ${state}`} style={{ '--size': `${size}px` } as CSSProperties} aria-hidden="true">
+      <span className="strip">{Array.from({ length: FRAMES }, (_, f) => <Pose key={f} f={f} id={id} />)}</span>
+    </span>
+  );
+}
+
+function Pose({ f, id }: { f: number; id: string }) {
+  return (
+    <svg viewBox="0 0 1024 1024" style={{ '--f': f } as CSSProperties}>
+      {f === 0 && <defs>
         <path id={`hp${id}`} d={HEAD} />
         <clipPath id={`cb${id}`}><path clipRule="evenodd" d="M0 0H1024V1024H0ZM0 0H304V596H0ZM535 0H900V300L790 267L535 201Z" /></clipPath>
         <clipPath id={`cm${id}`}><path d="M0 0H330V600L0 640Z" /></clipPath>
         <clipPath id={`ce${id}`}><path d="M545 0H900V300L790 285L545 225Z" /></clipPath>
-      </defs>
+      </defs>}
       <g className="spd"><line x1="40" y1="400" x2="110" y2="400" /><line x1="20" y1="540" x2="100" y2="540" /><line x1="50" y1="680" x2="120" y2="680" /></g>
       <g transform="translate(512 520) scale(.84) translate(-512 -520)">
         <g className="body">

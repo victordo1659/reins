@@ -1,5 +1,6 @@
 import type { LogRow } from '@reins/server/store.js';
 import { liveRows } from '../../server/src/live-rows.js';
+import { modelName } from '../../server/src/model-name.js';
 
 export interface Usage { model: string; used: number; window?: number; stale: boolean; compressed?: true; unknown?: true } // unknown: the reply gave no figure, `used` means nothing; compressed: `used` is the provider's figure after a compaction, a lower bound
 
@@ -59,10 +60,15 @@ export const PRICE_HINT = 'Prices are dollars per million tokens the AI reads (M
 /** One picker entry; `group` is the provider's label (set when the list spans providers). */
 export interface PickOption { id: string; label: string; short?: string; group?: string }
 
-/** The list, then the current model when the list does not have it (in the first entry's group). */
+/** The list, then the current model when the list does not have it, by its name, in its own provider's group (`provider:model`), else the first entry's. */
 export function modelOptions(models: PickOption[], current?: string): PickOption[] {
   const out = [...models];
-  if (current && !models.some((m) => m.id === current)) out.push({ id: current, label: current, ...(models[0]?.group !== undefined ? { group: models[0].group } : {}) });
+  if (current && !models.some((m) => m.id === current)) {
+    const cut = current.indexOf(':') + 1;
+    const kin = cut > 0 ? models.find((m) => m.id.startsWith(current.slice(0, cut))) : undefined;
+    const group = (kin ?? models[0])?.group;
+    out.push({ id: current, label: kin ? modelName(current.slice(cut), models.filter((m) => m.id.startsWith(current.slice(0, cut))).map((m) => ({ id: m.id.slice(cut), label: m.label }))) : modelName(current, models), ...(group !== undefined ? { group } : {}) });
+  }
   return out;
 }
 

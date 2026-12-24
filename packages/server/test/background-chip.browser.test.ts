@@ -58,7 +58,7 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
     const strip = page.getByRole('region', { name: 'Running in this chat' });
     const chip = strip.locator('.strip-open');
     await chip.waitFor();
-    expect(await chip.innerText()).toMatch(/node[\s\S]*\d+\s?s[\s\S]*running/i);
+    expect(await chip.innerText()).toMatch(/node[\s\S]*\d+\s?s$/i);   // the name and the clock; no "running", the room is for the name
     expect((await strip.boundingBox())!.y).toBeLessThan((await page.locator('.composer').boundingBox())!.y);
     await page.getByRole('navigation', { name: 'Chats' }).getByText('1 bg').waitFor();
     await chip.click();

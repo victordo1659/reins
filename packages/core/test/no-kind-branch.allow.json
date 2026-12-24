@@ -45,7 +45,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; plain?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "approve: (r: ToolRequest) => Promise<Decision>;",
@@ -379,7 +379,9 @@
         "done: finished,"
       ],
       "packages/app/src/FeedView.tsx": [
-        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;"
+        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;",
+        "{open && <ol className=\"sx-track\" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>}",
+        "<ol className=\"sx-track\" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>"
       ],
       "packages/app/src/runningHere.ts": [
         "const DONE: Ended = { word: 'done', mark: 'ok' };",
@@ -959,12 +961,18 @@
       ],
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
-        "sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));",
+        "sendCard(id, kind, body).then(() => { if (kind === 'now') setText((t) => (t.trim() === body ? '' : t)); }).catch(fail).finally(() => setSending(false));",
         "{busy && !editing && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {",
         "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean; asked: Map<number, string> }"
+      ],
+      "packages/app/src/feedGroups.ts": [
+        "export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<number> | undefined; asked?: Map<number, string> | undefined; now?: number | undefined; all: boolean }): Array<LogRow | Packed> {"
+      ],
+      "packages/app/src/FeedView.tsx": [
+        "const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, now: ctx.thinking?.now, all: !folded });"
       ],
       "packages/app/src/panelEdit.ts": [
         "key: BudgetKey, raw: string, now: { turns: number; minutes: number }, drafts: { turns: string; minutes: string },"
@@ -1595,7 +1603,7 @@
         "sess: Sess; tab: Tab; onTab: (t: Tab) => void; files?: { open: boolean; toggle: () => void }; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
       ],
       "packages/app/src/Rail.tsx": [
-        "const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
+        "const [tone, state] = gone ? ['', 'No answer'] : s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
       ],
       "packages/app/src/ScheduleJob.tsx": [
         "<button type=\"button\" className=\"primary\" onClick={() => onAct('run')}>Run now</button>",
@@ -1689,6 +1697,9 @@
   "stop": {
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
+      "packages/app/src/rows/card_queued.tsx": [
+        "const mine = d.kind !== 'stop' && d.source !== 'auto';   // words a person typed look like every message of theirs"
+      ],
       "packages/app/src/AgentBoard.tsx": [
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
       ],

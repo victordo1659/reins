@@ -4,6 +4,7 @@ import { KINDS } from './canvasKinds.js';
 import { Horse } from './Horse.js';
 import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
+import { useGone } from './link.js';
 import { packRows, packWords, turnParts, workedWords, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
@@ -26,26 +27,27 @@ function Bead({ row, ctx }: { row: Knot['beads'][number]; ctx: BeadCtx }) {
   useEffect(() => { ctx.animated.add(row.seq); }, [row.seq, ctx.animated]);
   return <li className={`sx-bead${fresh ? ' sx-new' : ''}`} data-seq={row.seq}>{renderRow(row, ctx)}</li>;
 }
-function Beads({ rows, ctx, working = false }: { rows: Knot['beads']; ctx: BeadCtx; working?: boolean }) {
+/** `folded`: the turn or step is done, so its work already sits behind a button; opened, it shows its rows and packs only reads and searches. */
+function Beads({ rows, ctx, working = false, folded }: { rows: Knot['beads']; ctx: BeadCtx; working?: boolean; folded: boolean }) {
   const last = rows.at(-1);
   // the live thinking head is itself the indicator ("thinking… ~N tokens"); a past head ("thought") is not
   const thinking = last !== undefined && ctx.thinking?.now === last.seq;
-  const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, running: !!ctx.running });
-  return <>{items.map((it, i) => 'rows' in it
-    ? <Pack p={it} live={!!ctx.running && i === items.length - 1} ctx={ctx} key={`pack-${it.rows[0]!.seq}`} />
+  const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, now: ctx.thinking?.now, all: !folded });
+  return <>{items.map((it) => 'rows' in it
+    ? <Pack p={it} ctx={ctx} key={`pack-${it.rows[0]!.seq}`} />
     : <Bead row={it} ctx={ctx} key={it.seq} />)}
     {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
 }
-// Reasoning, reads and searches in one row: open while it is the newest thing of a running turn, then the user's choice.
-function Pack({ p, live, ctx }: { p: Packed; live: boolean; ctx: BeadCtx }) {
-  const [mine, setMine] = useState<boolean>();
-  const open = mine ?? live;
+// Finished steps in one row, closed until the person opens it, so a long turn stays short on screen.
+function Pack({ p, ctx }: { p: Packed; ctx: BeadCtx }) {
+  const [open, setOpen] = useState(false);
   return (
     <li className="sx-bead">
-      <details className="row sx-pack" open={open} onToggle={(ev) => { if (ev.currentTarget.open !== open) setMine(ev.currentTarget.open); }}>
+      <details className="row sx-pack" open={open} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
         <summary>{packWords(p)}</summary>
-        <ol className="sx-packed">{p.rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol>
+        {/* closed rows are not in the page at all: a long chat has thousands. Search never lands on one: it finds messages and answers, which are not packed */}
+        {open && <ol className="sx-packed">{p.rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol>}
       </details>
     </li>
   );
@@ -79,6 +81,7 @@ function WorkingLine({ sess, sentAt }: { sess: Sess; sentAt?: number }) {
     const turn = setInterval(() => { if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setTick((n) => n + 1); }, vibe?.everyMs ?? 4000);
     return () => { clearInterval(beat); clearInterval(turn); };
   }, [vibe?.everyMs]);
+  if (useGone()) return <li className="sx-bead sx-working"><span role="status">No answer from Reins</span></li>;   // no clock and no horse: nobody knows if it still works
   if (waitsForPerson(sess)) return null;   // the question card says it; a background helper's card leaves the turn working
   const line = [phraseFor(vibe, state, tick) ?? 'Working', ...(own ? [own] : []), duration(Math.max(0, clock - since))].join(' · ');
   return <li className="sx-bead sx-working"><Horse state="gallop" /> <span className="sx-wtext" aria-hidden="true">{line}</span><span role="status" style={HIDDEN}>{workingWords(sess.rows) ?? 'working…'}</span></li>;
@@ -108,7 +111,7 @@ const KnotView = memo(function KnotView({ k, newest, open, ctx, note, onToggle, 
           Playbook<span aria-hidden="true"> ↗</span>
         </button>
       </div>
-      {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>}
+      {open && <ol className="sx-track" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>}
     </li>
   );
 }, (a, b) => a.k.key === b.k.key && a.k.state === b.k.state && a.open === b.open && a.k.asking === b.k.asking
@@ -152,7 +155,7 @@ function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice
       {fold
         ? <h3 className="sx-khead sx-worked"><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<span className="sx-chev" aria-hidden="true" /></button></h3>
         : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}{' '}</span><span className="sx-kstate">{t.state.replace(/^\s*·\s*/, '')}</span><span className="sx-krest">{t.rest}</span></h3>}
-      <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} /></ol>
+      <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>
     </li>
   );
 }

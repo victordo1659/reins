@@ -50,6 +50,34 @@ describe.skipIf(skip)('the server link bar (W49 T9)', () => {
     await back.waitFor({ state: 'detached', timeout: 20_000 });
   }, T);
 
+  it('a server that is gone says so, no part of the page says Working, and a send keeps the text (W63)', async () => {
+    const w = await bootLoop([{ text: 'late', hangMs: 60_000 }], { heartbeatMs: 300 });
+    const id = await w.session();
+    await w.say(id, 'go');
+    const page = await open(w);
+    await page.goto(`${w.srv.url}`);
+    await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
+    await page.reload();
+    await toChat(page);
+    const nav = page.getByRole('navigation', { name: 'Chats' });
+    await nav.getByText('Working').waitFor();
+    const box = page.getByLabel('Message', { exact: true });
+    await box.fill('do not lose me');
+    // stop() waits for open work; the page only needs the address to be dead
+    void w.srv.close();
+    await page.getByRole('status').filter({ hasText: 'Reins has stopped. Open Reins again. What you typed is kept.' }).waitFor({ timeout: 40_000 });
+    await nav.getByText('No answer').waitFor();
+    expect(await nav.getByText('Working').count()).toBe(0);
+    await page.locator('.statusbar', { hasText: 'No answer' }).waitFor();
+    expect(await page.locator('.horse').count()).toBe(0);
+    expect(await page.locator('.ctab .dot.running').count()).toBe(0);
+    await box.press('Enter');
+    await page.getByText('Not sent: Reins is not running. Your text stays here. Send it again when Reins is back.').waitFor();
+    expect(await box.inputValue()).toBe('do not lose me');
+    expect(await page.getByText('Failed to fetch').count()).toBe(0);
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, '6-stopped.png') });
+  }, T);
+
   it('a model call with no output shows "No output for N s" on the chat with Stop, and Stop ends the turn', async () => {
     const w = await bootLoop([{ text: 'late', hangMs: 60_000 }]);
     w.store.putSetting('silence.showSecs', 1);

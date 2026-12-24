@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { openChat } from './browser-start.js';
+import { openChat, openFolders } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { tmpDir, request, cleanup } from './http-helpers.js';
 
@@ -68,6 +68,7 @@ describe.skipIf(skip)('two windows (W59 T2)', () => {
 
     const a = await context.newPage();
     watch(a);
+    await openFolders(a);
     await a.goto(srv.url);
     await a.getByRole('contentinfo').waitFor();
     await a.evaluate(`location.hash = 's=${one}&v=sessions'`);

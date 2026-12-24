@@ -1,4 +1,5 @@
 import type { Media } from '@reins/core';
+import { WATCH } from '../../core/src/watch.js';
 import type { JobState } from '@reins/server/job-queue.js';
 import type { RunningBody } from './runningRows.js';
 import type { PointChoice, RestorePreview } from '@reins/server/safety-types.js';
@@ -15,6 +16,10 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** `fetch`, with plain words when nothing answered at all (the browser says "TypeError: Failed to fetch"): an ApiError with status 0. A cancelled call stays as it is. */
+export const reach = (path: string, init?: RequestInit): Promise<Response> =>
+  fetch(path, init).catch((e: unknown) => { throw e instanceof TypeError ? new ApiError(0, WATCH.unreached, {}) : e; });
 
 export function initToken(): string | null {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -35,7 +40,7 @@ export function openChatWindow(id: string): void {
 }
 
 async function call<T>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await reach(path, {
     method,
     ...init,
     headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
@@ -52,7 +57,7 @@ export const put = <T = unknown>(path: string, body: unknown, init?: RequestInit
 export const del = <T = unknown>(path: string) => call<T>('DELETE', path);
 /** A file the server sends as itself (a mod's logo), read with the token: an <img> cannot send one. */
 export async function getBlob(path: string): Promise<Blob> {
-  const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+  const res = await reach(path, { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new ApiError(res.status, res.statusText, {});
   return res.blob();
 }
@@ -77,7 +82,7 @@ export function forgetBlobUrl(path: string): void {
 export const mediaPath = (sha: string) => `/api/media/${sha}`;
 /** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */
 export async function uploadMedia(file: File): Promise<Media> {
-  const res = await fetch('/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-name': encodeURIComponent(file.name) }, body: file });
+  const res = await reach('/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-name': encodeURIComponent(file.name) }, body: file });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, json?.error ?? res.statusText, json);
   return json as Media;
@@ -147,4 +152,5 @@ export const startRun = (cwd: string, spec: RunSpec | PlainSpec) => post<{ id: s
 export const saveWork = (cwd: string, files: string[]) => post<{ ok: true }>('/api/parallel/save', { cwd, files });
 export const mergeRun = (id: string) => post<{ phase: 'merging' }>(`/api/parallel/${id}/merge`, {});
 export const cleanRun = (id: string) => post<{ removed: string[]; kept: Array<{ name: string; why: string }>; forgotten: boolean }>(`/api/parallel/${id}/clean`, {});
-export const stream =(after: string) => listenLive(new EventSource(`/api/stream?token=${encodeURIComponent(token ?? '')}&after=${encodeURIComponent(after)}`));
+/** `first`: the chats on screen, whose rows come before those of the others. */
+export const stream = (after: string, first: string[] = []) => listenLive(new EventSource(`/api/stream?token=${encodeURIComponent(token ?? '')}&after=${encodeURIComponent(after)}&first=${encodeURIComponent(first.join())}`));

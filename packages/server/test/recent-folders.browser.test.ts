@@ -73,7 +73,7 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     // 1. B (newer) first, then A, then Choose another folder
     await page.getByRole('button', { name: 'Recent folders', exact: true }).click();
     const items = page.getByRole('menuitem');
-    await expect.poll(async () => (await items.allInnerTexts()).map((t) => t.split('\n')[0]!.trim())).toEqual([path.basename(B), path.basename(A), 'Choose another folder', 'Start page']);
+    await expect.poll(async () => (await items.allInnerTexts()).map((t) => t.split('\n')[0]!.trim())).toEqual([path.basename(B), path.basename(A), 'Chat without a project', 'Choose another folder', 'Start page']);
     // 2. pick A: one new chat in A, a new tab
     await items.nth(1).click();
     await expect.poll(() => posts.length).toBe(1);
@@ -90,8 +90,8 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     const before = posts.length;
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.getByText('Pick a folder to see its playbooks.').waitFor();
-    await page.getByRole('button', { name: new RegExp(`^${path.basename(A)}`) }).waitFor();
-    await page.getByRole('button', { name: new RegExp(`^${path.basename(B)}`) }).click();
+    await page.locator('button.fd-recent', { hasText: path.basename(A) }).waitFor();   // the page's own list, not the sidebar's folder heads
+    await page.locator('button.fd-recent', { hasText: path.basename(B) }).click();
     await page.waitForURL(/s=/);
     expect(posts.length).toBe(before);   // B has chats: none is started
     expect(page.url()).toContain(`s=${bId}`);
