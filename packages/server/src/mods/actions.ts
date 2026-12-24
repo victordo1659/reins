@@ -60,6 +60,7 @@ const modsDir = (home: string) => path.join(home, 'mods');
 const disabledFile = (home: string) => path.join(home, 'disabled-mods.json');
 /** The marker `POST /api/mods/first-run/done` writes (Start or Not now of the welcome). Nothing else writes it. */
 export const firstRunFile = (home: string) => path.join(home, 'first-run-done');
+export const isFirstRun = (env: Pick<ModEnv, 'home'>): boolean => !there(firstRunFile(env.home));
 
 /** The ids that are removed (not installed). A missing or damaged file reads as none. */
 export function readDisabled(home: string): Set<string> {
@@ -593,7 +594,7 @@ function installFound(env: ModEnv, id: string): string | undefined {
 
 export function listMods(env: ModEnv, cwd?: string | null, ttl = 0): Reply {
   // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
-  const firstRun = !there(firstRunFile(env.home));
+  const firstRun = isFirstRun(env);
   const skills = skillRows(env, cwd, ttl);
   return {
     status: 200,

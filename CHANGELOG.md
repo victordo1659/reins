@@ -5,7 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 ## Unreleased
 
 - Fixed (W63): a very long chat (over 48 MB) was still read whole at every step. The chat in use now always stays in memory.
-- Opening the app no longer holds the server (W63): the skill folders are read without blocking, and a long chat is read in small steps.
+- Fixed (W63): an "Ask" rule on a tool called through `reins_call` always opens the question.
+- Fixed (W63): a skill saved while the skill list was being read could be missing from the list for up to a second.
+- Opening the app no longer holds the server (W63): it asks for no skill list, the skill folders are read without blocking when a page needs them, and a long chat is read in small steps.
 - The "Reins stopped" box is short (W63): it names each chat, folds the commands away, and has no Resume for a chat that already works again.
 - Delete removes a chat's conversation from disk too: its file in `~/.reins/conversations/`, the ones its helpers left, and its long tool output. The usage numbers stay. Attached files stay, since chats can share them. Chats deleted before this version still have their files there.
 - New models show up by themselves (W63): a model the provider lists is never cut from a picker, comes newest first, and reads as a name (`claude-opus-5-6` is Opus 5.6). Open windows get a changed list without a reload, and a provider that only a role uses is asked too.

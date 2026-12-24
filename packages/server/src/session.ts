@@ -2250,7 +2250,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
     // A rule's ask (`human`) always opens the card; its yes is recorded below like any other, or the call would be refused after it.
-    if (!refused && (req.human || (!readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()))) {
+    if (req.human || (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn())) {
       const cost = costWords(agent, req.input);
       const shown = reg?.preview ? await previewOf(reg, input) : undefined;
       const extra = cost + (shown?.text ? ` ${redactText(shown.text)}` : '');

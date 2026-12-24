@@ -37,11 +37,7 @@ describe.skipIf(skip)('daily use of the chat', () => {
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.route('**/api/mods', async (route) => {
-      if (route.request().method() !== 'GET') return route.fallback();
-      const res = await route.fetch();
-      await route.fulfill({ response: res, json: { ...(await res.json() as object), firstRun: false } });
-    });
+    await page.route('**/api/mods/first-run', (route) => route.fulfill({ json: { firstRun: false } }));
     await page.goto(srv.url);
 
     // the folders are closed: both names show, no chat but the open one's folder at most

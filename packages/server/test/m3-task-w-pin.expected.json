@@ -289,15 +289,11 @@
      "q": "a \" quote"
     }
    },
-   "printed": "llm says \"a \" quote\"",
+   "printed": "llm says \"a \\\" quote\"",
    "again": {
-    "diag": {
-     "severity": "error",
-     "message": "Unexpected trailing characters \"quote\"\"",
-     "pos": {
-      "line": 1,
-      "col": 15
-     }
+    "cond": {
+     "t": "llm",
+     "q": "a \" quote"
     }
    },
    "judge": "model",

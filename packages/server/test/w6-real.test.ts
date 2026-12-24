@@ -38,6 +38,7 @@ describe.skipIf(!bundledEntry)('the job-note lane and the memory page over the r
     if (before) await before(repo);
     const db = openStore(':memory:');
     db.putSetting('memory.timeoutMs', 10_000);
+    db.putSetting('memory.turnTokens', 2000);   // off by default (W49): this test is about recall
     answerYes(db, repo);
     const dir = tmpDir();
     const loop = await fakeLoop({ dir, store: db, env: world.env, turns: TURNS });

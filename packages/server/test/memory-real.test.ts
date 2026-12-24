@@ -42,6 +42,7 @@ describe.skipIf(!bundledEntry)('the server over the bundled memory backend, real
     // 2. the server, memory on, the bundled mods
     const db = openStore(':memory:');
     db.putSetting('memory.timeoutMs', 10_000);
+    db.putSetting('memory.turnTokens', 2000);   // off by default (W49): this test is about recall
     answerYes(db, repoA);
     answerYes(db, repoB);
     const t = testEngine();

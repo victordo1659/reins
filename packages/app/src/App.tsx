@@ -487,7 +487,7 @@ export function App() {
   const judged = useRef(false);
   useEffect(() => {
     if (!token) return;
-    get<{ firstRun?: boolean }>('/api/mods').then((r) => setFirstRun(!!r.firstRun)).catch(() => {});
+    get<{ firstRun?: boolean }>('/api/mods/first-run').then((r) => setFirstRun(!!r.firstRun)).catch(() => {});
   }, [token]);
   useEffect(() => {
     if (!ready || firstRun === null || judged.current) return;
