@@ -22,12 +22,12 @@ const MAX_DEPTH = 32;
 /** How long a mod's `activate` may take before it fails. An object so a test can shorten it. */
 export const ACTIVATE = { ms: 10_000 };
 /** The value of `p`, or a throw with words once the limit is over: a mod that never settles must not hold the start of the server, nor every later mod change. */
-async function inTime<T>(p: T | Promise<T>, doing: string): Promise<T> {
+async function inTime<T>(p: T | Promise<T>, doing: string, ms = ACTIVATE.ms): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       p,
-      new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`did not finish ${doing} within ${ACTIVATE.ms / 1000} seconds.`)), ACTIVATE.ms); }),
+      new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`did not finish ${doing} within ${ms / 1000} seconds.`)), ms); }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -762,7 +762,8 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
           // The cache is as trusted as the home folder: a process that can write there can already do anything the mod's code could (spec 5.6).
           const code = import(/* @vite-ignore */ pathToFileURL(path.join(codeDir, main!)).href) as Promise<{ default?: unknown }>;
           // A file can wait for ever at its top level. Not for a bundled mod: Reins cannot do without it, and a slow disk only makes it late.
-          m = f.source === 'user' ? await inTime(code, 'loading') : await code;
+          // Three times the limit of a start: a big mod on a slow disk is not stuck.
+          m = f.source === 'user' ? await inTime(code, 'loading', 3 * ACTIVATE.ms) : await code;
         } catch (e) {
           mod.problems.push(`\`${id}\`: its code did not load: ${errorText(e)}`);
           return;

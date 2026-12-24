@@ -516,7 +516,7 @@ export function openStore(file: string) {
      */
     findText(q: string, limit: number): TextHit[] {
       const re = anyCase(q);
-      const ascii = (q.match(/[\x01-\x7f]+/g) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '').toLowerCase();
+      const ascii = (q.match(/[ -~]+/g) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '').toLowerCase();
       const hits: TextHit[] = [];
       const later = new Map<string, string[]>();   // per chat: the messages found that were made of cards
       for (let before = Number.MAX_SAFE_INTEGER; hits.length < limit;) {

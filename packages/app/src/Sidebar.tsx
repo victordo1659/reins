@@ -50,7 +50,12 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
   useShortcut('side', flip);
   useEffect(() => { window.addEventListener(SIDE_TOGGLE, flip); return () => window.removeEventListener(SIDE_TOGGLE, flip); });
   useEffect(() => setOver(false), [at, strip]);
-  useEffect(() => { if (asking && strip) setOver(true); }, [asking]);
+  // A rename that ends over an open path box goes from the chat's id back to true: nothing new is asked.
+  const asked = useRef(asking);
+  useEffect(() => {
+    if (asking && strip && !(asking === true && typeof asked.current === 'string')) setOver(true);
+    asked.current = asking;
+  }, [asking]);
   const shown = strip && over;
   // The panel takes the focus when it opens; when it closes and nothing else took it, the panel button gets it back.
   const panel = useRef<HTMLDivElement>(null);

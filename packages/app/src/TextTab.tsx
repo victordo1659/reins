@@ -332,10 +332,16 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     else setMsg((m) => (/blocks selected\.$/.test(m) ? '' : m));
   }, [sels]);
 
-  const save = async (t = text) => {
+  // One save after the other: a second one sent before the first is answered would name the older text as the one on disk.
+  const saving = useRef(Promise.resolve());
+  const save = (t = text) => {
+    const opened = disk.current;
+    return (saving.current = saving.current.then(() => saveNow(t, opened)));
+  };
+  const saveNow = async (t: string, opened: string) => {
     if (file === null) return;
     try {
-      const ok = await saveOver((was) => put(`${base}/workflow`, { path: file, text: t, ...(was !== undefined ? { was } : {}) }), disk.current,
+      const ok = await saveOver((was) => put(`${base}/workflow`, { path: file, text: t, ...(was !== undefined ? { was } : {}) }), fileRef.current === file ? disk.current : opened,
         () => window.confirm('This playbook changed on disk since you opened it. Write your version over it?'));
       if (!ok) {
         moved.current = true;

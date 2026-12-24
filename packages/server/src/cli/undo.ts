@@ -44,6 +44,11 @@ async function undo(c: CliCtx, host: Host): Promise<number> {
     return 1;
   }
   const { job, p } = found;
+  if (same.length && c.flags.yes === true) {
+    // `--yes` was said to the newest job; an older one is another choice
+    c.err(`The job before it is ${job.id}  ${job.title}. To undo that one: reins undo ${job.id} --yes`);
+    return 1;
+  }
   const route = `/api/sessions/${job.sessionId}/restore`;
   c.out(`${job.title}: ${filesOf(job.files)} changed. Putting files back to how they were before this job:`);
   for (const f of p.files) c.out(`  ${f.path}  ${fileWords(f, p)}`);

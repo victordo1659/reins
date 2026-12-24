@@ -153,12 +153,16 @@ describe('the cost of a set that did not end by itself', () => {
     expect(bg.count()).toBe(1);
     vi.advanceTimersByTime(60_000);
     expect(bg.count()).toBe(0);
-    expect(spentOf(rows)).toEqual({ usd: 0, unknown: true });
+    expect(spentOf(rows)).toMatchObject({ usd: 0, unknown: true });
   });
 
   it('a crash: the row that recover writes has no cost, and that is not free', () => {
     const row = (type: string, data: unknown) => ({ type, data }) as LogRow;
     expect(spentOf([row('bg_started', { bg: 'b1', kind: 'helpers' }), row('bg_ended', { bg: 'b1', why: 'Reins stopped' })]).unknown).toBe(true);
+    // only the crash is unknown: a limit can still hold the rest. With another unknown cost it cannot.
+    const cut = [row('bg_started', { bg: 'b1', kind: 'helpers' }), row('bg_ended', { bg: 'b1', why: 'Reins stopped' })];
+    expect(spentOf(cut).onlyCrash).toBe(true);
+    expect(spentOf([...cut, row('turn_ended', { unknown: true })]).onlyCrash).toBeUndefined();
     expect(spentOf([row('bg_started', { bg: 'b1', kind: 'shell' }), row('bg_ended', { bg: 'b1', why: 'Reins stopped' })]).unknown).toBe(false);
     expect(spentOf([row('bg_started', { bg: 'b1', kind: 'helpers' }), row('bg_ended', { bg: 'b1', cost: 0 })]).unknown).toBe(false);
   });

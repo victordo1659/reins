@@ -268,7 +268,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
             <Card list label="Jobs">
               {list.jobs.map((j) => (
                 <ListRow key={j.id} id={j.id} label={j.name} onOpen={() => go(j.id)} onMenu={(e) => menu.open(e, items(j))} tone={toneOf(j.last?.status)} end={lastWords(j)}
-                  line={<>{scheduleWords(j.schedule, j.nextAt)}, {j.ended ? 'ended' : j.paused ? 'paused' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
+                  line={<>{scheduleWords(j.schedule, j.nextAt)}, {j.ended ? 'ended' : j.paused ? 'paused' : /^Once, (?!at )/.test(scheduleWords(j.schedule, j.nextAt)) ? 'not run yet' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
                   actions={<button type="button" onClick={() => doAct(j.id, 'run')}>Run now</button>}>
                   {j.last?.why || started[j.id] ? <>{j.last?.why && <p className="hint">{j.last.why}</p>}{startedLine(j.id)}</> : null}
                 </ListRow>

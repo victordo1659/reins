@@ -210,6 +210,24 @@ describe('reduce', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('a refill another window took and changed before it was sent goes from this window too', () => {
+    seq = 0;
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    try {
+      const both = fold([created(), row('cards_unsent', { cards: ['a'] })]);
+      expect(takeRefill(both, S, '').text).toBe('a');   // the other window
+      expect(fold([row('message', { role: 'user', text: 'a, but changed' })], 0, both).sessions[S]!.refill).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('a helper set cut by a crash makes the chat total "at least"; a shell command does not', () => {
+    seq = 0;
+    const end = (kind: string) => fold([created(), row('bg_started', { bg: 'b1', kind, name: 'x' }), row('bg_ended', { bg: 'b1', why: 'Reins stopped' })]).sessions[S]!.costUnknown;
+    expect(end('helpers')).toBe(true);
+    expect(end('shell')).toBeFalsy();
+  });
+
   it('a waiting refill goes when its text was sent, and two of them are both kept', () => {
     seq = 0;
     const two = fold([created(), row('cards_unsent', { cards: ['a'] }), row('cards_unsent', { cards: ['b'] })]);

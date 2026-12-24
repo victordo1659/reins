@@ -90,12 +90,14 @@ describe('checkRules', () => {
     const cut = `${'x'.repeat(10_000 - 'git push --force'.length)}git push --force-with-lease`;
     expect(call([force('block'), force('ask')], 'Bash', { command: cut })).toBeUndefined();
   });
-  it('a pattern too slow for a long command blocks it, it never lets it by', () => {
-    const slow: Rule = { id: 'r', words: 'Slow one', on: true, do: 'ask', check: { command: 'a.*b.*c.*d$' } };
-    expect(call([slow], 'Bash', { command: 'abc'.repeat(20_000) })).toEqual({ block: 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.' });
+  it('a pattern too slow for a long command never lets it by: a Block rule blocks, an Ask rule asks', () => {
+    const slow = (what: Rule['do']): Rule => ({ id: 'r', words: 'Slow one', on: true, do: what, check: { command: 'a.*b.*c.*d$' } });
+    const command = 'abc'.repeat(20_000);
+    expect(call([slow('block')], 'Bash', { command })).toEqual({ block: 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.' });
+    expect(call([slow('ask')], 'Bash', { command })).toEqual({ ask: 'Slow one' });
   });
   it('a catastrophic pattern is a block within a second', () => {
-    const bad: Rule = { id: 'r', words: 'Slow one', on: true, do: 'ask', check: { command: '(a+)+$' } };
+    const bad: Rule = { id: 'r', words: 'Slow one', on: true, do: 'block', check: { command: '(a+)+$' } };
     const t = Date.now();
     const v = call([bad], 'Bash', { command: 'a'.repeat(40) + 'b' });
     expect(Date.now() - t).toBeLessThan(1000);
@@ -126,7 +128,7 @@ describe('checkRules', () => {
     const t = Date.now();
     const v = call(bad, 'Bash', { command: 'a'.repeat(40) + 'b' });
     expect(Date.now() - t).toBeLessThan(1500);
-    expect(v).toHaveProperty('block');
+    expect(v).toEqual({ ask: 'Slow 0' });
   });
   it('an invalid regex at check time blocks, never throws', () => {
     const r: Rule = { id: 'r', words: 'Broken', on: true, do: 'ask', check: { command: '(' } };

@@ -43,7 +43,8 @@ export async function changesOf(cwd: string, base: string, env: NodeJS.ProcessEn
   const max = o.maxBuffer ?? MAX;
   if (!(await run(cwd, ['rev-parse', '--is-inside-work-tree'], env, max)).ok) return { base: '', files: [] };
   const diff = () => run(cwd, [...DIFF, '--numstat', '-z', base, '--'], env, max);
-  let [tracked, others] = await Promise.all([diff(), run(cwd, ['ls-files', '--others', '--exclude-standard', '-z'], env, max)]);
+  const [first, others] = await Promise.all([diff(), run(cwd, ['ls-files', '--others', '--exclude-standard', '-z'], env, max)]);
+  let tracked = first;
   // A repo with no commits has no HEAD to diff against: its staged files are diffed against the empty tree (git knows its name, and SHA-256 repos have another).
   if (!tracked.ok && base === 'HEAD' && !(await run(cwd, ['rev-parse', '--verify', '-q', 'HEAD'], env, max)).ok) {
     const empty = await run(cwd, ['hash-object', '-t', 'tree', '/dev/null'], env, max);

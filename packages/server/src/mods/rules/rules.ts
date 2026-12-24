@@ -108,7 +108,7 @@ function relsOf(p: string, cwd: string, h: RuleHelpers): string[] {
   return out;
 }
 
-/** What the rules say about one tool call. A block beats an ask. A rule that cannot be checked in time blocks. `clock` is the time source (a test's). */
+/** What the rules say about one tool call. A block beats an ask. A Block rule that cannot be checked in time blocks, an Ask rule asks. `clock` is the time source (a test's). */
 export function checkRules(rules: Rule[], call: { tool: string; input: Record<string, unknown>; cwd: string }, h: RuleHelpers, clock: () => number = Date.now): Verdict {
   const end = clock() + TOTAL_MS;
   const test = tester();
@@ -119,6 +119,7 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
   for (const r of rules) {
     const c = r.check;
     if (!r.on || !c || (!c.tool && !c.command && !c.path) || !inScope(r, call.cwd)) continue;
+    if (r.do === 'ask' && ask !== undefined) continue;   // it asks already: only a Block rule can change that
     let hit: boolean;
     // One more try with a longer limit when the first times out: a busy machine passes, a catastrophic pattern still fails.
     const t = (src: string, s: string) => {
@@ -135,6 +136,8 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
         hit = typeof p === 'string' && relsOf(p, call.cwd, h).some((rel) => match(rel));
       }
     } catch (e) {
+      // An Ask rule that is too slow for this call asks: the person decides, nothing passes unread.
+      if (r.do === 'ask' && isTimeout(e)) { ask ??= r.words; continue; }
       return { block: isTimeout(e) ? SLOW : 'A rule could not be checked, so the call was blocked. Fix its pattern on the Rules page.' };
     }
     if (!hit) continue;

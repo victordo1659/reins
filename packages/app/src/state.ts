@@ -24,7 +24,7 @@ export interface Sess {
   /** Unsent before the page opened: it becomes the refill when the replay is done and nothing was sent after it. */
   unsent?: Unsent[];
   /** Background items alive now (W33 D7), by id, from `bg_started` until `bg_ended`. */
-  bg?: Record<string, { name: string; command?: string; startedAt: number }>;
+  bg?: Record<string, { name: string; command?: string; startedAt: number; helpers?: true }>;
   /** The person archived it (Close in More): it sits under Archived in Chats until a message or Unarchive. From /api/state. */
   archived?: true;
   /** When the person pinned the chat. From /api/state. */
@@ -91,6 +91,12 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
     delete n.unsent;
     // another window sent it
     if (s.refill && s.refill === (x.text ?? x.card)) { delete n.refill; delete n.refillFrom; }
+    else if (s.refillFrom) {
+      // it was given to another window, which may have changed the words before it sent them
+      const back = backSeq(s.id);
+      const left = s.refillFrom.filter((u) => u.seq > back);
+      if (!left.length) { delete n.refill; delete n.refillFrom; } else if (left.length < s.refillFrom.length) Object.assign(n, refillOf(left));
+    }
   }
   if (row.runId) {
     if (row.type === 'run_detached') n.detached = [...s.detached.filter((r) => r !== row.runId), row.runId];
@@ -132,12 +138,13 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (x.by === undefined) { n.queue = []; delete n.refusal; }   // a review's or learn pass's cost row is not this turn's end
       break;
     case 'bg_started':
-      if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts } };
+      if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts, ...(x.kind === 'helpers' ? { helpers: true as const } : {}) } };
       break;
     case 'bg_ended':   // a background helper set's own spend: no turn_ended carries it (server `spentOf` counts it too)
       if (s.bg && typeof x.bg === 'string') { const { [x.bg]: _gone, ...rest } = s.bg; n.bg = rest; }
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
-      if (x.unknown === true) n.costUnknown = true;
+      // helpers cut by a crash end with no cost on the row: that is not free
+      if (x.unknown === true || (typeof x.cost !== 'number' && s.bg?.[x.bg]?.helpers)) n.costUnknown = true;
       break;
     case 'media_spent':   // Read aloud or voice input: no turn carries it (server `spentOf` counts it too)
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
@@ -157,9 +164,9 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
     case 'engine':
       if (x.type === 'tool_call') n.queue = [...s.queue, { seq: row.seq, tool: x.tool, ts: row.ts, ...(typeof x.id === 'string' ? { id: x.id } : {}) }];
       // The loop logs a refusal without an id, right before the result of the same call, which has one. Older logs have no ids: the oldest open call.
-      else if (x.type === 'refusal' && s.queue.some((c) => c.id !== undefined)) n.refusal = x.reason;
+      else if (x.type === 'refusal' && x.id === undefined && s.queue.some((c) => c.id !== undefined)) n.refusal = x.reason;
       else if (x.type === 'tool_result' || x.type === 'refusal') {
-        const at = x.type === 'refusal' ? 0 : s.queue.findIndex((c) => (x.id !== undefined && c.id !== undefined ? c.id === x.id : c.tool === x.tool));
+        const at = x.type === 'refusal' ? (x.id === undefined ? 0 : s.queue.findIndex((c) => c.id === x.id)) : s.queue.findIndex((c) => (x.id !== undefined && c.id !== undefined ? c.id === x.id : c.tool === x.tool));
         const call = s.queue[at];
         const refused = x.type === 'refusal' ? x.reason : s.refusal !== undefined && x.error === true && x.output === s.refusal ? s.refusal : undefined;
         delete n.refusal;

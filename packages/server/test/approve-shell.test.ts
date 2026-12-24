@@ -56,6 +56,33 @@ describe('what each shell would run or split', () => {
   });
 });
 
+describe('usual ways to save work', () => {
+  const CAT = "git commit -m \"$(cat <<'EOF'\nFix it's \"b\" (c) $x `d`\n\nmore\nEOF\n)\"";
+  it('sh: a commit message from a quoted cat text', () => {
+    expect(gitSaveOk(CAT, undefined, 'sh')).toBe(true);
+    expect(gitSaveOk(`${CAT} && git add a.ts`, undefined, 'sh')).toBe(true);
+    for (const c of [
+      CAT.replace("'EOF'", 'EOF'),                                            // not quoted: the text is run
+      CAT.replace('EOF\n)"', 'EOF\ngit stash\n)"'),                           // more after the end word
+      CAT.replace('\n\nmore', '\nEOF\ngit stash\ncat <<\'EOF\'\nmore'),       // an earlier end word
+      `${CAT}; git stash`,
+    ]) {
+      expect(gitSaveOk(c, undefined, 'sh'), c).toBe(false);
+      expect(gitSafe(c, cwd, home, 'sh'), c).toBe(false);
+    }
+  });
+  it('ps: one quoted word inside a message', () => {
+    expect(gitSaveOk('git commit -m \'Rename "foo" to bar\'', undefined, 'ps')).toBe(true);
+    for (const c of ['git commit -m \'"foo" --amend\'', 'git commit -m \'a "b --amend c" d\'', 'git commit -m \'a \\"b" --amend\'']) expect(gitSaveOk(c, undefined, 'ps'), c).toBe(false);
+  });
+  it('a save inside a block that asks if the last command passed', () => {
+    for (const c of ['npm test; if ($?) { git commit -m "x" }', 'npm test; if ($LASTEXITCODE -eq 0) { git add -A; git commit -m "x" }']) expect(gitSafe(c, cwd, home, 'ps'), c).toBe(true);
+    for (const c of ['if ($?) { git stash }', 'if ($?) { git add (git stash) }', 'if ($?) { git commit --amend -m "x" }', 'if ($?) { git add a } else { git stash }', 'if ($(git stash)) { git add a }']) expect(gitSafe(c, cwd, home, 'ps'), c).toBe(false);
+    expect(gitSafe('if npm test; then git commit -m "x"; fi', cwd, home, 'sh')).toBe(true);
+    expect(gitSafe('if npm test; then git add $(git stash); fi', cwd, home, 'sh')).toBe(false);
+  });
+});
+
 describe('gitSafe finds git where the shell would run it', () => {
   it.each(['"git" stash', '& "git" stash', 'npm test (git stash)', '$x = git stash', 'if ($a) { git stash }', 'echo "$(git stash)"', 'g`it stash', '$x=git stash', 'echo <# " #> ; git stash <# " #>', 'echo (# "\ngit stash # "\n)', 'git diff `\r\n--output=x'])('ps: %j', (c) => expect(gitSafe(c, cwd, home, 'ps')).toBe(false));
   it.each(['"git" stash', 'g\\it stash', 'X=1 git stash', 'echo $(git stash)', 'echo "$(git stash)"', 'if true; then git stash; fi', 'command git stash', 'echo a \\>& git stash', 'case x in x) git stash;; esac', 'cat <<EOF\n"\nEOF\ngit stash\ncat <<EOF\n"\nEOF'])('sh: %j', (c) => expect(gitSafe(c, cwd, home, 'sh')).toBe(false));

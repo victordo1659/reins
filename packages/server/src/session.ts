@@ -1157,7 +1157,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** What Reins' own loop gets between model calls: only with a known spend and a priced model, else the loop would refuse by its own rules (no price, spend unknown). */
   const chatRoom = (): number | undefined => {
     const left = chatLeft();
-    if (left === undefined || spentOf(store.readLog(id)).unknown) return undefined;
+    const spent = spentOf(store.readLog(id));
+    if (left === undefined || (spent.unknown && !spent.onlyCrash)) return undefined;
     const cur = store.getSession(id)!;
     return deps.priced?.(cur.engine, cur.model ?? undefined) === true ? left : undefined;
   };

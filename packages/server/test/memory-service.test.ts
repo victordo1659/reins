@@ -635,6 +635,17 @@ describe('callTool: an engine with no MCP client runs a backend tool', () => {
     await vi.advanceTimersByTimeAsync(10_100);
     expect(await p).toBe('Memory took longer than 10 s.');
   });
+  it('a page edit or a hide that is late says it may still come through', async () => {
+    vi.useFakeTimers();
+    type Mem = ReturnType<typeof make>['mem'];
+    for (const [fn, go] of [['edit', (m: Mem) => m.edit(cwd, 'n1', { title: 'new' })], ['hide', (m: Mem) => m.hide(cwd, 'n1', true)]] as const) {
+      const a = make();
+      a.fake.hang.add(fn);
+      const p = go(a.mem);
+      await vi.advanceTimersByTimeAsync(10_100);
+      expect(await p, fn).toBe('Memory took longer than 10 s. The change may still come through: reload the note to see.');
+    }
+  });
   it('a save gets longer, and one that is still late says it may be there, so the agent does not save it twice', async () => {
     vi.useFakeTimers();
     const a = make();

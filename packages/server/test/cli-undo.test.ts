@@ -111,15 +111,19 @@ describe('reins history and reins undo', () => {
     expect(after.said.out.match(/\[undone\]/g)).toHaveLength(2);
   }, T);
 
-  it('a job the person already took back by hand is passed over, and the older job is undone', async () => {
+  it('a job the person already took back by hand: --yes does not go on to an older job, it names it', async () => {
     const f = await fakeHome([MAKE_A, MAKE_B]);
     const home = f.home;
     expect(await reins(['make a'], { home, cwd: f.cwd }).done).toBe(0);
     expect(await reins(['make b'], { home, cwd: f.cwd }).done).toBe(0);
     fs.rmSync(path.join(f.cwd, 'b.txt'));
     const u = reins(['undo', '--yes'], { home, cwd: f.cwd });
-    expect(await u.done).toBe(0);
+    expect(await u.done).toBe(1);
     expect(u.said.out).toContain('make b: nothing to put back');
+    expect(has(f.cwd, 'a.txt')).toBe(true);
+    const older = /reins undo (\S+) --yes/.exec(u.said.err)?.[1];
+    expect(older).toBeDefined();
+    expect(await reins(['undo', older!, '--yes'], { home, cwd: f.cwd }).done).toBe(0);
     expect(has(f.cwd, 'a.txt')).toBe(false);
   }, T);
 

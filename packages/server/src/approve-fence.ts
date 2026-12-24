@@ -27,7 +27,8 @@ const OWN: Shell = process.platform === 'win32' ? 'ps' : 'sh';
 /** `words`: split as the shell does, the quotes dropped. `plain` false: something in it is not a plain word (the shell may run, expand or redirect it).
  * `code`: the text with every quoted string that only means itself left out. */
 interface Part { text: string; words: string[]; plain: boolean; code: string }
-type Chain = { parts: Part[]; seps: string[] };
+/** `seen`: the command with each message of CAT_TEXT left out, exactly where it was read as one. */
+type Chain = { parts: Part[]; seps: string[]; seen: string };
 
 /** What the two read differently: PowerShell takes curly quotes as quotes, and any Unicode space (and U+0085) as a space. */
 const SYNTAX = {
@@ -42,12 +43,17 @@ const VERBATIM = /^[-\u2013-\u2015]{2}%/;
 /** A quote mark in a PowerShell block comment, in a comment inside brackets or in a `${name}` is no quote. */
 const oddPs = (rest: string, prev: string): boolean => rest.startsWith('<#') || (rest[0] === '#' && !/[\p{L}\p{N}_./\\-]/u.test(prev)) || /^\$\{[^}]*["'`#\u2018-\u201e]/.test(rest);
 
+/** sh: `"$(cat <<'EOF' … EOF )"`, the usual way to give a long commit message. With the end word quoted nothing in the text is run, so it is plain text up to the first line that is the end word. */
+const CAT_TEXT = /^"\$\(cat <<'([\w.-]+)'(?=\n)((?:(?!\n\1\n)[^])*)\n\1\n[ \t]*\)"/;
+
 /** Splits a command at `&&`, `||`, `|`, `&`, `;` and line ends outside quotes. null: Reins cannot tell for sure where the quotes end. */
 function read(command: string, shell: Shell): Chain | null {
   const S = SYNTAX[shell];
   const ps = shell === 'ps';
   const parts: Part[] = [];
   const seps: string[] = [];
+  let seen = '';
+  let seenTo = 0;
   let start = 0;
   let words: string[] = [];
   let plain = true;
@@ -64,6 +70,16 @@ function read(command: string, shell: Shell): Chain | null {
     const prev = command[i - 1] ?? '\n';
     const next = command[i + 1] ?? '\n';
     const quote = S.single.test(ch) ? S.single : S.double.test(ch) ? S.double : undefined;
+    const catText = !ps && ch === '"' ? CAT_TEXT.exec(command.slice(i)) : null;
+    if (catText) {
+      cur += catText[2]!.trim();
+      seen += `${command.slice(seenTo, i)}"x"`;
+      seenTo = i + catText[0].length;
+      code += '""';
+      has = true;
+      i += catText[0].length - 1;
+      continue;
+    }
     if (quote) {
       if (!ps && prev === '$') return null; // $'..' has its own escapes
       const first = !has;
@@ -153,7 +169,7 @@ function read(command: string, shell: Shell): Chain | null {
   }
   if (heredoc) return null;
   part(command.length);
-  return { parts, seps };
+  return { parts, seps, seen: seen + command.slice(seenTo) };
 }
 
 const GIT_IDENT = /^user\.(?:name|email)=/;
@@ -191,15 +207,18 @@ const filterOk = (p: Part): boolean => {
 };
 /** Words git would not get as they are read here: Windows PowerShell drops an empty one, and does not escape a `"`, or a last `\` in one with a space. */
 const UNSAFE_WORD = { ps: /^$|"|\s[^]*\\$/, sh: /^$/ };
-const savePart = (p: Part, shell: Shell): boolean => p.plain && p.words[0] === 'git' && !p.words.some((w) => UNSAFE_WORD[shell].test(w)) && saveOne(p.words);
+/** Quotes round one word inside a longer text (`Rename "foo" to bar`) are dropped on the way, and the text stays one word. Not at its start, not next to a `\`. */
+const INNER_QUOTED = /(?<=[^\\])"[^"\s\\]+"/g;
+const unsafeWord = (w: string, shell: Shell): boolean => UNSAFE_WORD[shell].test(shell === 'ps' ? w.replace(INNER_QUOTED, 'x') : w);
+const savePart = (p: Part, shell: Shell): boolean => p.plain && p.words[0] === 'git' && !p.words.some((w) => unsafeWord(w, shell)) && saveOne(p.words);
 
 /** `git add` and `git commit` that only save the work, as a chain of them joined by `&&` or `;`, each part with a trailing `2>&1`, the chain with a trailing pipe to Select-Object, tail or head.
  * `other`: a check for a part that is not git (the run's test commands). `$` and backticks are refused anywhere (they expand inside double quotes), so is anything outside quotes that is not a plain word. */
 export function gitSaveOk(command: string, other?: (part: string) => boolean, shell: Shell = OWN): boolean {
   try {
-    if (typeof command !== 'string' || /[$`]|\\["']|''|""/.test(command)) return false;
+    if (typeof command !== 'string') return false;
     const c = read(command.trim(), shell);
-    if (!c) return false;
+    if (!c || /[$`]|\\["']|''|""/.test(c.seen)) return false;
     return c.parts.every((p, i) => {
       const sep = i === 0 ? '' : c.seps[i - 1]!;
       if (sep === '|') return filterOk(p);
@@ -216,8 +235,20 @@ const GIT = /^[({]*(?:.*[\\/])?git(?:\.exe)?$/i;
 const BEFORE = /^(?:\w+=.*|[.!{(]|if|then|elif|else|while|until|do|command|builtin|exec|env|time|nohup|sudo)$/s;
 /** A git command in brackets, in backticks or after `$x =`. */
 const INNER_GIT = /[(){`=]\s*((?:[^\s"'(){}`]{0,300}[\\/])?git(?:\.exe)?\s[^(){}`]*)/gi;
+/** The start of a block that only asks if the last command passed: PowerShell has no `&&`, so `npm test; if ($?) { git commit .. }` is its usual form. */
+const BLOCK = { ps: /^\s*(?:if\s*\(\s*(?:\$\?|\$LASTEXITCODE\s+-eq\s+0)\s*\)\s*)?\{/i, sh: /^\s*\{(?=\s)/ };
+const KEYWORD = /^(?:if|then|elif|else|while|until|do)$/;
+/** One `git add` or `git commit` that saves work, inside an `if` or braces. All that is left without them must read as that one command. */
+function blockSave(p: Part, shell: Shell): boolean {
+  const c = read(p.text.replace(BLOCK[shell], '').replace(/[\s}]+$/, ''), shell);
+  if (c?.parts.length !== 1) return false;
+  const q = c.parts[0]!;
+  const at = shell === 'sh' ? q.words.findIndex((w) => !KEYWORD.test(w)) : 0;
+  return at >= 0 && savePart({ ...q, words: q.words.slice(at) }, shell);
+}
 /** True when the git commands of a part, if any, save work or are one of the read-only shapes. */
 function gitPartOk(p: Part, cwd: string, home: string, shell: Shell): boolean {
+  if (blockSave(p, shell)) return true;
   const at = p.words.findIndex((w) => !BEFORE.test(w));
   if (at >= 0 && GIT.test(p.words[at]!) && !savePart(p, shell) && !shellOk(p.words.slice(at).join(' '), cwd, home)) return false;
   return p.plain || [...p.code.matchAll(INNER_GIT)].every((m) => shellOk(m[1]!.trim(), cwd, home));

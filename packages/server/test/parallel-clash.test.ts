@@ -97,6 +97,26 @@ describe('a clash sent back to its task', () => {
     expect(await r.land('B')).toBe('merged');
   });
 
+  it('a heading underlined with ======= is no marker', async () => {
+    const r = await clash();
+    r.put('B', 'f.txt', 'Title\n=======\nA and B\n');
+    expect(await r.land('B')).toBe('merged');
+  });
+
+  it('plain run: a task with markers left does not end the run as done, and Merge works once they are out', async () => {
+    const r = await clash();
+    g(r.t('B').dir, 'add', '-A'); g(r.t('B').dir, 'commit', '-q', '-m', 'solved, I think');
+    delete r.job.runBranch;
+    const ends = { A: FIN, B: FIN };
+    await mergeRun(r.job, ends, r.d);
+    expect(r.phase()).toBe('failed');
+    expect(r.job.words).toContain('Conflict markers are still in the work of B');
+    r.put('B', 'f.txt', 'one\nA and B, solved\nthree\n');
+    await mergeRun(r.job, ends, r.d);
+    expect(r.phase()).toBe('done');
+    expect(fs.readFileSync(path.join(r.repo, 'f.txt'), 'utf8')).toBe('one\nA and B, solved\nthree\n');
+  });
+
   it('solved by keeping the task\'s own text: the merge is finished and lands', async () => {
     const r = await clash();
     r.put('B', 'f.txt', 'one\nA and B\nthree\n');

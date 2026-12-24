@@ -2,7 +2,7 @@
 import path from 'node:path';
 import type { CliCtx } from './cli-command.js';
 import { serveOptions } from './cli/serve.js';
-import { runningLock, type LockInfo } from './lock.js';
+import { healLock, runningLock, type LockInfo } from './lock.js';
 import { hostServer, type Hosted } from './serve.js';
 import type { LogRow } from './store.js';
 
@@ -124,6 +124,7 @@ function clientOf(lock: Pick<LockInfo, 'port' | 'token'>, mine: Hosted | undefin
 /** Asks the lock's server until it answers. A lock that goes away: undefined. Still silent when `retryMs` is up: 'dead', the words printed. */
 async function viaLock(c: CliCtx, file: string, o: ConnectOptions): Promise<Host | 'dead' | undefined> {
   const end = Date.now() + (o.retryMs ?? 10_000);
+  await healLock(file);   // a corrected clock makes a running server's lock look old
   let held = runningLock(file);
   while (held) {
     const answered = await send(held, 'GET', '/api/state').then((r) => r.ok, () => false);

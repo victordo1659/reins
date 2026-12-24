@@ -50,7 +50,7 @@ describe('a mod whose file never finishes loading (an await at its top level)', 
     h.writeMod('acme', provider('acme'));
     const out = await within(load({ trusted: () => true }), 10_000);
     if (out === 'STUCK') throw new Error('the load never ended');
-    expect(find(out.mods, 'stuck')!.problems).toEqual(['`stuck`: its code did not load: did not finish loading within 0.3 seconds.']);
+    expect(find(out.mods, 'stuck')!.problems).toEqual(['`stuck`: its code did not load: did not finish loading within 0.9 seconds.']);
     expect(find(out.mods, 'acme')!.problems).toEqual([]);
     out.dispose();
   }, 30_000);
@@ -70,7 +70,7 @@ describe('a mod whose file never finishes loading (an await at its top level)', 
     const w = await within(bootLoop([], { dir }), 60_000);
     if (w === 'STUCK') throw new Error('the server did not start');
     const list = await w.api('GET', '/api/mods');
-    expect(list.json.mods.find((m: { id: string }) => m.id === 'stuck').problems.join()).toContain('did not finish loading within 3 seconds');
+    expect(list.json.mods.find((m: { id: string }) => m.id === 'stuck').problems.join()).toContain('did not finish loading within 9 seconds');
     for (let i = 0; i < 2; i++) {
       const r = await within(w.api('POST', '/api/mods/second/trust', { body: { hash } }), 40_000);
       expect(r === 'STUCK' ? r : r.status).toBe(200);

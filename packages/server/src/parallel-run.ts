@@ -117,12 +117,12 @@ const merging = (dir: string, d: GitDeps) => git(dir, ['rev-parse', '-q', '--ver
 
 /**
  * The files that clashed in a merge of the task's own branch and still hold conflict markers at its tip, whoever committed them. Read from the merge commits
- * that `base` lacks, so a restart loses nothing. A marker line that a side of the merge already had is the file's own text (a doc or a test about merges).
+ * that `base` lacks, so a restart loses nothing. A marker line that a side of the merge already had is the file's own text (a doc or a test about merges). `=======` alone is no marker: it also underlines a heading.
  */
 async function markersLeft(t: ParallelJobTask, base: string, d: GitDeps): Promise<string[]> {
   const marks = async (rev: string, file: string): Promise<string[]> => {
     try {
-      return lines(await git(t.dir, ['--literal-pathspecs', 'grep', '-hI', '--no-line-number', '--no-column', '--no-color', '-E', '-e', '^(<{7}|[|]{7}|={7}|>{7})([[:space:]]|$)', rev, '--', file], d)).map((l) => l.trimEnd());
+      return lines(await git(t.dir, ['--literal-pathspecs', 'grep', '-hI', '--no-line-number', '--no-column', '--no-color', '-E', '-e', '^(<{7}|[|]{7}|>{7})([[:space:]]|$)', rev, '--', file], d)).map((l) => l.trimEnd());
     } catch (e) {
       if ((e as { code?: unknown }).code === 1) return []; // git's answer "none"
       throw e;
@@ -373,12 +373,12 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
   // Once, whatever there is to merge: a rerun with nothing left must not gate someone's edits or another branch.
   await checkMain(job, d);
 
-  const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];
+  const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [], marked: string[] = [];
   for (const t of job.tasks) {
     if (ends[t.name] !== 'run_finished') { notMerged.push({ name: t.name, why: ends[t.name] ?? 'never ran' }); continue; }
     const files = await commitAll(t, d);
     const left = await markersLeft(t, job.head, d);
-    if (left.length) notMerged.push({ name: t.name, why: `conflict markers are still in ${left.join(', ')}` });
+    if (left.length) { marked.push(t.name); notMerged.push({ name: t.name, why: `conflict markers are still in ${left.join(', ')}` }); }
     else if (files.length) ready.push(t);
     else if (await alreadyMerged(job.repo, t, job.head, d)) done.push(t.name);
     else if (await git(job.repo, ['rev-parse', t.branch], d) === job.head) notMerged.push({ name: t.name, why: 'no changes' });
@@ -392,14 +392,18 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
     d.save({ phase: 'failed', job: { merged, notMerged, conflict: r.conflict, gateResult: 'not run', words: clashWords(r.conflict, r.stuck) } });
     return;
   }
+  // A task kept out for its markers can still come in: not `done`, so Merge works again after they are cleaned up.
+  const end = marked.length
+    ? { phase: 'failed' as const, words: `Conflict markers are still in the work of ${marked.join(', ')}, so it was not merged. Take them out in its folder, then press Merge again.` }
+    : { phase: 'done' as const, words: '' };
   if (!job.gate || !merged.length) { // an abandoned run costs no gate
-    d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });
+    d.save({ phase: end.phase, job: { merged, notMerged, gateResult: 'not run', words: end.words } });
     return;
   }
   d.save({ phase: 'gating', job: { merged, notMerged } });
   const g = await checkIn(job, job.repo, 'merge check', d);
   if (!g) return; // no save: the phase stays, and the next start reads `interrupted`
-  if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });
+  if (g.exitCode === 0) d.save({ phase: end.phase, job: { gateResult: 'pass', words: end.words } });
   else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\n${last20(g.stdout)}` } });
 }
 

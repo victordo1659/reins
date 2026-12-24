@@ -144,7 +144,13 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (e) edits.set(id, { editing: e, ...box, ...note }); else if (note) edits.set(id, { ...box, ...note }); else edits.delete(id);
   }, [id]);
   // W59: another window typed or sent: its text is taken over (takesUnsent). Writing the same value back sends no event, so no loop.
-  useEffect(() => onUnsent(id, (t, old) => { if (takesUnsent({ box: now.current.text, old, focused: document.hasFocus(), editing: !!now.current.editing })) setText(t); }), [id]);
+  // Files that came back with unsent text came back in every window: once the text is sent in one, they go from the others with it.
+  const back = useRef(new Set<string>());
+  useEffect(() => onUnsent(id, (t, old) => {
+    if (!takesUnsent({ box: now.current.text, old, focused: document.hasFocus(), editing: !!now.current.editing })) return;
+    setText(t);
+    if (!t && back.current.size) { const gone = back.current; back.current = new Set(); setMedia((m) => m.filter((x) => !gone.has(x.sha))); }
+  }), [id]);
   /** Ends the edit: what the box held before comes back. */
   const endEdit = () => {
     const keep = now.current.editing?.keep;
@@ -192,6 +198,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (editing) return;
     const r = takeRefill(text);
     if (r.text !== text) setText(r.text);
+    if (r.media?.length) for (const x of r.media) back.current.add(x.sha);
     if (r.media?.length) setMedia((m) => [...m, ...r.media!.filter((x) => !m.some((y) => y.sha === x.sha))]);
   });
 
@@ -317,7 +324,12 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       setChips([]);
       setMedia([]);
     } catch (e) {
-      fail(e);
+      held.current = media.length > 0;   // not sent after all: the files stay with the text over a switch
+      if (boxes.get(id)?.put === setText) fail(e);
+      else {   // the box went away meanwhile: the files and the reason wait for the person in this chat
+        edits.set(id, { chips, media, ...edits.get(id), note: (e as Error).message });
+        boxes.get(id)?.fail(e);
+      }
     } finally {
       setSending(false);
     }

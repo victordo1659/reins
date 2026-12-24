@@ -369,6 +369,8 @@ export function createMemory(o: {
     if (wait) return { error: wait };
     try { return { value: await within((s) => call(backend, s), ROUTE_MS) }; } catch (e) { return { error: why(e, ROUTE_MS) }; }
   }
+  /** A change Reins stopped waiting for may still be made. */
+  const lateWords = (error: string, sent: boolean): string => (sent && error === why(new Late(), ROUTE_MS) ? `${error} The change may still come through: reload the note to see.` : error);
   const capItem = <T extends MemoryItem>(it: T): T => {
     const c = redJson(it);
     return c.text.length > MAX_TEXT ? { ...c, text: c.text.slice(0, MAX_TEXT), cut: true } : c;
@@ -376,16 +378,16 @@ export function createMemory(o: {
 
   /** `whole`: the text is the full one Reins kept (an undo), not one from the page, which only ever had the start of a long note. */
   async function editNote(cwd: string, id: string, patch: { title?: string; text?: string; kind?: string }, whole = false): Promise<string | undefined> {
+    let sent = false;
     const r = await route(cwd, async (b) => {
       const was = await b.get({ cwd }, id).catch(() => undefined);
       if (!whole && patch.text !== undefined && was && capItem(was).cut) throw new Error(TOO_LONG);
+      sent = true;
       await b.edit({ cwd }, id, redJson(patch));
-      return was;
+      // In here, so a change that comes through after Reins stopped waiting has its row too.
+      addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was && was.text.length <= MAX_BEFORE ? { before: { title: cut(red(was.title), 200), text: red(was.text), kind: red(was.kind) } } : {}) });
     });
-    if ('error' in r) return r.error;
-    const was = r.value;
-    addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was && was.text.length <= MAX_BEFORE ? { before: { title: cut(red(was.title), 200), text: red(was.text), kind: red(was.kind) } } : {}) });
-    return undefined;
+    return 'error' in r ? lateWords(r.error, sent) : undefined;
   }
 
   const noteOf = (s: Parameters<SessionMemory['storeRun']>[0]) => {
@@ -669,14 +671,14 @@ export function createMemory(o: {
     edit: (cwd, id, patch) => editNote(cwd, id, patch),
 
     async hide(cwd, id, hidden, o = { by: 'user' }) {
+      let sent = false;
       const r = await route(cwd, async (b) => {
         const was = await b.get({ cwd }, id).catch(() => undefined);
+        sent = true;
         await b.hide({ cwd }, id, hidden);
-        return was;
+        addRow(await storeOf(cwd), { op: ledgerOp(hidden), id, title: cut(red(was?.title ?? id), 200), by: o.by, ...extras(o) });
       });
-      if ('error' in r) return r.error;
-      addRow(await storeOf(cwd), { op: ledgerOp(hidden), id, title: cut(red(r.value?.title ?? id), 200), by: o.by, ...extras(o) });
-      return undefined;
+      return 'error' in r ? lateWords(r.error, sent) : undefined;
     },
 
     async feedback(cwd, id, useful) {
