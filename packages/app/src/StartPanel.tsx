@@ -21,8 +21,8 @@ export function TemplateButtons({ templates, saved, pick }: { templates: Templat
   const buttons = templateButtons(templates, saved);
   if (!buttons.length) return null;
   return (
-    <div className="startp-row" aria-label="Start from a template">
-      {buttons.map((b) => <button key={b.id} type="button" title={b.title} onClick={() => pick({ id: b.id, label: b.label })}>{b.label}</button>)}
+    <div className="startp-cards" aria-label="Start from a template">
+      {buttons.map((b) => <button key={b.id} type="button" title={b.title} aria-label={b.label} onClick={() => pick({ id: b.id, label: b.label })}><b>{b.label}</b><span>{b.title}</span></button>)}
     </div>
   );
 }

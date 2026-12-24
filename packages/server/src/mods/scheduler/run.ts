@@ -114,7 +114,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       const dayMax = limit('cron.dayUsd');
       if (dayMax > 0) {
         const spent = book.read().flatMap((j) => j.runs).filter((r) => day(r.at) === day(now)).reduce((n, r) => n + (r.costUsd ?? 0), 0);
-        if (spent >= dayMax) { skip(`today's $${dayMax} for scheduled runs is used`); continue; }
+        if (spent >= dayMax - 1e-9) { skip(`today's $${dayMax} for scheduled runs is used`); continue; }
       }
       const most = limit('cron.maxRunning');
       if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace

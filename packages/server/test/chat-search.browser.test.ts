@@ -74,7 +74,7 @@ describe.skipIf(skip)('search hits in the command bar (W46 T6)', () => {
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
     const bar = page.getByRole('dialog', { name: 'Command bar' });
     const search = bar.getByRole('combobox', { name: 'Search' });
-    const lines = bar.getByRole('option').filter({ hasText: ' . ' });
+    const lines = bar.getByRole('option').filter({ hasText: ' · ' });
 
     // 1. one letter asks nothing; "otter" lists the two rows (not the tools'), each with its chat title
     await page.keyboard.press('Control+k');
@@ -83,7 +83,7 @@ describe.skipIf(skip)('search hits in the command bar (W46 T6)', () => {
     expect(asked).toEqual([]);
     await search.fill('otter');
     await expect.poll(() => lines.count()).toBe(2);
-    expect(await lines.allInnerTexts()).toEqual(expect.arrayContaining([expect.stringContaining('Alpha chat . you'), expect.stringContaining('Bravo chat . AI')]));
+    expect(await lines.allInnerTexts()).toEqual(expect.arrayContaining([expect.stringContaining('Alpha chat · you'), expect.stringContaining('Bravo chat · AI')]));
 
     // 1b. W53: a hit among a finished turn's folded work opens the fold and takes the focus
     await search.fill('heron');

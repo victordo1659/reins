@@ -1,5 +1,10 @@
 /* The empty-chat panel (StartPanel.tsx). Colours are tokens only (app.css). */
 .startp { display: flex; flex-direction: column; gap: 6px; width: min(100%, var(--w-chat)); margin: 0 auto; padding: 0 var(--s1) 6px; color: var(--t2); font-size: var(--fs-sm); }
 .startp .startp-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.startp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s2); margin-bottom: var(--s2); }
+.startp .startp-cards button { display: grid; align-content: start; gap: var(--s1); height: auto; padding: var(--s3); text-align: left; border-radius: var(--r-card); background: var(--raised); white-space: normal; }
+.startp .startp-cards button:hover { border-color: var(--accent-text); background: var(--raised); }
+.startp-cards b { font-size: var(--fs-ui); line-height: var(--lh-ui); font-weight: 600; color: var(--t1); }
+.startp-cards span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--t2); font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 400; }
 .startp button { font: inherit; color: var(--t2); background: none; border: 1px solid var(--line2); border-radius: var(--r-ctl); height: var(--ctl-sm); padding: 0 10px; cursor: pointer; }
 .startp button:hover { color: var(--t1); background: var(--hover); }

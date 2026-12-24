@@ -337,16 +337,21 @@ function place(w: Walk, row: LogRow, s?: Strand) {
 export function feed(rows: LogRow[], view: RunView, openQuestions: ReadonlySet<string>, busy = false): Feed {
   const w: Walk = { pieces: [], strands: new Map(), plains: 0, cards: new Map(), queued: [], evidence: new Map(), answers: new Map(), asked: new Map() };
   for (const row of rows) if (row.type === 'answer') { const x = data(row); w.answers.set(String(x.questionId), { answer: String(x.answer), ...(typeof x.by === 'string' ? { by: x.by } : {}), ts: row.ts }); }
+  // what the served views say of an event type, looked up once per type and walk: a long chat has thousands of rows of a few types
+  const roles = new Map<string, Fold | undefined>(), hides = new Map<string, boolean>();
+  const roleOf = (type: string) => { if (!roles.has(type)) roles.set(type, kindRole(type)); return roles.get(type); };
+  const isHidden = (type: string) => { if (!hides.has(type)) hides.set(type, hidden.has(type)); return hides.get(type)!; };
+  const draws = (row: LogRow) => drawable(row, isHidden);
   for (const row of rows) {
     const x = data(row);
     const key = row.type === 'engine' ? `engine:${x.type}` : row.type;
     const s = row.runId !== undefined ? strandOf(w, row) : undefined;
-    const role: Fold | undefined = Object.hasOwn(ROLE, key) ? ROLE[key] : kindRole(row.type);   // own entries only: a type like `__proto__` is no role
+    const role: Fold | undefined = Object.hasOwn(ROLE, key) ? ROLE[key] : roleOf(row.type);   // own entries only: a type like `__proto__` is no role
     // a later row of the same run id (a resume's note, the next step) clears the strand's end; the receipt hangs after it.
     // A run that finished (its end state is not an open one) is final: the draft and memory rows it leaves behind carry its id but are not the run going on.
-    if (s?.ended && KNOT[ENDED[s.ended.state]].open && row.type !== 'receipt' && (role !== undefined || drawable(row))) s.ended = undefined;
+    if (s?.ended && KNOT[ENDED[s.ended.state]].open && row.type !== 'receipt' && (role !== undefined || draws(row))) s.ended = undefined;
     if (role?.(w, row, x, s)) continue;
-    if (!drawable(row)) continue;
+    if (!draws(row)) continue;
     place(w, row, s);
   }
 

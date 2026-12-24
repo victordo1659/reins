@@ -119,7 +119,7 @@ describe('the tick, against a scripted host', () => {
     x.h.t += 10 * MIN;
     await x.runner.tick();
     expect(x.h.started).toHaveLength(1);
-    expect(x.jobs()[0]!.runs.map((r) => r.status)).toEqual(['running', 'skipped', 'skipped']);
+    expect(x.jobs()[0]!.runs.map((r) => [r.status, r.count])).toEqual([['running', undefined], ['skipped', 2]]);
     expect(await x.runner.runNow('j1')).toEqual({ error: 'The last run is still going.' });
     expect(x.h.started).toHaveLength(1);
   });

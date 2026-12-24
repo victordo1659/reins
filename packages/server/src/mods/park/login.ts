@@ -25,6 +25,10 @@ const vbsText = (p: PlanPaths) => [
   '  began = Now',
   `  code = sh.Run("""${vb(p.node)}"" ""${vb(p.cli)}"" serve", 0, True)`,
   '  If code = 0 Then Exit Do',
+  // a hard crash writes nothing itself, and Windows may keep no record: the code is the only trace (server-log.ts, the same file)
+  '  On Error Resume Next',
+  `  files.OpenTextFile("${vb(path.win32.join(p.dir, 'server.log'))}", 8, True).WriteLine Now & " the server ended with exit code " & code & " (0x" & Hex(code) & ")"`,
+  '  On Error Goto 0',
   '  If DateDiff("s", began, Now) < 60 Then quick = quick + 1 Else quick = 0',
   '  If quick >= 5 Then Exit Do',
   '  WScript.Sleep 5000',

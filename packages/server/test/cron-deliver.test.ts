@@ -167,6 +167,10 @@ describe('deliveries', () => {
     save(j);
     for (const r of j.runs) await deliver(j, r, host(), { mods });
     expect(calls()).toHaveLength(1);
+    const one = job(['toy-delivery'], [{ ...skip(3), count: 3 }]);   // as the list keeps them since W64
+    save(one);
+    await deliver(one, skip(3), host(), { mods });
+    expect(calls()).toHaveLength(1);
     const j2 = { ...j, runs: [...j.runs, { ...done, at: AT + 4 }, skip(5)] };
     save(j2);
     await deliver(j2, { ...done, at: AT + 4 }, host(), { mods });

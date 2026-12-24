@@ -6,7 +6,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { initial, mergeOutput, reduceAll } from '../src/state.js';
 import { runView } from '../src/runState.js';
 import { feed, isOpen, type Piece } from '../src/feed.js';
-import { packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
+import { cutParts, holdsRow, packPieces, packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
 import { renderRow } from '../src/rows.js';
 
 let seq = 0;
@@ -24,6 +24,34 @@ const build = (rows: LogRow[]) => {
   return { s, f, k };
 };
 const name = (r: LogRow) => { const d = r.data as { type?: string; id?: string; text?: string }; return r.type === 'engine' ? `${d.type}${d.id ? `:${d.id}` : d.text ? `:${d.text}` : ''}` : r.type; };
+
+describe('cutParts (W64)', () => {
+  it('a new piece never moves an older one; loose rows stay together, up to ten parts', () => {
+    const of = (types: string) => [...types].map((t) => ({ type: t === 'b' ? 'bead' : 'note' })) as never;
+    const cut = (types: string) => cutParts(of(types), 3).map((p) => p.length);
+    expect(cut('nnnnnnn')).toEqual([3, 3, 1]);
+    expect(cut('nnbbbbbnn')).toEqual([7, 2]);
+    expect(cut('b'.repeat(65))).toEqual([30, 30, 5]);
+    const all = 'nbbbbnnbnnnnbbbn';
+    for (let i = 1; i < all.length; i++) expect(cut(all).slice(0, cut(all.slice(0, i)).length - 1)).toEqual(cut(all.slice(0, i)).slice(0, -1));
+  });
+});
+
+describe('packPieces: loose rows pack too (W64)', () => {
+  it("a helper's steps after the reply become one line between its words; messages and turns stay as they are", () => {
+    seq = 0;
+    const of = (r: LogRow): LogRow => ({ ...r, data: { ...(r.data as object), step: 'helper-1' } });
+    const { s, f } = build([
+      row('message', { role: 'user', text: 'go' }), text('started'), row('turn_ended', { cost: 0.01 }),
+      ...[...done('Read', 'a'), ...done('Bash', 'b'), ...done('Edit', 'c')].map(of), of(text('halfway')), ...[...done('Read', 'd'), ...done('Read', 'e')].map(of),
+    ]);
+    const items = packPieces(f.pieces, { calls: s.calls });
+    expect(items.map((p) => (p.type === 'pack' ? packWords({ ...p.p, ms: 0 }) : p.type))).toEqual(['note', 'turn', 'Worked: 1 read, 1 command, 1 edit', 'bead', 'Worked: 2 reads']);
+    const inPack = s.rows.find((r) => (r.data as { id?: string }).id === 'b')!.seq;
+    expect(items.map((p) => holdsRow(p, inPack))).toEqual([false, false, true, false, false]);
+    expect(holdsRow(items[0]!, 1)).toBe(true);
+  });
+});
 
 describe('turnParts: a finished turn splits into work, what stays, and the answer', () => {
   it('splits, and keeps questions, notes and shown media out of the work', () => {
@@ -196,7 +224,7 @@ describe('shortWords: the feed row only', () => {
     const sess = reduceAll(initial(), [{ sessionId: 's1', seq: 1, ts: 1, type: 'session_created', data: { cwd: '/w/shop' } }], 0).sessions.s1!;
     const draw = (tool: string, input: object, plain: string) => renderToStaticMarkup(renderRow({ sessionId: 's1', seq: 9, ts: 1, type: 'engine', data: { type: 'tool_call', tool, input, plain } }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
     const read = draw('Read', { file_path: '/w/shop/src/a.ts' }, 'Read the file /w/shop/src/a.ts');
-    expect(read).toContain('<span class="sx-plain" title="Read the file /w/shop/src/a.ts">Read src/a.ts</span>');
-    expect(draw('knowl_query', {}, 'Use the tool knowl_query: rules')).toContain('>knowl_query: rules</span>');
+    expect(read).toContain('<span class="sx-plain" title="Read the file /w/shop/src/a.ts"><span class="sx-verb">Read</span> src/a.ts</span>');
+    expect(draw('knowl_query', {}, 'Use the tool knowl_query: rules')).toContain('>Knowl query: rules</span>');
   });
 });

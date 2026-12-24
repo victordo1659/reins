@@ -53,14 +53,15 @@ describe('card', () => {
   it('a job with files and a passed check', () => {
     expect(type).toBe('point');
     const h = html(render(pointRow(), ctxOf([pointRow()])));
-    expect(h).toContain('Job 14:01 to 14:02 . 1m 20s');
-    expect(h).toContain('Changed 2 files: cart.js +1 -1, cart.test.js new');
-    expect(h).toContain('Check passed: npm test . 3 s');
+    expect(h).toContain('Job 14:01 to 14:02 · 1m 20s');
+    expect(h.replace(/<[^>]+>/g, '')).toContain('Changed 2 files: cart.js +1 -1, cart.test.js new');
+    expect(h).toContain('<span class="cnt-add">+1</span>');
+    expect(h).toContain('Check passed: npm test · 3 s');
     expect(labels(card([pointRow()]))).toEqual(['Keep', 'Revise', 'Restore', 'See changes']);
   });
   it('a failed check shows its exit code and Show output', () => {
     const h = html(card([pointRow({ check: { ...passed, exitCode: 1, passed: false, ms: 4000, tail: 'boom' } })]));
-    expect(h).toContain('Check failed: npm test . exit 1 . 4 s');
+    expect(h).toContain('Check failed: npm test · exit 1 · 4 s');
     expect(h).toContain('Show output');
     expect(h).not.toContain('Check passed');
   });

@@ -81,6 +81,7 @@ describe('applyLogin', () => {
 // The real script in Windows' own script host, hidden, with a small stand-in for the server. The registry is not touched.
 describe.skipIf(process.platform !== 'win32')('the start script starts Reins again (W61)', () => {
   /** `ends`: what each start does. A number is its exit code; 'kill' ends it by force; 'off' removes the script (the setting turned off), then ends by force. */
+  let said = '';
   async function starts(ends: (number | 'kill' | 'off')[]): Promise<number> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins login '));
     try {
@@ -97,6 +98,7 @@ if (typeof end === 'number') process.exit(end);
 process.kill(process.pid, 'SIGKILL');
 `);
       await new Promise<void>((resolve, reject) => spawn('cscript.exe', ['//nologo', vbs.path], { stdio: 'ignore', windowsHide: true }).on('error', reject).on('close', () => resolve()));
+      said = fs.existsSync(path.join(dir, 'server.log')) ? fs.readFileSync(path.join(dir, 'server.log'), 'utf8') : '';
       return fs.readFileSync(log, 'utf8').length;
     } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
   }
@@ -105,6 +107,10 @@ process.kill(process.pid, 'SIGKILL');
   }, 30_000);
   it('not once the setting is off', async () => {
     expect(await starts(['off', 0])).toBe(1);
+  }, 30_000);
+  it('writes each death with its exit code, a hard crash of Windows too, and no clean stop (W64)', async () => {
+    expect(await starts([7, 0xC0000409, 0])).toBe(3);
+    expect(said.trim().split('\r\n')).toEqual([expect.stringMatching(/ended with exit code 7 \(0x7\)$/), expect.stringMatching(/\(0xC0000409\)$/)]);
   }, 30_000);
   it('not without end when it dies at once each time', async () => {
     expect(await starts(Array(20).fill(1))).toBe(5);

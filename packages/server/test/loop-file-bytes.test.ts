@@ -99,3 +99,9 @@ describe('Write over a file', () => {
     expect(get('f').toString()).toBe('c\nd\n');
   });
 });
+
+it('a text that fits in two overlapping places is not one place (W64)', async () => {
+  const r = await edited('f(() => {\n  h(() => {\n  }\n  }\n  }\n', '  }\n  }\n', '  }\n  // here\n  }\n');
+  expect(r.bad).toBe(true);
+  expect(r.said).toContain('overlap');
+});

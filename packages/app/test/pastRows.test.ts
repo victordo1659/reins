@@ -30,7 +30,8 @@ const flat = (n: ReactNode): El[] => {
   if (Array.isArray(n)) return n.flatMap(flat);
   if (!isValidElement(n)) return [];
   const el = n as unknown as El;
-  return [el, ...flat(el.props.children as ReactNode)];
+  const kids = el.props.children;   // a part of the feed draws its rows from a function, and only near the screen
+  return [el, ...flat((el.type !== FoldLine && typeof kids === 'function' ? kids() : kids) as ReactNode)];
 };
 
 const row = (seq: number, text: string, more: Record<string, unknown> = {}): LogRow => ({ sessionId: 's', seq, ts: seq * 1000, type: 'message', data: { role: 'user', text, ...more } }) as LogRow;

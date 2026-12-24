@@ -539,8 +539,9 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return { ...(s ? view(s) : bare('stopped')), store: r.key, ...(creates ? { creates } : {}) };
     },
     toolText(server, name) {
-      if (server !== 'knowl') return undefined;
-      return wordsFile()[name] ?? described.get(name);
+      if (server && server !== 'knowl') return undefined;   // '': any server, only the tool's name is known
+      const words = wordsFile();
+      return Object.hasOwn(words, name) ? words[name] : described.get(name);
     },
     async stopUnused(openCwds) {
       const keep = new Set(openCwds.map((c) => resolve(c)).flatMap((r) => ('key' in r ? [r.key] : [])));

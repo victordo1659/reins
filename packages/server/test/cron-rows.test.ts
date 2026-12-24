@@ -32,6 +32,24 @@ function rig(t0: number, settings: Record<string, unknown> = {}, o: Partial<Job>
   return { h, book, runner, job: () => book.read()[0]!, api: cronApi(host, book, runner.runNow) };
 }
 
+describe('what a job shows and spends (W64)', () => {
+  it('a run ended by the time limit stays in the list, and the skipped slots beside it are one row', async () => {
+    const r = rig(T0, { 'cron.maxMinutes': 240 });
+    for (let i = 0; i < 26; i++) { await r.runner.tick(); r.h.t += 10 * MIN; }
+    expect(r.job().runs.map((x) => [x.status, x.count])).toEqual([['stopped', undefined], ['skipped', 24], ['running', undefined]]);
+    expect(r.h.stops).toEqual(['c1']);
+  });
+  it('ten runs of $0.10 use up $1 a day', async () => {
+    const r = rig(new Date(2026, 5, 10, 0, 5).getTime(), { 'cron.dayUsd': 1 });
+    for (let i = 0; i < 20; i++) {
+      await r.runner.tick();
+      for (const [id, c] of r.h.chats) if (c?.status === 'running') r.h.chats.set(id, { status: 'idle', costUsd: 0.1 });
+      r.h.t += 5000; r.runner.watch(); r.h.t += 10 * MIN - 5000;
+    }
+    expect(r.h.started).toBe(10);
+  });
+});
+
 describe('a run longer than 20 slots', () => {
   it('is never joined by a second one', async () => {
     const r = rig(T0);

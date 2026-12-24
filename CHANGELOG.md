@@ -4,6 +4,25 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W64): a very long chat sometimes opened in the middle: an old question looked open until its answer had loaded and pulled the page to it.
+- A question about an edit says when every match in the file is replaced, and when only the line break at the end changes (W64).
+- Fixed (W64): New chat opened on an empty Playbook page when another chat of the project was left on its Playbook. A chat opens on its chat now.
+- A question that saves a text (a playbook, a skill) shows the text as it was written, line by line (W64).
+- Search (Ctrl+K) names the chat of each line it finds, marks the word, and leaves markdown signs out. A file opened in Files is in colour (W64).
+- Fixed (W64): Playbook in a chat's title bar opened a page that said "Pick a playbook" with no list to pick from. The list stands on that page now.
+- Playbooks with no chat open is a page of its own; the folder lists there and on Memory are real rows. Settings has an icon per section (W64).
+- A tool of a mod says its own words in the chat and on a question ("Browser open ...", "Scheduled job: create ...", "Search this project's memory") instead of "Use the tool ..." (W64).
+- Fixed (W64): "Done today" on Agents counted only playbook runs, so a day of plain chats showed 0.
+- Fixed (W64): after a sudden stop, Agents (the page Reins opens on) and Inbox did not show what was cut. The card with Resume stands there too now.
+- When Reins starts again by itself after a death, `server.log` has the exit code of that death (W64).
+- A new look for the chat (W64): each kind of step has its own coloured icon, an edit shows its lines and its +/- counts, code is in colour under its language, answers have real headings and tables, your own messages are warm, and the chat's horse stands at each reply. A new chat opens on its horse and the playbooks it can start from.
+- A question about a long command shows the command as it was written, line by line, and a soft edge where there is more to scroll; an edit that asks shows what it changes on the card (W64).
+- Fixed (W64): a block moved on the canvas jumped back to its place a moment after the drop.
+- Fixed (W64): `cron.dayUsd` let one run too many through; a job's time limit row vanished from its list behind the skipped slots, which are one row now (`skipped x24`); Edit took a text that fits in two overlapping places as one place.
+- A huge chat opens at once (W64): only the part near the screen is in the page, and it comes and goes as you scroll. Rows you opened, a selection, the focus and an open question stay. The browser's own Ctrl+F finds only what is drawn in a chat of more than 100 pieces; Search (Ctrl+K) finds all of it.
+- The steps of a helper that works on after the reply fold into one line, like the agent's own (W64).
+- "Go to the end" shows when you are more than a screen away from it (W64).
+- Fixed (W64): each new row of a very long chat cost the page about 0.2 s, and loading one copied its list of calls once per call.
 - Fixed (W63): a very long chat (over 48 MB) was still read whole at every step. The chat in use now always stays in memory.
 - Fixed (W63): an "Ask" rule on a tool called through `reins_call` always opens the question.
 - Fixed (W63): a skill saved while the skill list was being read could be missing from the list for up to a second.

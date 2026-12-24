@@ -3,7 +3,7 @@
 import type { LogRow } from '@reins/server/store.js';
 import { showText } from '../../core/src/display.js';
 import { duration } from './elapsed.js';
-import { STATE_OF, type Knot } from './feed.js';
+import { STATE_OF, type Knot, type Piece } from './feed.js';
 import type { Call, Sess } from './state.js';
 import { brief } from './unknown.js';
 
@@ -101,6 +101,34 @@ export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<
   flush();
   return out;
 }
+
+export type Item = Piece | { type: 'pack'; p: Packed };
+/** The pieces of the feed with the loose rows packed too: the steps of a helper that works on after the reply. A long job leaves thousands. */
+export function packPieces(pieces: Piece[], o: Omit<Parameters<typeof packRows>[1], 'all'>): Item[] {
+  const out: Item[] = [];
+  let loose: LogRow[] = [];
+  const flush = () => { for (const it of packRows(loose, { ...o, all: true })) out.push('rows' in it ? { type: 'pack', p: it } : { type: 'bead', row: it }); loose = []; };
+  for (const p of pieces) { if (p.type === 'bead') loose.push(p.row); else { flush(); out.push(p); } }
+  flush();
+  return out;
+}
+/** The feed in parts of about `size` pieces. A cut depends only on what stands before it, so a new row never moves an older one to another part;
+ *  a run of loose rows stays whole (it packs into one row), up to ten parts' worth. */
+export function cutParts(pieces: Piece[], size: number): Piece[][] {
+  const out: Piece[][] = [];
+  pieces.forEach((p, i) => {
+    const last = out.at(-1), loose = p.type === 'bead' && pieces[i - 1]?.type === 'bead';
+    if (!last || last.length >= (loose ? size * 10 : size)) out.push([p]); else last.push(p);
+  });
+  return out;
+}
+/** Does this piece hold row `seq`? */
+export const holdsRow = (p: Item, seq: number): boolean => {
+  const has = (rows: LogRow[]) => rows.some((r) => r.seq === seq);
+  if (p.type === 'note' || p.type === 'bead') return p.row.seq === seq;
+  if (p.type === 'pack') return has(p.p.rows);
+  return p.type === 'turn' ? has(p.knot.beads) : has(p.end) || p.items.some((i) => ('knot' in i ? has(i.knot.beads) : i.row.seq === seq));
+};
 
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export function packWords(p: Pick<Packed, 'counts' | 'failed' | 'ms'>): string {

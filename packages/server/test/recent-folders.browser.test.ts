@@ -90,8 +90,8 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     const before = posts.length;
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.getByText('Pick a folder to see its playbooks.').waitFor();
-    await page.locator('button.fd-recent', { hasText: path.basename(A) }).waitFor();   // the page's own list, not the sidebar's folder heads
-    await page.locator('button.fd-recent', { hasText: path.basename(B) }).click();
+    await page.locator('.page button.ropen', { hasText: path.basename(A) }).waitFor();   // the page's own list, not the sidebar's folder heads
+    await page.locator('.page button.ropen', { hasText: path.basename(B) }).click();
     await page.waitForURL(/s=/);
     expect(posts.length).toBe(before);   // B has chats: none is started
     expect(page.url()).toContain(`s=${bId}`);

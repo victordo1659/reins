@@ -29,7 +29,7 @@ import { agentRows, stateOf, summary, type AgentFilter } from './agents.js';
 import { SIDE_TOGGLE, Sidebar, useNarrow, type Side } from './Sidebar.js';
 import { InboxPage } from './InboxPage.js';
 import { ModsPage } from './ModsPage.js';
-import { Page, PageHeader, type PageTabs } from './parts.js';
+import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
 import { FilesSide } from './FilesSide.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
@@ -288,16 +288,13 @@ export function App() {
     saver.current = { cwd, s };
     const known = editorRef.current[cwd];
     if (known) return s.ready(known);
-    const at = view.current;
     let off = false;
     void loadEditorState(cwd, (n) => say(`${n} loose block${n === 1 ? '' : 's'} could not be read and ${n === 1 ? 'was' : 'were'} dropped.`)).then((state) => {
       if (off) return;
-      const same = view.current.selected === at.selected && view.current.tab === at.tab;
-      const merged = same ? state : { ...state, tab: view.current.tab };
-      if (same && state.tab) setTab(state.tab);
-      editorRef.current = { ...editorRef.current, [cwd]: merged };
+      // the page's address keeps the open view over a reload; a chat picked or made always opens on its chat, wherever another chat of the folder was left
+      editorRef.current = { ...editorRef.current, [cwd]: state };
       setEditor(editorRef.current);
-      s.ready(merged);
+      s.ready(state);
       if (pendingOpen.current?.cwd === cwd) { const file = pendingOpen.current.path; pendingOpen.current = undefined; onState(cwd, { workflow: file, tab: 'text' }); setTab('text'); }
     });
     return () => { off = true; };
@@ -392,7 +389,7 @@ export function App() {
   const [jump, setJump] = useState<{ id: string; seq: number; n: number }>();   // a search hit the focused chat shows
   const jumpN = useRef(0);
   const openAt = (id: string, seq: number) => { if (select(id)) setJump({ id, seq, n: ++jumpN.current }); };
-  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt), (e: Error) => {
+  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt, (id) => (st.sessions[id] ? sessionTitle(st.sessions[id]!) : '')), (e: Error) => {
     if (e instanceof ApiError && e.status === 404) return 'Search inside chats is off.';
     say(`Could not search the chats: ${e.message}`);
     return '';
@@ -749,8 +746,8 @@ export function App() {
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
   // only Playbooks and Files keep a list inside the frame
-  const list = settings || front ? null : side === 'files' ? <FilesSide sess={sess} onOpen={setFile} /> : side === 'playbooks' ? (
-    <aside className="inlist" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} />}</aside>
+  const list = settings || front ? null : side === 'files' ? <FilesSide sess={sess} onOpen={setFile} /> : side === 'playbooks' && sess ? (
+    <aside className="inlist" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div></aside>
   ) : null;
 
   return (
@@ -783,7 +780,7 @@ export function App() {
           suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
           onSettings={() => openSettings('providers')}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
-      ) : side === 'agents' ? (
+      ) : side === 'agents' ? withCard(
         <Agents st={st} rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter} tabs={agentTabs} start={parallelStart} panel={panel} onPanel={setPanel} onChat={select} onError={say} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
@@ -791,7 +788,7 @@ export function App() {
         <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
       ) : side === 'running' ? (
         <RunningPage tabs={agentTabs} start={parallelStart} onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
-      ) : side === 'inbox' ? (
+      ) : side === 'inbox' ? withCard(
         <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} />
       ) : side === 'mods' ? (
         <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
@@ -834,8 +831,10 @@ export function App() {
               </>
             );
           }} />,
+      ) : side === 'playbooks' ? (
+        <Page label="Playbooks"><PageHeader title="Playbooks" line="Jobs with steps and checks that the AI follows, saved in a project." /><PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} /></Page>
       ) : withCard(
-        <main className="chat empty"><p className="hint">Select a chat.</p></main>,
+        <main className="chat empty"><Empty words="Pick a chat on the left, or start a new one." /></main>,
       )}
       </div>
       <StatusBar onScreen={chatShown && !covered}parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />

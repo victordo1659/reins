@@ -83,7 +83,15 @@ const sent = (row: LogRow, x: Record<string, any>): boolean => !x.by && (row.typ
 const joined = (texts: string[]): string => texts.filter(Boolean).join('\n\n');
 const refillOf = (from: Unsent[]) => ({ refill: joined(from.map((u) => u.text)), refillFrom: from });
 
-function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
+/** `map` with one more entry. `own` holds the maps this batch made itself: only the first change of a batch copies (a long chat has thousands of calls). */
+function add<T extends object>(map: T, key: string | number, value: unknown, own: Set<object>): T {
+  const to = own.has(map) ? map : { ...map };
+  own.add(to);
+  (to as Record<string | number, unknown>)[key] = value;
+  return to;
+}
+
+function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
   const n: Sess = { ...s, lastSeq: row.seq, lastTs: row.ts };
   n.rows.push(row);
   const x = d(row);
@@ -121,12 +129,12 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
       if (typeof x.effort === 'string') { if (x.effort) n.effort = x.effort; else delete n.effort; } // '' drops a level the new provider lacks
       break;
     case 'message':
-      if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.slice(0, 60);
+      if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.length > 60 ? `${x.text.slice(0, 60).trimEnd()}…` : x.text;
       break;
     case 'question': n.open = [...s.open, x.id]; break;
     case 'answer':
       n.open = s.open.filter((q) => q !== x.questionId);
-      n.answers = { ...s.answers, [x.questionId]: x.by === 'fence' ? `${x.answer} (auto: fence)` : x.by === 'auto' ? `${x.answer} (auto)` : x.answer };
+      n.answers = add(s.answers, x.questionId, x.by === 'fence' ? `${x.answer} (auto: fence)` : x.by === 'auto' ? `${x.answer} (auto)` : x.answer, own);
       break;
     case 'question_closed':
       n.open = s.open.filter((q) => q !== x.questionId);
@@ -172,7 +180,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
         delete n.refusal;
         if (call) {
           n.queue = s.queue.filter((_, i) => i !== at);
-          n.calls = { ...s.calls, [call.seq]: { ...(refused !== undefined ? { refused } : { result: x.output, ...(x.stopped === true ? { stopped: true as const } : x.error === true ? { failed: true as const } : {}), ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts } };
+          n.calls = add(s.calls, call.seq, { ...(refused !== undefined ? { refused } : { result: x.output, ...(x.stopped === true ? { stopped: true as const } : x.error === true ? { failed: true as const } : {}), ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts }, own);
         }
       }
       break;
@@ -186,12 +194,13 @@ export const reduce = (state: State, row: LogRow, loadedAt: number): State => re
 export function reduceAll(state: State, rows: LogRow[], loadedAt: number): State {
   const sessions = { ...state.sessions };
   const copied = new Set<string>();
+  const own = new Set<object>();
   let autoApprove = state.autoApprove;
   for (const row of rows) {
     let s = sessions[row.sessionId] ?? { ...blank(row.sessionId), ...(state.replayed ? { replaySeq: 0 } : {}) };
     if (row.seq <= s.lastSeq) continue;
     if (!copied.has(s.id)) { s = { ...s, rows: [...s.rows] }; copied.add(s.id); }
-    sessions[s.id] = apply(s, row, loadedAt);
+    sessions[s.id] = apply(s, row, loadedAt, own);
     if (state.replayed && row.type === 'settings' && typeof d(row).autoApprove === 'boolean') autoApprove = d(row).autoApprove;
   }
   return copied.size ? { ...state, sessions, ...(autoApprove !== undefined ? { autoApprove } : {}) } : state;

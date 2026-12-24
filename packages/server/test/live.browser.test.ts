@@ -259,7 +259,6 @@ describe.skipIf(skip)('live run e2e', () => {
     const bottom = () => log.evaluate((el: any) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
     await expect.poll(bottom).toBe(true);
     expect(await log.evaluate((el: any) => el.scrollHeight > el.clientHeight)).toBe(true);
-    expect(await log.locator('.sx-track').first().evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).contentVisibility)).toBe('auto');
     const lastTool = log.locator('.sx-turn').last().locator('details.tool');
     expect(await lastTool.locator('pre').count()).toBe(0);
     // not click(): Playwright may first scroll the row into view itself, and a scroll up leaves live

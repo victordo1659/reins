@@ -77,6 +77,13 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     await card.waitFor();
     await expect.poll(() => card.getByRole('button', { name: 'Resume' }).count()).toBe(1);
     await expect.poll(() => card.textContent()).toContain('Alpha chat');
+    // the page Reins opens on has it too (W64), and the panes come back as they were
+    const here = await page.evaluate('location.hash') as string;
+    await page.evaluate("location.hash = 'v=agents'");
+    await page.getByRole('heading', { name: 'Agents', exact: true }).waitFor();
+    await expect.poll(() => card.textContent()).toContain('Alpha chat');
+    await page.evaluate(`location.hash = ${JSON.stringify(here)}`);
+    await expect.poll(() => panes.count()).toBe(2);
 
     // Restart on the same home: the same port and token (as serve.last gives them), the same layout, and the card is back above the panes.
     const { port, token } = srv;

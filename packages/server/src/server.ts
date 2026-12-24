@@ -622,8 +622,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const m = mods.registry.get<LoadedMod>('provider', provider)?.manifest as ProviderManifest | undefined;
       return (m && mods.registry.get<Protocol>('protocol-impl', m.protocol))?.toolWords;
     },
-    loopText: (tool) => loopTools.find((x) => x.name === tool)?.description ?? mcpPool.describe(tool),
-    loopWords: (tool) => loopTools.find((x) => x.name === tool)?.words,
+    // a built-in tool, then a mod's own words for its tool, then the memory's
+    loopText: (tool) => loopTools.find((x) => x.name === tool)?.description ?? mcpPool.describe(tool) ?? memory?.toolText('', tool),
+    loopWords: (tool) => loopTools.find((x) => x.name === tool)?.words ?? mods.registry.get<RegisteredTool>('tool-impl', tool)?.spec.words,
   };
   const flowDeps = { restore, store: o.store, keepDays: () => readRestore(o.store).keepDays };
   /** A throw inside the restore flow is a plain 500, never a hung request. */

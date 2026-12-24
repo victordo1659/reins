@@ -103,6 +103,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
   const [fresh, setFresh] = useState(false);
+  const [away, setAway] = useState(false); // scrolled more than a screen from the end
   // the Playbook tab comes back to the view it was left on: Visual or Code
   const lastView = useRef<Exclude<Tab, 'chat'>>(restore?.tab && restore.tab !== 'chat' ? restore.tab : 'blocks');
   if (tab !== 'chat') lastView.current = tab;
@@ -299,11 +300,11 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   }, [hit]);
 
   // While live the browser's scroll anchoring is off: it would move the log up when a block above takes its real size
-  // (`content-visibility` guesses 120 px until a turn is drawn), and the log would no longer be at its end.
+  // (a part of the feed is a guess until it is drawn), and the log would no longer be at its end.
   function setStick(on: boolean) {
     stick.current = on;
     if (log.current) log.current.style.overflowAnchor = on ? 'none' : '';
-    if (on) setFresh(false);
+    if (on) { setFresh(false); setAway(false); }
   }
   function toEnd() {
     const el = log.current;
@@ -383,21 +384,23 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed folds={folds} pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <Feed show={{ seq: hit?.seq, knot: focus?.key }} folds={folds} pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => { if (next) setStick(false); setOpen((o) => ({ ...o, [key]: next })); }} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
               const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+              const shrank = stick.current && el.scrollHeight < lastHeight.current - 1;   // the browser pulled the position back, not the person
               const up = el.scrollTop < lastTop.current - 1, down = el.scrollTop > lastTop.current;
               // A scroll down also reaches live at the end as it was at the last scroll: while text grows, the end runs away from the hand.
               const reached = down && hand.current && (gap < 40|| el.scrollTop + el.clientHeight >= lastHeight.current - 40);
               lastTop.current = el.scrollTop;
               lastHeight.current = el.scrollHeight;
               if (gap < 2) setStick(true);
-              else if (reached) toEnd();
+              else if (reached || shrank) toEnd();
               else if (up) setStick(false);
+              setAway(!stick.current && gap > el.clientHeight);
             }} />
-          {fresh && <button className="pill" onClick={toEnd}>Jump to live ↓</button>}
+          {(fresh || away) && <button className="pill" onClick={toEnd}>{fresh ? 'Jump to live ↓' : 'Go to the end ↓'}</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {untouched && pending.length === 0 && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}

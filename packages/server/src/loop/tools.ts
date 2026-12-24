@@ -517,6 +517,8 @@ const edit: Tool = {
       }
       if (n === 0) return fail(`old_string was not found in ${shown}. Read the file again and copy the text exactly.`);
       if (n > 1 && !all) return fail(`old_string was found ${n} times in ${shown}; add more context or set replace_all.`);
+      const [whole, part] = crlf ? [toLf(text), toLf(old)] : [text, old];
+      if (!all && whole.indexOf(part) !== whole.lastIndexOf(part)) return fail(`old_string was found in two places that overlap in ${shown}; add more context.`);
       // The size of the result is known before the result is built, so a replacement that blows a file up is refused, not allocated.
       const grown = buf.length + (all ? n : 1) * (Buffer.byteLength(crlf ? toCrlf(now) : now) - Buffer.byteLength(crlf ? toLf(old) : old));
       if (grown > MAX_FILE) return fail(`The result would be over ${MAX_FILE / 1024 / 1024} MB, too big to edit. Change less at once.`);

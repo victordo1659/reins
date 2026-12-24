@@ -172,6 +172,11 @@ describe('summary', () => {
     ]);
     expect(summary(st, NOON)).toEqual({ need: 1, running: 1, doneToday: 1, spentToday: 0.75 });
   });
+  it('a chat that answered today is done once, however often; a stopped reply and the review are not (W64)', () => {
+    seq = 0;
+    const st = state([created('a'), plain('a', 'turn_ended', { cost: 0 }), plain('a', 'turn_ended', { cost: 0 }), created('b'), plain('b', 'turn_ended', { cost: 0, stopped: true }), created('c'), plain('c', 'turn_ended', { cost: 0, by: 'review' })]);
+    expect(summary(st, Math.max(...Object.values(st.sessions).flatMap((s) => s.rows.map((r) => r.ts)))).doneToday).toBe(1);
+  });
   it('an auto_spent row adds to spent today', () => {
     seq = 0;
     const st = state([

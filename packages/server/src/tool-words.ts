@@ -43,11 +43,14 @@ export function fillWords(template: string, input: unknown, redact?: (s: string)
 
 /** The plain words for a tool call, from the first source that knows the tool; `more` is what the detail lost to the cut. */
 export function toolWords(src: WordSources, provider: string, tool: string, input: unknown, o: { redact?: (s: string) => string } = {}): { text: string; more: number } {
+  // the loader's `reins_call { id: 'tool:x', input }` is a call of x: a person reads x's own words
+  const { id, input: inner } = fields(input);
+  if (tool === 'reins_call' && typeof id === 'string' && id.startsWith('tool:')) return toolWords(src, provider, id.slice(5), inner, o);
   const table = src.protocolWords(provider)?.[tool] ?? src.loopWords(tool);
   if (table !== undefined) {
     const f = fields(input);
     const more = [...table.matchAll(/\{(\w+)\}/g)].reduce((n, m) => n + (typeof f[m[1]!] === 'string' ? piece(f[m[1]!] as string, o.redact).more : 0), 0);
-    return { text: fillWords(table, input, o.redact), more };
+    return { text: fillWords(table, input, o.redact).trimEnd(), more };
   }
   const lead = src.loopText(tool);
   const d = detail(input, o.redact);

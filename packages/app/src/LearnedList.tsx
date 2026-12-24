@@ -29,8 +29,8 @@ export function LearnedList() {
             <li key={r.id} className="lrow memp-change">
               <span className="memp-when">{when(r.at)}</span>
               <div>
-                <p className="memp-what">{r.what}</p>
-                <p className="memp-why">{why({ by: r.by, kind: r.kind, signal: r.why?.signal, quote: r.why?.quote })}</p>
+                <p className="memp-what">{r.what[0]?.toUpperCase()}{r.what.slice(1).replace(/ \([0-9a-f]{16}\)$/, '')}</p>
+                <p className="memp-why">{why({ by: r.by, kind: '',   /* a note is undone here, so nothing says where */ signal: r.why?.signal, quote: r.why?.quote })}</p>
                 {refused[r.id] && <p role="alert" className="bad">{refused[r.id]}</p>}
               </div>
               {r.undone !== undefined ? <span className="memp-undone">{`Undone ${when(r.undone)}`}</span>

@@ -55,6 +55,7 @@ export async function deliver(job: Job, run: Run, host: SchedulerHost, env: Deli
   if (STREAK.has(run.status)) {
     const i = job.runs.findIndex((r) => r.at === run.at);
     if (i > 0 && job.runs[i - 1]!.status === run.status) return;
+    if (run.status === 'skipped' && (job.runs[i]?.count ?? 1) > 1) return;   // one row stands for the whole streak
   }
   // The chat that made the job hears about a run that did not happen or did not end well (not the run's own chat: it shows it).
   if (job.from && job.from !== run.sessionId && (STREAK.has(run.status) || run.status === 'stopped')) {

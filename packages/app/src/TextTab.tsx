@@ -461,42 +461,45 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const pickTitle = () => { setSels(new Set()); setStepId(undefined); setTitleSel(true); };
 
   const problemCount = file !== null ? prev?.diagnostics.length ?? 0 : 0;
+  // the list of playbooks: in the sidebar's Playbooks, or on the page itself when that is not open
+  const wfs = (
+    <div className="wflist">
+      {menu.node}
+      <SuggestedPlaybooks cwd={sess.cwd} tick={tick} onOpen={setDraftId} />
+      {naming ? (
+        <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+          <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+            onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLButtonElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
+          {templates.length > 1 && (
+            <Dropdown label="Template" value={tpl} onChange={setTpl}
+              options={templateChoices(templates).map((c) => ({ value: c.id, label: c.label, disabled: c.disabled }))} />
+          )}
+        </form>
+      ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}
+      {scopeGroups(list).map((g) => (
+        <section key={g.title} className="group">
+          <header>{g.title}</header>
+          <ul>
+            {g.items.map((w) => (
+              <li key={w.path} onContextMenu={(e) => menu.open(e, listItems(w))}>
+                <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => pick(w.path)}>
+                  <WorkflowName w={w} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {list.length === 0 && <p className="hint">No playbooks yet.</p>}
+    </div>
+  );
   return (
     <div className="texttab">
       {problems && problemCount > 0 && createPortal(
         <button className={`it ${prev!.diagnostics.some((d) => d.severity === 'error') ? 'bad' : 'warn'}`} aria-expanded={probOpen} title="Show the problems of this playbook" onClick={() => setProbOpen((o) => !o)}>
           {problemCount} problem{problemCount === 1 ? '' : 's'}
         </button>, problems)}
-      {slot && createPortal(
-        <div className="wflist">
-          {menu.node}
-          <SuggestedPlaybooks cwd={sess.cwd} tick={tick} onOpen={setDraftId} />
-          {naming ? (
-            <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
-              <input aria-label="Playbook name" placeholder="name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
-                onBlur={(e) => { if (!name && !(e.relatedTarget instanceof HTMLButtonElement)) setNaming(false); }} onKeyDown={(e) => { if (e.key === 'Escape') { setName(''); setNaming(false); } }} />
-              {templates.length > 1 && (
-                <Dropdown label="Template" value={tpl} onChange={setTpl}
-                  options={templateChoices(templates).map((c) => ({ value: c.id, label: c.label, disabled: c.disabled }))} />
-              )}
-            </form>
-          ) : <button className="item" onClick={() => setNaming(true)}><Icon name="plus" />New playbook</button>}
-          {scopeGroups(list).map((g) => (
-            <section key={g.title} className="group">
-              <header>{g.title}</header>
-              <ul>
-                {g.items.map((w) => (
-                  <li key={w.path} onContextMenu={(e) => menu.open(e, listItems(w))}>
-                    <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => pick(w.path)}>
-                      <WorkflowName w={w} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {list.length === 0 && <p className="hint">No playbooks yet.</p>}
-        </div>, slot)}
+      {slot && createPortal(wfs, slot)}
       <section className="editor">
         {draftId !== undefined && (
           <div role="dialog" aria-label="Suggested playbook" className="draft-over">
@@ -525,7 +528,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
             </>
           )}
         </div>
-        {file === null ? <p className="hint">Pick a playbook, or make a new one.</p> : (
+        {file === null ? <div className="wfpick"><p className="hint">Pick a playbook, or make a new one.</p>{!slot && wfs}</div> : (
           <>
             {visual && prev && !prev.workflow && <p className="hint">This file does not parse. Fix it in Code.</p>}
             {visual && prev?.workflow && (
