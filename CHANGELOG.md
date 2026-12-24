@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Delete removes a chat's conversation from disk too: its file in `~/.reins/conversations/`, the ones its helpers left, and its long tool output. The usage numbers stay. Attached files stay, since chats can share them. Chats deleted before this version still have their files there.
 - Fixed (W62): opening the desktop app while Reins was already running showed "statement has been finalized" every few seconds.
 - Reins starts again by itself (W61, Windows): with "Start Reins when I log in" on, a Reins started at login comes back a few seconds after it dies. Not in the desktop app. It stays off when you stop it on purpose or turn the setting off, and gives up after five quick failures in a row.
 - A smaller start for every chat (W60): the memory tools and the guidance say the same in fewer words. No tool and no field is gone. The size script (`scripts/prompt-sizes.mjs`) names Reins' own tools.

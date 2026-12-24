@@ -95,6 +95,58 @@ describe('delete a chat (W42 T3)', () => {
     expect(gone.json.error).toBe('No such chat.');
   }, T);
 
+  it('removes the conversation and its long output from disk, keeps the usage, and leaves another chat alone', async () => {
+    const w = await bootLoop([{ text: 'one back' }, { text: 'two back' }]);
+    const conv = (id: string) => path.join(w.dir, 'conversations', `${w.store.getSession(id)!.engineSessionId}.jsonl`);
+    const a = await w.session();
+    await w.say(a, 'a private word');
+    await w.settled(a, 1);
+    const b = await w.session();
+    await w.say(b, 'other');
+    await w.settled(b, 1);
+    const mine = conv(a);
+    const other = conv(b);
+    expect(fs.readFileSync(mine, 'utf8')).toContain('a private word');
+    const out = mine.replace(/\.jsonl$/, '.out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'long.txt'), 'x');
+    const usage = async () => (await w.api('GET', '/api/usage?days=30')).json.days;
+    const before = await usage();
+    expect(before.length).toBeGreaterThan(0);
+    expect((await del(w, a)).json).toEqual({ ok: true });
+    expect(fs.existsSync(mine)).toBe(false);
+    expect(fs.existsSync(out)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+    expect(await usage()).toEqual(before);
+  }, T);
+
+  it('counts the calls of an old file that the usage table never read, then removes it', async () => {
+    const w = await bootLoop([]);
+    const id = await w.session();
+    w.store.updateSession(id, { engineSessionId: 'conv-old-1' });
+    const file = path.join(w.dir, 'conversations', 'conv-old-1.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify({ t: 'msg', role: 'assistant', protocol: 'x', provider: 'prov', blocks: [{ type: 'text', text: 'hi' }], usage: { model: 'm1', input: 10, output: 20, cacheRead: 0, cacheWrite: 0, cost: 0.5, at: Date.now() } })}\n`);
+    expect((await del(w, id)).status).toBe(200);
+    expect(fs.existsSync(file)).toBe(false);
+    const days = (await w.api('GET', '/api/usage?days=30')).json.days as Array<{ model: string; cost: number }>;
+    expect(days.filter((d) => d.model === 'm1').map((d) => d.cost)).toEqual([0.5]);
+  }, T);
+
+  it('takes the files of its helpers, never one that is only guessed or that another chat uses', () => {
+    const store = openStore(':memory:');
+    for (const id of ['s1', 's2']) store.createSession({ id, cwd: '/x', engine: 'e' });
+    store.updateSession('s1', { engineSessionId: 'own' });
+    store.updateSession('s2', { engineSessionId: 'theirs' });
+    const row = (id: string, chat: string, sure = true) => ({ id, at: 1, provider: 'p', model: 'm', chat, who: 'helper' as const, sure });
+    store.addCalls([row('own:1', 's1'), row('helper:1', 's1'), row('guess:1', 's1', false), row('both:1', 's1'), row('both:2', 's2'), row('theirs:1', 's1')]);
+    expect(store.conversationsOf('s1').sort()).toEqual(['helper', 'own']);
+    store.createSession({ id: 's3', cwd: '/x', engine: 'e' });
+    store.updateSession('s3', { engineSessionId: 'own' });
+    expect(store.conversationsOf('s1')).toEqual(['helper']);
+    store.close();
+  });
+
   it('deletes an archived (closed) chat', async () => {
     const w = await bootLoop([{ text: 'one back' }]);
     const id = await w.session();

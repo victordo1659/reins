@@ -456,6 +456,18 @@ export function openStore(file: string) {
       db.prepare('update sessions set pinned_at = ? where id = ?').run(at, id);
     },
     /**
+     * The conversation files that are this chat's alone: its own, and those of its helpers, steps, reviews and learning passes, by the calls they
+     * made. A file whose chat was only guessed (`sure` 0), or that another chat uses too, is left out.
+     */
+    conversationsOf(id: string): string[] {
+      const own = (db.prepare('select engine_session_id as conv from sessions where id = ?').get(id) as { conv: string | null } | undefined)?.conv;
+      const convs = new Set((db.prepare("select distinct substr(id, 1, instr(id, ':') - 1) as conv from usage_calls where chat = ?").all(id) as Array<{ conv: string }>).map((r) => r.conv));
+      const foreign = db.prepare("select 1 from usage_calls where id >= ? || ':' and id < ? || ';' and (sure = 0 or chat is not ?) limit 1");
+      const inUse = db.prepare('select 1 from sessions where engine_session_id = ? and id <> ?');
+      const mine = [...convs].filter((c) => c && c !== own && !foreign.get(c, c, id));
+      return [...(own ? [own] : []), ...mine].filter((c) => !inUse.get(c, id));
+    },
+    /**
      * W42: remove a chat for good, in one transaction: its `sessions` row, its `session_log` rows and its `auto_seen` marks.
      * A draft that named it keeps its place and loses the id. Runs, costs and the notes that came from it are not the chat's own and stay.
      */

@@ -83,6 +83,7 @@ import type { PointRow, ProjectCheck } from './safety-types.js';
 import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
+import { removeConversation } from './loop/store.js';
 import { TOOLS } from './loop/tools.js';
 import { withCatalog } from './model-fill.js';
 import { startBackfill } from './usage-backfill.js';
@@ -2143,14 +2144,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (del) {
       const s = sessions.get(del[1]!);
       if (!s) return fail(404, 'No such chat.');
+      // Calls of an old file that the usage table does not have yet: read in first, so the totals stay when the file goes. Before the checks below, which nothing may come between.
+      for (const c of o.store.conversationsOf(s.id)) await backfill?.count(c);
+      if (sessions.get(s.id) !== s) return fail(404, 'No such chat.');   // a second Delete got here first
       if (s.status() === 'running' || s.status() === 'waiting') return fail(409, 'Stop the chat first.');
       if (o.store.listParallel().some((r) => r.tasks.some((t) => t.sessionId === s.id))) return fail(409, 'This chat is part of a parallel run. Use Forget run on the Agents board.');
       await s.close();
+      const convs = o.store.conversationsOf(s.id);
       o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
       sessions.delete(s.id);
       calls.drop(s.id);
       for (const f of pinSubs) f();   // W59: the other windows drop it too
-      return ok({ ok: true });
+      const left: string[] = [];
+      for (const c of convs) await removeConversation(o.dir, c).catch(() => left.push(path.join(o.dir, 'conversations', `${c}.jsonl`)));
+      return ok({ ok: true, ...(left.length ? { left } : {}) });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);
     if (m) {
@@ -2702,7 +2709,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const sweep = () => {
     void restore.prune().catch(() => undefined);
     const conv = path.join(o.dir, 'conversations');
-    // ponytail: a fixed 14 days; the conversation files themselves are never deleted
+    // ponytail: a fixed 14 days; a conversation file itself goes only when its chat is deleted
     for (const n of fs.existsSync(conv) ? fs.readdirSync(conv) : []) {
       const d = path.join(conv, n);
       try {

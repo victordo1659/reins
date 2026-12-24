@@ -40,7 +40,7 @@ describe('one auto-approve for every chat', () => {
     await w.say(c, 'run it');
     await w.settled(c, 1);
     expect(fs.existsSync(path.join(dirC, 'c.txt'))).toBe(true);
-    expect(w.rows(c, 'answer').some((r) => (r.data as { by?: string }).by === undefined && (r.data as { answer?: string }).answer === 'y')).toBe(true);
+    expect(w.rows(c, 'answer').some((r) => (r.data as { by?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'y')).toBe(true);
   });
 
   it('off in B makes A ask again', async () => {

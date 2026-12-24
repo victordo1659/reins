@@ -151,10 +151,8 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
     return marks;
   };
 
-  const run = async (): Promise<void> => {
-    const todo = list();
-    total = todo.length;
-    if (!total) return;
+  /** What turns a file into its calls. The chats and their logs are read once per reader. */
+  const reader = () => {
     const sessions = store.listSessions();
     const byConv = new Map(sessions.flatMap((s) => (s.engineSessionId ? [[s.engineSessionId, s] as const] : [])));
     const cache = new Map<string, Marks>();
@@ -168,7 +166,7 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
       return m;
     };
 
-    const rowsOf = async ({ conv, file, mtime }: Todo): Promise<CallRow[] | undefined> => {
+    return async ({ conv, file, mtime }: Todo): Promise<CallRow[] | undefined> => {
       const all = await read(file);
       if (!all || stopped) return undefined;
       // A file read before has its lines with no time in the table already (they were written before the calls carried one).
@@ -237,7 +235,16 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
         };
       });
     };
+  };
 
+  const counted = new Set<string>();   // files `count` was asked for
+  const unreadable = (conv: string, e: unknown) => log(`Usage: could not read the conversation file ${conv} (${(e as { code?: string }).code ?? 'error'}).`);   // the code only: an error's words can quote the file
+
+  const run = async (): Promise<void> => {
+    const todo = list();
+    total = todo.length;
+    if (!total) return;
+    const rowsOf = reader();
     for (const t of todo) {
       await breathe();
       if (stopped) return;
@@ -247,9 +254,8 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
         if (rows.length && !store.addCalls(rows)) unread++;
         else store.putUsageFile(t.conv, t.size);
       } catch (e) {
-        unread++;
-        // The code only: an error's words can quote the file.
-        log(`Usage: could not read the conversation file ${t.conv} (${(e as { code?: string }).code ?? 'error'}).`);
+        // Gone because its chat was deleted, which counted it first: nothing is missing.
+        if (!counted.has(t.conv)) { unread++; unreadable(t.conv, e); }
       }
       done++;
     }
@@ -261,7 +267,22 @@ export function startBackfill({ dir, store, redact, log }: BackfillOptions) {
     done = total;
     log(`Usage: could not count older chats (${(e as { code?: string }).code ?? 'error'}).`);
   });
+  /** Reads one file into the table now, when it holds more than was read: its chat is about to be deleted, and the usage stays. */
+  const count = async (conv: string): Promise<void> => {
+    const file = path.join(dir, 'conversations', `${conv}.jsonl`);
+    counted.add(conv);
+    try {
+      const st = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!st?.isFile() || store.usageFile(conv) === st.size) return;
+      const rows = await reader()({ conv, file, size: st.size, mtime: Math.round(st.mtimeMs) });
+      if (rows && (!rows.length || store.addCalls(rows))) store.putUsageFile(conv, st.size);
+    } catch (e) {
+      unreadable(conv, e);
+    }
+  };
+
   return {
+    count,
     progress: () => ({ done, total, unread }),
     stop: () => { stopped = true; },
     done: finished,

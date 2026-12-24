@@ -110,7 +110,8 @@ export const archiveChat = (id: string) => post(`/api/sessions/${encodeURICompon
 export const unarchiveChat = (id: string) => post(`/api/sessions/${encodeURIComponent(id)}/unarchive`);
 /** Pinned chats sit at the top of the Chats list. Every open window hears of it from the stream. */
 export const pinChat = (id: string, on: boolean) => post(`/api/sessions/${encodeURIComponent(id)}/${on ? 'pin' : 'unpin'}`);
-export const deleteChat = (id: string) => del(`/api/sessions/${encodeURIComponent(id)}`);
+/** `left`: conversation files that could not be removed from disk. */
+export const deleteChat = (id: string) => del<{ left?: string[] }>(`/api/sessions/${encodeURIComponent(id)}`);
 /** Removes a playbook file for good (no trash). */
 export const deletePlaybook = (id: string, path: string) => del(`/api/sessions/${encodeURIComponent(id)}/workflow?path=${encodeURIComponent(path)}`);
 /** Forgets a parallel run's record; its chats stay. */
