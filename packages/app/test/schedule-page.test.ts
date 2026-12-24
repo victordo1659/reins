@@ -241,8 +241,10 @@ describe('editing a job', () => {
 describe('the Chats list folds scheduled chats', () => {
   const sess = (id: string, t: string): Sess => ({ id, cwd: '/w', status: 'idle', rows: [], lastSeq: 1, lastTs: 1, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [], explicitTitle: t });
   const state: State = { sessions: { a: sess('a', 'Plain chat'), b: sess('b', 'Scheduled: Build check'), c: sess('c', 'Scheduled: Other') } };
-  const html = renderToStaticMarkup(createElement(Rail, { state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null }));
   it('puts them in one closed group', () => {
+    vi.stubGlobal('localStorage', { getItem: () => '{"all":true,"not":[]}' });   // W63: a folder is closed at first; this one was opened
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const html = renderToStaticMarkup(createElement(Rail, { state, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null }));
     expect(isScheduled(state.sessions.b!)).toBe(true);
     expect(html).toMatch(/<details class="sched"><summary>Scheduled \(2\)<\/summary>/);
     expect(html).not.toContain('<details class="sched" open');

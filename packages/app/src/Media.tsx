@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Media } from '@reins/core';
 import { blobUrl, getBlob, mediaPath } from './api.js';
+import { ZoomImage } from './ZoomImage.js';
 
 /** The object URL of a stored file, read with the token. Nothing until it arrives; `bad` when the read failed. */
 export function useMediaUrl(sha: string): { src?: string; bad: boolean } {
@@ -15,10 +17,13 @@ export function useMediaUrl(sha: string): { src?: string; bad: boolean } {
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-/** The small picture of an image chip (the composer's), else the name. */
+/** The small picture of an image chip (the composer's), else the name. A click opens it full size; the viewer hangs on the body, or the chip's own button rules would reach it. */
 export function Thumb({ media }: { media: Media }) {
   const { src } = useMediaUrl(media.sha);
-  return media.kind === 'image' && src ? <img className="mthumb" src={src} alt={media.name} /> : <span className="mname">{media.name} <span className="faint">{size(media.size)}</span></span>;
+  const [open, setOpen] = useState(false);
+  const face = media.kind === 'image' && src ? <img className="mthumb" src={src} alt={media.name} /> : <span className="mname">{media.name} <span className="faint">{size(media.size)}</span></span>;
+  if (!src) return face;
+  return <><button type="button" className="mopen" aria-label={`Open ${media.name} full size`} onClick={() => setOpen(true)}>{face}</button>{open && createPortal(<Viewer media={media} src={src} onClose={() => setOpen(false)} />, document.body)}</>;
 }
 
 /** The window event a shown media's Attach button sends; the composer listens. `detail` is the Media ref. */
@@ -42,7 +47,7 @@ function Viewer({ media, src, onClose }: { media: Media; src: string; onClose: (
     void getBlob(mediaPath(media.sha)).then((b) => b.text()).then((t) => on && setText(t.length > TEXT_MAX ? `${t.slice(0, TEXT_MAX)}\n\n[shortened: download the file for the rest]` : t), () => on && setText('This file could not be read.'));
     return () => { on = false; };
   }, [media]);
-  const body = media.kind === 'image' ? <img src={src} alt={media.name} />
+  const body = media.kind === 'image' ? <ZoomImage src={src} alt={media.name} />
     : media.kind === 'audio' ? <audio controls autoPlay src={src} aria-label={media.name} />
     : media.mime === 'video/mp4' ? <video controls autoPlay playsInline src={src} aria-label={media.name} />
     : media.mime === 'application/pdf' ? <iframe src={src} title={media.name} />

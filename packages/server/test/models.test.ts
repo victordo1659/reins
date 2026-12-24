@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CatalogModel } from '../src/catalog.js';
 import { providerViews, startMods } from '../src/engines.js';
+import { modelIdsFrom } from '../src/loop/wire-util.js';
 import { listModels } from '../src/models.js';
 
 describe('listModels', () => {
@@ -39,9 +40,29 @@ describe('listModels', () => {
     expect('released' in m!).toBe(false);
     expect('hint' in m!).toBe(false);
   });
+  it('a model the provider lists itself is never cut by the limit, comes in its order, and reads as a name', () => {
+    const live = ['claude-opus-5-6', 'claude-fable-5-2', 'claude-haiku-4-5-20251001', 'claude-opus-5-5'];
+    expect(listModels({ models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }] }, [], 1, live)).toEqual([
+      { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-opus-5-6', label: 'Opus 5.6' }, { id: 'claude-fable-5-2', label: 'Fable 5.2' }, { id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5' },
+    ]);
+  });
+  it('a dated copy of a listed id and a model without tool calls are left out', () => {
+    expect(listModels(provider, [cm('t', { toolCall: false })], 8, ['a-20260101', 't', 'n']).map((m) => m.id)).toEqual(['a', 'b', 'n']);
+  });
+  it('two models with one name: the second shows its id', () => {
+    const labels = listModels({ models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'x1', label: 'Opus 5.6' }] }, [], 8, ['claude-opus-5-6']).map((m) => m.label);
+    expect(labels).toEqual(['Opus 5.5', 'Opus 5.6', 'Opus 5.6 (claude-opus-5-6)']);
+  });
   it('a hint holding a direction-changing character is shown with the escape', () => {
     const [m] = listModels({ models: [{ id: 'a', label: 'A', hint: 'fast\u202e' }] }, [], 8);
     expect(m!.hint).toBe('fast<U+202E>');
+  });
+});
+
+describe('modelIdsFrom', () => {
+  it('puts the newest first by the list\'s own dates, the rest by name', () => {
+    expect(modelIdsFrom([{ id: 'old', created_at: '2025-01-01T00:00:00Z' }, 'z', { id: 'new', created_at: '2026-12-01T00:00:00Z' }, { slug: 'b' }, { id: 'mid', created: 1770000000 }, { id: 'new' }, 7]))
+      .toEqual(['new', 'mid', 'old', 'b', 'z']);
   });
 });
 

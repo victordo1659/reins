@@ -1,5 +1,7 @@
 /* The Reins horse (Horse.tsx), from docs/design/logo/anim/horse.css. Colours are the app's tokens, so the light theme follows data-theme. Units are viewBox units. */
-.horse { --head: var(--t1); --rein: var(--brand); --a: 1.5; display: inline-block; vertical-align: middle; overflow: visible; flex: none; }
+.horse { --head: var(--t1); --rein: var(--brand); --a: 1.5; display: inline-block; width: var(--size); height: var(--size); vertical-align: middle; overflow: hidden; flex: none; }
+.horse .strip { display: flex; width: calc(var(--size) * 12); height: 100%; }
+.horse svg { flex: none; width: var(--size); height: var(--size); overflow: hidden; }
 .horse .hd { fill: var(--head); }
 .horse .rn { fill: none; stroke: var(--rein); stroke-width: 34; stroke-linecap: round; d: path("M716 646C660 700 570 728 450 764C350 795 250 830 160 860"); }
 .horse .ring { fill: none; stroke: var(--rein); stroke-width: 20; }
@@ -10,19 +12,26 @@
 
 /* Reduced motion is a still horse: every animation is inside no-preference. */
 @media (prefers-reduced-motion: no-preference) {
+  /* Only the strip runs. The parts of each pose are paused at the pose's moment (--f of 12), so they cost nothing after the first paint. */
+  .horse .strip { will-change: transform; }
+  .gallop .strip { animation: h-strip .6s steps(12) infinite; }
+  .think .strip { animation: h-strip 2s steps(12) infinite; }
   /* gallop: 0.6s stride, head leads, rein follows 0.09s later */
-  .gallop .body { animation: g-body .6s ease-in-out infinite; }
-  .gallop .rn { animation: g-rein .6s ease-in-out -.09s infinite; }
-  .gallop .mane { animation: g-mane .6s ease-in-out -.05s infinite; }
-  .gallop .ears { animation: g-ears .6s ease-in-out -.03s infinite; }
-  .gallop .spd line { animation: g-spd .6s linear infinite; }
-  .gallop .spd line:nth-child(2) { animation-delay: -.2s; }
-  .gallop .spd line:nth-child(3) { animation-delay: -.4s; }
+  .gallop { --at: -.05s; }
+  .gallop .body { animation: g-body .6s ease-in-out calc(var(--f) * var(--at)) infinite paused; }
+  .gallop .rn { animation: g-rein .6s ease-in-out calc(var(--f) * var(--at) - .09s) infinite paused; }
+  .gallop .mane { animation: g-mane .6s ease-in-out calc(var(--f) * var(--at) - .05s) infinite paused; }
+  .gallop .ears { animation: g-ears .6s ease-in-out calc(var(--f) * var(--at) - .03s) infinite paused; }
+  .gallop .spd line { animation: g-spd .6s linear calc(var(--f) * var(--at)) infinite paused; }
+  .gallop .spd line:nth-child(2) { animation-delay: calc(var(--f) * var(--at) - .2s); }
+  .gallop .spd line:nth-child(3) { animation-delay: calc(var(--f) * var(--at) - .4s); }
   /* think: slow nod every 2s, rein sways */
-  .think .body { animation: t-body 2s ease-in-out infinite; }
-  .think .ears { animation: t-ears 2s ease-in-out infinite; }
-  .think .rn { animation: t-rein 2s ease-in-out -.15s infinite; }
+  .think { --at: -.1667s; }
+  .think .body { animation: t-body 2s ease-in-out calc(var(--f) * var(--at)) infinite paused; }
+  .think .ears { animation: t-ears 2s ease-in-out calc(var(--f) * var(--at)) infinite paused; }
+  .think .rn { animation: t-rein 2s ease-in-out calc(var(--f) * var(--at) - .15s) infinite paused; }
 }
+@keyframes h-strip { to { transform: translateX(-100%); } }
 @keyframes g-body {
   0%, 100% { transform: translate(calc(var(--a) * -8px), calc(var(--a) * 14px)) rotate(1.5deg); }
   45% { transform: translate(calc(var(--a) * 22px), calc(var(--a) * -50px)) rotate(-4deg); }

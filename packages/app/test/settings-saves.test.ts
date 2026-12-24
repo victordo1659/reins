@@ -45,6 +45,7 @@ let loginStep: (body: { code?: string }) => { status: number; body: unknown };
 beforeEach(() => {
   h.states = []; h.i = 0; h.first = true;
   stored = {}; puts = []; refuse = () => undefined;
+  vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: { method: string; body?: string }) => {
     const answer = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: '', json: async () => JSON.parse(JSON.stringify(body)) });
     const body = init.body ? JSON.parse(init.body) : undefined;

@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
+import { modelName } from '../../server/src/model-name.js';
 import type { Provider } from './Chat.js';
+import { useGone } from './link.js';
 import { liveOf, liveStore } from './live.js';
 import { ProviderBanner } from './ProviderBanner.js';
 import { busySince, statusItems, withElapsed, type StatusItem } from './shell.js';
@@ -25,7 +27,8 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
 }) {
   const usage = useMemo(() => (sess ? usageOf(sess.rows) : undefined), [sess?.rows, sess?.lastSeq]);
   const shown = sess ? shownModel(sess, usage, providers) : undefined;
-  const model = shown ? providers.find((p) => p.id === sess!.engine)?.models.find((m) => m.id === shown)?.label ?? shown : undefined;
+  const models = providers.find((p) => p.id === sess?.engine)?.models;
+  const model = shown ? models?.find((m) => m.id === shown)?.label ?? modelName(shown, models) : undefined;
   const held = () => (sess ? liveStore.get(sess.id) : undefined);
   const figure = useSyncExternalStore(liveStore.subscribe, held, held);
   const live = sess?.status === 'running' || sess?.status === 'waiting' ? liveOf(sess.rows, figure) : undefined;
@@ -36,7 +39,8 @@ export function StatusBar({ sess, providers, reconnecting, bell, offer, totals, 
   const at = useTick(running);
   const since = running ? busySince(sess.rows) : undefined;
   const shownItems = statusItems(sess, reconnecting, { onScreen, ...(ctx ? { context: ctx } : {}), ...(model ? { model } : {}), ...(totals ? { totals } : {}), ...(live?.cost !== undefined ? { live: { cost: live.cost, ...(live.noCost ? { noCost: true as const } : {}) } } : {}) });
-  const left = withElapsed(shownItems.left, since, at);
+  const gone = useGone();
+  const left = gone ? shownItems.left.map((i) => (i.key === 'status' ? { ...i, text: 'No answer', status: 'idle' } : i)) : withElapsed(shownItems.left, since, at);
   const { right } = shownItems;
   return (
     <footer className="statusbar">

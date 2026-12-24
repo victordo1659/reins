@@ -145,10 +145,16 @@ export function usageOf(u: Obj | undefined): Usage {
   };
 }
 
-/** The model ids of a list: strings, and the `id` (or `slug`) of an object that has a string one; anything else in the list is dropped. Sorted, each once. */
+/** The model ids of a list: strings, and the `id` (or `slug`) of an object that has a string one; anything else in the list is dropped. Each once, the newest first by the list's own dates (`created_at` or `created`), then sorted. */
 export function modelIdsFrom(list: unknown[]): string[] {
-  const ids = list.flatMap((x: unknown) => (typeof x === 'string' ? [x] : isObj(x) && typeof x.id === 'string' ? [x.id] : isObj(x) && typeof x.slug === 'string' ? [x.slug] : []));
-  return [...new Set(ids)].sort();
+  const born = new Map<string, number>();
+  for (const x of list) {
+    const o = isObj(x) ? x : {};
+    const id = typeof x === 'string' ? x : typeof o.id === 'string' ? o.id : typeof o.slug === 'string' ? o.slug : undefined;
+    const at = typeof o.created_at === 'string' ? Date.parse(o.created_at) : typeof o.created === 'number' ? o.created * 1000 : 0;
+    if (id !== undefined && !born.has(id)) born.set(id, Number.isFinite(at) ? at : 0);
+  }
+  return [...born.keys()].sort().sort((a, b) => born.get(b)! - born.get(a)!);
 }
 
 /** `{ data: [{ id }] }`, `{ models: [{ slug }] }`, or a bare list. Sorted; undefined when the request or the reading fails, the body is over 1 MiB, or nothing is listed. */

@@ -12,13 +12,14 @@ describe('appCommands', () => {
   const ctx = (over: Partial<AppCtx> = {}): AppCtx => ({
     sessions: [sess], sess, playbooks: [{ path: 'a.reins.md', name: 'bug-fix' }], theme: 'dark', settings: false, side: 'sessions' as Side, desktop: true, panelOpen: true, tabs: ['s1', 's2'], compressWords: undefined, sections: ['providers', 'roles', 'safety', 'memory', 'mods'].map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
     panes: 1, paneTabs: 2, others: [], split: no, moveTo: no, nextPane: no, join: no,
-    openMods: no, newChat: no, newHere: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, pin: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
+    openMods: no, newChat: no, newHere: no, newPlain: no, open: no, runPlaybook: no, flip: no, goSide: no, stop: no, rename: no, archive: no, pin: no, exportChat: no, compress: no, togglePanel: no, closeTab: no, stepTab: no, openShortcuts: no, openSettings: no, ...over,
   });
   const ids = (c: AppCtx) => appCommands(c).map((x) => x.id);
   it('an idle chat: the actions, the chat, the playbook, the theme', () => {
     expect(appCommands(ctx()).filter((c) => ['Actions', 'Chats', 'Playbooks'].includes(c.group)).map((c) => [c.id, c.group, c.label, c.hint])).toEqual([
       ['new', 'Actions', 'New chat', 'Ctrl T'],
       ['new-other', 'Actions', 'New chat in another folder', 'Ctrl O'],
+      ['new-plain', 'Actions', 'New chat without a project', undefined],
       ['rename', 'Actions', 'Rename', undefined],
       ['archive', 'Actions', 'Archive', undefined],
       ['pin', 'Actions', 'Pin', undefined],

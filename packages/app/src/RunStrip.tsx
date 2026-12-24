@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { backgroundHolds, backgroundItems, backgroundLog, stopAll, stopBackground, takeBack } from './api.js';
 import { OPEN_RUN, say } from './appEvents.js';
 import { duration } from './elapsed.js';
+import { jobName } from './jobName.js';
+import { useGone } from './link.js';
 import type { ParallelView } from './parallel.js';
 import { usePoll } from './RunRow.js';
 import { endOf, runningHere, type Ended, type RunningItem } from './runningHere.js';
@@ -13,8 +15,8 @@ import './chips.css';
 const KEEP_MS = 5000;
 /** "Stop all?" waits this long for the second press. */
 const ARMED_MS = 4000;
-/** A chip's widest, its gap and the room of "+N more", in px (chips.css). */
-const CHIP = 248, MORE = 90;
+/** The least room of a chip with its gap, and the room of "+N more", in px (chips.css). */
+const CHIP = 288, MORE = 90;
 const fail = (e: Error) => say(e.message);
 
 export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: RunView; runs: ParallelView[]; onPlaybook: () => void }) {
@@ -73,6 +75,7 @@ export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: Run
     return () => clearInterval(t);
   }, [shown?.id]);
 
+  if (useGone()) return null;   // no server: its jobs cannot be seen or stopped from here
   if (!busy && !shown) return null;   // an open log stays after its job ended
   const list = [...items, ...done.filter((d) => !items.some((i) => i.key === d.key))];
   const fit = Math.max(1, Math.floor((width - MORE) / CHIP));
@@ -109,9 +112,9 @@ export function RunStrip({ sess, run, runs, onPlaybook }: { sess: Sess; run: Run
             <li key={i.key} className="strip-chip" data-source={i.source} data-mark={over?.mark}>
               <button type="button" className="strip-open" disabled={!go} title={line ? `${i.name}\n${line}` : i.name} onClick={() => go?.(i)}>
                 <span className="strip-dot" aria-hidden="true">{over === undefined ? '' : { ok: '✓', bad: '✗', idle: '■' }[over.mark]}</span>
-                <span className="strip-name">{i.name}</span>
+                <span className="strip-name">{i.source === 'background' ? jobName(i.name) : i.name}</span>
                 {over === undefined && i.since !== undefined && <span className="strip-time">{duration(Math.max(0, now - i.since))}</span>}
-                <span className="strip-state">{over === undefined ? i.state : over.word}</span>
+                {(over !== undefined || i.state !== 'running') && <span className="strip-state">{over === undefined ? i.state : over.word}</span>}{/* the dot and the clock say "running": the room is for the name */}
               </button>
               {halt && <button type="button" className="strip-stop" aria-label={`Stop ${i.name}`} onClick={halt}>{armed === i.key ? 'Stop all?' : 'Stop'}</button>}
             </li>

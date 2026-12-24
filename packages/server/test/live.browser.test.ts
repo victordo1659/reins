@@ -291,7 +291,7 @@ describe.skipIf(skip)('live run e2e', () => {
     expect(await running.locator('.sx-new').count()).toBe(0);
     expect(await running.locator('.sx-spin').count()).toBe(1);
     expect(await running.locator('.sx-seg').evaluate((el: any) => el.getAnimations({ subtree: true }).map((a: any) => a.animationName))).toContain('sx-flow');
-    expect(await log.locator('.sx-working .horse .body').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('g-body');   // W33: the horse on the working line took the place of the knot's wave
+    expect(await log.locator('.sx-working .horse .strip').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('h-strip');   // W33: the horse on the working line took the place of the knot's wave
     expect(await running.locator('.sx-spin').evaluate((el: any) => el.getAnimations().map((a: any) => a.animationName))).toContain('sx-spin');
     await expect.poll(() => running.evaluate((el: any) => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -662,7 +662,7 @@ describe.skipIf(skip)('live run e2e', () => {
     const model = page.getByRole('combobox', { name: 'Model', exact: true });
     expect(await chosen(model)).toBe('claude-sub:claude-sonnet-5-5');
     expect(await model.getAttribute('title')).toContain('per million tokens');
-    expect(await optionTexts(model)).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'fake-model-1', 'fake-model-2', 'Other model...']); // the fake server's live list follows the catalog
+    expect(await optionTexts(model)).toEqual(['Opus 5.5 . $4.00 / M input', 'Sonnet 5.5 . $2.00 / M input', 'Haiku 5.5 . $0.10 / M input . lowest price', 'Fable 5.1 . $10.00 / M input . highest price', 'Fake Model 1', 'Fake Model 2', 'Other model...']); // the fake server's live list follows the catalog
     await choose(model, 'claude-sub:claude-opus-5-5');
     await tab('Chat').click();
     await page.getByText('Model set to Opus 5.5 from the next reply.', { exact: false }).waitFor();

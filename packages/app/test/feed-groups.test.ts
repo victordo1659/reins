@@ -89,10 +89,10 @@ describe('the feed draws the fold', () => {
 });
 
 describe('packRows: neighbouring reasoning, reads and searches become one row', () => {
-  const pack = (rows: LogRow[], o: { running?: boolean; asked?: Map<number, string> } = {}) => {
+  const pack = (rows: LogRow[], o: { all?: boolean; asked?: Map<number, string>; now?: number } = {}) => {
     const { s, k } = build([{ sessionId: 's1', seq: 1, ts: 1000, type: 'message', data: { text: 'go' } }, ...rows]);   // each test starts its rows at seq 2
     const heads = new Set(k.beads.filter((r) => (r.data as { type?: string }).type === 'thinking').map((r) => r.seq));
-    return packRows(k.beads, { calls: s.calls, heads, asked: o.asked, running: o.running ?? false });
+    return packRows(k.beads, { calls: s.calls, heads, asked: o.asked, now: o.now, all: o.all ?? false });
   };
   const shape = (items: Array<LogRow | Packed>) => items.map((i) => ('rows' in i ? i.rows.map(name) : name(i)));
   const reads = (...ids: string[]) => ids.flatMap((id) => done('Read', id));
@@ -101,7 +101,7 @@ describe('packRows: neighbouring reasoning, reads and searches become one row', 
     seq = 1;
     const out = pack([...reads('a', 'b', 'c', 'd', 'e'), text('x')]);
     expect(shape(out)).toEqual([['tool_call:a', 'tool_call:b', 'tool_call:c', 'tool_call:d', 'tool_call:e'], 'text:x']);
-    expect(out[0]).toMatchObject({ reads: 5, searches: 0 });
+    expect(out[0]).toMatchObject({ counts: { read: 5 }, failed: 0 });
   });
 
   it('a failed read in the middle breaks the group', () => {
@@ -114,7 +114,7 @@ describe('packRows: neighbouring reasoning, reads and searches become one row', 
     seq = 1;
     const out = pack([eng({ type: 'thinking', tokens: 1, text: 'hm' }), ...reads('a'), ...done('Grep', 'g'), ...done('Glob', 'l'), ...done('web_search', 'w'), ...done('Bash', 'b'), ...reads('c')]);
     expect(shape(out)).toEqual([['thinking:hm', 'tool_call:a', 'tool_call:g', 'tool_call:l', 'tool_call:w'], 'tool_call:b', 'tool_call:c']);
-    expect(out[0]).toMatchObject({ reads: 1, searches: 3 });
+    expect(out[0]).toMatchObject({ counts: { read: 1, search: 3 } });
   });
 
   it('one read alone, an answered call, a refused call and shown media are not packed', () => {
@@ -129,17 +129,43 @@ describe('packRows: neighbouring reasoning, reads and searches become one row', 
     expect(shape(pack([...reads('a'), ...done('Read', 'm', { show: true, media: [{ sha: 'x', name: 'a.png' }] })]))).toEqual(['tool_call:a', 'tool_call:m']);
   });
 
-  it('a call with no result yet joins only while the turn runs', () => {
+  it('a turn that is not done packs every finished call, and the one at work stays on screen', () => {
     seq = 1;
-    const rows = () => [...reads('a'), call('Read', 'open')];
-    expect(shape(pack(rows(), { running: true }))).toEqual([['tool_call:a', 'tool_call:open']]);
+    const out = pack([...reads('a'), ...done('Bash', 'b'), ...done('Edit', 'e', { error: true }), ...done('knowl_query', 'k'), call('Bash', 'open')], { all: true });
+    expect(shape(out)).toEqual([['tool_call:a', 'tool_call:b', 'tool_call:e', 'tool_call:k'], 'tool_call:open']);
+    expect(out[0]).toMatchObject({ counts: { read: 1, command: 1, edit: 1, 'other step': 1 }, failed: 1 });
+  });
+
+  it('a call cut by Stop and the live reasoning are not packed', () => {
     seq = 1;
-    expect(shape(pack(rows()))).toEqual(['tool_call:a', 'tool_call:open']);
+    const rows = [...reads('a'), ...done('Bash', 'b'), ...done('Bash', 's', { error: true, stopped: true }), eng({ type: 'thinking', tokens: 9 })];
+    expect(shape(pack(rows, { all: true, now: seq }))).toEqual([['tool_call:a', 'tool_call:b'], 'tool_call:s', 'thinking']);
+  });
+
+  const watch = (kind: string) => row('watch', { kind, key: 'b', words: kind, at: 1 });
+  it('a slow command that writes now and then leaves no line per silence: only the one that lasts now', () => {
+    seq = 1;
+    const flood = () => [watch('silent'), watch('resumed'), watch('silent'), watch('resumed')];
+    const rows = [...reads('a'), call('Bash', 'slow'), ...flood(), ...flood()];
+    expect(shape(pack(rows, { all: true }))).toEqual(['tool_call:a', 'tool_call:slow']);
+    expect(shape(pack([...rows, watch('silent')], { all: true }))).toEqual(['tool_call:a', 'tool_call:slow', 'watch']);
+    seq = 1;
+    expect(shape(pack([...reads('a'), ...flood(), watch('died')]))).toEqual(['tool_call:a', 'watch']);   // also in a turn that is done; what died stays
+  });
+
+  it('a background job that ended well folds too; a live silence and a failed job do not', () => {
+    seq = 1;
+    expect(shape(pack([...reads('a'), watch('silent'), watch('resumed'), row('bg_started', { bg: 'b1' }), row('bg_ended', { bg: 'b1', exit: 0 }), ...done('Bash', 'b')], { all: true })))
+      .toEqual([['tool_call:a', 'bg_started', 'bg_ended', 'tool_call:b']]);
+    seq = 1;
+    expect(shape(pack([...reads('a', 'b'), watch('silent'), row('bg_ended', { bg: 'b1', exit: 1 })], { all: true })))
+      .toEqual([['tool_call:a', 'tool_call:b'], 'watch', 'bg_ended']);
   });
 
   it('says what was done and how long it took', () => {
-    expect(packWords({ reads: 12, searches: 8, ms: 4000 })).toBe('Worked: 12 reads, 8 searches, 4 s');
-    expect(packWords({ reads: 1, searches: 1, ms: 200 })).toBe('Worked: 1 read, 1 search');
+    expect(packWords({ counts: { search: 8, read: 12 }, failed: 0, ms: 4000 })).toBe('Worked: 12 reads, 8 searches, 4 s');
+    expect(packWords({ counts: { read: 1, search: 1 }, failed: 0, ms: 200 })).toBe('Worked: 1 read, 1 search');
+    expect(packWords({ counts: { 'other step': 2, command: 3 }, failed: 1, ms: 200 })).toBe('Worked: 3 commands, 2 other steps, 1 failed');
   });
 });
 

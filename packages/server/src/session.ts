@@ -1317,8 +1317,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     const err = res.events?.find((e) => e.type === 'error');
     if (err && err.type === 'error') markDead(err.message);
-    // An engine that wrote nothing (a stop before the first reply) has no conversation to reopen: its id would make every later open fail.
-    else if (s.holdsSpend?.() !== false && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: s.sessionId });
+    // An engine that wrote nothing and said nothing (a stop before the first reply) has no conversation to reopen: its id would make every later open fail.
+    else if ((s.holdsSpend?.() !== false || res.text) && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: s.sessionId });
     if (pendingSwitch) {
       if (res.isError) undoSwitch(res.text || err?.message || 'the reply was an error');
       else if (!err) pendingSwitch = undefined;

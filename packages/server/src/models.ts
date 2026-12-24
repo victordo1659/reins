@@ -1,5 +1,6 @@
 import { hasHiddenChars, showText } from '@reins/core';
 import type { CatalogModel } from './catalog.js';
+import { catalogName, modelName, undated } from './model-name.js';
 
 export interface PickerModel { id: string; label: string; window?: number; price?: { input: number; output?: number }; released?: string; hint?: string }
 
@@ -30,9 +31,10 @@ export function parseModel(name: string, sessionProvider: string, installed: (id
 
 /**
  * The picker's list, after Hermes's model catalog: the provider's models first, in file order (its label wins),
- * then catalog extras: tool-call models, no dated ids (`-YYYYMMDD`), newest first, the whole list at most `limit` long
- * (the provider's own models are never cut). `window` is the catalog's context size.
- * `live` is the provider's own list (spec 7.2): its ids not already curated come after the curated models, before the catalog extras, all cut to `limit`.
+ * then what the provider itself lists now (`live`, spec 7.2) in its order, then catalog extras: tool-call models, no dated ids (`-YYYYMMDD`), newest first.
+ * `limit` holds back only the catalog extras: a model the provider lists is never cut, or a new one would be missing from every picker.
+ * Left out of `live`: a model the catalog says has no tool calls (embeddings, images), and a dated copy of an id that is listed.
+ * A label is the mod's, else the catalog's, else made from the id (`modelName`); two of the same get their id. `window` is the catalog's context size.
  * A price is the provider table's input price, else the catalog's input and output price; `released` is the catalog's; `hint` is the manifest's (spec 8.4).
  * ponytail: the picker can list an id the CLI rejects; a switch whose first reply fails is undone (session.ts).
  */
@@ -53,11 +55,19 @@ export function listModels(provider: { models: Array<{ id: string; label?: strin
     };
   };
   const have = new Set(provider.models.map((m) => m.id));
-  const fromLive = live.filter((id) => !have.has(id)).slice(0, Math.max(0, limit - provider.models.length));
+  const all = new Set([...have, ...live]);
+  const fromLive = live.filter((id) => !have.has(id) && known.get(id)?.toolCall !== false && (undated(id) === id || !all.has(undated(id))));
+  const named = (id: string): string => { const l = known.get(id)?.label; return l === undefined || l === id ? modelName(id, provider.models) : catalogName(l, provider.models); };
   for (const id of fromLive) have.add(id);
   const extras = catalog
     .filter((m) => m.toolCall === true && !/-\d{8}$/.test(m.id) && !have.has(m.id))
     .sort((a, b) => (b.released ?? '').localeCompare(a.released ?? ''))
     .slice(0, Math.max(0, limit - provider.models.length - fromLive.length));
-  return [...provider.models.map((m) => shape(m.id, m.label ?? m.id, m.hint)), ...fromLive.map((id) => shape(id, id)), ...extras.map((m) => shape(m.id, m.label))];
+  const out = [...provider.models.map((m) => shape(m.id, m.label ?? m.id, m.hint)), ...[...fromLive, ...extras.map((m) => m.id)].map((id) => shape(id, named(id)))];
+  const seen = new Set<string>();
+  return out.map((m) => {
+    if (seen.has(m.label)) return { ...m, label: `${m.label} (${showText(m.id)})` };
+    seen.add(m.label);
+    return m;
+  });
 }

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Diagnostic, Media } from '@reins/core';
 import type { Item, Palette } from '@reins/server/palette.js';
+import { WATCH } from '../../core/src/watch.js';
 import { ApiError, get, post, sendCard, setGoal, uploadMedia } from './api.js';
 import { dictate, hasMic, micControl } from './voice.js';
 import { Icon } from './icons.js';
 import { ATTACH, attachOf, Thumb } from './Media.js';
-import { EDIT_MESSAGE } from './appEvents.js';
-import { clearUnsent, flushUnsent, onUnsent, readUnsent, takesUnsent, writeUnsent } from './unsent.js';
+import { EDIT_MESSAGE, say } from './appEvents.js';
+import { boxKey, clearUnsent, flushUnsent, onUnsent, packBox, readBox, readUnsent, takesUnsent, unpackBox, writeBox, writeUnsent, type Extras } from './unsent.js';
 import { openMarketplace } from './ModStore.js';
 import './chips.css';
 import { askPark } from './parkState.js';
@@ -57,32 +58,49 @@ export function editOf(ev: Event, id: string): EditMessage | undefined {
 }
 
 type Template = { id: string; label: string };
-/** An edit in the box: the message it replaces, and what the box held before it (it comes back after Send or Cancel). */
-interface Editing { seq: number; keep: { chips: Chip[]; media: Media[]; template?: Template | undefined } }
-// An edit goes on while the box is away (another tab or chat). In memory only: a reload gives back the person's own unsent text, never a half edit.
-// An entry with no `editing` is the draft of an edit that was sent while the box was away. `text` is the edit's text; the draft's own text is in unsent.ts.
-// An entry with a `note` is a draft with files whose Send was still waiting when the box went away: it is all there on the way back, and the note says so.
-const edits = new Map<string, Editing['keep'] & { text?: string; editing?: Editing; files?: Upload[]; note?: string }>();
-interface Upload { key: number; name: string; job: Promise<Media> }
+/** An edit in the box: the message it replaces. What the box held before it is in unsent.ts and comes back after Send or Cancel. */
+interface Editing { seq: number }
+// An edit goes on while the box is away (another tab or chat). In memory only: a reload gives back the person's own draft (unsent.ts), never a half edit.
+const edits = new Map<string, { chips: Chip[]; media: Media[]; text: string; editing: Editing }>();
+/** What an upload, a dictation or a send that began in a box now gone does to the one that is there now. */
+interface Box { editSent(seq: number): void; sent(body: string, media: Media[]): void; add(m: Media): void; said(text: string): void; fail(e: unknown): void }
+const boxes = new Map<string, Box>();
+/** The box while it is off the screen: the same changes, made to what is kept of it. */
+const awayBox = (id: string): Box => ({
+  editSent: (seq) => { if (edits.get(id)?.editing.seq === seq) edits.delete(id); },
+  sent: (body, media) => {
+    if (readUnsent(id).trim() === body) clearUnsent(id);
+    writeBox(id, { chips: [], media: without(readBox(id).media, media) });
+  },
+  add: (m) => {
+    const e = edits.get(id);
+    if (e) edits.set(id, { ...e, media: [...e.media, m] }); else { const b = readBox(id); writeBox(id, { ...b, media: [...b.media, m] }); }
+  },
+  said: (text) => {
+    const e = edits.get(id);
+    if (e) edits.set(id, { ...e, text: joined(e.text, text) }); else writeUnsent(id, joined(readUnsent(id), text));
+  },
+  fail: (e) => {
+    const why = e instanceof Error ? e.message : String(e);
+    if (notes.has(id)) notes.set(id, why);   // the upload a Send waited for failed: "press Send" would be wrong
+    say(why);
+  },
+});
+/** `job` ends when the file is in its chat's box, or its failure was said; it never rejects. */
+interface Upload { key: number; name: string; job: Promise<void> }
 let fileKey = 0;
+/** The uploads in flight of each chat: a box that comes back shows them again. */
+const flying = new Map<string, Upload[]>();
+/** What a chat's box says when it comes back: a Send that still waited for a file did not go. */
+const notes = new Map<string, string>();
 const NOT_SENT = 'Not sent yet: you left before the file was uploaded. Press Send to send it.';
-// The mounted box of each chat: an edit sent by a box that is gone ends the edit in the one that is there now.
-const boxes = new Map<string, { edited: (seq: number) => void; put: (f: (t: string) => string) => void; fail: (e: unknown) => void }>();
-function editSent(id: string, seq: number) {
-  const box = boxes.get(id);
-  if (box) return box.edited(seq);
-  const e = edits.get(id);
-  if (e?.editing?.seq === seq) edits.set(id, e.editing.keep);
-}
-/** Changes the text of a chat's box, or what is kept for it while the box is away. */
-function changeText(id: string, f: (t: string) => string) {
-  const box = boxes.get(id);
-  if (box) return box.put(f);
-  const e = edits.get(id);
-  if (e?.editing) { e.text = f(e.text ?? ''); return; }
-  writeUnsent(id, f(readUnsent(id)));
-  flushUnsent(id);
-}
+const boxOf = (id: string): Box => boxes.get(id) ?? awayBox(id);
+const joined = (a: string, b: string) => (a && !/\s$/.test(a) ? `${a} ${b}` : a + b);
+/** `all` less one of each in `gone`: a file added while the send was on its way stays. */
+const without = (all: Media[], gone: Media[]): Media[] => {
+  const left = gone.map((m) => m.sha);
+  return all.filter((m) => { const i = left.indexOf(m.sha); if (i >= 0) left.splice(i, 1); return i < 0; });
+};
 
 export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, template, onTemplate, placeholder, focusAsk, goal, onSend, editBar, focused = true }: {
   /** The bar over the box while an earlier message is edited. */
@@ -96,23 +114,24 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   /** A chip "Template: <label> [x]"; Send posts /template instead of /message. `focusAsk`: a new value focuses the box. */
   template?: Template; onTemplate?: (t: Template | undefined) => void; placeholder?: string; focusAsk?: number }) {
   const [editing, setEditing] = useState(() => edits.get(id)?.editing);
-  const [text, setText] = useState(() => { const e = edits.get(id); return e?.editing ? e.text ?? '' : readUnsent(id); });
-  const [chips, setChips] = useState<Chip[]>(() => edits.get(id)?.chips ?? []);
+  const [text, setText] = useState(() => edits.get(id)?.text ?? readUnsent(id));
+  const [kept] = useState(() => readBox(id));
+  const [chips, setChips] = useState<Chip[]>(() => edits.get(id)?.chips ?? kept.chips);
   const [caret, setCaret] = useState(0);
   const [idx, setIdx] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const [notice, setNotice] = useState<{ error: string; diagnostics?: Diagnostic[] } | null>(() => { const error = edits.get(id)?.note; return error ? { error } : null; });
-  const held = useRef((() => { const e = edits.get(id); return !!e?.note && !!(e.media.length || e.files?.length); })());   // files that came back with a note: kept over the next switch too, until they are sent
+  const [notice, setNotice] = useState<{ error: string; diagnostics?: Diagnostic[] } | null>(() => { const error = notes.get(id); return error ? { error } : null; });
+  useEffect(() => { notes.delete(id); }, [id]);
   const [pal, setPal] = useState<Palette | null>(null);   // this folder's / and # items, read when the popup first opens and when the box gets focus
   const [help, setHelp] = useState(false);
   const [recent, setRecent] = useState(readRecent);   // the last picks, newest first
   const [open, setOpen] = useState<Set<string>>(new Set());   // groups shown whole, not cut at 5
   const [folded, setFolded] = useState<Set<string>>(new Set());   // groups folded to their head
   const [sending, setSending] = useState(false); // one request at a time: Enter twice is one card
-  const [media, setMedia] = useState<Media[]>(() => edits.get(id)?.media ?? []);   // stored at once when picked; Send names them by sha
-  const [files, setFiles] = useState<Upload[]>(() => edits.get(id)?.files ?? []);   // uploads in flight
+  const [media, setMedia] = useState<Media[]>(() => edits.get(id)?.media ?? kept.media);   // stored at once when picked; Send names them by sha
+  const [files, setFiles] = useState<Upload[]>(() => flying.get(id) ?? []);   // uploads in flight
   const uploading = files.length;
-  // Send pressed while a file still uploads: it goes when the last upload ends, not never. If the box goes away first, the draft waits with a note.
+  // Send pressed while a file still uploads: it goes when the last upload ends, not never. If the box goes away first, it says so on the way back.
   const [sendAfter, setSendAfter] = useState(false);
   const pickFile = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -133,43 +152,58 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
   }, []);
   useEffect(() => { if (focusAsk) box.current?.focus(); }, [focusAsk]);
-  // unsent text: every change is kept for this chat; the pending write goes out when the box goes away
+  // the template chip is the chat's state: a kept one is given back to it first, and nothing is written until it is there (or the write would drop it)
+  const [ready, setReady] = useState(!!editing || !kept.template);
+  useEffect(() => { if (!ready) { if (!template) onTemplate?.(kept.template); setReady(true); } }, []);
+  // what waits: every change is kept for this chat; the pending write goes out when the box goes away
   useEffect(() => { if (editing) return; if (text) writeUnsent(id, text); else clearUnsent(id); }, [text, id, editing]);
-  const now = useRef({ editing, text, chips, media, files, template, sendAfter });
-  now.current = { editing, text, chips, media, files, template, sendAfter };
+  useEffect(() => { if (!editing && ready) writeBox(id, { chips, media, template }); }, [chips, media, template, id, editing, ready]);
+  const now = useRef({ editing, text, chips, media, template, sendAfter });
+  now.current = { editing, text, chips, media, template, sendAfter };
   useEffect(() => () => {
     flushUnsent(id);
-    const { editing: e, sendAfter: waits, ...box } = now.current;
-    const note = (waits || held.current) && (box.media.length || box.files.length) ? { note: NOT_SENT } : undefined;
-    if (e) edits.set(id, { editing: e, ...box, ...note }); else if (note) edits.set(id, { ...box, ...note }); else edits.delete(id);
+    flushUnsent(boxKey(id));
+    const { editing: e, text, chips, media, sendAfter: waits } = now.current;
+    if (waits) notes.set(id, NOT_SENT);
+    if (e) edits.set(id, { editing: e, text, chips, media }); else edits.delete(id);
   }, [id]);
-  // W59: another window typed or sent: its text is taken over (takesUnsent). Writing the same value back sends no event, so no loop.
-  // Files that came back with unsent text came back in every window: once the text is sent in one, they go from the others with it.
-  const back = useRef(new Set<string>());
-  useEffect(() => onUnsent(id, (t, old) => {
-    if (!takesUnsent({ box: now.current.text, old, focused: document.hasFocus(), editing: !!now.current.editing })) return;
-    setText(t);
-    if (!t && back.current.size) { const gone = back.current; back.current = new Set(); setMedia((m) => m.filter((x) => !gone.has(x.sha))); }
-  }), [id]);
+  const putBox = (b: Extras) => { setChips(b.chips); setMedia(b.media); onTemplate?.(b.template); };
+  // W59: another window typed or sent: what it holds is taken over (takesUnsent). Writing the same value back sends no event, so no loop.
+  useEffect(() => {
+    const takes = (box: string, old: string) => takesUnsent({ box, old, focused: document.hasFocus(), editing: !!now.current.editing });
+    const offs = [
+      onUnsent(id, (t, old) => { if (takes(now.current.text, old)) setText(t); }),
+      onUnsent(boxKey(id), (t, old) => { if (takes(packBox(now.current), old)) putBox(unpackBox(t)); }),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, [id]);
   /** Ends the edit: what the box held before comes back. */
   const endEdit = () => {
-    const keep = now.current.editing?.keep;
-    if (!keep) return;
+    if (!now.current.editing) return;
     setEditing(undefined);
     // the draft as it is now, not as it was when the edit began: another window may have typed or sent it since
     const draft = readUnsent(id);
     setText(draft);
     setCaret(draft.length);
-    setChips(keep.chips);
-    setMedia(keep.media);
-    onTemplate?.(keep.template);
+    putBox(readBox(id));
     setNotice(null);
   };
   useEffect(() => {
-    boxes.set(id, { edited: (seq) => { if (now.current.editing?.seq === seq) endEdit(); }, put: setText, fail });
-    const away = edits.get(id);
-    if (away && !away.editing && away.template) onTemplate?.(away.template);
-    return () => { boxes.delete(id); };
+    const mine: Box = {
+      editSent: (seq) => { if (now.current.editing?.seq === seq) endEdit(); },
+      // text typed and files added since the send stay
+      sent: (body, gone) => { setText((t) => (t.trim() === body ? '' : t)); setChips([]); setMedia((all) => without(all, gone)); },
+      add: (m) => setMedia((all) => [...all, m]),
+      said: (s) => {
+        const at = box.current?.selectionStart ?? now.current.text.length;
+        setText((t) => `${t.slice(0, at)}${s}${t.slice(at)}`);
+        setCaret(at + s.length);
+      },
+      // it takes a waiting Send back: the words would go without their file, and the send would wipe the reason
+      fail: (e) => { setSendAfter(false); fail(e); },
+    };
+    boxes.set(id, mine);
+    return () => { if (boxes.get(id) === mine) boxes.delete(id); };
   }, [id]);
   // Edit on a sent message: it replaces what is in the box
   const startEdit = useRef((_m: EditMessage) => {});
@@ -178,7 +212,8 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (uploading || sending || rec !== undefined || transcribing) return flash('Wait until the file, the recording or the message is done, then edit.');
     if (m.seq === undefined) { endEdit(); } else {
       flushUnsent(id);
-      setEditing({ seq: m.seq, keep: editing?.keep ?? { chips, media, template } });
+      flushUnsent(boxKey(id));
+      setEditing({ seq: m.seq });
       setChips([...(m.tags ?? []).map((t): Chip => ({ name: t.tag, kind: 'tags', ...(t.arg !== undefined ? { arg: t.arg } : {}) })), ...(m.skills ?? []).map((name): Chip => ({ name, kind: 'skills' }))]);
       setMedia(m.media ?? []);
       onTemplate?.(undefined);
@@ -193,12 +228,11 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     window.addEventListener(EDIT_MESSAGE, on);
     return () => window.removeEventListener(EDIT_MESSAGE, on);
   }, [id]);
-  useEffect(() => { if (sendAfter && !uploading) { now.current.sendAfter = false; setSendAfter(false); void send(); } }, [sendAfter, uploading]);
+  useEffect(() => { if (sendAfter && !uploading) { setSendAfter(false); void send(); } }, [sendAfter, uploading]);
   useEffect(() => {
     if (editing) return;
     const r = takeRefill(text);
     if (r.text !== text) setText(r.text);
-    if (r.media?.length) for (const x of r.media) back.current.add(x.sha);
     if (r.media?.length) setMedia((m) => [...m, ...r.media!.filter((x) => !m.some((y) => y.sha === x.sha))]);
   });
 
@@ -207,7 +241,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     setNotice({ error, ...(diagnostics ? { diagnostics } : {}) });
     if (!diagnostics) timer.current = setTimeout(() => setNotice(null), 4000);
   };
-  const fail = (e: unknown) => (e instanceof ApiError ? flash(e.message, e.body?.diagnostics) : flash(String(e)));
+  const fail = (e: unknown) => (e instanceof ApiError && e.status === 0 ? flash(WATCH.unsent) : e instanceof ApiError ? flash(e.message, e.body?.diagnostics) : flash(String(e)));
 
   const items = pal?.items ?? [];
   const picker = dismissed || help ? null : paletteFor(text, caret, items, recent);
@@ -234,17 +268,21 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
   };
 
   const noAttach = template ? 'Attachments cannot go with a template.' : chips.some((c) => c.kind === 'tags') ? 'Attachments cannot go with tags.' : undefined;
+  const follow = ({ key, job }: Upload) => void job.finally(() => setFiles((all) => all.filter((x) => x.key !== key)));
+  useEffect(() => { files.forEach(follow); }, []);   // uploads that were in flight when the box went away
   const attach = (files: FileList | File[] | null | undefined) => {
     if (noAttach || !files?.length) return;
     for (const f of Array.from(files)) {
-      const up: Upload = { key: ++fileKey, name: f.name, job: uploadMedia(f) };
+      const key = ++fileKey;
+      // the box that is there when it ends: the person may have gone to another chat and come back
+      const job = uploadMedia(f).then((m) => boxOf(id).add(m), (e: unknown) => boxOf(id).fail(e))
+        .finally(() => { const left = (flying.get(id) ?? []).filter((x) => x.key !== key); if (left.length) flying.set(id, left); else flying.delete(id); });
+      const up: Upload = { key, name: f.name, job };
+      flying.set(id, [...(flying.get(id) ?? []), up]);
       setFiles((all) => [...all, up]);
       follow(up);
     }
   };
-  // A failed upload takes a waiting Send back: the words would go without their file, and the send would wipe the reason.
-  const follow = ({ key, job }: Upload) => void job.then((m) => setMedia((all) => (all.includes(m) ? all : [...all, m])), (e) => { setSendAfter(false); fail(e); }).finally(() => setFiles((all) => all.filter((x) => x.key !== key)));
-  useEffect(() => { files.forEach(follow); }, []);   // uploads that were in flight when the box went away
 
   // a shown media's Attach button: the ref joins the chips, or the refusal shows
   useEffect(() => {
@@ -264,16 +302,8 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     setTranscribing(true);
     try {
       const said = await dictate(id, blob);
-      if (!said) return;
-      // the box went away meanwhile: the words go to the end of this chat's text
-      if (boxes.get(id)?.put !== setText) return changeText(id, (t) => `${t}${t && !/\s$/.test(t) ? ' ' : ''}${said}`);
-      const at = box.current?.selectionStart ?? text.length;
-      setText((t) => `${t.slice(0, at)}${said}${t.slice(at)}`);
-      setCaret(at + said.length);
-    } catch (e) {
-      const there = boxes.get(id);   // this box, or the one that came after it
-      if (there) there.fail(e); else edits.set(id, { chips: [], media: [], ...edits.get(id), note: `Could not write out the recording: ${(e as Error).message}` });
-    } finally { setTranscribing(false); }
+      if (said) boxOf(id).said(said);
+    } catch (e) { boxOf(id).fail(e); } finally { setTranscribing(false); }
   };
   const hearNow = useRef(hear);
   hearNow.current = hear;
@@ -289,8 +319,6 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     return () => mine.close();
   }, []);
   const toggleMic = () => mic.current?.toggle().catch((e: unknown) => fail(e));
-  // text typed since the send stays; a box that went away meanwhile must not come back with text that was sent
-  const sent = (body: string) => { changeText(id, (t) => (t.trim() === body ? '' : t)); };
   /** The views a `/name` item with `open` shows; the rest of the app listens for the event. */
   const views: Record<string, () => void> = { 'new-chat': () => { window.dispatchEvent(new Event(NEW_CHAT)); }, marketplace: openMarketplace, help: () => { setHelp(true); void load(); }, park: askPark };
   async function send() {
@@ -298,7 +326,6 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (uploading) { setSendAfter(true); return; }
     if ((!body && !media.length) || sending) return;
     setNotice(null);
-    held.current = false;   // on its way: a switch now must not bring it back as "not sent"
     setSending(true);
     try {
       const opens = body.startsWith('/') ? openOf(body, (pal ?? await load())?.items ?? []) : undefined;
@@ -319,17 +346,10 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
         await post(`/api/sessions/${id}/message`, { text: body, ...(media.length ? { media: media.map((m) => ({ sha: m.sha, name: m.name })) } : {}), ...chipsToSend(chips), ...(editing ? { replaces: editing.seq } : {}) })
           .then(() => end?.(true), (e: unknown) => { end?.(false); throw e; });
       }
-      if (editing) return editSent(id, editing.seq);
-      sent(body);
-      setChips([]);
-      setMedia([]);
+      if (editing) return boxOf(id).editSent(editing.seq);
+      boxOf(id).sent(body, media);
     } catch (e) {
-      held.current = media.length > 0;   // not sent after all: the files stay with the text over a switch
-      if (boxes.get(id)?.put === setText) fail(e);
-      else {   // the box went away meanwhile: the files and the reason wait for the person in this chat
-        edits.set(id, { chips, media, ...edits.get(id), note: (e as Error).message });
-        boxes.get(id)?.fail(e);
-      }
+      boxOf(id).fail(e);
     } finally {
       setSending(false);
     }
@@ -339,7 +359,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
     if (sending) return;
     const body = kind === 'stop' ? '' : text.trim();
     setSending(true);
-    sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));
+    sendCard(id, kind, body).then(() => { if (kind === 'now') setText((t) => (t.trim() === body ? '' : t)); }).catch(fail).finally(() => setSending(false));
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {

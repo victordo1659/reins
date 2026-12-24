@@ -6,13 +6,13 @@
 section.strip { position: relative; width: min(var(--w-chat), calc(100% - 2 * var(--s5))); margin: 0 auto var(--s2); flex: none; }   /* `.side.strip` is the narrow sidebar */
 section.strip ul { display: flex; gap: var(--s2); margin: 0; padding: 0; list-style: none; min-width: 0; }
 section.strip ul.all { flex-wrap: wrap; max-height: calc(30vh / var(--zoom)); overflow: auto; }
-section.strip li { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 240px; }
-section.strip li:has(.strip-more) { flex: none; }
+section.strip li { display: flex; align-items: center; flex: 0 1 auto; min-width: min(280px, 100%); max-width: 100%; }   /* the name gets the room: a chip is as wide as its words, two or more share the line */
+section.strip li:has(.strip-more) { flex: none; min-width: 0; }
 .strip-chip { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--raised); }
 .strip-open, .strip-stop, .strip-more { height: var(--ctl-sm); border: 0; border-radius: var(--r-ctl); background: none; font-size: var(--fs-sm); white-space: nowrap; }
-.strip-open { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 var(--s2); color: var(--t1); }
+.strip-open { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; padding: 0 var(--s2); color: var(--t1); }
 .strip-open:disabled { opacity: 1; cursor: default; }
-.strip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .strip-time, .strip-state { color: var(--t2); font-variant-numeric: tabular-nums; }
 .strip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--run); flex: none; }
 .strip-chip[data-mark] .strip-dot { width: auto; height: auto; background: none; color: var(--run); }
@@ -25,6 +25,8 @@ section.strip li:has(.strip-more) { flex: none; }
 /* Attachments (W25): the chips in the composer. Colours from tokens only. */
 .mchip { display: inline-flex; align-items: center; gap: 4px; }
 .mthumb { height: 40px; max-width: 80px; border-radius: var(--r-key); object-fit: cover; }
+.mchip .mopen { height: auto; padding: 0; margin: 0; }   /* `.chip button` is for the small x */
+.mchip .mopen img { display: block; }
 .mname { font-weight: 400; letter-spacing: 0; }
 /* A file still being stored: its name and a small ring (the ring turns only when motion is fine). */
 .mchip .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--t2); border-radius: 50%; flex: none; }

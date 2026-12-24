@@ -138,6 +138,41 @@ export class KeyInIdentity extends Error {
   }
 }
 
+/** How much log text `keptLogs` holds, in characters over all chats. */
+const LOG_KEEP = 48_000_000;
+const sizeOf = (v: unknown): number => (typeof v === 'string' ? v.length : v !== null && typeof v === 'object' ? Object.values(v).reduce((n: number, x) => n + 8 + sizeOf(x), 16) : 8);
+
+/**
+ * The logs of the chats in use, parsed and redacted once. A turn asks for its chat's whole log many times; reading, parsing and redacting all of it each
+ * time froze the server for seconds in a long chat. Log rows are only ever added, so a read asks the database for the rows after the last one held.
+ * Rows redacted with other secrets than the ones known now are dropped (`version`), so a new key is out of old rows at once.
+ * The array is the caller's own; the rows are shared, so no caller may change one. The chat not used for longest goes first.
+ */
+function keptLogs(store: Pick<Store, 'readLog'>, redact: <T>(v: T) => T, version: () => number, keep: number): (id: string, after?: number) => LogRow[] {
+  const held = new Map<string, { version: number; size: number; rows: LogRow[] }>();
+  return (id, after = 0) => {
+    const now = version();
+    let e = held.get(id);
+    if (e && e.version !== now) { held.delete(id); e = undefined; }
+    if (!e && after > 0) return redact(store.readLog(id, after));   // a short tail of a chat that is not held: no need to hold it
+    const last = e?.rows.at(-1)?.seq ?? 0;
+    let fresh = store.readLog(id, last);
+    if (e && !fresh.length && store.readLog(id, last - 1).length === 0) { held.delete(id); return []; }   // the chat was deleted
+    fresh = redact(fresh);
+    e ??= { version: now, size: 0, rows: [] };
+    for (const row of fresh) { e.rows.push(row); e.size += sizeOf(row); }
+    held.delete(id);
+    if (e.rows.length && e.size <= keep) held.set(id, e);
+    let total = 0;
+    for (const x of held.values()) total += x.size;
+    for (const [k, x] of held) { if (total <= keep) break; held.delete(k); total -= x.size; }
+    if (after <= 0) return e.rows.slice();
+    let from = e.rows.length;
+    while (from > 0 && e.rows[from - 1]!.seq > after) from--;
+    return e.rows.slice(from);
+  };
+}
+
 /**
  * The same store with a known secret kept out of everything it writes and everything it returns (spec 8.3).
  * Two kinds of field:
@@ -154,8 +189,9 @@ export class KeyInIdentity extends Error {
  * Known limit: the bytes already on disk (the database, its write-ahead log, free pages) from before a key was registered are not
  * scrubbed; only what is read back and what is written from now on is clean.
  */
-export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {
+export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'> & Partial<Pick<Redactor, 'version'>>, keep = LOG_KEEP): Store {
   const { redactJson: r, has } = redactor;
+  const readLog = redactor.version ? keptLogs(store, r, redactor.version, keep) : undefined;
   const holds = (...v: unknown[]) => v.some((x) => typeof x === 'string' && has(x));
   const refuse = (...v: unknown[]) => { if (holds(...v)) throw new KeyInIdentity(); };
   const session = (row: SessionRow | undefined) => (row && !holds(row.id, row.cwd, row.engine, row.engineSessionId) ? r(row) : undefined);
@@ -191,7 +227,7 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
       });
     },
     appendLog: (sessionId, row) => { refuse(sessionId, row.runId); return store.appendLog(sessionId, { ...row, type: r(row.type), ...(row.data !== undefined ? { data: r(row.data) } : {}) }); },
-    readLog: (sessionId, after) => r(store.readLog(sessionId, after)),
+    readLog: (sessionId, after) => (readLog ? readLog(sessionId, after) : r(store.readLog(sessionId, after))),
     // A hit whose redacted text no longer holds `q` matched a key's own letters: it goes.
     findText: (q, limit) => { const re = anyCase(q); return store.findText(q, limit).map((h) => ({ ...h, text: r(h.text) })).filter((h) => re.test(h.text)); },
     sessionOfRun: (runId) => r(store.sessionOfRun(runId)),

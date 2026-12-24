@@ -18,8 +18,8 @@ export interface AppCtx {
   desktop: boolean; panelOpen: boolean; tabs: string[];
   /** The words why Compress cannot run now (the title bar's), or undefined. */
   compressWords: string | undefined; sections: Array<{ id: string; label: string }>;
-  /** `newChat` asks for a folder (Ctrl+O); `newHere` uses the open chat's folder (Ctrl+T). */
-  newChat: () => void; newHere: () => void; open: (id: string) => void; runPlaybook: (path: string) => void; flip: () => void; goSide: (s: Side) => void; openMods: () => void; openSettings: (id: string) => void;
+  /** `newChat` asks for a folder (Ctrl+O); `newHere` uses the open chat's folder (Ctrl+T); `newPlain` needs no project. */
+  newChat: () => void; newHere: () => void; newPlain: () => void; open: (id: string) => void; runPlaybook: (path: string) => void; flip: () => void; goSide: (s: Side) => void; openMods: () => void; openSettings: (id: string) => void;
   stop: () => void; rename: () => void; archive: () => void; exportChat: () => void; compress: () => void;
   /** Pins or unpins the open chat. */
   pin: () => void;
@@ -39,6 +39,7 @@ export function appCommands(c: AppCtx): Cmd[] {
   const add = (id: string, group: string, label: string, hint: string | undefined, go: () => void) => cmds.push({ id, group, label, hint, run: go });
   add('new', 'Actions', 'New chat', key('new'), c.newHere);
   add('new-other', 'Actions', 'New chat in another folder', key('new-other'), c.newChat);
+  add('new-plain', 'Actions', 'New chat without a project', undefined, c.newPlain);
   if (cur && (cur.status === 'running' || cur.status === 'waiting')) add('stop', 'Actions', 'Stop', 'Esc', c.stop);
   if (cur) {
     add('rename', 'Actions', 'Rename', undefined, c.rename);

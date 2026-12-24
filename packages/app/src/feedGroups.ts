@@ -1,4 +1,4 @@
-// What the feed packs and folds (pure, no React, no DOM): a run of reasoning, reads and searches into one row, a finished turn's work behind one
+// What the feed packs and folds (pure, no React, no DOM): a run of finished steps into one row, a finished turn's work behind one
 // button, and the short words of a tool row.
 import type { LogRow } from '@reins/server/store.js';
 import { showText } from '../../core/src/display.js';
@@ -50,33 +50,51 @@ export function shortWords(tool: string, input: unknown, cwd: string): string | 
   return one === undefined ? undefined : `${s.verb ?? tool} ${showText(s.path ? relative(one, cwd) : one)}`;
 }
 
-export interface Packed { rows: LogRow[]; reads: number; searches: number; ms: number }
+/** What a packed call counts as, by its state, in the order the words come; a tool with no entry is an "other step". */
+const COUNTS: Record<string, string> = { reading: 'read', finding: 'search', listing: 'search', searching: 'search', running: 'command', editing: 'edit', fetching: 'page' };
+const OTHER = 'other step';
+const ORDER = [...new Set(Object.values(COUNTS)), OTHER];
+const MANY: Record<string, string> = { search: 'searches' };
+
+export interface Packed { rows: LogRow[]; counts: Record<string, number>; failed: number; ms: number }
 const PACKS = new Set(['reading', 'finding', 'listing', 'searching']);
 
-/** Neighbouring reasoning, reads and searches become one item. A call that failed, was stopped or refused, one the person answered, and one that shows media break the run. */
-export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<number> | undefined; asked?: Map<number, string> | undefined; running: boolean }): Array<LogRow | Packed> {
+/** The rows without the silences that ended ("No output for 40 s", "is writing again"): they say nothing once over, and a slow command writes a pair every minute. */
+function spoken(rows: LogRow[]): LogRow[] {
+  const last = new Map<unknown, number>();
+  for (const r of rows) if (r.type === 'watch') last.set(data(r).key, r.seq);
+  return last.size === 0 ? rows : rows.filter((r) => r.type !== 'watch' || (data(r).kind !== 'resumed' && (data(r).kind !== 'silent' || last.get(data(r).key) === r.seq)));
+}
+/** Background work that started or ended well: a line that folds with the steps. */
+const over = (r: LogRow): boolean => r.type === 'bg_started' || (r.type === 'bg_ended' && data(r).failed !== true && !data(r).exit);
+
+/** Neighbouring reasoning, reads and searches become one item. `all` (a turn that is not done, so its work has no fold of its own): every finished call does,
+ *  also a failed one, which the words count. A call still at work, one stopped or refused, one the person answered, one that shows media, and the live
+ *  reasoning (`now`) stay rows of their own. */
+export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<number> | undefined; asked?: Map<number, string> | undefined; now?: number | undefined; all: boolean }): Array<LogRow | Packed> {
   const member = (r: LogRow) => {
-    if (sub(r) === 'thinking') return true;
-    if (sub(r) !== 'tool_call' || !PACKS.has(kindOf(data(r).tool) ?? '') || o.asked?.has(r.seq)) return false;
+    if (sub(r) === 'thinking') return r.seq !== o.now;
+    if (sub(r) !== 'tool_call') return o.all && over(r);
+    if ((!o.all && !PACKS.has(kindOf(data(r).tool) ?? '')) || o.asked?.has(r.seq)) return false;
     const c = o.calls[r.seq];
-    if (!c || !('result' in c || c.refused !== undefined)) return o.running;   // still at work: only while the turn is
-    return c.refused === undefined && !c.failed && !c.stopped && splitMedia(c).out.length === 0;
+    return !!c && 'result' in c && c.refused === undefined && !c.stopped && (o.all || !c.failed) && splitMedia(c).out.length === 0;
   };
   const out: Array<LogRow | Packed> = [];
   let run: LogRow[] = [];
   const flush = () => {
     const calls = run.filter((r) => sub(r) === 'tool_call');
     // only a burst head of the reasoning draws: the other count rows are no rows of their own
-    const drawn = calls.length + run.filter((r) => sub(r) === 'thinking' && (o.heads?.has(r.seq) ?? true)).length;
+    const drawn = run.filter((r) => sub(r) !== 'thinking' || (o.heads?.has(r.seq) ?? true)).length;
     if (calls.length === 0 || drawn < 2) out.push(...run);
     else {
-      const reads = calls.filter((r) => kindOf(data(r).tool) === 'reading').length;
+      const counts: Record<string, number> = {};
+      for (const r of calls) { const w = COUNTS[kindOf(data(r).tool) ?? ''] ?? OTHER; counts[w] = (counts[w] ?? 0) + 1; }
       const end = Math.max(...calls.map((r) => r.ts + (o.calls[r.seq]?.ms ?? 0)));
-      out.push({ rows: run, reads, searches: calls.length - reads, ms: end - run[0]!.ts });
+      out.push({ rows: run, counts, failed: calls.filter((r) => o.calls[r.seq]?.failed).length, ms: end - run[0]!.ts });
     }
     run = [];
   };
-  for (const r of rows) {
+  for (const r of spoken(rows)) {
     if (member(r)) run.push(r);
     else { flush(); out.push(r); }
   }
@@ -85,11 +103,11 @@ export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<
 }
 
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-export function packWords(p: Pick<Packed, 'reads' | 'searches' | 'ms'>): string {
+export function packWords(p: Pick<Packed, 'counts' | 'failed' | 'ms'>): string {
   return `Worked: ${[
-    ...(p.reads ? [plural(p.reads, 'read', 'reads')] : []),
-    ...(p.searches ? [plural(p.searches, 'search', 'searches')] : []),
+    ...ORDER.filter((w) => p.counts[w]).map((w) => plural(p.counts[w]!, w, MANY[w])),
     ...(p.ms >= 1000 ? [duration(p.ms)] : []),
+    ...(p.failed ? [`${p.failed} failed`] : []),
   ].join(', ')}`;
 }
 
@@ -98,11 +116,12 @@ const WORK = new Set(['tool_call', 'thinking', 'text']);
 
 /** The work of a finished turn, what must stay visible, and the answer: every row after the last tool call or reasoning row. */
 export function turnParts(k: Knot, calls: Sess['calls']): TurnParts {
-  let cut = k.beads.length;
-  while (cut > 0 && sub(k.beads[cut - 1]!) !== 'tool_call' && sub(k.beads[cut - 1]!) !== 'thinking') cut--;
-  const before = k.beads.slice(0, cut);
-  const answer = k.beads.slice(cut);
-  const work = before.filter((r) => WORK.has(sub(r) ?? '') && splitMedia(calls[r.seq]).out.length === 0);
+  const beads = spoken(k.beads);
+  let cut = beads.length;
+  while (cut > 0 && sub(beads[cut - 1]!) !== 'tool_call' && sub(beads[cut - 1]!) !== 'thinking') cut--;
+  const before = beads.slice(0, cut);
+  const answer = beads.slice(cut);
+  const work = before.filter((r) => over(r) || (WORK.has(sub(r) ?? '') && splitMedia(calls[r.seq]).out.length === 0));
   // a turn that ends on a tool call has no answer: its last words stay on screen
   const last = answer.some((r) => sub(r) === 'text') ? undefined : work.filter((r) => sub(r) === 'text').at(-1);
   const tools = k.beads.filter((r) => sub(r) === 'tool_call');

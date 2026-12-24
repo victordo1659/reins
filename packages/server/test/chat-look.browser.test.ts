@@ -93,7 +93,7 @@ describe.skipIf(skip)('chat look (W50)', () => {
     // W53: the reasoning, the read and the search before the command are one row; your message sits on the right
     const pack = log.locator('.sx-pack');
     expect(await pack.locator(':scope > summary').innerText()).toMatch(/^Worked: 1 read, 1 search/);
-    expect(await log.locator('.row.tool').first().isVisible()).toBe(false);
+    expect(await pack.locator('.row.tool').count()).toBe(0);   // W63: the rows of a closed line are not in the page; the click below draws them
     const [bubble, column] = [(await log.locator('.msg.user').boundingBox())!, (await log.locator('.sx-rein').boundingBox())!];
     expect(bubble.width).toBeLessThanOrEqual(column.width * 0.8 + 1);
     expect(bubble.x + bubble.width).toBeCloseTo(column.x + column.width, 0);

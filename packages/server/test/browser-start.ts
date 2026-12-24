@@ -37,6 +37,7 @@ export async function optionTexts(box: Locator): Promise<string[]> {
  * and if the dialog still opens (no provider is ready), it presses Not now whenever it is in the way of an action.
  */
 export async function skipWelcome(page: Page): Promise<void> {
+  await openFolders(page);
   await page.route('**/api/mods', async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
@@ -46,6 +47,10 @@ export async function skipWelcome(page: Page): Promise<void> {
     await welcome.getByRole('button', { name: 'Not now' }).click();
   });
 }
+
+/** The folders of the chat list are closed at first; a test that looks for a chat's row starts with all of them open. */
+export const openFolders = (page: Page): Promise<unknown> =>
+  page.addInitScript(`try { if (!localStorage.getItem('reins-folders')) localStorage.setItem('reins-folders', '{"all":true,"not":[]}'); } catch { /* no storage on this page */ }`);
 
 /** Click a chat in the sidebar's list, by (part of) its name. */
 export async function openChat(page: Page, name: string | RegExp): Promise<void> {

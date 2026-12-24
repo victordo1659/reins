@@ -32,6 +32,7 @@ import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
 import { sharedFallback } from './fallback.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
+import { modelName } from './model-name.js';
 import { roleFor, roleModel, rolesOf, type RoleModel } from './roles.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
@@ -189,7 +190,7 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; plain?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
   replaces?: unknown; was?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
@@ -459,6 +460,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     consented: (provider) => asks(provider) === undefined,
     holdsSecret: (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
   });
+  // A list that came back with other models tells the open windows (`models` on the stream), or their pickers would stay as they were at the start.
+  const modelSubs = new Set<() => void>();
+  const refreshModels = async (id: string): Promise<void> => {
+    const before = live.ids(id).join('\n');
+    await live.refresh(id);
+    if (live.ids(id).join('\n') !== before) for (const f of modelSubs) f();
+  };
   // The model list of a provider, kept until one of what it is made of changes: the provider as installed (a new view after a mod change), the catalog, the live ids or the limit.
   const listed = new WeakMap<ProviderView, { cat: CatalogModel[]; ids: string; limit: unknown; out: PickerModel[] }>();
   const list = (p: ProviderView): PickerModel[] => {
@@ -486,8 +494,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const provider = providers.find((p) => p.id === engine);
     const found = provider && list(provider).find((m) => m.id === model);
     const price = provider && used !== undefined ? priceFor(provider, catalogOf(provider), model, used) : undefined;
-    // A live id the picker's limit cut is still a listed model.
-    return { listed: !!found || (!!provider && live.ids(provider.id).includes(model)), label: found?.label ?? model, estimate: switchEstimate(used, price), ...(price ? { source: price.source } : {}) };
+    // A live id the picker leaves out (a dated copy) is still a listed model.
+    return { listed: !!found || (!!provider && live.ids(provider.id).includes(model)), label: found?.label ?? modelName(model, provider?.models), estimate: switchEstimate(used, price), ...(price ? { source: price.source } : {}) };
   };
   const describeEffort: DescribeEffort = (engine, id) => {
     const found = providers.find((p) => p.id === engine)?.efforts.find((e) => e.id === id);
@@ -1097,8 +1105,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
   };
 
+  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
+  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
+
   function create(b: Body): Reply {
     if (park.parked()) return fail(409, PARKED_WORDS);
+    if (b.plain === true) b.cwd = plainFolder;
+    if (b.cwd === plainFolder) {
+      try { fs.mkdirSync(plainFolder, { recursive: true }); } catch (e) { return fail(500, `Reins could not make the folder for chats without a project: ${(e as Error).message}`); }
+    }
     if (!str(b.cwd) || !path.isAbsolute(b.cwd)) return fail(400, 'cwd must be an absolute path.');
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
     const root = rootFolderWords(b.cwd);
@@ -1931,11 +1946,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'GET' && p === '/api/state') {
       void catalog?.refresh(); // never rejects; a no-op inside 4 hours
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
-      // A provider that works by a login (a file another app may also own) is asked only when it is the default or a session uses it: the list call sends, and may refresh, that token.
-      const used = new Set([defaultProvider()?.id, ...[...sessions.values()].map((s) => s.info().engine)]);
-      for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void live.refresh(pr.id);
+      // A provider that works by a login (a file another app may also own) is asked only when it is the default, a role names it or a session uses it: the list call sends, and may refresh, that token.
+      const used = new Set([defaultProvider()?.id, ...Object.values(readSetting(o.store, 'roles.map')).map((r) => r.provider), ...[...sessions.values()].map((s) => s.info().engine)]);
+      for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void refreshModels(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
+      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), plainFolder, sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods, readSetting(o.store, 'vibe.pack')))); // the faces of the blocks: core's and the mods' manifests, never code
@@ -2356,6 +2371,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       pinsChanged: () => { for (const f of pinSubs) f(); } };
   }
 
+  /** Rows of one chat the replay sends before it lets other work run. */
+  const REPLAY_STEP = 200;
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     const after = new Map<string, number>();
     for (const part of (url.searchParams.get('after') ?? '').split(',')) {
@@ -2368,25 +2385,54 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const only = asked === null ? undefined : new Set(asked.split(',').filter(Boolean));
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.flushHeaders();
-    const write = (row: LogRow) => { if (!only || only.has(row.sessionId)) res.write(`data: ${JSON.stringify(row)}\n\n`); };
-    // Replay and subscribe in one tick, so no row can fall between the two.
-    for (const id of sessions.keys()) for (const row of o.store.readLog(id, after.get(id) ?? 0)) write(row);
-    res.write('event: replay_done\ndata: {}\n\n');
+    // The replay goes chat by chat with a breath between, so many or long chats do not freeze the server. The chats on screen (`first`) go first.
+    // A new row of a chat whose turn is still to come is not sent live: the replay reads it from the store, in order.
+    const first = (url.searchParams.get('first') ?? '').split(',').filter((id) => sessions.has(id));
+    const waiting = new Set([...first, ...sessions.keys()].filter((id) => !only || only.has(id)));
+    const sent = new Map<string, number>();
+    let gone = false;
+    const put = (row: LogRow) => { sent.set(row.sessionId, row.seq); return res.write(`data: ${JSON.stringify(row)}\n\n`); };
+    const write = (row: LogRow) => { if ((!only || only.has(row.sessionId)) && !waiting.has(row.sessionId) && row.seq > (sent.get(row.sessionId) ?? 0)) put(row); };
     subs.add(write);
-    // W55: a named event, so the CLI's reader of rows never sees it. What is held now, then each change.
-    const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
-    calls.all().forEach(figure);
-    const offCalls = calls.subscribe(figure);
+    const breath = (full: boolean) => new Promise<void>((next) => {
+      if (!full || gone) return void setImmediate(next);
+      const on = () => { res.off('drain', on); res.off('close', on); next(); };
+      res.on('drain', on);
+      res.on('close', on);
+    });
+    let offCalls = () => {};
+    const replay = async () => {
+      for (const id of waiting) {
+        // Read again until nothing is new: rows may come while this waits. The last read and the delete are in one tick, so no row falls between.
+        for (let rows = o.store.readLog(id, after.get(id) ?? 0); rows.length; rows = o.store.readLog(id, sent.get(id))) {
+          for (let i = 0; i < rows.length; i += REPLAY_STEP) {
+            let room = true;
+            for (const row of rows.slice(i, i + REPLAY_STEP)) room = put(row);
+            await breath(!room);
+            if (gone) return;
+          }
+        }
+        waiting.delete(id);
+      }
+      res.write('event: replay_done\ndata: {}\n\n');
+      // W55: a named event, so the CLI's reader of rows never sees it. What is held now, then each change.
+      const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
+      calls.all().forEach(figure);
+      offCalls = calls.subscribe(figure);
+    };
+    replay().catch((e: unknown) => { console.error('[reins] the chats could not be sent to the app:', e); res.destroy(); });   // the app connects again
     // W48: the park state changed; the page reads GET /api/park again.
     const parkEvent = () => res.write('event: park\ndata: {}\n\n');
     parkSubs.add(parkEvent);
     // W57: a chat was pinned or unpinned. Not a log row: that would change the chat's "last used" time.
     const chatsEvent = () => res.write('event: chats\ndata: {}\n\n');
     pinSubs.add(chatsEvent);
+    const modelsEvent = () => res.write('event: models\ndata: {}\n\n');
+    modelSubs.add(modelsEvent);
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); offCalls(); watchers--; });
+    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the

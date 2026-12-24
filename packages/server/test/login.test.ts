@@ -185,12 +185,13 @@ describe('keyFor: the login file is the third source', () => {
 });
 
 describe('Redactor reads the login file itself', () => {
-  it('hides both tokens, also after the file is rewritten the way Claude Code does', () => {
+  it('hides both tokens, also (within 250 ms) after the file is rewritten the way Claude Code does', async () => {
     put();
     const l = fileSpec();
     const r = new Redactor({ home: h.home, env: {}, keyEnvNames: () => [], logins: () => [l] });
     expect(r.redact('a acc-old-0001 b ref-old-0001')).toBe('a [key login file] b [key login file]');
     put({ accessToken: 'acc-cc-rotated', refreshToken: 'ref-cc-rotated' });
+    await new Promise((done) => setTimeout(done, 300));   // the files are looked at 4 times a second (STAT_EVERY, W49 F1)
     expect(r.redact('x acc-cc-rotated y ref-cc-rotated')).toBe('x [key login file] y [key login file]');
   });
 });
