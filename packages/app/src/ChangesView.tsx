@@ -70,7 +70,7 @@ export function ChangesView({ row, sess, file, onBack, jobs, pick: job, onPick }
         <div className="crumb"><h2 className="s">Changes</h2><span className="p">· {row ? row.name : (sess.explicitTitle ?? sess.firstMessage ?? 'This chat').slice(0, 60)}</span>{row?.branch &&<span className="p">· {row.branch}</span>}</div>
       </header>
       {jobs && (
-        <label className="lab">Show{' '}
+        <label className="lab jobpick">Show
           <Dropdown label="Show" value={job ?? 'folder'} onChange={(v) => onPick?.(v)}
             options={[...jobs.map((j) => ({ value: j.id, label: j.label })), { value: 'folder', label: 'Whole folder since the last commit' }]} />
         </label>

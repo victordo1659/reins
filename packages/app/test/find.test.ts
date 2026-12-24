@@ -17,6 +17,8 @@ describe('hitCmds', () => {
       ['h:a:7', 'In chats', 'a purple otter', 'Chat A . you'],
       ['h:b:3', 'In chats', 'otters are fine', 'Chat B . AI'],
     ]);
+    // a chat nobody named goes by its first words; markdown signs are left out (W64)
+    expect(hitCmds([hit({ title: '', snippet: '...**Style:** `format` | adds commas |' })], openAt, () => 'fix the tips')[0]).toMatchObject({ label: '...Style: format adds commas ', hint: 'fix the tips . you' });
     cmds[1]!.run();
     expect(openAt).toHaveBeenCalledWith('b', 3);
   });

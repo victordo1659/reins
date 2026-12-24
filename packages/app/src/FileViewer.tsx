@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { showText } from '../../core/src/display.js';
 import { readFileText } from './api.js';
+import { usePaint } from './Code.js';
 import { cursorsOf, editResults, type Cursor } from './cursors.js';
 import type { Sess } from './state.js';
 import './viewer.css';
@@ -30,8 +31,11 @@ const words = (r: FileReply, over: string) =>
   'over' in r ? over : 'binary' in r ? 'Binary file: there is no text to show.' : 'gone' in r ? 'File no longer on disk.' : undefined;
 
 /** The file's numbered lines with the cursors at their lines; a cursor with no place in the text, or no text at all (no git), sits in the list. */
-export function FileBody({ reply, cursors, overWords = OVER }: { reply?: FileReply | undefined; cursors: Cursor[]; overWords?: string }) {
+export function FileBody({ reply, cursors, overWords = OVER, lang = '' }: { reply?: FileReply | undefined; cursors: Cursor[]; overWords?: string; /** the file's ending: its code is in colour */ lang?: string }) {
   const lines = reply && 'text' in reply ? reply.text.replace(/\r?\n$/, '').split(/\r?\n/) : undefined;
+  const wants = lang !== '' && lines !== undefined && reply !== undefined && 'text' in reply && reply.text.length <= 200_000;
+  const draw = usePaint(wants);
+  const html = useMemo(() => (wants && draw ? draw.paintLines(showText(lines!.join('\n'), { lines: true }), lang) : undefined), [wants, draw, reply, lang]);
   const placed = (c: Cursor) => lines !== undefined && c.line !== undefined && c.line >= 1 && c.line <= lines.length;
   return (
     <div className="cv-viewer">
@@ -43,7 +47,7 @@ export function FileBody({ reply, cursors, overWords = OVER }: { reply?: FileRep
             <div key={i} className="cv-row">
               <span className="cv-ln">{i + 1}</span>
               <span className="cv-at">{cursors.filter((c) => placed(c) && c.line === i + 1).map((c) => <Mark key={c.agent} c={c} />)}</span>
-              <span className="cv-src">{showText(l, { lines: true }) || ' '}</span>
+              {html?.[i] ? <span className="cv-src" dangerouslySetInnerHTML={{ __html: html[i]! }} /> : <span className="cv-src">{showText(l, { lines: true }) || ' '}</span>}
             </div>
           ))}
         </pre>
@@ -67,5 +71,5 @@ export function FileViewer({ sess, file, read = readFileText, overWords }: { ses
     read(sess.id, file).then((r) => on && setReply(r)).catch((e: unknown) => on && setReply({ error: e instanceof Error ? e.message : String(e) }));
     return () => { on = false; };
   }, [sess.id, file, confirmed]);
-  return <FileBody reply={reply} cursors={cursors} {...(overWords ? { overWords } : {})} />;
+  return <FileBody reply={reply} cursors={cursors} lang={/\.(\w+)$/.exec(file)?.[1]?.toLowerCase() ?? ''} {...(overWords ? { overWords } : {})} />;
 }

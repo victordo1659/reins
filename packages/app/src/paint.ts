@@ -27,3 +27,13 @@ for (const [name, lang] of Object.entries({ bash, c, cpp, csharp, css, diff, go,
 
 /** The code as safe HTML (hljs escapes the text), or undefined for a language it does not know. */
 export const paint = (text: string, lang: string): string | undefined => (hljs.getLanguage(lang) ? hljs.highlight(text, { language: lang, ignoreIllegals: true }).value : undefined);
+
+/** The same, one piece of HTML per line: a colour that runs over lines (a long comment) is closed and opened again at each. */
+export function paintLines(text: string, lang: string): string[] | undefined {
+  const open: string[] = [];
+  return paint(text, lang)?.split('\n').map((line) => {
+    const head = open.join('');
+    for (const [tag] of line.matchAll(/<\/?span[^>]*>/g)) if (tag === '</span>') open.pop(); else open.push(tag);
+    return head + line + '</span>'.repeat(open.length);
+  });
+}

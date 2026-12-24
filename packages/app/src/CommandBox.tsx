@@ -2,6 +2,12 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react
 import { matchCommands, type Cmd } from './commandBar.js';
 import { Icon } from './icons.js';
 
+/** The text with the searched word marked. */
+function Found({ text, word }: { text: string; word: string }) {
+  const at = text.toLowerCase().indexOf(word.toLowerCase());
+  return at < 0 ? <>{text}</> : <>{text.slice(0, at)}<mark>{text.slice(at, at + word.length)}</mark>{text.slice(at + word.length)}</>;
+}
+
 /** Ctrl+K: one box over the app. Arrows move, Enter does the line and closes, Escape closes and gives the focus back. */
 export function CommandBox({ items, onClose, find, onDrag }: { items: Cmd[]; onClose: () => void; find?: (q: string) => Promise<Cmd[] | string>; onDrag?: (id: string, e: PointerEvent) => void }) {
   const [q, setQ] = useState('');
@@ -52,8 +58,8 @@ export function CommandBox({ items, onClose, find, onDrag }: { items: Cmd[]; onC
           {found.map((c, i) => (
             <Fragment key={c.id}>
               {c === lines[0] && <li className="none" role="presentation">In chats</li>}
-              <li id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onPointerDown={(e) => press(c, e.nativeEvent)} onClick={() => { onClose(); c.run(); }}>
-                <span>{c.label}</span><small>{c.hint ?? c.group}</small>
+              <li id={`cbar-${i}`} role="option" aria-selected={i === cur} onPointerMove={() => setAt(i)} onPointerDown={(e) => press(c, e.nativeEvent)} onClick={() => { onClose(); c.run(); }} className={lines.includes(c) ? 'hit' : undefined}>
+                <span>{lines.includes(c) ? <Found text={c.label} word={word} /> : c.label}</span><small>{c.hint ?? c.group}</small>
               </li>
             </Fragment>
           ))}

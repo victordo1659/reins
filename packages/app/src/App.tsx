@@ -392,7 +392,7 @@ export function App() {
   const [jump, setJump] = useState<{ id: string; seq: number; n: number }>();   // a search hit the focused chat shows
   const jumpN = useRef(0);
   const openAt = (id: string, seq: number) => { if (select(id)) setJump({ id, seq, n: ++jumpN.current }); };
-  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt), (e: Error) => {
+  const find = (q: string): Promise<Cmd[] | string> => searchChats(q).then((h) => hitCmds(h, openAt, (id) => (st.sessions[id] ? sessionTitle(st.sessions[id]!) : '')), (e: Error) => {
     if (e instanceof ApiError && e.status === 404) return 'Search inside chats is off.';
     say(`Could not search the chats: ${e.message}`);
     return '';

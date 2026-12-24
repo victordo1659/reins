@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Search (Ctrl+K) names the chat of each line it finds, marks the word, and leaves markdown signs out. A file opened in Files is in colour (W64).
+- Fixed (W64): Playbook in a chat's title bar opened a page that said "Pick a playbook" with no list to pick from. The list stands on that page now.
 - Playbooks with no chat open is a page of its own; the folder lists there and on Memory are real rows. Settings has an icon per section (W64).
 - A tool of a mod says its own words in the chat and on a question ("Browser open ...", "Scheduled job: create ...", "Search this project's memory") instead of "Use the tool ..." (W64).
 - Fixed (W64): "Done today" on Agents counted only playbook runs, so a day of plain chats showed 0.

@@ -1,5 +1,7 @@
 .texttab { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .wflist { display: grid; gap: 8px; align-content: start; padding: 4px 0; }
+.wfpick { max-width: 560px; padding: var(--s4); }
+.wfpick .wflist { margin-top: var(--s3); }
 .wflist form { display: flex; gap: 6px; }
 .wflist form input { flex: 1; min-width: 0; }
 .wflist form button { flex: none; }

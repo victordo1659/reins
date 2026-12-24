@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { QuestionCard } from '../src/QuestionCard.js';
-import { paint } from '../src/paint.js';
+import { paint, paintLines } from '../src/paint.js';
 import { editLines, inputText } from '../src/toolLook.js';
 
 const ask = (over: object) => renderToStaticMarkup(createElement(QuestionCard, {
@@ -42,5 +42,8 @@ describe('paint', () => {
   it('escapes the code it colours; a language it does not know is left to the plain block', () => {
     expect(paint('const a = "<img onerror=x>";', 'js')).toBe('<span class="hljs-keyword">const</span> a = <span class="hljs-string">&quot;&lt;img onerror=x&gt;&quot;</span>;');
     expect(paint('x', 'no-such-language')).toBeUndefined();
+  });
+  it('by line: a comment over two lines is closed and opened again, so each line stands alone', () => {
+    expect(paintLines('/* a\nb */\nx', 'js')).toEqual(['<span class="hljs-comment">/* a</span>', '<span class="hljs-comment">b */</span>', 'x']);
   });
 });
