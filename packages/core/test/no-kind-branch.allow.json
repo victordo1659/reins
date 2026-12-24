@@ -1468,8 +1468,8 @@
         "|| (show?.knot !== undefined && ((p.type === 'turn' && p.knot.key === show.knot) || (p.type === 'run' && p.items.some((i) => 'knot' in i && i.knot.key === show.knot))));"
       ],
       "packages/app/src/find.ts": [
-        "hits.map((h) => ({ id: `h:${h.sessionId}:${h.seq}`, group: 'In chats', label: h.snippet, hint: `${h.title} . ${h.who === 'you' ? 'you' : 'AI'}`, run: () => openAt(h.sessionId, h.seq), chat: h.sessionId }));",
-        "else if (p.type === 'run') for (const i of p.items) if ('knot' in i && has(i.knot)) return i.knot;"
+        "else if (p.type === 'run') for (const i of p.items) if ('knot' in i && has(i.knot)) return i.knot;",
+        "hits.map((h) => ({ id: `h:${h.sessionId}:${h.seq}`, group: 'In chats', label: flat(h.snippet), hint: `${h.title || nameOf(h.sessionId)} · ${h.who === 'you' ? 'you' : 'AI'}`, run: () => openAt(h.sessionId, h.seq), chat: h.sessionId }));"
       ],
       "packages/app/src/parallel.ts": [
         "export const canMerge = (run: ParallelView, sessions: Sess[]): boolean =>",

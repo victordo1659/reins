@@ -132,7 +132,7 @@ describe.skipIf(skip)('chat actions', () => {
     await page.keyboard.press('ControlOrMeta+K');
     const find = page.getByRole('dialog', { name: 'Command bar' });
     await find.getByRole('combobox', { name: 'Search' }).fill('first words');
-    await find.getByRole('option').filter({ hasText: ' . you' }).click();
+    await find.getByRole('option').filter({ hasText: ' · you' }).click();
     await old.waitFor();
   }, T);
 
