@@ -14,6 +14,9 @@
 .resume-card .rc-list { list-style: none; margin: var(--s2) 0 0; padding: 0; }
 .resume-card .rc-item { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) 0; border-top: 1px solid var(--line); }
 .resume-card .rc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume-card .rc-item details { min-width: 0; }
+.resume-card .rc-item summary { cursor: pointer; }
+.resume-card .rc-item code { display: block; max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .resume-card .rc-muted { color: var(--t2); font-size: var(--fs-sm); }
 .resume-card .rc-acts { margin-left: auto; display: flex; gap: var(--s2); }
 

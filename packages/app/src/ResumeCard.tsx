@@ -1,14 +1,15 @@
 // W48: the Resume card above the panes. It lists what park or a sudden stop cut, and the scheduled jobs that came due while Reins was off.
+import type { ReactNode } from 'react';
 import type { ParkItemView, ParkView } from './api.js';
 import './resume-card.css';
 
 /** What each cut item was, in plain words. */
-const WHAT: Record<ParkItemView['what'], (i: ParkItemView) => string> = {
+const WHAT: Record<ParkItemView['what'], (i: ParkItemView) => ReactNode> = {
   turn: () => 'A reply',
   scheduled: () => 'A scheduled run',
   run: () => 'A playbook run',
   parallel: () => 'A parallel run',
-  background: (i) => `A background command: ${i.bg?.command ?? ''}`.trim(),
+  background: (i) => (i.bg?.command ? <details><summary>A background command</summary><code>{i.bg.command}</code></details> : 'Background work'),
 };
 const HOW: Record<ParkItemView['how'], string> = { parked: 'Parked', sudden: 'Stopped suddenly' };
 
@@ -20,7 +21,8 @@ function stoppedLine({ at, words, about }: NonNullable<ParkView['stopped']>): st
   return `Reins stopped ${day}at ${about ? 'about ' : ''}${clock(at)}: ${words.replace(/\.$/, '')}.`;
 }
 
-export function ResumeCard({ view, onResume, onDismiss, onDismissAll }: { view: ParkView; onResume(key: string): void; onDismiss(key: string): void; onDismissAll(): void }) {
+/** `name`: the chat's name as the rail shows it. `busy`: the chat works again already, so a Resume would do its work twice. */
+export function ResumeCard({ view, name, busy, onResume, onDismiss, onDismissAll }: { view: ParkView; name?(chat: string): string | undefined; busy?(chat: string): boolean; onResume(key: string): void; onDismiss(key: string): void; onDismissAll(): void }) {
   const { items, missed, stopped } = view;
   if (items.length === 0 && missed.length === 0 && !stopped) return null;
   const at = view.at ?? items[0]?.at;
@@ -36,11 +38,11 @@ export function ResumeCard({ view, onResume, onDismiss, onDismissAll }: { view: 
         <ul className="rc-list">
           {items.map((i) => (
             <li key={i.key} className="rc-item">
-              <span className="rc-name">{i.title || 'Untitled chat'}</span>
+              <span className="rc-name">{i.title || name?.(i.sessionId) || 'Untitled chat'}</span>
               <span className="rc-muted">{WHAT[i.what]?.(i) ?? i.what}</span>
-              <span className="rc-muted">{HOW[i.how] ?? i.how}</span>
+              <span className="rc-muted">{busy?.(i.sessionId) ? 'Working again' : HOW[i.how] ?? i.how}</span>
               <span className="rc-acts">
-                <button onClick={() => onResume(i.key)}>Resume</button>
+                {!busy?.(i.sessionId) && <button onClick={() => onResume(i.key)}>Resume</button>}
                 <button onClick={() => onDismiss(i.key)}>Dismiss</button>
               </span>
             </li>

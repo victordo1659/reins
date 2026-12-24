@@ -1,5 +1,5 @@
 // W63: the log of a chat in use is parsed and redacted once, and only new rows are read after that. What must stay true: the same rows as a plain
-// read, a key learned later is out of rows that were already held, and nothing is held past the limit.
+// read, a key learned later is out of rows that were already held, and past the limit only the chat in use is held.
 import { afterEach, describe, expect, it } from 'vitest';
 import { Redactor, setKey } from '../src/secrets.js';
 import { openStore, redactingStore, type Store } from '../src/store.js';
@@ -15,7 +15,7 @@ function world(keep?: number) {
   const redactor = new Redactor({ home: t.home, env: {}, keyEnvNames: () => [] });
   const inner = openStore(':memory:');
   const asked: number[] = [];   // how many rows each read took out of the database
-  const counted = { ...inner, readLog: (id: string, after?: number) => { const r = inner.readLog(id, after); asked.push(r.length); return r; } } as Store;
+  const counted = { ...inner, readLog: (id: string, after?: number, limit?: number) => { const r = inner.readLog(id, after, limit); asked.push(r.length); return r; } } as Store;
   const store = redactingStore(counted, redactor, keep);
   for (const id of ['a', 'b']) store.createSession({ id, cwd: '/c', engine: 'e' });
   return { home: t.home, redactor, inner, store, asked };
@@ -30,6 +30,17 @@ describe('the kept log', () => {
       for (const after of [0, 1, i, i + 1, 99]) expect(store.readLog('a', after)).toEqual(inner.readLog('a', after));
     }
     expect(store.readLog('nobody')).toEqual([]);
+  });
+
+  it('gives at most `limit` rows, held or not, and does not read a whole chat for a small piece of it', () => {
+    const { store, inner, asked } = world();
+    for (let i = 0; i < 50; i++) store.appendLog('a', { type: 'note', data: { text: `row ${i}` } });
+    const pieces = () => [0, 1, 20, 45, 50, 99].map((after) => store.readLog('a', after, 10));
+    const want = [0, 1, 20, 45, 50, 99].map((after) => inner.readLog('a', after).slice(0, 10));
+    expect(pieces()).toEqual(want);
+    expect(Math.max(...asked)).toBe(10);
+    store.readLog('a');   // now held
+    expect(pieces()).toEqual(want);
   });
 
   it('takes only the new rows from the database', () => {
@@ -71,7 +82,7 @@ describe('the kept log', () => {
     expect(store.readLog('a')).toEqual([]);
   });
 
-  it('holds nothing past the limit: the chat not used for longest goes, one too large is never held', () => {
+  it('past the limit the chat not used for longest goes, but the chat in use is held however large it is', () => {
     const { store, asked } = world(600);
     const text = 'x'.repeat(300);
     store.appendLog('a', { type: 'note', data: { text } });
@@ -85,6 +96,10 @@ describe('the kept log', () => {
     expect(store.readLog('a')).toHaveLength(2);
     asked.length = 0;
     expect(store.readLog('a')).toHaveLength(2);
-    expect(asked[0]).toBe(2);
+    expect(Math.max(...asked)).toBeLessThanOrEqual(1);   // held: a chat over the limit was read whole at every step (a real one of 50 MB, 1 s each time)
+    store.readLog('b');
+    asked.length = 0;
+    store.readLog('a');
+    expect(asked[0]).toBe(2);   // `b` came into use, so `a` went
   });
 });

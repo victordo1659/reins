@@ -19,7 +19,7 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { migrateMods } from './mods/migrate.js';
-import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, warmModSkills, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
@@ -1631,6 +1631,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     providers = providerViews(mods);
     o.redactor?.refresh();
   };
+  /** The skill folders were just read without blocking (`warmModSkills`): the list uses that and does not look at each folder again. */
+  const WARM_MS = 10_000;
   async function modsApi(req: http.IncomingMessage, sub: string | undefined, action: string | undefined): Promise<Reply> {
     const env = modEnv();
     const given = async <T>(use: (b: Record<string, unknown>) => Promise<T> | T): Promise<T | Reply> => {
@@ -1642,7 +1644,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A key in the address would sit in logs and history; the route refuses before it reads the body, and never repeats the address.
     if (action === 'key' && (req.url ?? '').includes('?')) return fail(400, 'A key goes in the request body, never in the address.');
     const cwd = new URL(req.url ?? '/', 'http://x').searchParams.get('cwd'); // the project of the skill rows (W23 2.7)
-    if (req.method === 'GET' && id === undefined) return listMods(env, cwd);
+    if (req.method === 'GET' && id === undefined) { await warmModSkills(env, cwd); return listMods(env, cwd, WARM_MS); }
     if (req.method === 'GET' && id !== undefined && action === 'icon') return modIcon(env, id); // reads a file, changes nothing
 
     let reply: Reply | undefined;
@@ -2371,7 +2373,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       pinsChanged: () => { for (const f of pinSubs) f(); } };
   }
 
-  /** Rows of one chat the replay sends before it lets other work run. */
+  /** Rows of one chat the replay reads and sends before it lets other work run. */
   const REPLAY_STEP = 200;
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     const after = new Map<string, number>();
@@ -2403,14 +2405,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     let offCalls = () => {};
     const replay = async () => {
       for (const id of waiting) {
-        // Read again until nothing is new: rows may come while this waits. The last read and the delete are in one tick, so no row falls between.
-        for (let rows = o.store.readLog(id, after.get(id) ?? 0); rows.length; rows = o.store.readLog(id, sent.get(id))) {
-          for (let i = 0; i < rows.length; i += REPLAY_STEP) {
-            let room = true;
-            for (const row of rows.slice(i, i + REPLAY_STEP)) room = put(row);
-            await breath(!room);
-            if (gone) return;
-          }
+        // Read step by step until nothing is new (W63: reading a long chat in one go froze the server for over a second). Rows may come while this
+        // waits. The last read and the delete are in one tick, so no row falls between.
+        for (let rows = o.store.readLog(id, after.get(id) ?? 0, REPLAY_STEP); rows.length; rows = o.store.readLog(id, sent.get(id), REPLAY_STEP)) {
+          let room = true;
+          for (const row of rows) room = put(row);
+          await breath(!room);
+          if (gone) return;
         }
         waiting.delete(id);
       }
