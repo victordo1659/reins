@@ -230,4 +230,10 @@ describe('a second window (W59)', () => {
 
 describe('desktop package', () => {
   it('packs tray.mjs', () => expect(pkg.build.files).toContain('tray.mjs'));
+  it('packs every picture main.mjs loads: the builder leaves its own build folder out, and the tray icon was empty', () => {
+    const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8');
+    const used = [...main.matchAll(/'build', '([^']+)'/g)].map((m) => `build/${m[1]}`);
+    expect(used).toContain('build/icon.ico');
+    for (const f of used) expect(pkg.build.files).toContain(f);
+  });
 });

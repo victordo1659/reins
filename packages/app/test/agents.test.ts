@@ -140,6 +140,21 @@ describe('parallel tasks', () => {
     const done = state([created('t1'), started('t1'), row('t1', 'run_finished', {}), plain('t1', 'status', { status: 'idle' })]);
     expect(agentRows(done, [run], {})[0]!.word).toBe('done');
   });
+  it.each([
+    ['stopped', 'run_stopped', {}],
+    ['failed', 'run_detached', { error: 'engine died' }],
+    ['paused', 'run_detached', {}],
+  ] as const)('a %s task is not done, in its word and in the count of its run', (word, type, end) => {
+    seq = 0;
+    const st = state([created('t1'), started('t1'), row('t1', type, end), plain('t1', 'status', { status: 'idle' }), created('t2'), row('t2', 'run_started', { workflow: 'w', steps: STEPS }, 'r2'), row('t2', 'run_finished', {}, 'r2'), plain('t2', 'status', { status: 'idle' })]);
+    const rows = agentRows(st, [run], {});
+    expect(rows.map((r) => r.word)).toEqual([word, 'done']);
+    const html = renderToStaticMarkup(createElement(Agents, {
+      st, rows, runs: [run], filter: { show: 'all' }, onFilter: () => {}, tabs: { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }], value: 'agents', onPick: () => {} },
+      panel: null, onPanel: () => {}, onChat: () => {}, onError: () => {},
+    }));
+    expect(html).toContain(`<span class="agtag">${word}</span>`);
+  });
   it('a task whose session is not loaded is left out', () => {
     seq = 0;
     expect(agentRows(state([created('t1')]), [run], {}).map((r) => r.name)).toEqual(['core']);

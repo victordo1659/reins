@@ -59,6 +59,19 @@ const WAIT = 'Still applying the last change. Try again.';
 // the panel's Delete button goes away with the block, so the focus goes back to the workspace
 const toWorkspace = (ok: boolean) => { if (ok) document.querySelector<HTMLElement>('.sx-view')?.focus({ preventScroll: true }); };
 
+/** Saves with the text the editor opened (`was`). When the server says the file changed since (409), `ask` decides: yes writes over it, no leaves it. False: not saved. */
+export async function saveOver(send: (was?: string) => Promise<unknown>, was: string, ask: () => boolean): Promise<boolean> {
+  try {
+    await send(was);
+    return true;
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 409)) throw e;
+  }
+  if (!ask()) return false;
+  await send();
+  return true;
+}
+
 /** The one button that hides the Playbook's inspector. It sits beside the panel, not in it, so it stays when the panel is hidden. */
 export function InspectorToggle() {
   const [open, toggle] = usePanel('inspector');
@@ -119,6 +132,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const pre = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const dirty = file !== null && text !== saved;
+  const disk = useRef(''); // the file's text as this editor last read or wrote it; a ref, because a save can run from an older render (saveAfter)
+  const moved = useRef(false); // a save was refused because the file changed: its row opens it again
   // a step that no longer exists cannot stay the primary (deleted with its parent, or removed in Code)
   useEffect(() => {
     if (stepId && prev?.workflow && prev.for === text && !flatSteps(prev.workflow.steps).some((s) => s.id === stepId)) setStepId(undefined);
@@ -163,7 +178,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
 
   // Right-click, Shift+F10 or the menu key on a playbook row. Delete removes the file for good; an editor open on it goes back to the list.
   const listItems = (w: Listed): MenuItem[] => [
-    { label: 'Open', go: () => { if (w.path !== file) void open(w.path); } },
+    { label: 'Open', go: () => pick(w.path) },
     ...(sess.status === 'idle' ? [{ label: 'Run', go: () => { post(`${base}/run`, { path: w.path }).then(() => onChat()).catch((e: Error) => setMsg(e.message)); } }] : []),
     ...(w.skill ? [] : ['-' as const, {
       label: 'Delete…', danger: true,
@@ -185,6 +200,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
       const r = await get<{ path: string; text: string }>(`${base}/workflow?path=${encodeURIComponent(path)}`);
       const t = r.text.replace(/\r\n/g, '\n');
       const { cam: _cam, ...stored } = canvas.current?.[r.path] ?? {};
+      disk.current = t; moved.current = false;
       setFile(r.path); setText(t); setSaved(t); setStepId(undefined); setMsg(''); setPrev(null); got.current = undefined; setLay(stored); hist.current = emptyHistory();
       return true;
     } catch (e) {
@@ -192,6 +208,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
       return false;
     }
   };
+  const pick = (path: string) => { if (path !== file || moved.current) void open(path); };
 
   useEffect(() => {
     if (file === null) return;
@@ -315,11 +332,22 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
     else setMsg((m) => (/blocks selected\.$/.test(m) ? '' : m));
   }, [sels]);
 
-  const save = async (t = text) => {
+  // One save after the other: a second one sent before the first is answered would name the older text as the one on disk.
+  const saving = useRef(Promise.resolve());
+  const save = (t = text) => {
+    const opened = disk.current;
+    return (saving.current = saving.current.then(() => saveNow(t, opened)));
+  };
+  const saveNow = async (t: string, opened: string) => {
     if (file === null) return;
     try {
-      await put(`${base}/workflow`, { path: file, text: t });
-      setSaved(t);
+      const ok = await saveOver((was) => put(`${base}/workflow`, { path: file, text: t, ...(was !== undefined ? { was } : {}) }), fileRef.current === file ? disk.current : opened,
+        () => window.confirm('This playbook changed on disk since you opened it. Write your version over it?'));
+      if (!ok) {
+        moved.current = true;
+        return setMsg('Not saved: the file changed on disk since you opened it. Click it in the list to open that version.');
+      }
+      if (fileRef.current === file) { disk.current = t; moved.current = false; setSaved(t); }
       setMsg(run.live && run.workflow === prev?.name
         ? 'Saved. The run that is going keeps the version it started with; this change applies to the next run.' : 'Saved.');
       void refresh();
@@ -459,7 +487,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
               <ul>
                 {g.items.map((w) => (
                   <li key={w.path} onContextMenu={(e) => menu.open(e, listItems(w))}>
-                    <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => { if (w.path !== file) void open(w.path); }}>
+                    <button className="item" aria-current={w.path === file ? 'true' : undefined} onClick={() => pick(w.path)}>
                       <WorkflowName w={w} />
                     </button>
                   </li>
@@ -493,7 +521,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
             <>
               {diagnostics}
               <ShareButton name={shareName(file)} text={text} disabled={dirty} />
-              <button onClick={() => void save()} disabled={!dirty}>Save</button>
+              <button onClick={saveWithDraft} disabled={!dirty}>Save</button>
             </>
           )}
         </div>

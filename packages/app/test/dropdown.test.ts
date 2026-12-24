@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Dropdown, stepIndex, aheadIndex } from '../src/Dropdown.js';
+import { Dropdown, stepIndex, aheadIndex, placeMenu } from '../src/Dropdown.js';
 
 const options = [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta', disabled: true }, { value: 'c', label: 'Gamma' }, { value: 'd', label: 'Alto' }];
 const html = (p: Partial<Parameters<typeof Dropdown>[0]> = {}) =>
@@ -42,6 +42,21 @@ describe('Dropdown keys', () => {
     expect(aheadIndex(options, 0, 'alt')).toBe(3);
     expect(aheadIndex(options, 0, 'be')).toBe(-1);
     expect(aheadIndex(options, 0, 'g')).toBe(2);
+  });
+});
+
+describe('where the list goes', () => {
+  it('is under the button at full height when that fits, else on the side with more room', () => {
+    expect(placeMenu({ top: 100, bottom: 130 }, 800)).toEqual({ top: 134, maxHeight: 320 });
+    expect(placeMenu({ top: 500, bottom: 530 }, 800)).toEqual({ bottom: 304, maxHeight: 320 });   // 270 px below: it used to open down and run off
+    expect(placeMenu({ top: 60, bottom: 90 }, 360)).toEqual({ top: 94, maxHeight: 258 });
+  });
+  it('never runs past an edge of the window, wherever the button is', () => {
+    for (const h of [200, 360, 600, 900]) for (let top = 0; top + 30 <= h; top += 10) {
+      const m = placeMenu({ top, bottom: top + 30 }, h);
+      expect(m.top !== undefined ? m.top + m.maxHeight : m.bottom! + m.maxHeight).toBeLessThanOrEqual(h - 8);
+      expect(m.maxHeight).toBeGreaterThan(60);
+    }
   });
 });
 

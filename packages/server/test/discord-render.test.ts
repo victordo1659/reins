@@ -64,6 +64,49 @@ describe('Live', () => {
     expect(parts.join('')).toBe(`a${'😀'.repeat(2000)}`);
   });
 
+  /** What Discord shows inside the code block of one part; the part must be one whole block. */
+  const inside = (part: string, lang: string) => {
+    expect(part.length).toBeLessThanOrEqual(2000);
+    expect(part.startsWith(`\`\`\`${lang}\n`)).toBe(true);
+    expect(part.endsWith('\n```')).toBe(true);
+    const body = part.slice(lang.length + 4, -4);
+    expect(body.trim()).not.toBe('');
+    expect(body).not.toContain('```');
+    return body;
+  };
+
+  it('cuts one long line inside a code block, each part a whole block with text', () => {
+    const live = new Live();
+    const long = `{"a":"${'x'.repeat(2500)}😀${'y'.repeat(2500)}"}`;
+    live.text(`\`\`\`json\n${long}\n\`\`\``);
+    const parts = live.take();
+    expect(parts).toHaveLength(3);
+    expect(parts.map((p) => inside(p, 'json')).join('')).toBe(long);
+    live.text('After.');
+    expect(live.take().slice(0, 2)).toEqual(parts.slice(0, 2));
+  });
+
+  it('never posts an empty code block: the opening line goes with its text, the closing line with the part before', () => {
+    const live = new Live();
+    live.text(`Here:\n\`\`\`json\n${'x'.repeat(2500)}\n\`\`\``);
+    const parts = live.take();
+    expect(parts[0]).toBe('Here:');
+    expect(parts.slice(1).map((p) => inside(p, 'json')).join('')).toBe('x'.repeat(2500));
+
+    const full = new Live();
+    full.text(`\`\`\`\n${'x'.repeat(1896)}\n\`\`\`\nAfter.`);   // the closing line starts at 1,901
+    expect(full.take()).toEqual([`\`\`\`\n${'x'.repeat(1896)}\n\`\`\``, 'After.']);
+  });
+
+  it('a block that opens with a very long line, or a one-line block, does not repeat itself in every part', () => {
+    const live = new Live();
+    live.text(`\`\`\`${'x'.repeat(2500)}\nend\n\`\`\``);
+    expect(live.take().join('').match(/x/g)).toHaveLength(2500);
+    const one = new Live();
+    one.text(`\`\`\`npm test\`\`\`\n${Array(30).fill('z'.repeat(99)).join('\n')}`);
+    expect(one.take().join('\n').match(/```/g)).toHaveLength(2);
+  });
+
   it('stops at 10 parts and says where the rest is', () => {
     const live = new Live();
     live.text('y'.repeat(1900 * 30));
@@ -110,6 +153,13 @@ describe('card', () => {
     expect(c.content.startsWith('Reins asks: ppp')).toBe(true);
     expect(c.content).toContain(`\`\`\`\n${'d'.repeat(600)}\n\`\`\``);
     expect(c.content.length).toBeLessThanOrEqual(1900);
+  });
+
+  it('shows hidden characters in the words and in the detail', () => {
+    const c = carded(q('tool', { plain: 'Run echo a\u202eb', detail: JSON.stringify({ command: 'echo a\u202eb\u200bc\u001b' }) }));
+    expect(c.content).toBe('Approval needed: Run echo a<U+202E\\>b\n```\n{\n  "command": "echo a<U+202E>b<U+200B>c\\u001b"\n}\n```');
+    const t = carded(q('trust', { prompt: 'Trust\u200b this?', detail: 'npm test\nnpm\u202e run' }));
+    expect(t.content).toBe('Reins asks: Trust<U+200B> this?\n```\nnpm test\nnpm<U+202E> run\n```');
   });
 
   it('fills a field with its initial value, and sends a gate change to the app', () => {

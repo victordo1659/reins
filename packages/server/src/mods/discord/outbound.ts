@@ -4,7 +4,7 @@
 import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
 import type { Links } from './links.js';
-import { answered, appLine, card, clip, failedLine, goalLine, labelOf, Live, modelLine, steerLine, wakeLine } from './render.js';
+import { answered, appLine, card, clip, clipBlock, failedLine, goalLine, labelOf, Live, modelLine, steerLine, wakeLine } from './render.js';
 import { isFail, MAX_UPLOAD, type Result, type Sender } from './rest.js';
 
 const EDIT_MS = 1500;
@@ -139,7 +139,7 @@ export function makeOutbound(o: OutboundOpts) {
     const question = host.questions(t.chat).find((q) => q.id === id);
     if (!question) return; // already answered (auto-approve answers in the same call)
     const made = card(question, t.chat);
-    const content = fit(typeof made === 'string' ? made : made.content);
+    const content = clipBlock(host.redact(typeof made === 'string' ? made : made.content), 1900);
     flush(t);
     const msg = send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
     t.cards.set(id, { kind: str(question.kind), content, msg });
@@ -152,7 +152,7 @@ export function makeOutbound(o: OutboundOpts) {
     t.cards.delete(id);
     const how = row.type === 'question_closed' ? 'closed' : mine(row) ? 'discord' : d.by === 'auto' || d.by === 'fence' ? 'auto' : 'app';
     const label = how === 'closed' ? R(d.why) : labelOf(c.kind, R(d.answer));
-    const content = fit(`${clip(c.content, 1590)}\n${answered(how, label)}`);
+    const content = fit(`${clipBlock(c.content, 1590)}\n${answered(how, label)}`);
     void c.msg.then((r) => { if (!isFail(r) && !stopped) void sender.edit(t.id, r.id, { content, components: [] }); });
   }
 

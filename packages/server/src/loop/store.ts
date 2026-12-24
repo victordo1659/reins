@@ -144,6 +144,12 @@ export function locate(home: string, id: string): { dir: string; file: string; l
   return { dir, file, lockFile: path.join(dir, `${id}.lock`) };
 }
 
+/** Removes a conversation for good: its file and the folder of its long tool output. Throws when one of them cannot be removed. */
+export async function removeConversation(home: string, id: string): Promise<void> {
+  const { dir, file } = locate(home, id);
+  for (const p of [file, path.join(dir, `${id}.out`)]) await nodeFs.promises.rm(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 /** The same value with every string, and every key, redacted. */
 const hide = (v: unknown, f: (t: string) => string): unknown =>
   isStr(v) ? f(v)

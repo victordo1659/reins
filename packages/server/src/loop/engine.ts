@@ -14,7 +14,7 @@ import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/ty
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { keepWatch } from '../keep.js';
 import { SETTINGS } from '../settings.js';
-import { chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -39,6 +39,10 @@ const DENIED = 'Denied by the user in Reins.';
 const CARD_CUT = ' […cut]';
 const PATH_CHANGED = 'Blocked by Reins: the path changed while the question was open.';
 const USD_USED_UP = 'The USD budget is used up.';
+/** The words of the wires for a reply that ended because it reached the model's output limit. */
+const OUTPUT_LIMIT = new Set(['length', 'max_tokens', 'max_output_tokens']);
+const REPLY_CUT = '[Reins: this reply stopped in the middle, because it reached the output limit of the model. Ask it to go on.]';
+const CALL_CUT = 'Your reply reached the output limit of the model, so this call was cut in the middle and did not run. Do not send the same call again: send less at once, in smaller calls (for a long file, Write the first part and add the rest with Edit).';
 /** A result over SPILL_AT characters goes to a file; the agent gets the first SPILL_HEAD and the last SPILL_TAIL (above the p99 of real results, 13.6k). */
 const SPILL_AT = 20_000;
 const SPILL_HEAD = 8000;
@@ -112,9 +116,9 @@ const plain = (text: string, denied = false): Prep => ({ text, isError: true, de
 
 /**
  * `unknownUsage`: the stream carried no usage, so the cost of the call is unknown. `cutOff`: the call was ended by Reins for its size or its time;
- * `blocks` then hold only that notice (never the partial), and the cost is unknown.
+ * `blocks` then hold only that notice (never the partial), and the cost is unknown. `limited`: the model stopped at its output limit, not at its end.
  */
-type Reply = { blocks: Block[]; usage: Usage; extra?: Extra; unknownUsage?: boolean; cutOff?: string; extraUsd?: number; sources?: unknown[] };
+type Reply = { blocks: Block[]; usage: Usage; extra?: Extra; unknownUsage?: boolean; cutOff?: string; limited?: true; extraUsd?: number; sources?: unknown[] };
 
 const textOf = (blocks: Block[]) => blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
 
@@ -346,11 +350,11 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
 
   /**
    * One try of one model call. 'stalled' and 'cancelled' are not errors. A drop mid-reply throws: nothing of the partial reply is kept.
-   * `seen.started` is set once the provider has answered 200 (the body began): from then on a failure may have been billed.
+   * `seen.started` is set once the provider has answered 200 (the body began): from then on a failure may have been billed. `seen.bytes`: what it wrote.
    * A reply over the byte cap, or a call over the time cap (which a stream of comments does not extend: only the stall timer is re-armed by bytes),
    * ends as a `cutOff` reply: the notice stands for it, never the partial text.
    */
-  async function callOnce(req: ModelRequest, outer: AbortSignal, seen: { started: boolean }): Promise<Reply | 'stalled' | 'cancelled'> {
+  async function callOnce(req: ModelRequest, outer: AbortSignal, seen: { started: boolean; bytes: number }): Promise<Reply | 'stalled' | 'cancelled'> {
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener('abort', stop, { once: true });
@@ -372,10 +376,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     const sw = sil ? silenceWatch({ key: `model:${++modelCalls}`, what: `The model call (${p.label})`, showMs: sil.showMs, row: tell }) : undefined;
     const clock = setTimeout(() => cutOff(REPLY_TOO_SLOW), deps.limits?.callMs ?? MAX_CALL_MS);
     const maxBytes = deps.limits?.replyBytes ?? MAX_REPLY;
-    let bytes = 0;
     const count = (t: string) => {
-      bytes += Buffer.byteLength(t);
-      if (bytes > maxBytes) cutOff(REPLY_TOO_LONG);
+      seen.bytes += Buffer.byteLength(t);
+      if (seen.bytes > maxBytes) cutOff(REPLY_TOO_LONG);
     };
     const notice = (): Reply => ({ blocks: [{ type: 'text', text: cut! }], usage: NO_USAGE, unknownUsage: true, cutOff: cut! });
     const send = h.send;
@@ -414,7 +417,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (cut) return notice();
       if (stalled) return 'stalled';
       if (!done || !usage) throw new Error('the reply ended before it was complete');
-      return { blocks, usage, ...(unknownUsage ? { unknownUsage } : {}), ...(done.extra ? { extra: done.extra } : {}), ...(extraUsd ? { extraUsd } : {}), ...(done.sources ? { sources: done.sources } : {}) };
+      return { blocks, usage, ...(done.stop !== undefined && OUTPUT_LIMIT.has(done.stop) ? { limited: true as const } : {}), ...(unknownUsage ? { unknownUsage } : {}), ...(done.extra ? { extra: done.extra } : {}), ...(extraUsd ? { extraUsd } : {}), ...(done.sources ? { sources: done.sources } : {}) };
     } catch (e) {
       if (outer.aborted) return 'cancelled';
       if (cut) return notice();
@@ -481,6 +484,23 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     save(() => convo.appendUnknownSpend(model, at));
   }
 
+  /** What the last whole reply left in the provider's cache, for the estimate below; nothing after a compaction (the prompt is new). */
+  let cached = { model: '', tokens: 0 };
+  /**
+   * A call the user stopped after the provider began to answer: it is billed, but the count comes at the end of a stream that was cut. It is counted
+   * by estimate (characters / 4; the part known to be cached at that price), not as unknown: then a chat with a USD limit would end at every Stop.
+   */
+  function chargeStopped(req: ModelRequest, bytes: number) {
+    const fixed = (req.system ?? '').length + (req.systemTail ?? '').length + (req.tools ? JSON.stringify(req.tools).length : 0);
+    const prompt = tokensOf(req.messages) + Math.ceil(fixed / CHARS_PER_TOKEN);
+    // A summary call has a prompt of its own, which the chat's cache does not hold.
+    const cacheRead = cached.model === model && req.system !== SUMMARY_SYSTEM ? Math.min(cached.tokens, prompt) : 0;
+    const usage: Usage = { ...NO_USAGE, input: prompt - cacheRead, cacheRead, output: Math.ceil(bytes / CHARS_PER_TOKEN) };
+    const spent = charge(usage);
+    const at = report(spent, usage);
+    save(() => convo.appendSpend({ model, ...usage, ...(spent !== undefined ? { cost: spent } : {}), at }));
+  }
+
   /** The money fields of a result: what was spent since the last one, the totals, the split by model. Moves the baseline up to now. */
   function costFields(): Pick<TurnResult, 'cost' | 'total' | 'totals' | 'models' | 'unknownCost'> {
     const split = Object.fromEntries(Object.entries(totals).map(([m, t]) => [m, t - (baseBy[m] ?? 0)] as const).filter(([, c]) => c > 0));
@@ -525,7 +545,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       }
       sent = true;
       let out: Reply | 'stalled' | 'cancelled';
-      const seen = { started: false };
+      const seen = { started: false, bytes: 0 };
       let wired = { msgs: req.messages, sent: new Set<string>() };
       try {
         // Inside the retry, so every try (after a flatten or a compaction too) is built from the history as it is now. The history keeps refs.
@@ -580,7 +600,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           for (const s of forced) refused.add(s);
           emit({ type: 'hook', event: 'media-refused', decision: 'notes', reason: `${p.label} refused the attachments (${finalError(refusal!.cls, refusal!.e).message}). Reins sent them as notes instead, so the AI did not see them.` });
         }
-      }
+      } else if (seen.started) chargeStopped(req, seen.bytes);
       return out;
     }
   }
@@ -664,7 +684,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           try { after = watch?.after(); } catch { /* as above */ }
           if (after) emit({ type: 'hook', event: 'keep-guard', tool: tool.name, decision: 'changed', reason: after });
           const notes = [before, after].filter(Boolean).join('\n\n');
-          return notes ? { ...out, text: `${out.text}\n\n${notes}` } : out;
+          return notes ? { ...out, text: `${out.text}\n\n${notes}`, ...(out.full !== undefined ? { full: `${out.full}\n\n${notes}` } : {}) } : out;
         },
       };
     } catch (e) {
@@ -737,6 +757,15 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       for (const m of next.slice(1)) convo.appendMsg(m, p.protocol, m.role === 'assistant' ? { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } : undefined);
     });
     history = next;
+    if (opts.onUnload) {
+      // A load whose text went into the summary is no longer loaded, unless the kept part holds it too.
+      const items = itemsOfHistory(paired);
+      const loadsIn = (msgs: Msg[]) => new Set(msgs.flatMap((m) => m.blocks.flatMap((b) => { const x = b.type === 'tool_result' ? items?.get(b.id) : undefined; return x?.load ? [x.id] : []; })));
+      const kept = loadsIn(paired.slice(cut));
+      const gone = [...loadsIn(paired.slice(0, cut))].filter((x) => !kept.has(x));
+      if (gone.length) opts.onUnload(gone);
+    }
+    cached = { model: '', tokens: 0 };
     emit({ type: 'compacted', trigger, before, after });
     return { before, after };
   }
@@ -821,11 +850,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       return finish(words, undefined, true);
     };
 
+    /** Stopped before the first reply: the message stays in the history, so the file gets it too. Without it a reopened chat has no file, or has forgotten the message. */
+    const keepUser = () => {
+      if (!userSaved) save(() => { userSaved = true; convo.appendMsg(userMsg, p.protocol); });
+    };
+
     let closingAsked = false;
     try {
       for (;;) {
         if (signal.aborted) {
           stubUnanswered(signal);
+          keepUser();
           return finish('');
         }
         // Before the call, not after it: a call that would start with no room is not sent.
@@ -875,6 +910,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         });
         if (reply === 'cancelled') {
           stubUnanswered(signal);
+          keepUser();
           return finish('');
         }
         if ('stop' in reply) return stopForBudget(reply.stop);
@@ -883,6 +919,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         finished++;
         lastUsage = reply.usage;
         lastUnknown = reply.unknownUsage === true;
+        cached = { model, tokens: reply.usage.cacheRead + reply.usage.cacheWrite };
         seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
         const spent = charge(reply.usage, reply.unknownUsage, reply.extraUsd);
         const used = sizeOf(reply.usage, lastUnknown);
@@ -893,15 +930,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // Tool-call arguments arrive as JSON text; a block keeps them parsed when they are, as the text when they are not.
         // Keyed by the block itself: two calls with the same id (a broken provider) never share an input.
         const parsed = new Map<Block, { input: unknown; bad?: string }>();
+        // At the output limit the last call may be cut before its first argument: that reads as a call with none.
+        const lastCall = reply.limited ? reply.blocks.filter((b) => b.type === 'tool_call').at(-1) : undefined;
         const blocks = reply.blocks.map((b): Block => {
           if (b.type !== 'tool_call') return b;
           try {
             const input: unknown = JSON.parse(b.args as string);
             const parsedBlock = { ...b, args: input };
-            parsed.set(parsedBlock, { input });
+            parsed.set(parsedBlock, { input, ...(b === lastCall && b.args === '{}' ? { bad: CALL_CUT } : {}) });
             return parsedBlock;
           } catch (e) {
-            parsed.set(b, { input: b.args, bad: `Your arguments were not valid JSON: ${(e as Error).message}. Call the tool again.` });
+            parsed.set(b, { input: b.args, bad: reply.limited ? CALL_CUT : `Your arguments were not valid JSON: ${(e as Error).message}. Call the tool again.` });
             return b;
           }
         });
@@ -922,9 +961,11 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // History keeps the raw text: the next request goes to the provider that wrote it.
         const thought = redAll(blocks.flatMap((b) => (b.type === 'thinking' ? [b.text] : [])).join(''));
         if (thought !== '') emit({ type: 'thinking', tokens: Math.ceil(thought.length / 4), text: thought });
-        const said = redAll(textOf(blocks));
-        if (said !== '') emit({ type: 'text', text: said });
         const asked = callsOf(blocks);
+        const wrote = redAll(textOf(blocks));
+        // The person must see that the text ends in the middle. The note is not in the history: the model did not write it.
+        const said = reply.limited && !asked.length ? `${wrote}${wrote === '' ? '' : '\n\n'}${REPLY_CUT}` : wrote;
+        if (said !== '') emit({ type: 'text', text: said });
         if (!asked.length) {
           // The model is done: the host may add its closing notes (the big-job playbook note) and give it one more round, once per turn.
           let closing: string[] = [];
@@ -1005,9 +1046,10 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         /**
          * A result over SPILL_AT (redacted) goes whole to `<outDir>/<call id>.txt`; the agent gets its head, its tail and the path. A tool that pages
          * itself is left as it is. undefined: not spilled (small, pages, or the file could not be written), so the usual cut applies.
+         * `out`: a tool that cut its own text (the shell) gives the whole of it here, or says how much is gone; `text` may have a hook's words after it.
          */
-        const spill = (c: Call, text: string): string | undefined => {
-          const full = redAll(text);
+        const spill = (c: Call, text: string, out?: ToolOut): string | undefined => {
+          const full = redAll(out?.full !== undefined ? out.full + text.slice(out.text.length) : text);
           if (full.length <= SPILL_AT || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
           try {
             const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
@@ -1022,14 +1064,16 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             const command = c.name === shellToolName(platform) ? (c.args as { command?: unknown } | null)?.command : undefined;
             const lone = typeof command === 'string' ? loneFile(command) : undefined;
             const isFile = lone ? ` This is a file: Read ${path.resolve(cwd, ...lone)} shows it in pages without a cut.` : '';
+            if (out?.lost) return `${head}\n[Reins: the middle of this output is not shown here. Its start and its end, more than you see here, are in ${file}; Read or Grep that. ${out.lost} more characters from the middle were not saved: run the command again with its output narrowed, or send it to a file, before you rely on what is missing.${isFile}]\n${tail}`;
             return `${head}\n[Reins: ${full.length - SPILL_HEAD - SPILL_TAIL} characters (lines ${a} to ${b} of ${lines(full)}) are not shown here. The whole output is in ${file}; Read it with offset ${a} and limit ${b - a + 1}, or Grep it, before you rely on what is missing.${isFile}]\n${tail}`;
           } catch {
             return undefined;
           }
         };
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
-        const settle = (c: Call, text: string, isError: boolean, denied = false, media?: Media[], show?: true) => {
-          const shown = spill(c, text) ?? cutText(red, redAll, text);
+        const settle = (c: Call, text: string, isError: boolean, denied = false, out?: ToolOut) => {
+          const { media, show } = out ?? {};
+          const shown = spill(c, text, out) ?? cutText(red, redAll, text);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
@@ -1116,7 +1160,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) continue;
               const text = h.postTool ? await postHook(c, out) : out.text;
               if (text === undefined) break;
-              settle(c, text, out.isError === true, false, out.media, out.show);
+              settle(c, text, out.isError === true, false, out);
             }
           }
         } else {
@@ -1165,7 +1209,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
               if (!out) break;
               const text = h.postTool ? await postHook(asked[i]!, out) : out.text;
               if (text === undefined) break;
-              settle(asked[i]!, text, out.isError === true, false, out.media, out.show);
+              settle(asked[i]!, text, out.isError === true, false, out);
             } else settle(asked[i]!, r.text, true, r.denied);
           }
         }

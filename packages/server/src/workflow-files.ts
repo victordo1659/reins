@@ -76,11 +76,21 @@ export function readWorkflow(cwd: string, dir: string, p: string, skills?: strin
   return { status: 200, body: { path: r.abs, text, diagnostics: loadWorkflowText(text, r.abs).diagnostics } };
 }
 
-/** `hasKey`: true when the text holds a known key (the redactor's `has`); such text is refused, not written. */
-export function writeWorkflow(cwd: string, dir: string, p: string, text: string, create: boolean, hasKey?: (text: string) => boolean, skills?: string[]): Reply {
+const lf = (s: string) => s.replace(/\r\n/g, '\n');
+
+/**
+ * `hasKey`: true when the text holds a known key (the redactor's `has`); such text is refused, not written.
+ * `was`: the text the editor opened. A file that holds something else by now is not written over (409); without `was` it is.
+ */
+export function writeWorkflow(cwd: string, dir: string, p: string, text: string, create: boolean, hasKey?: (text: string) => boolean, skills?: string[], was?: string): Reply {
   const r = resolveWorkflowPath(cwd, dir, p, { forWrite: true, create, skills });
   if ('error' in r) return reply(r);
   if (hasKey?.(text)) return reply(denied(400, KEY_IN_WORKFLOW));
+  if (was !== undefined && there(r.abs)) {
+    let now: string;
+    try { now = lf(fs.readFileSync(r.abs, 'utf8')); } catch { return reply(denied(400, 'Cannot read the file.')); }
+    if (now !== lf(was) && now !== lf(text)) return { status: 409, body: { error: 'This file changed on disk since you opened it.' } };
+  }
   // ponytail: a link swapped in between the check and this write is followed; local attackers only. O_NOFOLLOW if it matters.
   try {
     fs.writeFileSync(r.abs, text, create ? { flag: 'wx' } : {});

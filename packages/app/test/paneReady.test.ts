@@ -8,7 +8,7 @@ import { ChatTabs } from '../src/ChatTabs.js';
 
 const sess = reduce(initial(), { sessionId: 's', seq: 1, ts: 1, type: 'note', data: {} }, 0).sessions.s!;
 
-const box = (focused?: boolean) => renderToStaticMarkup(createElement(Composer, { id: 's', cwd: '/x', busy: false, takeRefill: (s: string) => s, ...(focused === undefined ? {} : { focused }) }));
+const box = (focused?: boolean) => renderToStaticMarkup(createElement(Composer, { id: 's', cwd: '/x', busy: false, takeRefill: (text: string) => ({ text }), ...(focused === undefined ? {} : { focused }) }));
 const tabs = (name?: string) => renderToStaticMarkup(createElement(ChatTabs, { list: ['s'], sessions: { s: sess }, selected: 's', onSelect: () => {}, onClose: () => {}, onCloseOthers: () => {}, ...(name ? { name } : {}) }));
 
 describe('Chat and tabs ready for panes', () => {

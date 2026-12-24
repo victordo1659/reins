@@ -85,7 +85,7 @@ export function chatItems(s: Sess, first: MenuItem[], after: () => HTMLElement |
   const focus = (el: HTMLElement | null | undefined) => () => el?.focus({ preventScroll: true });
   const undo = () => { unarchiveChat(s.id).then(() => changed(s.id)).catch(fail); };
   const archive = () => archiveWithUndo(s.id, focus(after()));
-  const remove = () => { const next = after(); deleteChat(s.id).then(() => { clearUnsent(s.id); changed(s.id); focus(next)(); }).catch(fail); };
+  const remove = () => { const next = after(); deleteChat(s.id).then((r) => { clearUnsent(s.id); changed(s.id); focus(next)(); if (r.left?.length) say(`The chat is gone from Reins, but its text is still on disk. Remove by hand: ${r.left.join(', ')}`); }).catch(fail); };
   return [
     ...first,
     ...(s.archived ? [] : [{ label: 'Open in new window', go: () => openChatWindow(s.id) }, { label: s.pinned ? 'Unpin' : 'Pin', go: () => togglePin(s) }]),

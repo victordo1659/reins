@@ -10,7 +10,7 @@ export interface DiffLine { cls: 'add' | 'del' | 'hunk' | 'ctx'; text: string }
 export function diffLines(text: string): DiffLine[] {
   const out: DiffLine[] = [];
   let body = false;
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('@@')) body = true;
     else if (!body) continue;
     const cls = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'ctx';

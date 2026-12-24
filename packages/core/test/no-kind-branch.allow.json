@@ -45,7 +45,7 @@
       ],
       "packages/server/src/server.ts": [
         "id, title: spec.title, ...(spec.capUsd !== undefined ? { capUsd: spec.capUsd } : {}), ...(spec.approve ? { approve: spec.approve } : {}), tasks: [], phase: 'setup',",
-        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;"
+        "state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; plain?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;"
       ],
       "packages/server/src/session.ts": [
         "approve: (r: ToolRequest) => Promise<Decision>;",
@@ -165,7 +165,8 @@
       ],
       "packages/server/src/parallel-run.ts": [
         "const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));",
-        "const files = lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));"
+        "const names = async (...a: string[]) => (await run('diff', '--name-only', '--no-renames', '-z', ...a)).split('\\0').filter(Boolean);",
+        "const files = before ? [] : lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));"
       ],
       "packages/server/src/parallel-wave.ts": [
         "const diff = await git(t.dir, ['diff', `${job.runBranch!.branch}...${t.branch}`], d, { maxBuffer: 16 * 1024 * 1024 });",
@@ -191,7 +192,7 @@
       ],
       "packages/app/src/agents.ts": [
         "at: st.id === here ? 'live' : ['done', 'failed', 'stuck'].includes(v.steps[st.id]?.state ?? '') ? 'past' : 'todo',",
-        "...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : v.runId ? 'done' : 'queued' } : {}),"
+        "...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : !v.runId ? 'queued' : NOT_DONE.includes(v.phase) ? v.phase : 'done' } : {}),"
       ],
       "packages/app/src/feed.ts": [
         "export type KnotState = 'running' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped' | 'paused';",
@@ -274,9 +275,8 @@
         "yield { type: 'done', ...(stop ? { stop } : {}), ...(Object.keys(messageExtra).length ? { extra: messageExtra } : {}) };"
       ],
       "packages/server/src/parallel-run.ts": [
-        "const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [];",
-        "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
-        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });",
+        "const ready: ParallelJobTask[] = [], notMerged: Array<{ name: string; why: string }> = [], done: string[] = [], marked: string[] = [];",
+        ": { phase: 'done' as const, words: '' };",
         "if (!job.merged.length) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
         "if (!job.gate) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
         "if (!moved && !job.checking) { d.save({ phase: 'done', job: { gateResult: 'pass' } }); return; } // the tip was checked in the run branch",
@@ -379,7 +379,9 @@
         "done: finished,"
       ],
       "packages/app/src/FeedView.tsx": [
-        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;"
+        "const parts = k.state === 'done' ? turnParts(k, ctx.sess.calls) : undefined;",
+        "{open && <ol className=\"sx-track\" id={id(k.key)} ref={track}><Beads rows={k.beads} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>}",
+        "<ol className=\"sx-track\" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>"
       ],
       "packages/app/src/runningHere.ts": [
         "const DONE: Ended = { word: 'done', mark: 'ok' };",
@@ -425,6 +427,12 @@
       ],
       "packages/app/src/TextTab.tsx": [
         "el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end');"
+      ],
+      "packages/server/src/approve-fence.ts": [
+        "const part = (end: number) => { word(); parts.push({ text: command.slice(start, end), words, plain, code }); words = []; plain = true; code = ''; merged = false; };"
+      ],
+      "packages/server/src/loop/shell.ts": [
+        "rest(end: (body: string) => string): Pick<ToolOut, 'full' | 'lost'> {"
       ],
       "packages/core/src/viewShape.ts": [
         "if (v.stops !== undefined && (v.stops !== true || !packed)) return '`view.stops` is only for a block of the default pack (its `end`); no other block can end the playbook.';"
@@ -806,7 +814,15 @@
         "export async function addWorktrees(repo: string, folder: string, id: string, tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; needs?: string[]; files?: string[] }>, copy: string[], d: RunDeps): Promise<ParallelJobTask[]> {",
         "soFar.push({ name: t.name, branch, dir, playbook: t.playbook, ...(t.prompt === undefined ? {} : { prompt: t.prompt }), ...(t.model === undefined ? {} : { model: t.model }), ...(t.effort === undefined ? {} : { effort: t.effort }), ...(t.needs === undefined ? {} : { needs: t.needs }), ...(t.files === undefined ? {} : { files: t.files }) });"
       ],
+      "packages/server/src/cli/ask.ts": [
+        "values: ['cap', 'engine', 'model', 'effort', 'prompt-file', 'goal'],"
+      ],
+      "packages/server/src/loop/engine.ts": [
+        "let cached = { model: '', tokens: 0 };",
+        "cached = { model: '', tokens: 0 };"
+      ],
       "packages/server/src/cli/run.ts": [
+        "values: ['provider', 'model', 'effort', 'resume'],",
         "const r = resolveSubagent(env, { provider, model, effort }, on ? { ...s, model: `${on.provider}:${on.model}`, ...(s.reasoning === undefined && on.effort ? { reasoning: on.effort } : {}) } : s);",
         "return { engine: engineOf({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), settings, preTool, onCall, ...cb }),...(r.model ? { model: r.model } : {}), ...(on ? { role: roleId! } : {}), fullDetail: true };"
       ],
@@ -822,6 +838,7 @@
         "const base: Obj = { model: req.model, instructions: [req.system, req.systemTail].filter(Boolean).join('\\n\\n'), input: toInput(req) };"
       ],
       "packages/server/src/cli/cron.ts": [
+        "values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook'],",
         "for (const [flag, key] of [['name', 'name'], ['model', 'model'], ['engine', 'provider'], ['effort', 'effort']] as const) {"
       ],
       "packages/server/src/mods/scheduler/api.ts": [
@@ -835,7 +852,7 @@
         "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);"
       ],
       "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };",
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | string | null; autoApprove?: boolean | null; deliver?: string[] };",
         "export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string; approve?: string }): Partial<FormBody> {",
         "...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),",
         "...optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap, approve }),"
@@ -942,7 +959,7 @@
     }
   },
   "now": {
-    "reason": "the live-card word `now` (steer / now / stop): core's LiveCardKind and interrupt, the session's card route, the app's composer buttons; also `now` as a clock function (`opts.now`). Control vocabulary, not a lookup of the card mod.",
+    "reason": "the live-card word `now` (steer / now / stop): core's LiveCardKind and interrupt, the session's card route, the app's composer buttons; also `now` as a clock function (`opts.now`) and as the value a setting has now. Control vocabulary, not a lookup of the card mod.",
     "files": {
       "packages/app/src/AgentBoard.tsx": [
         "<div className=\"now\">"
@@ -959,12 +976,18 @@
       ],
       "packages/app/src/Composer.tsx": [
         "const card = (kind: 'now' | 'stop') => {",
-        "sendCard(id, kind, body).then(() => { if (kind === 'now') sent(body); }).catch(fail).finally(() => setSending(false));",
+        "sendCard(id, kind, body).then(() => { if (kind === 'now') setText((t) => (t.trim() === body ? '' : t)); }).catch(fail).finally(() => setSending(false));",
         "{busy && !editing && text.trim() && <button className=\"cchip\" disabled={sending} onClick={() => void card('now')}>Now</button>}"
       ],
       "packages/app/src/feed.ts": [
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') {",
         "export interface Feed { pieces: Piece[]; now?: Knot; cards: Map<number, CardState>; pending?: boolean; asked: Map<number, string> }"
+      ],
+      "packages/app/src/feedGroups.ts": [
+        "export function packRows(rows: LogRow[], o: { calls: Sess['calls']; heads?: Set<number> | undefined; asked?: Map<number, string> | undefined; now?: number | undefined; all: boolean }): Array<LogRow | Packed> {"
+      ],
+      "packages/app/src/FeedView.tsx": [
+        "const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, now: ctx.thinking?.now, all: !folded });"
       ],
       "packages/app/src/panelEdit.ts": [
         "key: BudgetKey, raw: string, now: { turns: number; minutes: number }, drafts: { turns: string; minutes: string },"
@@ -977,6 +1000,16 @@
         "if ((x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto') v.cards.push({ text: String(x.card ?? ''), kind: x.kind, state: 'queued' });",
         "export function meter(v: RunView, budget: Workflow['budget'], now: number): MeterItem[] {",
         "export function runLineOf(v: RunView, now: number): RunLineView | undefined {"
+      ],
+      "packages/app/src/settings/providers.tsx": [
+        "const change = (to: (now: string[]) => string[]) => void run(() => changeSetting<string[]>('fallback.models', (now) => to(now ?? [])));"
+      ],
+      "packages/app/src/SpeechSettings.tsx": [
+        "save('media.rows', (now: Rows | undefined) => withVoice(now ?? {}, name, t));",
+        "const change = typeof value === 'function' ? value as (now: unknown) => unknown : undefined;"
+      ],
+      "packages/app/src/state.ts": [
+        ": row.type === 'card_queued' && (x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto');"
       ],
       "packages/core/src/cards/index.ts": [
         "delivery?: 'now' | 'stop';"
@@ -1010,6 +1043,7 @@
       ],
       "packages/server/src/loop/tools.ts": [
         "now?: () => number;",
+        "function replaceOverEols(text: string, old: string, now: string, all: boolean): string {",
         "const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: allowed, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });"
       ],
       "packages/server/src/recover.ts": [
@@ -1055,7 +1089,14 @@
       "packages/server/src/fallback.ts": [
         "export function createFallback(o: { now?: () => number }): Fallback {"
       ],
+      "packages/server/src/chat-export.ts": [
+        "const typed = (r: LogRow): boolean => { const d = obj(r.data); return r.type === 'card_queued' && (d.kind === 'steer' || d.kind === 'now') && !d.by && d.source !== 'auto'; };"
+      ],
+      "packages/server/src/store.ts": [
+        "or (type = 'card_queued' and json_extract(data, '$.kind') in ('steer', 'now') and json_extract(data, '$.by') is null and json_extract(data, '$.source') is not 'auto')))"
+      ],
       "packages/app/src/api.ts": [
+        "export function changeSetting<T>(key: string, change: (now: T | undefined) => T): Promise<unknown> {",
         "export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/server/src/mods/media/index.ts": [
@@ -1134,14 +1175,16 @@
       ],
       "packages/server/src/parallel-run.ts": [
         "d.save({ phase: 'merging', job: { words: '', conflict: undefined, gateResult: 'not run' } });",
-        "d.save({ phase: 'failed', job: { merged, notMerged, conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });",
-        "d.save({ phase: 'done', job: { merged, notMerged, gateResult: 'not run' } });",
+        "d.save({ phase: 'failed', job: { merged, notMerged, conflict: r.conflict, gateResult: 'not run', words: clashWords(r.conflict, r.stuck) } });",
+        "? { phase: 'failed' as const, words: `Conflict markers are still in the work of ${marked.join(', ')}, so it was not merged. Take them out in its folder, then press Merge again.` }",
+        ": { phase: 'done' as const, words: '' };",
+        "d.save({ phase: end.phase, job: { merged, notMerged, gateResult: 'not run', words: end.words } });",
         "d.save({ phase: 'gating', job: { merged, notMerged } });",
-        "if (g.exitCode === 0) d.save({ phase: 'done', job: { gateResult: 'pass' } });",
+        "if (g.exitCode === 0) d.save({ phase: end.phase, job: { gateResult: 'pass', words: end.words } });",
         "else d.save({ phase: 'failed', job: { gateResult: 'fail', words: `The gate failed twice.\\n${last20(g.stdout)}` } });",
         "d.save({ phase: 'merging', job: { conflict: undefined, notMerged, words: [job.words, ...late].filter(Boolean).join('\\n') } });",
         "if (!job.merged.length) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
-        "d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });",
+        "d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: clashWords(r.conflict, r.stuck) } });",
         "if (!job.gate) { d.save({ phase: 'done', job: { gateResult: 'not run' } }); return; }",
         "if (!moved && !job.checking) { d.save({ phase: 'done', job: { gateResult: 'pass' } }); return; } // the tip was checked in the run branch",
         "d.save({ phase: 'gating' });",
@@ -1253,7 +1296,10 @@
         "for (const k of ['name', 'schedule', 'prompt', 'playbook', 'deliver'] as const) if (input[k] !== undefined) body[k] = input[k];"
       ],
       "packages/app/src/SchedulePage.tsx": [
-        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };"
+        "export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | string | null; autoApprove?: boolean | null; deliver?: string[] };"
+      ],
+      "packages/server/src/cli/cron.ts": [
+        "values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook'],"
       ],
       "packages/server/src/learn-pass.ts": [
         "| { do: 'create'; kind: 'skill' | 'playbook'; name: string; description: string; text: string }",
@@ -1330,8 +1376,9 @@
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
-        "log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
-        "return callBackend(name, args, 'review');",
+        "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
+        "const said = await callBackend(name, args, 'review');",
+        "const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown; by?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' && d.by === 'review' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });",
         "function callSkill(args: unknown, by?: 'review' | 'learn', lesson?: Lesson): string {",
         "if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {",
         "async function callBackend(name: string, args: unknown, by: 'agent' | 'review' = 'agent'): Promise<string> {",
@@ -1595,7 +1642,7 @@
         "sess: Sess; tab: Tab; onTab: (t: Tab) => void; files?: { open: boolean; toggle: () => void }; run?: { name: string; go: () => void }; compress: string | undefined; onCompress: () => void; onRename: () => void;"
       ],
       "packages/app/src/Rail.tsx": [
-        "const [tone, state] = s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
+        "const [tone, state] = gone ? ['', 'No answer'] : s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];"
       ],
       "packages/app/src/ScheduleJob.tsx": [
         "<button type=\"button\" className=\"primary\" onClick={() => onAct('run')}>Run now</button>",
@@ -1689,6 +1736,9 @@
   "stop": {
     "reason": "the live-card and pause word `stop`: run.stop(), PauseReason 'stop', the stop button and /stop, the answer word of a question. Core's control vocabulary, not a lookup of the card mod. Also the parallel run's Stop all route and the stop card it sends.",
     "files": {
+      "packages/app/src/rows/card_queued.tsx": [
+        "const mine = d.kind !== 'stop' && d.source !== 'auto';   // words a person typed look like every message of theirs"
+      ],
       "packages/app/src/AgentBoard.tsx": [
         "onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />"
       ],

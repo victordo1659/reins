@@ -31,9 +31,15 @@ export function msFromSeconds(key: string, text: string): number | undefined {
   return Math.min(lim[1], Math.max(lim[0], Math.round(n * 1000)));
 }
 
-/** Settings > Safety, from the 7 values of the server. `save` sends one key; the server's words answer a refused value. */
-export function RestoreSettingsView({ values, home, save, saved, desktop }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void; saved?: boolean; desktop?: boolean }): ReactNode {
+/** Settings > Safety, from the 7 values of the server. `save` sends one key and answers false when it was refused; the server's words say why. */
+export function RestoreSettingsView({ values, home, save, saved, desktop }: { values: RestoreValues; home: string; save: (key: string, value: unknown) => void | Promise<boolean>; saved?: boolean; desktop?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Saves a text box when it is left. A refused text stays in the box, to mend. */
+  const leave = async (key: string, read: (text: string) => unknown) => {
+    const text = drafts[key];
+    if (text === undefined || (await save(key, read(text))) === false) return;
+    setDrafts((d) => { const { [key]: now, ...rest } = d; return now === text ? rest : d; });   // typed again meanwhile: that text stays
+  };
   const skip = Array.isArray(values['restore.skip']) ? (values['restore.skip'] as string[]).join('\n') : '';
   const pinned = Array.isArray(values['loader.pinned']) ? (values['loader.pinned'] as string[]).join('\n') : '';
   const flag = (key: string, label: string) => (
@@ -54,8 +60,9 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
                     onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
                     onBlur={() => {
                       if (drafts[key] === undefined) return;
-                      const v = secs ? msFromSeconds(key, drafts[key]) : Number(drafts[key]);
-                      if (v !== undefined) save(key, v);
+                      // an emptied box is not a 0: nothing is saved and the old number comes back
+                      const v = secs ? msFromSeconds(key, drafts[key]) : drafts[key].trim() === '' ? undefined : Number(drafts[key]);
+                      if (v !== undefined) void save(key, v);
                       setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
                     }} />
                 </label>
@@ -64,11 +71,11 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
           </div>
           <label className="ffield">Leave these out (one per line)
             <textarea rows={3} value={drafts['restore.skip'] ?? skip} onChange={(e) => setDrafts((d) => ({ ...d, 'restore.skip': e.target.value }))}
-              onBlur={() => { if (drafts['restore.skip'] !== undefined) { save('restore.skip', skipFrom(drafts['restore.skip'])); setDrafts((d) => { const { 'restore.skip': _gone, ...rest } = d; return rest; }); } }} />
+              onBlur={() => void leave('restore.skip', skipFrom)} />
           </label>
           <label className="ffield">Always loaded in a new chat (one per line, like a tool's full name, for example mcp:server__tool)
             <textarea rows={3} value={drafts['loader.pinned'] ?? pinned} onChange={(e) => setDrafts((d) => ({ ...d, 'loader.pinned': e.target.value }))}
-              onBlur={() => { if (drafts['loader.pinned'] !== undefined) { save('loader.pinned', skipFrom(drafts['loader.pinned'])); setDrafts((d) => { const { 'loader.pinned': _gone, ...rest } = d; return rest; }); } }} />
+              onBlur={() => void leave('loader.pinned', skipFrom)} />
           </label>
           <p className="hint">Read when a chat opens, so a change shows in new chats. At most 20.</p>
         </>
@@ -81,7 +88,7 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
       <label className="ffield">Attach to a browser you started (address)
         <input type="text" aria-label="Attach to a browser you started (address)" placeholder="http://127.0.0.1:9222" value={drafts['browser.cdpUrl'] ?? String(values['browser.cdpUrl'] ?? '')}
           onChange={(e) => setDrafts((d) => ({ ...d, 'browser.cdpUrl': e.target.value }))}
-          onBlur={() => { if (drafts['browser.cdpUrl'] !== undefined) { save('browser.cdpUrl', drafts['browser.cdpUrl'].trim()); setDrafts((d) => { const { 'browser.cdpUrl': _gone, ...rest } = d; return rest; }); } }} />
+          onBlur={() => void leave('browser.cdpUrl', (t) => t.trim())} />
       </label>
       <p className="hint">Empty: Reins starts its own browser with its own saved profile. With an address, Reins drives that browser and never closes it. It checks each address it opens, but not the requests a page makes itself. Chrome 136 and later ignore --remote-debugging-port on your default profile, so start Chrome with its own --user-data-dir.</p>
       {flag('computer.cursor', 'Show a cursor where Reins clicks on the computer')}
@@ -108,14 +115,16 @@ export function RestoreSettings({ home }: { home: string }): ReactNode {
   const save = async (key: string, value: unknown) => {
     // shown at once; the reload puts the server's value back when it refused
     setValues((v) => v && { ...v, [key]: value });
-    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
+    let ok = true;
+    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); ok = false; }
     await load();
+    return ok;
   };
   if (!values) return problem ? <p className="ferr" role="alert">{problem}</p> : null;
   return (
     <>
       {problem && <p className="ferr" role="alert">{problem}</p>}
-      <RestoreSettingsView values={values} home={home} saved={saved} save={(k, v) => void save(k, v)} desktop={isDesktop(navigator.userAgent)} />
+      <RestoreSettingsView values={values} home={home} saved={saved} save={save} desktop={isDesktop(navigator.userAgent)} />
     </>
   );
 }

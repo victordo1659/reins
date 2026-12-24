@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, clearPoint, tokensOf, unloadedText, type LoadInfo } from '../src/loop/compact.js';
+import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, clearPoint, MEDIA_CLEARED, tokensOf, unloadedText, type LoadInfo } from '../src/loop/compact.js';
 import type { Msg } from '../src/loop/types.js';
 import { SETTINGS } from '../src/settings.js';
 import { cleanup } from './http-helpers.js';
@@ -59,6 +59,15 @@ describe('clearOldResults', () => {
 
   it('the stub says the result was cleared and the tool can be run again', () => {
     expect(clearedText(9)).toMatch(/cleared.*run the tool again/);
+  });
+
+  it('the oldest images go too, though their text is one short line', () => {
+    const shot = (id: string): Msg => ({ role: 'user', blocks: [{ type: 'tool_result', id, content: 'Read a.png', media: [{ sha: 'a'.repeat(64), mime: 'image/png', name: 'a.png', size: 9, tokens: 1500 }] }] } as Msg);
+    const m: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...Array.from({ length: 100 }, (_, i) => [call(`c${i}`), shot(`c${i}`)]).flat()];
+    const out = clearOldResults(m, 50_000);
+    expect(tokensOf(out)).toBeLessThan(50_000);
+    expect(out[2]!.blocks[0]).toEqual({ type: 'tool_result', id: 'c0', content: `Read a.png\n${MEDIA_CLEARED}` });
+    expect(out.at(-1)).toBe(m.at(-1));
   });
 
   it('a short result and a small history are left alone: nothing before the protected stretch', () => {

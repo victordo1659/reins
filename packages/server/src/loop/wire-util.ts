@@ -68,6 +68,18 @@ export const count = (v: unknown) => {
 /** Whether a provider gave this counter at all: a number from 0 up (an explicit 0 is a real count; a missing, negative or odd value is not one). */
 export const given = (v: unknown): boolean => typeof v === 'number' && v >= 0 && Number.isSafeInteger(v);
 
+/** What an error code inside a 200 stream means as an HTTP status, so the loop classes it as it does the same answer over HTTP. An unknown code has none. */
+export const CODE_STATUS: Record<string, number> = {
+  context_length_exceeded: 400,
+  invalid_prompt: 400,
+  rate_limit_exceeded: 429,
+  usage_limit_reached: 429,
+  usage_not_included: 429,
+  insufficient_quota: 429,
+  server_error: 500,
+  server_is_overloaded: 503,
+};
+
 /** Most of a provider's error text that is shown, after redacting. */
 const MAX_ERROR_TEXT = 500;
 /** What an error says when the host's sanitizer fails: built without calling it again. */
@@ -133,10 +145,16 @@ export function usageOf(u: Obj | undefined): Usage {
   };
 }
 
-/** The model ids of a list: strings, and the `id` (or `slug`) of an object that has a string one; anything else in the list is dropped. Sorted, each once. */
+/** The model ids of a list: strings, and the `id` (or `slug`) of an object that has a string one; anything else in the list is dropped. Each once, the newest first by the list's own dates (`created_at` or `created`), then sorted. */
 export function modelIdsFrom(list: unknown[]): string[] {
-  const ids = list.flatMap((x: unknown) => (typeof x === 'string' ? [x] : isObj(x) && typeof x.id === 'string' ? [x.id] : isObj(x) && typeof x.slug === 'string' ? [x.slug] : []));
-  return [...new Set(ids)].sort();
+  const born = new Map<string, number>();
+  for (const x of list) {
+    const o = isObj(x) ? x : {};
+    const id = typeof x === 'string' ? x : typeof o.id === 'string' ? o.id : typeof o.slug === 'string' ? o.slug : undefined;
+    const at = typeof o.created_at === 'string' ? Date.parse(o.created_at) : typeof o.created === 'number' ? o.created * 1000 : 0;
+    if (id !== undefined && !born.has(id)) born.set(id, Number.isFinite(at) ? at : 0);
+  }
+  return [...born.keys()].sort().sort((a, b) => born.get(b)! - born.get(a)!);
 }
 
 /** `{ data: [{ id }] }`, `{ models: [{ slug }] }`, or a bare list. Sorted; undefined when the request or the reading fails, the body is over 1 MiB, or nothing is listed. */

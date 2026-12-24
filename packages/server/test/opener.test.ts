@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -115,15 +117,49 @@ describe('bare reins', () => {
   }, 30_000);
 
   it('with a server already running it opens that address and exits 0', async () => {
+    const srv = http.createServer((q, r) => { r.statusCode = q.headers.authorization === `Bearer ${TOKEN}` ? 200 : 401; r.end('{}'); });
+    await new Promise<void>((r) => { srv.listen(0, '127.0.0.1', r); });
+    const { port } = srv.address() as AddressInfo;
     const home = tmpDir();
     fs.mkdirSync(path.join(home, '.reins'), { recursive: true });
-    expect(takeLock(path.join(home, '.reins', 'serve.lock'), { pid: process.pid, port: 4242, token: TOKEN })).toEqual({ ok: true });
+    expect(takeLock(path.join(home, '.reins', 'serve.lock'), { pid: process.pid, port, token: TOKEN })).toEqual({ ok: true });
     const opened: string[] = [];
     const s = run([], home, (u) => opened.push(u));
     expect(await s.done).toBe(0);
-    expect(opened).toEqual([URL_OK]);
-    expect(s.out()).toContain(URL_OK);
+    expect(opened).toEqual([`http://127.0.0.1:${port}/#token=${TOKEN}`]);
+    expect(s.out()).toContain(opened[0]);
+    await new Promise((r) => { srv.close(r); });
   });
+
+  // Port 9 answers nobody: a lock left by a server that is gone, whose pid is another program's now.
+  const deadLock = (home: string) => {
+    fs.mkdirSync(path.join(home, '.reins'), { recursive: true });
+    const file = path.join(home, '.reins', 'serve.lock');
+    expect(takeLock(file, { pid: process.pid, port: 9, token: TOKEN })).toEqual({ ok: true });
+    return file;
+  };
+  it('never opens a page on a server that does not answer: it says so and exits 1', async () => {
+    const home = tmpDir();
+    const file = deadLock(home);
+    const opened: string[] = [];
+    const s = run([], home, (u) => opened.push(u));
+    expect(await s.done).toBe(1);
+    expect(opened).toEqual([]);
+    expect(s.err()).toContain('does not answer');
+    expect(s.err()).toContain(file);
+  }, 40_000);
+
+  it('a server that is just closing gives up its lock: this start then serves', async () => {
+    const home = tmpDir();
+    const file = deadLock(home);
+    const opened: string[] = [];
+    const s = run([], home, (u) => opened.push(u));
+    setTimeout(() => fs.rmSync(file), 1500);
+    await until(() => opened.length === 1);
+    expect(opened[0]).not.toContain(':9/');
+    s.stop();
+    expect(await s.done).toBe(0);
+  }, 40_000);
 
   it('reins serve does not open anything, and its already-running exit stays 1', async () => {
     const home = tmpDir();

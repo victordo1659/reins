@@ -279,9 +279,11 @@ export function meter(v: RunView, budget: Workflow['budget'], now: number): Mete
   const ms = Math.max(0, (v.endedTs ?? now) - (v.startedAt ?? now));
   const seconds = Math.floor(ms / 1000);
   const usd = v.usdLimit ?? budget.usd ?? 0;
+  const of = (limit: number, words: string) => (limit ? ` / ${words}` : '');   // 0 turns or minutes: the playbook has no such limit
+  const clock = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
   const values: Array<{ key: MeterItem['key']; used: number; limit: number; text: string }> = [
-    { key: 'turns', used: v.turns, limit: budget.turns, text: `${v.turns} / ${budget.turns} turns` },
-    { key: 'minutes', used: ms / 60_000, limit: budget.minutes, text: `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s / ${budget.minutes}m` },
+    { key: 'turns', used: v.turns, limit: budget.turns || Infinity, text: `${v.turns}${of(budget.turns, String(budget.turns))} turns` },
+    { key: 'minutes', used: ms / 60_000, limit: budget.minutes || Infinity, text: clock + of(budget.minutes, `${budget.minutes}m`) },
     ...(budget.usd === undefined ? [] : [{ key: 'usd' as const, used: v.cost, limit: usd, text: `${money(v.cost, v.costUnknown)} / $${usd.toFixed(2)}` }]),
     ...(v.slice ? [{ key: 'block' as const, used: v.slice.spent, limit: v.slice.usd, text: `${v.slice.step}: ${money(v.slice.spent)} / $${v.slice.usd.toFixed(2)}` }] : []),
   ];

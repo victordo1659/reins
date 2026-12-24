@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CliCommand, CliCtx } from '../cli-command.js';
-import { connect } from '../cli-host.js';
+import { connect, LOST } from '../cli-host.js';
 import { steerFrom, watch } from '../cli-terminal.js';
 import { resolveSlash, type Palette } from '../palette.js';
 import { followRun } from './parallel.js';
@@ -32,6 +32,7 @@ export const command: CliCommand = {
   ],
   order: 10,
   booleans: ['yes', 'auto', 'no-review'],
+  values: ['cap', 'engine', 'model', 'effort', 'prompt-file', 'goal'],
   lists: ['file'],
   async run(c) {
     // `--goal "<text>" "<prompt>"` sets the goal; `--goal` alone (last, or the only words are its value) makes the prompt the goal
@@ -175,6 +176,7 @@ export const command: CliCommand = {
       ended.signal.addEventListener('abort', stopSteer, { once: true });
       const result = await Promise.race([watching, gone]);
       if (typeof result === 'number') return result;
+      if (result.last === 'lost') throw new Error(LOST);
       code = stopAsked ? 130 : result.last === 'turn_ended' ? 0 : 1;
       // A run the agent started (a note row with its id): follow it to its end before release. Its own Ctrl-C replaces this one's, so one press stops the run and nothing else fires.
       const run = result.runs.at(-1);
@@ -210,6 +212,7 @@ export const command: CliCommand = {
           }
           if (typeof done === 'number') return done;
           if (done === undefined) break;
+          if (done.last === 'lost') throw new Error(LOST);
         }
         phase = 'job';
       }

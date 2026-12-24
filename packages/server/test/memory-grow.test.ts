@@ -321,11 +321,11 @@ describe('ledger and undo', () => {
     const { mem, fake } = make();
     const long = 'x'.repeat(15_000);
     fake.items = [full('k_1', { title: 'T', text: long }), full('k_2', { text: 'y'.repeat(20_001) })];
-    await mem.edit(cwd, 'k_1', { text: 'new' });
+    await mem.edit(cwd, 'k_1', { title: 'new' });   // the text of a note this long cannot be edited from the page (memory-service 16d)
     expect(rows()[0].before?.text).toHaveLength(15_000);
     expect(await mem.undo(cwd, rows()[0].seq)).toBeUndefined();
     expect(fake.calls.filter((c) => c.fn === 'edit').at(-1)?.args.slice(1)).toEqual(['k_1', { title: 'T', text: long, kind: 'beta' }]);
-    await mem.edit(cwd, 'k_2', { text: 'new' });
+    await mem.edit(cwd, 'k_2', { title: 'new' });
     expect(rows()[0].before).toBeUndefined();
     expect(await mem.undo(cwd, rows()[0].seq)).toBe('There is nothing to put back.');
     expect(seen(fake, 'edit')).toBe(3);

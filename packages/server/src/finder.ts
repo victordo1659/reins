@@ -70,7 +70,18 @@ export interface Source {
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 const first = (s: string) => collapse(s).split(/(?<=\.)\s/)[0]!;
 const money = (n: number) => `$${+n.toFixed(2)}`;
-const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** A letter of a script that puts no space between words (Chinese, Japanese, Thai, Lao, Khmer, Burmese): a run of these is cut into words by `Intl.Segmenter`. */
+const NO_SPACE = '[\\p{scx=Hani}\\p{scx=Hira}\\p{scx=Kana}\\p{scx=Thai}\\p{scx=Laoo}\\p{scx=Khmr}\\p{scx=Mymr}]';
+const RUNS = new RegExp(`${NO_SPACE}+|(?:(?!${NO_SPACE})[\\p{L}\\p{N}])+`, 'gu');
+const RUN_ON = new RegExp(`^${NO_SPACE}`, 'u');
+const cutter = new Intl.Segmenter(undefined, { granularity: 'word' });
+/** The words of a text, in lower case. Marks on Latin letters are dropped, so "triển khai" and "trien khai" are the same words. */
+const wordsOf = (s: string): string[] => {
+  const low = s.toLowerCase();
+  if (!/[\u0080-\uffff]/.test(low)) return low.match(/[a-z0-9]+/g) ?? [];
+  const bare = low.normalize('NFD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1').normalize('NFC').replaceAll('đ', 'd');
+  return (bare.match(RUNS) ?? []).flatMap((w) => (RUN_ON.test(w) ? [...cutter.segment(w)].filter((x) => x.isWordLike).map((x) => x.segment) : [w]));
+};
 const waiting = (server: string) => `Waiting for MCP server ${server} to start.`;
 const callWords = (id: string, input: string) => `Call it with reins_call { id: "${id}", input: ${input} }.`;
 
@@ -205,8 +216,11 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
   },
 ];
 
-/** The table: each row's items get their kind and their id (`<kind>:<name>`) here, so a row writes neither. */
-export const SOURCES: Source[] = DEFS.map((d) => ({ ...d, pin: d.pin ?? (async (ctx, item) => ({ text: await d.load(ctx, item) })), list: (ctx) => d.list(ctx).map((r) => ({ ...r, id: `${d.kind}:${r.name}`, kind: d.kind })) }));
+/** The table: each row's items get their kind and their id (`<kind>:<name>`) here, so a row writes neither. Of two with one id the first stays (a project's playbook before the home one of that name), as in the / popup. */
+export const SOURCES: Source[] = DEFS.map((d) => ({
+  ...d, pin: d.pin ?? (async (ctx, item) => ({ text: await d.load(ctx, item) })),
+  list: (ctx) => { const had = new Set<string>(); return d.list(ctx).filter((r) => !had.has(r.name) && had.add(r.name)).map((r) => ({ ...r, id: `${d.kind}:${r.name}`, kind: d.kind })); },
+}));
 
 const rowOf =(item: Item): Source => SOURCES.find((r) => r.kind === item.kind)!;
 

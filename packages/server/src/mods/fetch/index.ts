@@ -7,10 +7,10 @@ import type { LoadedMod, ModApi, ToolRunCtx } from '../types.js';
 import { dumpDom, findBrowser } from './browser.js';
 import { mcpCall } from './mcp.js';
 import { checkedAddress, maskUrl, safeGet, type GetOpts, type GetResult } from './net.js';
-import { parse } from './parse-worker.js';
+import { decode, parse } from './parse-worker.js';
 import { readLong, wantsReader } from './reader.js';
 import { webSearch, searchModOf, type SearchMod } from './search.js';
-import { sniffBody } from './sniff.js';
+import { headerCharset, sniffBody } from './sniff.js';
 
 /** The enabled `search` mods, as the loader loaded them (its manifest checks and its `problems` already applied). */
 export function searchMods(loaded: LoadedMod[]): SearchMod[] {
@@ -135,9 +135,10 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
   }
   if (r.status >= 400) return `The page answered ${r.status}, so there is nothing to read at ${maskUrl(r.finalUrl)}.`;
 
-  const body = sniffBody(r.bytes, String(r.headers['content-type'] ?? ''));
+  const contentType = String(r.headers['content-type'] ?? ''), charset = headerCharset(contentType);
+  const body = sniffBody(r.bytes, contentType);
   if (body.kind === 'binary') return `This is ${body.label} (${Math.max(1, Math.round(r.bytes.length / 1024))} KB); web_fetch reads pages and PDFs.`;
-  if (body.kind === 'text') return finish('', 'plain', cap(r.bytes.toString('utf8')));
+  if (body.kind === 'text') return finish('', 'plain', cap(decode(r.bytes, charset ?? 'utf-8')));
   if (body.kind === 'pdf') {
     const p = await deps.parse('pdf', r.bytes, r.finalUrl, { timeoutMs });
     if ('error' in p) return p.error;
@@ -148,7 +149,7 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
     return finish('', 'pdf', cap(p.text), [`${p.pages} pages`]);
   }
 
-  let page = await deps.parse('html', r.bytes, r.finalUrl, { timeoutMs });
+  let page = await deps.parse('html', r.bytes, r.finalUrl, { timeoutMs, ...(charset ? { charset } : {}) });
   if ('error' in page) return page.error;
   let how = 'plain', note = '';
   if (page.chars < minChars || input.browser === true) {
@@ -157,7 +158,7 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
     else {
       try {
         const dom = await deps.dumpDom(exe, r.finalUrl, { allowHosts, allowPrivate }, ctx.signal, { maxBytes });
-        const again = await deps.parse('html', Buffer.from(dom), r.finalUrl, { timeoutMs });
+        const again = await deps.parse('html', Buffer.from(dom), r.finalUrl, { timeoutMs, charset: 'utf-8' }); // the browser's text, whatever the page's <meta> says
         if (!('error' in again) && again.chars > page.chars) { page = again; how = 'browser'; }
       } catch (e) { note = `The browser could not read this page (${e instanceof Error ? e.message : String(e)}).`; }
     }

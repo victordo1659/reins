@@ -165,6 +165,23 @@ describe('the index', () => {
     expect(skillReads(opened)).toEqual([]);
   });
 
+  it('W63: a second warm-up scans no folder again, and one that began before forgetSkills does not hide a new skill', async () => {
+    const home = tmpDir();
+    const root = path.join(home, 'skills');
+    const late = warmSkills(ask(home, 1000));   // begins with no skills folder
+    hermesTree(home, 5);
+    forgetSkills();
+    await late;
+    expect(findSkills(ask(home, 1000))).toHaveLength(6);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(root, old, old);
+    await warmSkills(ask(home, 1000));
+    const lists = vi.spyOn(fsp, 'readdir');
+    await warmSkills(ask(home, 1000));
+    expect(lists).not.toHaveBeenCalled();
+    expect(findSkills(ask(home, 1000))).toHaveLength(6);
+  });
+
   it('a root looked at within the ttl is not looked at again; forgetSkills and a changed file are seen', async () => {
     const home = tmpDir();
     hermesTree(home, 5);

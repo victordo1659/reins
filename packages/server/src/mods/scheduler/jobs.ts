@@ -91,7 +91,7 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
   if (raw.role !== undefined && !(typeof raw.role === 'string' && /^[a-z0-9-]{1,30}$/.test(raw.role))) return no('role is a role id: lowercase letters, digits and dashes.');
   let capUsd: number | undefined;
   if (raw.capUsd !== undefined) {
-    if (typeof raw.capUsd !== 'number' || !(raw.capUsd > 0) || !Number.isFinite(raw.capUsd)) return no('the cap must be a number over 0.');
+    if (typeof raw.capUsd !== 'number' || !(raw.capUsd > 0) || !Number.isFinite(raw.capUsd)) return no('the most to spend must be a number over 0, like 0.50 or 1000.');
     capUsd = by === 'agent' && o.capMax > 0 ? Math.min(raw.capUsd, o.capMax) : raw.capUsd;
   }
   let deliver: string[] | undefined;
@@ -154,5 +154,10 @@ export function decide(job: Job, now: number): Decision {
   return out;
 }
 
-// The last 20 runs stay.
-export const addRun = (job: Job, row: Run): Job => ({ ...job, runs: [...job.runs, row].slice(-20) });
+export const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
+export const day = (t: number) => new Date(t).toDateString();
+// The last 20 runs stay, and with them every run still going (or a second one would start beside it) and what was paid today (cron.dayUsd adds it up).
+export const addRun = (job: Job, row: Run): Job => {
+  const all = [...job.runs, row];
+  return { ...job, runs: all.filter((r, i) => i >= all.length - 20 || (!!r.costUsd && day(r.at) === day(row.at)) || live(r)) };
+};

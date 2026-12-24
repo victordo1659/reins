@@ -3,6 +3,8 @@ import type { LogRow } from '@reins/server/store.js';
 import type { SessionStatus } from '@reins/server/session.js';
 
 export interface Call { failed?: true; stopped?: true; result?: unknown; media?: Media[]; show?: true; refused?: string; ms?: number }
+/** One `cards_unsent` row. `old`: it was written before the page opened. */
+export interface Unsent { seq: number; text: string; media: Media[]; old?: true }
 export interface Sess {
   id: string; cwd: string; status: SessionStatus; rows: LogRow[]; lastSeq: number; lastTs: number; cost: number;
   /** A reply cost something nobody knows (no cost on its row, or marked unknown): `cost` is at least this much, never the exact figure. */
@@ -14,9 +16,15 @@ export interface Sess {
   installed?: string[];
   replaySeq?: number;
   open: string[]; answers: Record<string, string>; closed: Record<string, string>;
-  detached: string[]; calls: Record<number, Call>; queue: Array<{ seq: number; tool: string; ts: number }>; refill?: string;
+  detached: string[]; calls: Record<number, Call>; queue: Array<{ seq: number; tool: string; ts: number; id?: string }>;
+  /** The words of a refusal whose call is not known yet: the `tool_result` right after it names the call. */
+  refusal?: string;
+  /** Unsent text that waits for an empty box, and the rows it came from. */
+  refill?: string; refillFrom?: Unsent[];
+  /** Unsent before the page opened: it becomes the refill when the replay is done and nothing was sent after it. */
+  unsent?: Unsent[];
   /** Background items alive now (W33 D7), by id, from `bg_started` until `bg_ended`. */
-  bg?: Record<string, { name: string; command?: string; startedAt: number }>;
+  bg?: Record<string, { name: string; command?: string; startedAt: number; helpers?: true }>;
   /** The person archived it (Close in More): it sits under Archived in Chats until a message or Unarchive. From /api/state. */
   archived?: true;
   /** When the person pinned the chat. From /api/state. */
@@ -63,14 +71,33 @@ export function loadSessions(state: State, views: SessionView[], autoApprove?: b
 /** Freeze history only after the SSE replay marker, not its first 16ms batch. */
 export function finishReplay(state: State): State {
   if (state.replayed) return state;
-  return { ...state, replayed: true, sessions: Object.fromEntries(Object.entries(state.sessions).map(([id, s]) => [id, { ...s, replaySeq: s.lastSeq }])) };
+  return { ...state, replayed: true, sessions: Object.fromEntries(Object.entries(state.sessions).map(([id, { unsent, ...s }]) => [id, {
+    ...s, replaySeq: s.lastSeq, ...(unsent ? refillOf([...unsent, ...(s.refillFrom ?? [])]) : {}),
+  }])) };
 }
 export const isFresh = (sess: Sess, seq: number, seenSeq = 0): boolean => seq > Math.max(sess.replaySeq ?? Infinity, seenSeq);
+
+/** What a person sent: a message, or a card typed while the agent works. */
+const sent = (row: LogRow, x: Record<string, any>): boolean => !x.by && (row.type === 'message' ? (x.role ?? 'user') === 'user'
+  : row.type === 'card_queued' && (x.kind === 'steer' || x.kind === 'now') && x.source !== 'auto');
+const joined = (texts: string[]): string => texts.filter(Boolean).join('\n\n');
+const refillOf = (from: Unsent[]) => ({ refill: joined(from.map((u) => u.text)), refillFrom: from });
 
 function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
   const n: Sess = { ...s, lastSeq: row.seq, lastTs: row.ts };
   n.rows.push(row);
   const x = d(row);
+  if (sent(row, x)) {
+    delete n.unsent;
+    // another window sent it
+    if (s.refill && s.refill === (x.text ?? x.card)) { delete n.refill; delete n.refillFrom; }
+    else if (s.refillFrom) {
+      // it was given to another window, which may have changed the words before it sent them
+      const back = backSeq(s.id);
+      const left = s.refillFrom.filter((u) => u.seq > back);
+      if (!left.length) { delete n.refill; delete n.refillFrom; } else if (left.length < s.refillFrom.length) Object.assign(n, refillOf(left));
+    }
+  }
   if (row.runId) {
     if (row.type === 'run_detached') n.detached = [...s.detached.filter((r) => r !== row.runId), row.runId];
     else if (s.detached.includes(row.runId)) n.detached = s.detached.filter((r) => r !== row.runId);
@@ -108,33 +135,44 @@ function apply(s: Sess, row: LogRow, loadedAt: number): Sess {
     case 'turn_ended':
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
-      if (x.by === undefined) n.queue = [];   // a review's or learn pass's cost row is not this turn's end
+      if (x.by === undefined) { n.queue = []; delete n.refusal; }   // a review's or learn pass's cost row is not this turn's end
       break;
     case 'bg_started':
-      if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts } };
+      if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts, ...(x.kind === 'helpers' ? { helpers: true as const } : {}) } };
       break;
     case 'bg_ended':   // a background helper set's own spend: no turn_ended carries it (server `spentOf` counts it too)
       if (s.bg && typeof x.bg === 'string') { const { [x.bg]: _gone, ...rest } = s.bg; n.bg = rest; }
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
-      if (x.unknown === true) n.costUnknown = true;
+      // helpers cut by a crash end with no cost on the row: that is not free
+      if (x.unknown === true || (typeof x.cost !== 'number' && s.bg?.[x.bg]?.helpers)) n.costUnknown = true;
       break;
     case 'media_spent':   // Read aloud or voice input: no turn carries it (server `spentOf` counts it too)
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true) n.costUnknown = true;
       break;
     case 'engine_cost': if (x.unknown === true) n.costUnknown = true; break;   // a call that failed with a spend nobody knows
-    case 'turn_failed': n.queue = []; break;
-    case 'cards_unsent':
-      if (row.ts >= loadedAt && Array.isArray(x.cards)) n.refill = x.cards.join('\n\n');
+    case 'turn_failed': n.queue = []; delete n.refusal; break;
+    case 'cards_unsent': {
+      if (!Array.isArray(x.cards)) break;
+      const byReins = new Set(n.rows.flatMap((r) => (r.type === 'card_queued' && d(r).by ? [d(r).card] : [])));   // not the person's words: they stay in the feed only
+      const one: Unsent = { seq: row.seq, text: joined(x.cards.filter((c: unknown) => !byReins.has(c))), media: Array.isArray(x.media) ? x.media : [] };
+      if (!one.text && !one.media.length) break;
+      if (row.ts < loadedAt) n.unsent = [...(s.unsent ?? []), { ...one, old: true }];
+      else Object.assign(n, refillOf([...(s.refillFrom ?? []), one]));
       break;
+    }
     case 'engine':
-      if (x.type === 'tool_call') n.queue = [...s.queue, { seq: row.seq, tool: x.tool, ts: row.ts }];
+      if (x.type === 'tool_call') n.queue = [...s.queue, { seq: row.seq, tool: x.tool, ts: row.ts, ...(typeof x.id === 'string' ? { id: x.id } : {}) }];
+      // The loop logs a refusal without an id, right before the result of the same call, which has one. Older logs have no ids: the oldest open call.
+      else if (x.type === 'refusal' && x.id === undefined && s.queue.some((c) => c.id !== undefined)) n.refusal = x.reason;
       else if (x.type === 'tool_result' || x.type === 'refusal') {
-        const at = x.type === 'refusal' ? 0 : s.queue.findIndex((c) => c.tool === x.tool);
+        const at = x.type === 'refusal' ? (x.id === undefined ? 0 : s.queue.findIndex((c) => c.id === x.id)) : s.queue.findIndex((c) => (x.id !== undefined && c.id !== undefined ? c.id === x.id : c.tool === x.tool));
         const call = s.queue[at];
+        const refused = x.type === 'refusal' ? x.reason : s.refusal !== undefined && x.error === true && x.output === s.refusal ? s.refusal : undefined;
+        delete n.refusal;
         if (call) {
           n.queue = s.queue.filter((_, i) => i !== at);
-          n.calls = { ...s.calls, [call.seq]: { ...(x.type === 'refusal' ? { refused: x.reason } : { result: x.output, ...(x.stopped === true ? { stopped: true as const } : x.error === true ? { failed: true as const } : {}), ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts } };
+          n.calls = { ...s.calls, [call.seq]: { ...(refused !== undefined ? { refused } : { result: x.output, ...(x.stopped === true ? { stopped: true as const } : x.error === true ? { failed: true as const } : {}), ...(Array.isArray(x.media) && x.media.length ? { media: x.media } : {}), ...(x.show === true ? { show: true } : {}) }), ms: row.ts - call.ts } };
         }
       }
       break;
@@ -161,11 +199,24 @@ export function reduceAll(state: State, rows: LogRow[], loadedAt: number): State
 
 export const dropSessions = (st: State, ids: string[]): State => ({ ...st, sessions: Object.fromEntries(Object.entries(st.sessions).filter(([id]) => !ids.includes(id))) });
 
-export function takeRefill(state: State, id: string, input: string): { state: State; text: string } {
+// The last unsent row whose text came back, per chat and for all windows: a load does not bring it back again.
+const BACK = 'reins-refilled:';
+const backSeq = (id: string): number => { try { return Number(localStorage.getItem(BACK + id)) || 0; } catch { return 0; } };
+const markBack = (id: string, seq: number) => { try { localStorage.setItem(BACK + id, String(seq)); } catch { /* storage is off: nothing is kept */ } };
+
+/** The unsent text for an empty box, with its attachments. The caller shows both: they are given once. */
+export function takeRefill(state: State, id: string, input: string): { state: State; text: string; media?: Media[] } {
   const s = state.sessions[id];
-  if (!s?.refill || input !== '') return { state, text: input };
-  const { refill, ...rest } = s;
-  return { state: { ...state, sessions: { ...state.sessions, [id]: rest } }, text: refill };
+  if (!s?.refillFrom || input !== '') return { state, text: input };
+  const { refill: _text, refillFrom, ...rest } = s;
+  const next = { ...state, sessions: { ...state.sessions, [id]: rest } };
+  const back = backSeq(id);
+  // An old one that came back already is dropped. A new one goes to every open window: a hidden window must not take it from the one in use.
+  const from = refillFrom.filter((u) => !u.old || u.seq > back);
+  if (!from.length) return { state: next, text: input };
+  markBack(id, Math.max(back, from.at(-1)!.seq));
+  const media = from.flatMap((u) => u.media);
+  return { state: next, text: joined(from.map((u) => u.text)), ...(media.length ? { media } : {}) };
 }
 
 export const title = (s: Sess) => s.explicitTitle || s.firstMessage || 'New chat';

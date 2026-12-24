@@ -262,6 +262,23 @@ describe('cards (D8)', () => {
     expect(w.edits().filter((e) => e.body.components).map((e) => e.body.components)).toEqual([[], [], []]);
   });
 
+  it('a long card keeps its code block closed when it is asked and when it is answered', async () => {
+    const w = await setup();
+    const fences = (s: string) => s.match(/^```/gm)?.length ?? 0;
+    // 1,200 of words and 600 of detail; and words that grow when Discord's marks are escaped
+    const long = [q('aaaaaaaaaaa1', { kind: 'trust', prompt: 'p'.repeat(1200), detail: 'd'.repeat(600) }), q('aaaaaaaaaaa2', { plain: '_'.repeat(700), detail: 'd'.repeat(600) })];
+    for (const c of long) { ask(w, c); await w.run(); }
+    for (const c of w.read()) { expect(c.length).toBeLessThanOrEqual(1900); expect(fences(c)).toBe(2); }
+    for (const c of long) w.log('c1', 'answer', { questionId: c.id, answer: 'y' });
+    await w.run();
+    expect(w.read()).toHaveLength(2);
+    for (const c of w.read()) {
+      expect(c.length).toBeLessThanOrEqual(1900);
+      expect(fences(c)).toBe(2);
+      expect(c).toMatch(/d\n```\nAnswered in the app: \w+$/);
+    }
+  });
+
   it('a spending limit is one app-only line; open cards are posted when a thread is bound again', async () => {
     const w = await setup();
     ask(w, q('bbbbbbbbbbbb', { kind: 'usd', prompt: 'raise' }));

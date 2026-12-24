@@ -83,6 +83,11 @@ export const CLEAR_KEEP_SHARE = 0.2;
 /** What replaces a tool result cleared in the middle of a turn. It is told once, here, that the agent may run the tool again. */
 export const clearedText = (chars: number): string => `[old tool result cleared by Reins to keep the context small, was ${chars} characters; run the tool again if you need it]`;
 
+/** What stands for the image or file of a result whose short text stays. */
+export const MEDIA_CLEARED = '[what it showed was cleared by Reins to keep the context small; run the tool again if you need to see it]';
+/** A result worth clearing: long text, or an image or file (its text is one line, its size is not). */
+const bigResult = (b: Block): boolean => b.type === 'tool_result' && (b.content.length > STUB_OVER || !!b.media?.length);
+
 /** What the host knows of a tool call: the loadable item it concerns (`id`), whether the call loads it, and whether a load of it may be unloaded (a tool that is called, not read). */
 export interface LoadInfo { id: string; load: boolean; unloadable: boolean }
 /** A load is stale when no call in this many of the newest assistant messages concerns its item. */
@@ -137,7 +142,7 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
     const m = msgs[i]!;
     // A message of nothing but thinking is kept as it is (an empty message is not valid on every wire).
     const thinks = dropThinking && m.role === 'assistant' && m.blocks.some((b) => b.type === 'thinking') && m.blocks.some((b) => b.type !== 'thinking');
-    if (!thinks && !m.blocks.some((b) => bigArg(b) || (b.type === 'tool_result' && b.content.length > STUB_OVER))) continue;
+    if (!thinks && !m.blocks.some((b) => bigArg(b) || bigResult(b))) continue;
     out[i] = {
       ...m,
       blocks: m.blocks.flatMap((b): Block[] => {
@@ -147,6 +152,8 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
           need -= Math.ceil((b.text.length + (b.signature?.length ?? 0)) / CHARS_PER_TOKEN);
           cut = true;
           return [];
+        } else if (b.type === 'tool_result' && b.content.length <= STUB_OVER && b.media?.length) {
+          next = { type: 'tool_result', id: b.id, content: `${b.content}\n${MEDIA_CLEARED}`, ...(b.isError ? { isError: true } : {}) };
         } else if (b.type === 'tool_result' && b.content.length > STUB_OVER) {
           const gone = stale(b);
           if (gone === undefined && loadOf(b) !== undefined) return [b]; // a load in use keeps its text

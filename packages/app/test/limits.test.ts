@@ -115,6 +115,18 @@ describe('Settings > Limits', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it('dollars typed with a comma are read, not multiplied; an unclear amount saves nothing and says so', async () => {
+    await open();
+    expect(box('Dollars per chat').props.type).toBe('text');   // a number box would hand 0,50 over as 50
+    await type('Dollars per chat', '0,50');
+    expect(put).toHaveBeenLastCalledWith('/api/restore/settings', { key: 'chatCapUsd', value: 0.5 });
+    vi.mocked(put).mockClear();
+    await type('Dollars per chat', '1,000');
+    expect(put).not.toHaveBeenCalled();
+    expect(flat(draw()).find((e) => e.props.role === 'alert')!.props.children).toContain('Dollars per chat: Type dollars');
+    expect(box('Dollars per chat').props.value).toBe('1,000');
+  });
+
   it('a refused value shows the words of the server, and the box goes back', async () => {
     await open();
     vi.mocked(put).mockRejectedValue(new (ApiError as unknown as new (s: number, m: string) => Error)(400, 'jobs.fixTries does not take that value.'));

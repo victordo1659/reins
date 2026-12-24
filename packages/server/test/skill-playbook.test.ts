@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forgetSkills } from '../src/skills.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 
 afterEach(cleanup);
@@ -90,6 +91,7 @@ describe('the Playbooks page lists a skill folder playbook', () => {
     fs.mkdirSync(path.join(w.dir, 'skills'), { recursive: true });
     fs.symlinkSync(away, path.join(w.dir, 'skills', 'linked'), 'junction');
     const proj = path.join(project(w, 'ship-notes'), 'playbook.reins.md');
+    forgetSkills();   // the folders were made after the chat opened; the skill list may be a second old
     for (const file of [path.join(w.dir, 'skills', 'linked', 'playbook.reins.md'), proj]) {
       const r = await put(w, id, file, NEW);
       expect(r.status).toBe(400);

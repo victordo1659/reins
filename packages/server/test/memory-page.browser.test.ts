@@ -216,6 +216,22 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('checkbox', { name: 'Hidden too' }).focus();
     await page.keyboard.press('Space');
     await expect.poll(() => option('Alpha renamed').count()).toBe(0);
+    // 3b. a hidden note that is open is still said to be hidden after a reload
+    await page.getByRole('checkbox', { name: 'Hidden too' }).focus();
+    await page.keyboard.press('Space');
+    await option('Alpha renamed').waitFor();
+    await open('Alpha renamed');
+    f.items.push({ id: 'n_4', kind: 'beta', title: 'Long note', text: 'z'.repeat(9000), own: true });
+    await page.reload();
+    await hiddenTag.waitFor();
+    expect(await page.getByRole('button', { name: 'Show again', exact: true }).count()).toBe(1);
+    await press(backButton);
+    // 3c. a note the page shows only the start of has no Edit, and the words say why
+    await open('Long note');
+    await page.getByText(/^This note is too long to edit here/).waitFor();
+    expect(await editButton.count()).toBe(0);
+    f.items.pop();
+    await press(backButton);
 
     // 4. a note of another store: its store is said, read only, and the detail has no Edit or Hide
     expect(await option('Beta note').innerText()).toContain('global (read only)');

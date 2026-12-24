@@ -9,11 +9,15 @@ import { readSetting } from './settings.js';
 import type { LogRow, ParallelRow, Store } from './store.js';
 
 /** The rail's own sum (app/src/state.ts): turn_ended costs; a turn without a number, or an unknown cost, makes the total "at least". */
-export function spentOf(rows: LogRow[]): { usd: number; unknown: boolean } {
+export function spentOf(rows: LogRow[]): { usd: number; unknown: boolean; onlyCrash?: true } {
   let usd = 0;
   let unknown = false;
+  let crash = false;   // `onlyCrash`: nothing else is unknown, so a limit can still hold the known money
+  const sets = new Set<unknown>();   // helper sets that run: one cut by a crash ends with no cost on its row, and that is not free
   for (const row of rows) {
-    const x = (row.data ?? {}) as { cost?: unknown; unknown?: unknown };
+    const x = (row.data ?? {}) as { cost?: unknown; unknown?: unknown; bg?: unknown; kind?: unknown };
+    if (row.type === 'bg_started' && x.kind === 'helpers') sets.add(x.bg);
+    if (row.type === 'bg_ended' && sets.delete(x.bg) && typeof x.cost !== 'number') crash = true;
     if (row.type === 'turn_ended') {
       if (typeof x.cost === 'number') usd += x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') unknown = true;
@@ -23,7 +27,7 @@ export function spentOf(rows: LogRow[]): { usd: number; unknown: boolean } {
       if (x.unknown === true) unknown = true;
     } else if (row.type === 'engine_cost' && x.unknown === true) unknown = true;
   }
-  return { usd, unknown };
+  return { usd, unknown: unknown || crash, ...(crash && !unknown ? { onlyCrash: true as const } : {}) };
 }
 
 // ponytail: scan of the list; index by session id at hundreds of runs.

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSaved } from './settings/Section.js';
-import { ApiError, get, put } from './api.js';
+import { ApiError, changeSetting, get, put } from './api.js';
 
 type Rows = Record<string, Record<string, string>>;
 
@@ -25,9 +25,10 @@ export function withVoice(rows: Rows, name: 'vi' | 'en', text: string): Rows {
   return out;
 }
 
-/** Settings > Mods > Speech, from the values of `GET /api/restore/settings`. `save` sends one key; the server's words answer a refused value. */
+/** Settings > Mods > Speech, from the values of `GET /api/restore/settings`. `save` sends one key (a function changes what is stored now); the server's words answer a refused value. */
 export function SpeechSettingsView({ values, save, saved }: { values: Record<string, unknown>; save: (key: string, value: unknown) => void; saved?: boolean }): ReactNode {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [wrong, setWrong] = useState('');
   const rows = (values['media.rows'] && typeof values['media.rows'] === 'object' ? values['media.rows'] : {}) as Rows;
   const drop = (k: string) => setDrafts((d) => { const { [k]: _gone, ...rest } = d; return rest; });
   return (
@@ -43,9 +44,11 @@ export function SpeechSettingsView({ values, save, saved }: { values: Record<str
             if (t === undefined) return;
             const n = speedFrom(t);
             if (n !== undefined) save('media.speed', n);
+            setWrong(n === undefined && t.trim() ? `The speed was not changed: it goes from 0.25 to 4, and ${t.trim()} is outside that.` : '');
             drop('media.speed');
           }} />
       </label>
+      {wrong && <p className="ferr" role="alert">{wrong}</p>}
       {VOICES.map(([name, label]) => {
         const k = `voice.${name}`;
         return (
@@ -53,8 +56,9 @@ export function SpeechSettingsView({ values, save, saved }: { values: Record<str
             <input type="text" aria-label={label} placeholder={name === 'vi' ? 'vi-VN-HoaiMyNeural' : 'en-US-AvaMultilingualNeural'} value={drafts[k] ?? rows[SPEECH_ROWS[0]!]?.[k] ?? rows[SPEECH_ROWS[1]!]?.[k] ?? ''}
               onChange={(e) => setDrafts((d) => ({ ...d, [k]: e.target.value }))}
               onBlur={() => {
-                if (drafts[k] === undefined) return;
-                save('media.rows', withVoice(rows, name, drafts[k]));
+                const t = drafts[k];
+                if (t === undefined) return;
+                save('media.rows', (now: Rows | undefined) => withVoice(now ?? {}, name, t));
                 drop(k);
               }} />
           </label>
@@ -74,8 +78,9 @@ export function SpeechSettings(): ReactNode {
   useEffect(() => { void load(); }, []);
   const save = async (key: string, value: unknown) => {
     // shown at once; the reload puts the server's value back when it refused
-    setValues((v) => v && { ...v, [key]: value });
-    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
+    const change = typeof value === 'function' ? value as (now: unknown) => unknown : undefined;
+    setValues((v) => v && { ...v, [key]: change ? change(v[key]) : value });
+    try { await (change ? changeSetting(key, change) : put('/api/restore/settings', { key, value })); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
     await load();
   };
   if (!values) return problem ? <p className="ferr" role="alert">{problem}</p> : null;

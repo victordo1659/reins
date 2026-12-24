@@ -19,7 +19,6 @@ export type Verdict = { block: string } | { ask: string } | undefined;
 const MAX_WORDS = 200;
 const MAX_PATTERN = 300;
 export const MAX_RULES = 100;
-const MAX_COMMAND = 10_000;
 const MAX_PROMPT = 4_000;
 const MORE = '- (more rules on the Rules page)';
 // ponytail: each pattern gets a 50 ms vm timer, then one more try with 4 times that (a busy machine is slow, a bad pattern stays slow); a call gets 2 s in all
@@ -109,16 +108,18 @@ function relsOf(p: string, cwd: string, h: RuleHelpers): string[] {
   return out;
 }
 
-/** What the rules say about one tool call. A block beats an ask. A rule that cannot be checked in time blocks. `clock` is the time source (a test's). */
+/** What the rules say about one tool call. A block beats an ask. A Block rule that cannot be checked in time blocks, an Ask rule asks. `clock` is the time source (a test's). */
 export function checkRules(rules: Rule[], call: { tool: string; input: Record<string, unknown>; cwd: string }, h: RuleHelpers, clock: () => number = Date.now): Verdict {
   const end = clock() + TOTAL_MS;
   const test = tester();
   let ask: string | undefined;
-  const cmd = typeof call.input.command === 'string' ? call.input.command.slice(0, MAX_COMMAND) : undefined;
+  // The whole command, never a cut one: a rule must not let a text by that it did not read. A pattern too slow for a long one blocks (the timers above).
+  const cmd = typeof call.input.command === 'string' ? call.input.command : undefined;
   const p = call.input.file_path ?? call.input.path;
   for (const r of rules) {
     const c = r.check;
     if (!r.on || !c || (!c.tool && !c.command && !c.path) || !inScope(r, call.cwd)) continue;
+    if (r.do === 'ask' && ask !== undefined) continue;   // it asks already: only a Block rule can change that
     let hit: boolean;
     // One more try with a longer limit when the first times out: a busy machine passes, a catastrophic pattern still fails.
     const t = (src: string, s: string) => {
@@ -135,6 +136,8 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
         hit = typeof p === 'string' && relsOf(p, call.cwd, h).some((rel) => match(rel));
       }
     } catch (e) {
+      // An Ask rule that is too slow for this call asks: the person decides, nothing passes unread.
+      if (r.do === 'ask' && isTimeout(e)) { ask ??= r.words; continue; }
       return { block: isTimeout(e) ? SLOW : 'A rule could not be checked, so the call was blocked. Fix its pattern on the Rules page.' };
     }
     if (!hit) continue;

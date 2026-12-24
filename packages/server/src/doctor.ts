@@ -9,12 +9,21 @@ import { backendsOf } from './mods/fetch/search.js';
 import type { EngineHost, LoadedMod, Mods } from './mods/types.js';
 import { readSecrets, type Redactor } from './secrets.js';
 
+/** `has` is `needs` or newer, by major and minor (`22.12`). */
+export function nodeIsNew(has: string, needs: string): boolean {
+  const [a = 0, b = 0] = has.split('.').map(Number);
+  const [x = 0, y = 0] = needs.split('.').map(Number);
+  return a > x || (a === x && b >= y);
+}
+
 /** `reins doctor` (plan 15b 2.7). Prints one line per check; returns false if Reins cannot run. */
 export async function doctor(say: (s: string) => void, mods: Mods, host: Pick<EngineHost, 'env' | 'home' | 'holdsSecret'>, redactor?: Redactor): Promise<boolean> {
   let ok = true;
-  const major = Number(process.versions.node.split('.')[0]);
-  say(`node       v${process.versions.node}${major >= 22 ? '' : '  ✗ Reins needs Node 22 or newer'}`);
-  if (major < 22) ok = false;
+  // src/ and dist/ both sit one level under the package root
+  const needs = (JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { engines: { node: string } }).engines.node.replace('>=', '');
+  const good = nodeIsNew(process.versions.node, needs);
+  say(`node       v${process.versions.node}${good ? '' : `  ✗ Reins needs Node ${needs} or newer`}`);
+  if (!good) ok = false;
   try {
     await import('node:sqlite');
     say('node:sqlite ok');

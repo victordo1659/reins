@@ -81,7 +81,7 @@ describe('defaults', () => {
     expect(d.name.length).toBeGreaterThan(30);
     expect(d.name.endsWith('-')).toBe(false);
     const s = parse(`${FM()}## phase plan\n> !!! ???\n`);
-    expect(defaults({ workflow: s, events: [], all: true })).toMatchObject({ name: '', task: '' });
+    expect(defaults({ workflow: s, events: [], all: true })).toMatchObject({ name: '', task: '!!! ???' });
   });
 
   it('task round trip: a first line that breaks the file still gives a file that parses and validates', () => {
@@ -98,11 +98,11 @@ describe('defaults', () => {
 
 describe('safeTask', () => {
   const w = () => parse(THREE);
-  it('keeps plain words and numbers, strips a leading symbol run, gives empty when nothing survives', () => {
+  it('keeps plain words, numbers and symbols: the printer quotes what needs it', () => {
     expect(safeTask(w(), 'plain words')).toBe('plain words');
-    expect(safeTask(w(), '- fix it')).toBe('fix it');
+    expect(safeTask(w(), '- fix it')).toBe('- fix it');
     expect(safeTask(w(), '123')).toBe('123');
-    expect(safeTask(w(), '!!!')).toBe('');
+    expect(safeTask(w(), '!!!')).toBe('!!!');
     expect(safeTask(w(), '')).toBe('');
   });
 });

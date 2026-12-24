@@ -11,7 +11,7 @@ import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setK
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
 import { readBounded } from '../loop/bounded.js';
 import { classify, WORDS } from '../loop/retry.js';
-import { findSkills, SKILL_NAME, type Skill, type SkillSource } from '../skills.js';
+import { findSkills, warmSkills, SKILL_NAME, type Skill, type SkillSource } from '../skills.js';
 import { modelIdsFrom } from '../loop/wire-util.js';
 import { cleanIds } from '../live-models.js';
 import { rolesOf } from '../roles.js';
@@ -60,6 +60,7 @@ const modsDir = (home: string) => path.join(home, 'mods');
 const disabledFile = (home: string) => path.join(home, 'disabled-mods.json');
 /** The marker `POST /api/mods/first-run/done` writes (Start or Not now of the welcome). Nothing else writes it. */
 export const firstRunFile = (home: string) => path.join(home, 'first-run-done');
+export const isFirstRun = (env: Pick<ModEnv, 'home'>): boolean => !there(firstRunFile(env.home));
 
 /** The ids that are removed (not installed). A missing or damaged file reads as none. */
 export function readDisabled(home: string): Set<string> {
@@ -460,13 +461,18 @@ export function skillSourcesOf(mods: Mods): SkillSource[] {
 }
 
 /** Every skill the store can show. With no `cwd` the project folders are left out (a relative path needs a project). */
-function skillsOf(env: ModEnv, cwd?: string | null): Skill[] {
+const skillsOf = (env: ModEnv, cwd?: string | null, ttl = 0): Skill[] => findSkills({ ...skillsAsk(env, cwd), ttl });
+
+/** Reads every skill folder the list shows with async fs, so the list itself does not freeze the server (W63: 2.6 s with a few hundred skills). */
+export const warmModSkills = (env: ModEnv, cwd?: string | null): Promise<void> => warmSkills(skillsAsk(env, cwd));
+
+function skillsAsk(env: ModEnv, cwd?: string | null) {
   const project = cwd !== undefined && cwd !== null && path.isAbsolute(cwd);
   const sources = skillSourcesOf(env.mods).map((s) => (project ? s : { ...s, paths: s.paths.filter((p) => p.path.startsWith('~/')) }));
-  return findSkills({ home: env.home, cwd: project ? cwd : env.home, sources, env: env.env, browse: true });
+  return { home: env.home, cwd: project ? cwd : env.home, sources, env: env.env, browse: true };
 }
 
-function skillRows(env: ModEnv, cwd?: string | null) {
+function skillRows(env: ModEnv, cwd?: string | null, ttl = 0) {
   const labels = new Map(skillSourcesOf(env.mods).map((s) => [s.id, s.label ?? s.id]));
   const row = (s: Skill, id: string) => ({
     id, kind: 'skill', label: s.name, version: '', description: s.description, enabled: true, bundled: false, installed: s.read, source: s.read ? 'custom' : 'catalog',
@@ -475,7 +481,7 @@ function skillRows(env: ModEnv, cwd?: string | null) {
     ...(s.userOnly ? { userOnly: true } : {}),
     ...(s.shadowedBy ? { note: 'Hidden by your skill of the same name.' } : s.source !== 'home' && s.read ? { note: PROJECT_WORDS } : {}),
   });
-  const all = skillsOf(env, cwd);
+  const all = skillsOf(env, cwd, ttl);
   return {
     // A shadowed skill is listed, under an id of its own so the list keys stay unique; it has no Add or Remove.
     mods: all.filter((s) => s.read).map((s) => row(s, s.shadowedBy ? `skill:${s.name}~${s.source}` : `skill:${s.name}`)),
@@ -586,10 +592,10 @@ function installFound(env: ModEnv, id: string): string | undefined {
   return done ? String((done.body as { error?: unknown }).error) : undefined;
 }
 
-export function listMods(env: ModEnv, cwd?: string | null): Reply {
+export function listMods(env: ModEnv, cwd?: string | null, ttl = 0): Reply {
   // The welcome shows on a first run: the marker was never written (`POST /api/mods/first-run/done` writes it). No provider test here.
-  const firstRun = !there(firstRunFile(env.home));
-  const skills = skillRows(env, cwd);
+  const firstRun = isFirstRun(env);
+  const skills = skillRows(env, cwd, ttl);
   return {
     status: 200,
     body: {

@@ -27,7 +27,10 @@ const BAD_URL = 'Its address must be https (http only for localhost, 127.0.0.1 o
 const NO_ID = 'Its name cannot be used as an id.';
 const PLACEHOLDER = /\$\{[^}]*\}/;
 const KEY_NAME = /KEY|TOKEN|SECRET|PASSWORD/i;
-const SAFE = /^[\w@%+=:,./\\-]+$/;
+/** Words that need no quotes. `sh` eats a bare backslash; `cmd` fills in a bare `%NAME%`. */
+const SAFE = process.platform === 'win32' ? /^[\w@+=:,./\\-]+$/ : /^[\w@%+=:,./-]+$/;
+/** The command itself: `cmd` ends a bare one at `/`, `=` or `,`. */
+const SAFE_COMMAND = process.platform === 'win32' ? /^[\w@+:.\\-]+$/ : SAFE;
 
 /** The same address rule as the `mcp-server` kind: https, or http for this machine only; no user info, no fragment. */
 const okUrl = (s: string) => {
@@ -35,8 +38,14 @@ const okUrl = (s: string) => {
   return !!u && (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))) && !u.username && !u.password && !u.hash;
 };
 
-/** One word of a command line, quoted the way the shell that runs it (`cmd` on Windows, `sh` elsewhere) reads it. */
-const quote = (s: string) => (SAFE.test(s) ? s : process.platform === 'win32' ? `"${s.replaceAll('"', '\\"')}"` : `'${s.replaceAll("'", "'\\''")}'`);
+/**
+ * One word of a command line, quoted the way the shell that runs it (`cmd` on Windows, `sh` elsewhere) reads it. On Windows two readers must agree:
+ * `cmd` (twice for a `.cmd` file like `npx`) and the program's own split. So a quote is `""` (`\"` would end the quotes for `cmd`, and a `&` after it
+ * would start a command), a `%` stands outside the quotes as `^%`, so no variable is filled in, and backslashes before either or at the end are doubled.
+ */
+const quote = (s: string, safe = SAFE) => (safe.test(s) ? s
+  : process.platform === 'win32' ? `"${s.replace(/(\\+)(?=["%]|$)/g, '$1$1').replaceAll('"', '""').replaceAll('%', '"^%"')}"`
+  : `'${s.replaceAll("'", "'\\''")}'`);
 
 /**
  * The servers a file lists under `key` (top level only; `mcpServers` unless the source names another). A `.yaml` or `.yml` file is read as YAML,
@@ -66,7 +75,7 @@ export function readFound(file: string, key = 'mcpServers'): Found[] {
     const headers = isObj(e.headers) ? Object.fromEntries(Object.entries(e.headers).filter((p): p is [string, string] => typeof p[1] === 'string')) : {};
     const transport = type === 'sse' ? 'sse' : type === 'http' || type === 'streamable-http' ? 'http' : undefined;
     return [{
-      name, id, line: url ?? [command!, ...args].map(quote).join(' '), env, ...(refused ? { refused } : {}),
+      name, id, line: url ?? [quote(command!, SAFE_COMMAND), ...args.map((a) => quote(a))].join(' '), env, ...(refused ? { refused } : {}),
       ...(url !== undefined ? { url, ...(transport ? { transport } : {}), ...(Object.keys(headers).length ? { headers } : {}) } : {}),
     }];
   });

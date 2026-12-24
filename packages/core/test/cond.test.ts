@@ -107,6 +107,24 @@ describe('Task 1.3: Condition Language', () => {
     }
   });
 
+  // reviewer approves prints its question in its own mod (cond-review); this holds the llm one.
+  it('an llm question survives a print, whatever is in it', () => {
+    for (const q of ['is C:\\temp empty', 'is \\\\server\\share up', 'does it say "done"', "it's done", 'ends in \\', '\\"', '`a` (b) or c', '全部完成了吗？ "是"']) {
+      const printed = printCond({ t: 'or', a: { t: 'llm', q }, b: { t: 'drift' } });
+      expect(parseCond(printed), printed).toEqual({ cond: { t: 'or', a: { t: 'llm', q }, b: { t: 'drift' } } });
+    }
+  });
+
+  it('a backslash in a question is kept unless it escapes a quote or a backslash', () => {
+    for (const [src, q] of [
+      ['llm says "is C:\\temp empty"', 'is C:\\temp empty'],
+      ['llm says "is C:\\\\temp empty"', 'is C:\\temp empty'],
+      ['llm says "say \\"hi\\""', 'say "hi"'],
+      ["llm says 'say \"hi\"'", 'say "hi"'],
+      ["llm says 'it\\'s done'", "it's done"],
+    ] as const) expect(parseCond(src).cond, src).toEqual({ t: 'llm', q });
+  });
+
   it('points errors to the right column', () => {
     const res1 = parseCond('diff > x lines');
     expect(res1.cond).toBeUndefined();

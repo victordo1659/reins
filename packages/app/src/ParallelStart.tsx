@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { showText } from '../../core/src/display.js';
 import { previewRun, saveWork, startRun } from './api.js';
+import { MONEY_WORDS, moneyFrom } from './money.js';
 import type { RunSpec } from './parallel.js';
 import { COPY, DIRTY, NOT_REPO, specFromLines } from './parallelPlain.js';
 import './parallel-plain.css';
@@ -55,7 +56,7 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
   const [folder, setFolder] = useState(cwd ?? '');
   const [text, setText] = useState('');
   const [install, setInstall] = useState('');
-  const [cap, setCap] = useState('')   // empty: no limit;
+  const [cap, setCap] = useState('');   // empty: no limit
   const [fence, setFence] = useState(true);
   const [check, setCheck] = useState<string>();
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewRun>>>();
@@ -65,8 +66,9 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
   const edited = useRef(false);   // the install box is the user's once they touch it, even when they empty it
   const filledFor = useRef<string | undefined>(undefined);
   const dir = folder.trim();
-  const capUsd = Number(cap);
-  const body = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install.trim() ? { install: install.trim() } : {}), ...(cap.trim() !== '' && Number.isFinite(capUsd) && capUsd > 0 ? { capUsd } : {}), fence });
+  const capUsd = moneyFrom(cap);
+  const capBad = cap.trim() !== '' && !capUsd;
+  const body = specFromLines(text, { ...(check !== undefined ? { check } : {}), ...(install.trim() ? { install: install.trim() } : {}), ...(capUsd ? { capUsd } : {}), fence });
   const n = body.tasks.length;
   const key = JSON.stringify(body);
 
@@ -99,7 +101,7 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
 
   const dirty = preview && 'dirty' in preview ? preview.dirty ?? [] : [];
   const notRepo = !!preview && 'notRepo' in preview;
-  const ready = !!preview && !notRepo && dirty.length === 0 && !problem && (cap.trim() === '' || (Number.isFinite(capUsd) && capUsd > 0)) && !busy;
+  const ready = !!preview && !notRepo && dirty.length === 0 && !problem && !capBad && !busy;
   const save = () => {
     setBusy(true);
     saveWork(dir, dirty).then(() => { setProblem(undefined); setTick((t) => t + 1); }).catch((e) => setProblem((e as Error).message)).finally(() => setBusy(false));
@@ -121,9 +123,10 @@ function PlainForm({ cwd, onStarted, onError, close, other }: { cwd?: string; on
         <input value={install} onChange={(e) => { edited.current = true; setInstall(e.target.value); }} />
       </label>
       <label className="pr-cap">Stop spending at $
-        <input type="number" min="0" step="any" aria-label="Spend limit in USD" value={cap} onChange={(e) => setCap(e.target.value)} />
+        <input type="text" inputMode="decimal" aria-label="Spend limit in USD" value={cap} onChange={(e) => setCap(e.target.value)} />
         for all tasks
       </label>
+      {capBad && <p className="pr-warn" role="alert">{MONEY_WORDS}</p>}
       <label className="pr-fence">
         <input type="checkbox" checked={fence} onChange={(e) => setFence(e.target.checked)} />
         Let tasks work without asking (only file edits in their copy and tests)

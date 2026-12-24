@@ -30,6 +30,7 @@ export const SETTINGS = {
   switchApprovalUsd: { default: 0.5, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
   // W12: the most one chat spends before Reins asks. 0 is no limit. A chat's own `settings` row (an "allow more" answer, --cap) wins.
   chatCapUsd: { default: 0, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 },
+  // How far the model catalog may fill up a provider's list. A model the provider itself lists is never cut (models.ts).
   pickerLimit: { default: 8, valid: (v: unknown) => Number.isInteger(v) && (v as number) > 0 },
   // The fraction of the window at which a reply is preceded by a compression. 1 is off: at 100 % the window is already full.
   autoCompressAt: { default: 0.9, valid: (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 },
@@ -213,6 +214,14 @@ export const SETTINGS = {
 export function readSetting<K extends keyof typeof SETTINGS>(store: Store, key: K): (typeof SETTINGS)[K]['default'] {
   const v = store.getSetting(key);
   return SETTINGS[key].valid(v) ? (v as (typeof SETTINGS)[K]['default']) : SETTINGS[key].default;
+}
+
+/** The words for a value a setting refuses. The bad lines of a list are named, so the person knows which one to mend. */
+export function refusedWords(key: keyof typeof SETTINGS, value: unknown): string {
+  const bad = Array.isArray(value) ? value.filter((line) => typeof line === 'string' && !SETTINGS[key].valid([line])) as string[] : [];
+  if (!bad.length) return `${key} does not take that value.`;
+  const named = bad.slice(0, 3).map((line) => JSON.stringify(line.length > 60 ? `${line.slice(0, 60)}...` : line)).join(', ');
+  return `${key} does not take ${named}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}. Nothing was saved.`;
 }
 
 /**

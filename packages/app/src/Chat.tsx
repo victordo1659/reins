@@ -11,6 +11,7 @@ import { ChangesView } from './ChangesView.js';
 import { Composer, type EditMessage } from './Composer.js';
 import { EditBar, foldsOf } from './replaced.js';
 import { inCut, liveRows } from '../../server/src/live-rows.js';
+import { modelName } from '../../server/src/model-name.js';
 import { knotOf, readFile } from './find.js';
 import { jobsOf } from './JobChanges.js';
 import type { EditorState, Tab } from './editorState.js';
@@ -81,7 +82,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   focused?: boolean;
   /** The parallel runs the app has read; the strip lists the ones this chat started. */
   runs?: ParallelView[];
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: Parameters<typeof Composer>[0]['takeRefill']; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
@@ -127,7 +128,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   const usage = useMemo(() => usageOf(sess.rows), [sess.rows, sess.lastSeq]);
   const models = providers.find((p) => p.id === sess.engine)?.models ?? [];
   const shown = shownModel(sess, usage, providers) ?? '';
-  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? shown} (this chat)` };
+  const sessionModel = { id: shown, label: `${models.find((m) => m.id === shown)?.label ?? modelName(shown, models)} (this chat)` };
   const efforts = providers.find((p) => p.id === sess.engine)?.efforts ?? [];
   const level = shownEffort(sess, providers) ?? '';
   const picked = pickedWords(models.find((m) => m.id === shown), usage && !usage.unknown ? usage.used : undefined);

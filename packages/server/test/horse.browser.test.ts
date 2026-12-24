@@ -71,21 +71,29 @@ describe.skipIf(skip)('the horse (W33 V1)', () => {
     const bodyStyle = (loc: ReturnType<Page['locator']>) => loc.evaluate((el: any) => { const s = el.ownerDocument.defaultView.getComputedStyle(el); return { transform: s.transform, animation: s.animationName }; });
 
     let log = await open(running);
-    await log.locator('.sx-working svg.horse.gallop').waitFor();
+    await log.locator('.sx-working .horse.gallop').waitFor();
     expect(await log.locator('.sx-working').innerText()).not.toContain('⌁');
-    expect(await names(log.locator('.sx-working .horse .body'))).toContain('g-body');
+    expect(await names(log.locator('.sx-working .horse .strip'))).toEqual(['h-strip']);
+    expect(await names(log.locator('.sx-working .horse .body').first())).toContain('g-body');
+    // the strip is the one thing that runs: a part that moves by itself paints the page on every frame of the screen
+    const runs = await log.locator('.sx-working .horse').evaluate((el: any) => el.getAnimations({ subtree: true }).filter((a: any) => a.playState === 'running').map((a: any) => a.animationName));
+    expect(runs).toEqual(['h-strip']);
+    // and its poses differ, or the horse would stand still
+    const poses = await log.locator('.sx-working .horse .body').evaluateAll((els: any[]) => els.map((el) => el.ownerDocument.defaultView.getComputedStyle(el).transform));
+    expect(poses).toHaveLength(12);
+    expect(new Set(poses).size).toBeGreaterThan(6);
 
     log = await open(thinking);
-    await log.locator('.row.think svg.horse.think').waitFor();
+    await log.locator('.row.think .horse.think').waitFor();
     expect(await log.locator('.sx-working').count()).toBe(0);
 
     // W57 T3: an open question has its card and no line of its own, so no horse
     log = await open(asking);
     await log.getByRole('region', { name: 'tool question' }).waitFor();
-    expect(await log.locator('svg.horse').count()).toBe(0);
+    expect(await log.locator('.horse').count()).toBe(0);
 
     log = await open(running);
-    const body = log.locator('svg.horse.gallop .body');
+    const body = log.locator('.horse.gallop .strip');
     await body.waitFor();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect((await bodyStyle(body)).animation).toBe('none');

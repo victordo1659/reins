@@ -5,13 +5,18 @@ interface Card { id: string; kind: string; label: string; description?: string; 
 
 const lineOf = (m: Card) => [m.id, m.kind, m.label, m.installed ? 'installed' : 'available', m.status?.text ?? '', m.requires?.length ? `needs ${m.requires.join(',')}` : '', m.description ?? ''].filter(Boolean).join('  ');
 
-/** The words after `<id>` (and the event) with each `--name value` in `named` taken out: a command's own `--x` words stay in the command line. */
-function split(words: string[], named: string[]) {
+/**
+ * The words after `<id>` (and the event) with each `--name value` in `named` taken out: a command's own `--x` words stay in the command line.
+ * `--name=value` is ours only before the command line starts (`lead`: how many words come before it).
+ */
+function split(words: string[], named: string[], lead: number) {
   const rest: string[] = [];
   const got: Record<string, string[]> = {};
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
+    const eq = w.indexOf('=');
     if (named.includes(w)) (got[w] ??= []).push(words[++i] ?? '');
+    else if (rest.length <= lead && eq > 0 && named.includes(w.slice(0, eq))) (got[w.slice(0, eq)] ??= []).push(w.slice(eq + 1));
     else rest.push(w);
   }
   return { rest, got };
@@ -29,12 +34,13 @@ export const command: CliCommand = {
     '  reins mods add-hook <id> <event> [--match <regex>] <command line>   (a hook; events: PreToolUse, PostToolUse, UserPromptSubmit, Stop, SessionStart)',
   ],
   order: 60,
+  raw: ['add-mcp', 'add-hook'],
   async run(c) {
     const [word, ...rest] = c.pos;
     if (word === 'add-mcp' || word === 'add-hook') {
       // c.pos and c.flags would eat a `--x` that belongs to the command line, so read the words from argv
       const mcp = word === 'add-mcp';
-      const { rest: w, got } = split(c.argv.slice(c.argv.indexOf(word) + 1), mcp ? ['--key-from'] : ['--match']);
+      const { rest: w, got } = split(c.argv.slice(c.argv.indexOf(word) + 1), mcp ? ['--key-from'] : ['--match'], mcp ? 1 : 2);
       const [id, event] = mcp ? [w[0], undefined] : [w[0], w[1]];
       const command = w.slice(mcp ? 1 : 2).join(' ');
       if (!id || !command || (!mcp && !event)) return c.usage();

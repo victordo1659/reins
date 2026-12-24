@@ -18,7 +18,7 @@ export interface Scanner {
   skipWs(): void;
   /** A diagnostic at `i` (default: the cursor), with the caller's line and column offset. */
   error(msg: string, i?: number): { diag: Diagnostic };
-  /** A '…' or "…" string at the cursor. */
+  /** A '…' or "…" string at the cursor. `\"`, `\'` and `\\` are the character itself; any other backslash stays. An atom prints one with its `"` and `\` escaped. */
   quoted(): { val?: string; diag?: Diagnostic };
 }
 
@@ -261,7 +261,7 @@ export function parseCond(src: string, basePos: Pos = { line: 1, col: 1 }): Pars
     idx++;
     let val = '';
     while (idx < len && src[idx] !== quote) {
-      if (src[idx] === '\\' && idx + 1 < len) {
+      if (src[idx] === '\\' && idx + 1 < len && /["'\\]/.test(src[idx + 1]!)) {
         idx++;
         val += src[idx];
       } else {

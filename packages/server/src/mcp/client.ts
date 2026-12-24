@@ -102,7 +102,8 @@ export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words>
     let cursor: string | undefined;
     do {
       const page = await rpc('tools/list', cursor ? { cursor } : {}, signal);
-      tools.push(...((page?.tools ?? []) as Tool[]));
+      // A broken entry (null, no name) is left out: it must not take the good tools with it.
+      if (Array.isArray(page?.tools)) for (const t of page.tools) if (typeof t?.name === 'string') tools.push(t as Tool);
       cursor = typeof page?.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
     } while (cursor);
     return {

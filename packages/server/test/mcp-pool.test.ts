@@ -47,6 +47,18 @@ const pool = () => {
 };
 const node = (...args: string[]) => `"${process.execPath}" ${args.map((a) => `"${a}"`).join(' ')}`;
 const fake = (flags: string[] = [], over: Partial<McpServer> = {}): McpServer => ({ id: 'fake', label: 'Fake', command: node(FAKE, ...flags), ...over });
+/** A server of its own with exactly this tool list; `onCall` is the code a call runs. */
+const small = (tools: unknown[], onCall = ''): McpServer => {
+  const f = path.join(dir, 'small.mjs');
+  fs.writeFileSync(f, `import { spawn } from 'node:child_process'; import fs from 'node:fs'; import readline from 'node:readline';
+const out = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l);
+  if (m.method === 'initialize') out(m.id, { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'x', version: '1' } });
+  if (m.method === 'tools/list') out(m.id, { tools: ${JSON.stringify(tools)} });
+  if (m.method === 'tools/call') { ${onCall} }
+}).on('close', () => process.exit(0));`);
+  return { id: 'fake', label: 'Fake', command: node(f) };
+};
 const live = () => new AbortController().signal;
 /** Waits for one server alone (the test servers are mostly "fake"), as the loader does. */
 const ready = (p: ReturnType<typeof createMcpPool>, cwd: string, signal: AbortSignal, id = 'fake') => p.one(cwd, id, signal);
@@ -92,6 +104,34 @@ describe('the MCP pool', () => {
     await ready(odd, folder, live(), 'bad.id');
     expect(odd.status('bad.id').notOffered).toContainEqual({ tool: 'echo', why: 'name has characters a model cannot take' });
   });
+
+  it('2b a broken entry in the tool list (null, no name) is left out; the good tools stay', async () => {
+    const p = pool();
+    await p.sync([small([{ name: 'good', inputSchema: { type: 'object' } }, null, { inputSchema: { type: 'object' } }, 'x', { name: 7 }, { name: 'also', inputSchema: { type: 'object' } }])]);
+    const r = await ready(p, folder, live());
+    expect(r.notes).toEqual([]);
+    expect(names(r)).toEqual(['mcp__fake__good', 'mcp__fake__also']);
+    expect(p.status('fake')).toMatchObject({ state: 'running', tools: 2 });
+  });
+
+  it('2c a server that dies in a call and leaves a child with its pipes open ends the call, and a stop does not wait for that child', async () => {
+    const p = pool();
+    const pidFile = path.join(dir, 'pid.txt');
+    // The child holds the server's stdout and stderr, as a browser or a daemon started with inherited pipes does.
+    await p.sync([small([{ name: 'die', inputSchema: { type: 'object' } }], `const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: ${JSON.stringify(os.tmpdir())}, stdio: ['ignore', 'inherit', 'inherit'], detached: true, windowsHide: true });
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));
+      process.stderr.write('gone\\n', () => process.exit(3));`)]);
+    await ready(p, folder, live());
+    try {
+      const late = <T>(x: Promise<T>) => Promise.race([x.catch((e: Error) => e.message), new Promise<string>((ok) => { setTimeout(() => ok('STUCK'), 10_000); })]);
+      expect(await late(p.call(folder, 'mcp__fake__die', {}, live()))).toContain('MCP server Fake');
+      expect(await late(p.stopAll())).toBeUndefined();
+    } finally {
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      if (alive(pid)) process.kill(pid);
+      await until(() => !alive(pid), 15_000); // it holds the test's folder until it is gone
+    }
+  }, 60_000);
 
   it('3 a clean stop: the server exits within 3 s of stdin end; stopAll resolves only after the exit', async () => {
     const p = pool();

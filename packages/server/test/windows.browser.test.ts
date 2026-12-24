@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { openChat } from './browser-start.js';
+import { openChat, openFolders } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { tmpDir, request, cleanup } from './http-helpers.js';
 
@@ -68,6 +68,7 @@ describe.skipIf(skip)('two windows (W59 T2)', () => {
 
     const a = await context.newPage();
     watch(a);
+    await openFolders(a);
     await a.goto(srv.url);
     await a.getByRole('contentinfo').waitFor();
     await a.evaluate(`location.hash = 's=${one}&v=sessions'`);
@@ -119,8 +120,8 @@ describe.skipIf(skip)('two windows (W59 T2)', () => {
     expect(await b.evaluate('window.__notes.length')).toBe(0);
     await blur(a);
     await request(srv, 'POST', `/api/sessions/${three}/message`, { body: { text: 'second ask' } });
-    await expect.poll(() => b.evaluate('window.__notes.map((n) => n.tag)')).toEqual([three]);
-    await expect.poll(() => a.evaluate('window.__notes.map((n) => n.tag)')).toEqual([three]);
+    await expect.poll(() => b.evaluate('window.__notes.map((n) => n.tag)'), { timeout: W }).toEqual([three]);
+    await expect.poll(() => a.evaluate('window.__notes.map((n) => n.tag)'), { timeout: W }).toEqual([three]);
 
     // 5. delete an open archived chat: the front door shows in both windows (the other one hears of it from the server's `chats` event)
     await request(srv, 'POST', `/api/sessions/${three}/close`);

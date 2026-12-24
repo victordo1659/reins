@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
+import type { Host } from '../src/cli-host.js';
+import { jobsOf } from '../src/cli/history.js';
 import { until } from './helpers.js';
 import { ask, cleanupAll, fakeHome, write } from './cli-fake.js';
 
@@ -81,6 +83,66 @@ describe('reins history and reins undo', () => {
     await h.done;
     expect(h.said.out.match(/\[undone\]/g)).toHaveLength(2);
   }, T);
+
+  it('undoing an older job undoes the later job of another chat too: it says so, and the next undo does not bring the older one back', async () => {
+    const f = await fakeHome([MAKE_A, MAKE_B]);
+    const home = f.home;
+    expect(await reins(['make a'], { home, cwd: f.cwd }).done).toBe(0);
+    expect(await reins(['make b'], { home, cwd: f.cwd }).done).toBe(0);
+    const h = reins(['history'], { home, cwd: f.cwd });
+    await h.done;
+    const [b, a] = ids(h.said.out);
+    const first = reins(['undo', a!, '--yes'], { home, cwd: f.cwd });
+    expect(await first.done).toBe(0);
+    expect([has(f.cwd, 'a.txt'), has(f.cwd, 'b.txt')]).toEqual([false, false]);
+    const second = reins(['undo', '--yes'], { home, cwd: f.cwd });
+    const code = await second.done;
+    expect([has(f.cwd, 'a.txt'), has(f.cwd, 'b.txt')]).toEqual([false, false]);
+    expect(code).toBe(1);
+    expect(first.said.out).toContain('This also undoes 1 later job:');
+    expect(first.said.out).toContain(`${b}  make b`);
+    expect(second.said.err).toContain('Every job in this folder is already undone.');
+    const named = reins(['undo', b!, '--yes'], { home, cwd: f.cwd });
+    expect(await named.done).toBe(1);
+    expect(named.said.err).toContain(`Job ${b} is already undone.`);
+    expect([has(f.cwd, 'a.txt'), has(f.cwd, 'b.txt')]).toEqual([false, false]);
+    const after = reins(['history'], { home, cwd: f.cwd });
+    await after.done;
+    expect(after.said.out.match(/\[undone\]/g)).toHaveLength(2);
+  }, T);
+
+  it('a job the person already took back by hand: --yes does not go on to an older job, it names it', async () => {
+    const f = await fakeHome([MAKE_A, MAKE_B]);
+    const home = f.home;
+    expect(await reins(['make a'], { home, cwd: f.cwd }).done).toBe(0);
+    expect(await reins(['make b'], { home, cwd: f.cwd }).done).toBe(0);
+    fs.rmSync(path.join(f.cwd, 'b.txt'));
+    const u = reins(['undo', '--yes'], { home, cwd: f.cwd });
+    expect(await u.done).toBe(1);
+    expect(u.said.out).toContain('make b: nothing to put back');
+    expect(has(f.cwd, 'a.txt')).toBe(true);
+    const older = /reins undo (\S+) --yes/.exec(u.said.err)?.[1];
+    expect(older).toBeDefined();
+    expect(await reins(['undo', older!, '--yes'], { home, cwd: f.cwd }).done).toBe(0);
+    expect(has(f.cwd, 'a.txt')).toBe(false);
+  }, T);
+
+  it('jobsOf: a restore undone in the app puts its jobs back in the files; a job made after a restore stands', async () => {
+    const cwd = path.resolve('no-such-project');
+    const point = (id: string, at: number) => ({ type: 'point', data: { id, at, ms: 1, ended: at + 5, before: 'x', files: [{ path: id, add: 1, del: 0, was: 'added' }] } });
+    const back = (id: string, at: number) => ({ type: 'point_choice', data: { id, to: 'restored', at, undo: 'y', undoAt: at } });
+    const live = async (one: unknown[], two: unknown[]) => {
+      const logs: Record<string, unknown[]> = { one, two };
+      const host = { call: async (_m: string, p: string) => ({ status: 200, json: p === '/api/state' ? { sessions: Object.keys(logs).map((id) => ({ id, cwd, title: id })) } : { rows: logs[p.split('/')[3]!] } }) } as unknown as Host;
+      return (await jobsOf(host, cwd)).filter((j) => !j.undone).map((j) => j.id);
+    };
+    expect(await live([point('a', 10)], [point('b', 20)])).toEqual(['b', 'a']);
+    expect(await live([point('a', 10), back('a', 30)], [point('b', 20)])).toEqual([]);
+    expect(await live([point('a', 10), back('a', 30), back('a', 40)], [point('b', 20)])).toEqual(['b', 'a']);
+    expect(await live([point('a', 10), back('a', 30)], [point('b', 20), point('c', 50)])).toEqual(['c']);
+    // Restore on b's card in the app, after a's restore took both: the files of a are back, those of b are not
+    expect(await live([point('a', 10), back('a', 30)], [point('b', 20), back('b', 40)])).toEqual(['a']);
+  });
 
   it('a file that changes between the look and the answer gets the clobber words and nothing is put back', async () => {
     const { f, home } = await oneJob();

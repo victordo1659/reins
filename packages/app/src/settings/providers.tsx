@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, get, put } from '../api.js';
+import { ApiError, changeSetting, get, put } from '../api.js';
 import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
 import { FormView, Row } from '../Providers.js';
@@ -47,14 +47,21 @@ function FallbackSettings() {
   const [saved, mark] = useSaved();
   const load = () => get<Values>('/api/restore/settings').then(setValues, (e) => setProblem(sayErr(e)));
   useEffect(() => { void load(); void get<{ providers?: Provider[] }>('/api/state').then((r) => setProviders(r.providers ?? []), () => undefined); }, []);
-  const save = async (key: string, value: unknown) => {
-    try { await put('/api/restore/settings', { key, value }); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
+  const run = async (what: () => Promise<unknown>) => {
+    try { await what(); setProblem(''); mark(); } catch (e) { setProblem(sayErr(e)); }
     await load();
   };
+  const save = (key: string, value: unknown) => run(() => put('/api/restore/settings', { key, value }));
+  /** Change the fallback list as it is stored now, not as this window last read it. */
+  const change = (to: (now: string[]) => string[]) => void run(() => changeSetting<string[]>('fallback.models', (now) => to(now ?? [])));
   const options = fallbackOptions(providers);
   const list = Array.isArray(values?.['fallback.models']) ? values!['fallback.models'] as string[] : [];
   const label = (v: string) => options.find((o) => o.value === v)?.label ?? v;
-  const move = (i: number) => { const n = [...list]; [n[i - 1], n[i]] = [n[i]!, n[i - 1]!]; void save('fallback.models', n); };
+  const moveUp = (v: string) => change((now) => {
+    const i = now.indexOf(v), n = [...now];
+    if (i > 0) [n[i - 1], n[i]] = [n[i]!, n[i - 1]!];
+    return n;
+  });
   const judge = typeof values?.['goal.judgeModel'] === 'string' ? values['goal.judgeModel'] : '';
   const number = (key: string, name: string) => (
     <label className="ffield">{name}
@@ -78,13 +85,13 @@ function FallbackSettings() {
       <ol aria-label="Fallback models">
         {list.map((v, i) => (
           <li key={v}>{label(v)}
-            <button aria-label={`Move ${v} up`} disabled={i === 0} onClick={() => move(i)}>Up</button>
-            <button aria-label={`Remove ${v}`} onClick={() => void save('fallback.models', list.filter((x) => x !== v))}>Remove</button>
+            <button aria-label={`Move ${v} up`} disabled={i === 0} onClick={() => moveUp(v)}>Up</button>
+            <button aria-label={`Remove ${v}`} onClick={() => change((now) => now.filter((x) => x !== v))}>Remove</button>
           </li>
         ))}
       </ol>
       <Dropdown label="Add a fallback model" placeholder="Add a fallback model" value="" options={options.filter((o) => !list.includes(o.value))}
-        onChange={(v) => void save('fallback.models', [...list, v])} />
+        onChange={(v) => change((now) => (now.includes(v) ? now : [...now, v]))} />
       <Dropdown label="Goal judge model" value={judge as string} options={[{ value: '', label: 'Automatic (the judge role, else the small model)' }, ...(judge && !options.some((o) => o.value === judge) ? [{ value: judge as string, label: judge as string }] : []), ...options]}
         onChange={(v) => void save('goal.judgeModel', v)} />
       {number('goal.stall', 'Checks with no change before a pause')}

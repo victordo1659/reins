@@ -11,6 +11,7 @@ import {
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
+import { STOP_WAIT_MS } from './background.js';
 import { spentOf } from './parallel.js';
 import { pathOf, put as putMedia } from './media.js';
 import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
@@ -519,7 +520,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
     const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
-    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
+    log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined && !q.human) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
@@ -602,7 +603,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
-      onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
+      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(r.human ? io : toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { keepConversation(); if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
         // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark (hardIn looks ids up in the list taken at open, no file read); a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
@@ -791,10 +792,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A live background item does not skip the judge: a job that never ends (a runaway loop) would keep the goal run open with no check. The wake of
     // a job that does end starts its own turn, which is judged too; the rounds and the stall rule bound the checks.
     const rounds = readSetting(store, 'goal.rounds');
-    if (rounds > 0 && goalRound >= rounds) return undefined;
+    const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
+    if (rounds > 0 && goalRound >= rounds) {
+      goalEnded = true;   // said once: a wake after this ends quietly, a message of the user starts the rounds anew
+      return pause(`it used its ${rounds} ${rounds === 1 ? 'round' : 'rounds'}. Send a message to go on.`);
+    }
     const pack = goalPack();
     if (!pack) return undefined;
-    const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
     const calls = goalCalls;
     goalCalls = [];
     const fresh = store.readLog(id, goalSeq);
@@ -1061,9 +1065,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();
-        const chat = chatRoom();
-        const room = own === undefined ? chat : chat === undefined ? own : Math.min(own, chat);
-        return room === undefined ? undefined : room - debit;
+        const chat = chatRoom();   // already less the debit
+        return own === undefined ? chat : chat === undefined ? own - debit : Math.min(own - debit, chat);
       },
     });
     live = s;
@@ -1088,6 +1091,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
   const bgFiles = new Map<string, Array<[glob: string, name: string]>>();
+  const bgWork = new Set<Promise<void>>();
   /** Closing the chat stops its background items, shell and helpers (a Stop of the chat does not). A `close` stop gives no wake. */
   const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of bg?.list() ?? []) if (b.state === 'running') bg!.stop(b.id, 'close'); };
   const outDirOf = () => path.join(dir, 'conversations', `${lent.sessionId}.out`);
@@ -1120,7 +1124,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const spent = cap - left;
       const a = await ask({
         id: questionId(), kind: 'usd', prompt: 'allow $<amount> more / stop',
-        detail: `This chat has spent $${spent.toFixed(2)} of its $${cap.toFixed(2)} limit, so Reins paused before the next AI call.`,
+        detail: `This chat has spent $${(spent - bgHeld()).toFixed(2)} of its $${cap.toFixed(2)} limit${bgHeld() > 0 ? ` and keeps $${bgHeld().toFixed(2)} for its background helpers` : ''}, so Reins paused before the next AI call.`,
       });
       const ans = a === null ? undefined : parseAnswer('usd', a);   // no answer is a stop
       if (ans?.t === 'allowUsd') {
@@ -1140,15 +1144,21 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** Held by the chat limit: not a parallel task (its run's cap), and not a run that carries its own USD budget (the user wrote that one). */
   const chatHeld = () => !deps.parallel?.fenced(id) && (run === undefined || ownUsd === undefined);
+  /** The money given to each background helper set. It counts while the set's item runs; the end of the item, however it comes, gives it back and books the real cost. */
+  const bgMoney = new Map<string, number>();
+  const bgHeld = () => (bgMoney.size ? deps.background!.forChat(id).list().reduce((n, b) => n + (b.state === 'running' ? bgMoney.get(b.id) ?? 0 : 0), 0) : 0);
+  /** What the chat limit has left: less what is spent, what this turn's helpers spent (not in the log yet), and what running background helpers may still spend. */
   // ponytail: reads the whole log per call; keep a running sum if long chats make it slow.
   const chatLeft = (): number | undefined => {
     const cap = chatHeld() ? chatCap() : 0;
-    return cap > 0 ? cap - spentOf(store.readLog(id)).usd : undefined;
+    return cap > 0 ? cap - spentOf(store.readLog(id)).usd - debit - bgHeld() : undefined;
   };
+  const spendUnknown = () => helpersUnknown || spentOf(store.readLog(id)).unknown;
   /** What Reins' own loop gets between model calls: only with a known spend and a priced model, else the loop would refuse by its own rules (no price, spend unknown). */
   const chatRoom = (): number | undefined => {
     const left = chatLeft();
-    if (left === undefined || spentOf(store.readLog(id)).unknown) return undefined;
+    const spent = spentOf(store.readLog(id));
+    if (left === undefined || (spent.unknown && !spent.onlyCrash)) return undefined;
     const cur = store.getSession(id)!;
     return deps.priced?.(cur.engine, cur.model ?? undefined) === true ? left : undefined;
   };
@@ -1307,7 +1317,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     const err = res.events?.find((e) => e.type === 'error');
     if (err && err.type === 'error') markDead(err.message);
-    else if (!store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: s.sessionId });
+    // An engine that wrote nothing and said nothing (a stop before the first reply) has no conversation to reopen: its id would make every later open fail.
+    else if ((s.holdsSpend?.() !== false || res.text) && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: s.sessionId });
     if (pendingSwitch) {
       if (res.isError) undoSwitch(res.text || err?.message || 'the reply was an error');
       else if (!err) pendingSwitch = undefined;
@@ -1383,6 +1394,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     mark('engine open');
     if (!s) { notSent = true; return { text: '', events: [] }; } // a Stop landed while the engine opened
     let pre: TurnResult | undefined;
+    let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     let engines = opened; // the engine the compaction ran on
     if (s.compact) {
       const rows = store.readLog(id);
@@ -1395,11 +1407,22 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           log('note', { text: `The context is still at or over ${pct}% of the window after compressing, so Reins does not compress again before this reply.` }, runId);
         } else {
           log('note', { text: `The context, ${used.toLocaleString('en-US')} tokens, is at or over ${pct}% of the ${w.toLocaleString('en-US')}-token window: compressing before the next reply.` }, runId);
-          pre = await call(compactCall, true);
+          try { pre = await call(compactCall, true); } catch (e) {
+            // A limit met while compressing: the message goes to the next fallback model with the chat as it is; that model's own overflow compresses it if it must.
+            const why = fallbackWhy(e);
+            const list = why ? readSetting(store, 'fallback.models') : [];
+            if (!why || !list.length || !moveOn(mainLine(), why, (e as { resetMs?: number }).resetMs ?? resetMsOf(e), list)) throw e;
+            const paid = (e as { paid?: Paid } | null)?.paid;
+            if (paid && run) spent = paid;
+            else if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+            if (paid?.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
+          }
           engines = opened;
           // A Stop during the compaction interrupted it: do not send the reply. A now card still gets its turn.
           if (stopping || intent?.kind === 'stop' || run?.stopHeld) {
-            return handOver(s, pre, { text: '', events: [] });
+            if (pre) return handOver(s, pre, { text: '', events: [] });
+            notSent = true;
+            return { text: '', events: [] };
           }
         }
       } else if (at < 1 && w === undefined) {
@@ -1462,7 +1485,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
-    let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     const tried: string[] = [];
     let first: unknown;
     mark('prep');
@@ -1490,6 +1512,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
             if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
           }
           pre = undefined;
+          debit = helpersCost;   // what this turn's helpers spent is not in the log yet
           if ((e as { partial?: boolean }).partial) sent = CONTINUE;
           tryOnce = false;
           continue;
@@ -2038,7 +2061,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
   function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string, skills: string[] = [], replaces?: number): Ack {
     reinsWrote = by === 'reins';
-    if (!by) goalEnded = false;   // the user says go on: the goal is judged again
+    if (!by) { goalEnded = false; goalRound = 0; goalPrints = []; goalFails = 0; }   // the user says go on: the goal is judged again, with its rounds and its stall count anew
     const row = {
       role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}),
       ...(skills.length ? { skills } : {}),
@@ -2226,7 +2249,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input, { sessionId: id }); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
-    if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
+    // A rule's ask (`human`) always opens the card; its yes is recorded below like any other, or the call would be refused after it.
+    if (req.human || (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn())) {
       const cost = costWords(agent, req.input);
       const shown = reg?.preview ? await previewOf(reg, input) : undefined;
       const extra = cost + (shown?.text ? ` ${redactText(shown.text)}` : '');
@@ -2252,7 +2276,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) throw new Error(SPEND_UNKNOWN_WORDS);
+      if (spendUnknown()) throw new Error(SPEND_UNKNOWN_WORDS);
       if (left !== undefined && left <= USD_EPSILON) throw new Error(moneyWords(Math.max(left, 0), cap));
     }
     const parallelCap = deps.parallel?.capWords(id);
@@ -2480,8 +2504,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           if (!allowed(name)) return no(name);
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
           if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
-          if (deps.memory?.writes(name)) stored++;
-          return callBackend(name, args, 'review');
+          const said = await callBackend(name, args, 'review');
+          if (deps.memory?.writes(name) && deps.memory.storedId?.(said)) stored++;   // only what memory took
+          return said;
         },
       }, callsOf(() => 'review', false));
       if (ac.signal.aborted) return;
@@ -2499,7 +2524,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (child) log('turn_ended', { text: '', by: 'review', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
     // One failure note per chat: a chat at its limit would otherwise repeat it every review.
     if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
-    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
+    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown; by?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' && d.by === 'review' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
     const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
     if (!parts.length && (nothing || canSave)) return;   // W50: "nothing to save" is no note
@@ -2836,7 +2861,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         fs.mkdirSync(path.dirname(backup), { recursive: true });
         fs.writeFileSync(backup, before);
         row.backup = backup;
-      } catch { /* the save is done; the row then has no undo */ }
+      } catch { delete row.sha; /* the save is done; the row then has no undo (a sha with no backup would let undo remove the file) */ }
     }
     const learn = newId();
     const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);
@@ -2922,7 +2947,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (spendUnknown()) return SPEND_UNKNOWN_WORDS;
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;   // before the checks: their words repeat a name
@@ -2960,7 +2985,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (spendUnknown()) return SPEND_UNKNOWN_WORDS;
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;
@@ -2972,8 +2997,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const held = [...bgFiles.values()].flat().find(([g]) => filesOverlap(mine, [g]));
       if (held) return `Not started: ${t.files.join(', ')} belong to background helper ${held[1]} until it ends.`;
     }
-    const share = left === undefined ? undefined : left / tasks.length;
     const background = a.background === true;
+    // The chat goes on while a background set runs, so it keeps one equal share for itself.
+    const share = left === undefined ? undefined : left / (tasks.length + (background ? 1 : 0));
     if (background && !deps.background) return 'Not started: background work is not available here. Call again without background, or do the job in this chat.';
     const first = helperSeq;
     helperSeq += tasks.length;
@@ -3056,11 +3082,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       for (const k of [...kids]) void k.session.close().catch(() => {});
       for (const s of steps) closeQuestions('the helpers were stopped', 'tool', s);
     } } });
+    if (share !== undefined) bgMoney.set(item.id, share * tasks.length);
     bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms).map((g): [string, string] => [g, redactText(t.name)])));
     for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
     bgChat.note(item.id, `${tasks.length} helper${tasks.length === 1 ? '' : 's'} started.`);
     let unsaved: string | undefined;   // W58: the wake reads the answers from this file
-    void Promise.all(tasks.map(one)).then((results) => {
+    const work = Promise.all(tasks.map(one)).then((results) => {
       try { fs.appendFileSync(item.log, handback(results)); } catch (e) { unsaved = `the answers could not be saved: ${redactText(msg(e))}`; }
     }).finally(() => {
       bgFiles.delete(item.id);
@@ -3069,7 +3096,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const last = unsaved ?? failed[0]!;
       if (why) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, last), { last }) as unknown as Record<string, unknown>);
       deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : why ? { why, failed: true } : {}) });
-    });
+      bgMoney.delete(item.id);
+    }).catch(() => {}).finally(() => { bgWork.delete(work); });
+    bgWork.add(work);
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }
 
@@ -3220,6 +3249,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
+  /** The background helper sets after a stop, until each has booked its cost: the store closes after a server stop. A stuck one ends by itself after STOP_WAIT_MS, cost not known. */
+  async function bgEnded() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.allSettled([...bgWork]), new Promise<void>((res) => { timer = setTimeout(res, STOP_WAIT_MS + 500); })]);
+    clearTimeout(timer);
+  }
+
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     if (busy) stopping = true;   // at once: a turn or run that ends during the awaits below must already see the session closing
@@ -3246,6 +3282,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
+    await bgEnded();
     if (status === 'closed') return;
     closed = true;
     log('closed', {});
@@ -3288,6 +3325,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
+    await bgEnded();
   }
 
   return {

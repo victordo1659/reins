@@ -34,6 +34,9 @@ describe('diffLines', () => {
   it('a hidden character is shown, a tab is kept', () => {
     expect(diffLines('@@ -1 +1 @@\n+a\u001bb\tc\n')[1]!.text).toBe('+a<U+001B>b\tc');
   });
+  it('a Windows line end is not shown, a carriage return inside a line is', () => {
+    expect(diffLines('@@ -1,2 +1,2 @@\r\n keep\r\n-old\r\n+new\rer\r\n').map((l) => l.text)).toEqual(['@@ -1,2 +1,2 @@', ' keep', '-old', '+new<U+000D>er']);
+  });
 });
 
 describe('branchJobs', () => {

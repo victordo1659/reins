@@ -85,6 +85,40 @@ export function runningLock(file: string, alive: (pid: number) => boolean = pidA
   }
 }
 
+/** Whether the server that wrote this lock answers. Its pid alone does not say so: it may be another program's by now. */
+export async function answers(held: LockInfo, ms = 3000): Promise<boolean> {
+  try {
+    return (await fetch(`http://127.0.0.1:${held.port}/api/state`, { headers: { authorization: `Bearer ${held.token}` }, signal: AbortSignal.timeout(ms) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A corrected clock moves `bootTime`, so a running server's lock looks like one from another boot, and a second server would
+ * start on the same data. A lock that only its boot time makes stale is asked: when its server answers, the time is put right.
+ */
+export async function healLock(file: string, alive: (pid: number) => boolean = pidAlive): Promise<void> {
+  let raw: string;
+  let held: LockInfo;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+    held = JSON.parse(raw) as LockInfo;
+  } catch {
+    return; // no lock, or a corrupt one, which takeLock replaces
+  }
+  if (typeof held?.pid !== 'number' || live(held, alive) || !alive(held.pid) || !(await answers(held))) return;
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ ...held, boot: bootTime() }), { mode: 0o600 });
+    if (fs.readFileSync(file, 'utf8') === raw) fs.renameSync(tmp, file); // still the lock we asked about
+  } catch {
+    // released meanwhile
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 export function releaseLock(file: string, pid: number): void {
   try {
     if ((JSON.parse(fs.readFileSync(file, 'utf8')) as LockInfo).pid === pid) fs.rmSync(file, { force: true });

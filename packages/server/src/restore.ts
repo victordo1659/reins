@@ -181,7 +181,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const treeId = tree.out.toString('utf8').trim();
     // ponytail: past HAD_BYTES of ignored paths the list is left out and put-back falls back to birth times alone.
     const had = ign.code === 0 && !ign.cut ? ign.out.toString('utf8').split('\0').filter(Boolean) : [];
-    const commit = await g(['commit-tree', treeId, '-m', 'reins', ...(had.length ? ['-m', had.join('\n')] : [])]);
+    // On stdin: the list can be longer than a Windows command line.
+    const commit = await g(['commit-tree', treeId, '-F', '-'], { stdin: Buffer.from(`reins\n${had.length ? `\n${had.join('\n')}\n` : ''}`) });
     if (commit.code !== 0) return { why: FAILED };
     const commitId = commit.out.toString('utf8').trim();
     const ref = await g(['update-ref', `refs/reins/${name}`, commitId]);

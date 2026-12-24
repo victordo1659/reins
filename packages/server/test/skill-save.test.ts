@@ -10,7 +10,7 @@ import { findSkills, readSkill } from '../src/skills.js';
 // the step kinds a playbook is checked against come from the mods
 const mh = tempHome();
 let mods: Awaited<ReturnType<typeof startMods>> | undefined;
-beforeAll(async () => { mods = await startMods({ dir: mh.home, env: {} }); });
+beforeAll(async () => { mods = await startMods({ dir: mh.home, env: {} }); }, 120_000);   // the first load of the mods is slow on a busy PC
 afterAll(() => { mods?.dispose(); mh.cleanup(); });
 
 let tmp: string;

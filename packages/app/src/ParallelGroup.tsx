@@ -3,6 +3,7 @@ import { showText } from '../../core/src/display.js';
 import type { ParallelTiming } from '../../server/src/timings.js';
 import { get } from './api.js';
 import { clock } from './liveLog.js';
+import { MONEY_WORDS, moneyFrom } from './money.js';
 import { PHASE_BADGE, canRerun, countWords, rerunTask, groupControls, mergeWords, parallelGroups, waveLines, type ParallelView } from './parallel.js';
 import type { Sess, State } from './state.js';
 import { brief } from './unknown.js';
@@ -40,6 +41,25 @@ function RerunButton({ runId, name }: { runId: string; name: string }) {
   );
 }
 
+/** An empty box is no cap; an amount that cannot be read changes nothing and says so. */
+function CapBox({ cap, onCap }: { cap?: number; onCap: (usd: number | null) => void }) {
+  const [bad, setBad] = useState(false);
+  return (
+    <>
+      <label>Cap USD
+        <input type="text" inputMode="decimal" aria-label="Cap in USD" defaultValue={cap ?? ''} placeholder="no cap"
+          onBlur={(e) => {
+            const empty = e.target.value.trim() === '';
+            const n = moneyFrom(e.target.value);
+            setBad(!empty && !n);
+            if (empty ? cap !== undefined : n && n !== cap) onCap(n || null);
+          }} />
+      </label>
+      {bad && <span className="ferr" role="alert"> {MONEY_WORDS}</span>}
+    </>
+  );
+}
+
 /** The panel of a parallel run, above its tasks on the Agents board: its counts, cost, group controls and cap. `item` (optional) lists the tasks' sessions under it. */
 export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, onCap, onMerge, onClean }: {
   state: State; parallel: ParallelView[]; item?: (s: Sess) => ReactNode;
@@ -70,10 +90,7 @@ export function ParallelGroup({ state, parallel, item, onStopAll, onResumeAll, o
                 {c.merge && <button onClick={() => { if (window.confirm(mergeWords(g.run, g.sessions))) onMerge(g.run.id); }}>Merge</button>}
                 {c.clean && <button onClick={() => { if (window.confirm('Close the tasks and remove their worktrees and branches? Ignored files are deleted with them, except what reports names. A task not merged stays on disk.')) onClean(g.run.id); }}>Clean</button>}
                 {c.cap && (
-                  <label>Cap USD
-                    <input type="number" min="0" step="any" aria-label="Cap in USD" defaultValue={g.cap ?? ''} placeholder="no cap"
-                      onBlur={(e) => { const v = e.target.value.trim(); const n = Number(v); if (v === '' ? g.cap !== undefined : n > 0 && n !== g.cap) onCap(g.run.id, v === '' ? null : n); }} />
-                  </label>
+                  <CapBox cap={g.cap} onCap={(usd) => onCap(g.run.id, usd)} />
                 )}
               </div>
             )}

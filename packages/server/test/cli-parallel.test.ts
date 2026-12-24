@@ -129,7 +129,7 @@ describe('reins parallel', () => {
   it('with a terminal and no check it asks Merge now? when the run waits for it, and y merges', async () => {
     const { home } = await fakeHome(TURNS);
     const r = reins(['parallel', 'tasks.txt'], { home, cwd: repo(), tty: true, stdin: 'y\n' });
-    expect(await r.done).toBe(0);
+    expect(await r.done, r.said.out + r.said.err).toBe(0);
     expect(r.said.out).toContain('Merge now? [y / n]');
     expect(runsOf(home)[0]!.phase).toBe('done');
   });

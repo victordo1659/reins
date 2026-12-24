@@ -36,6 +36,19 @@ describe('paletteFor', () => {
     expect(names(paletteFor('/cart', 5, rk))).toEqual(['cart-fix', 'my-cart', 'zeta']);
   });
 
+  it('finds a name with capitals, a dot, a _ or letters of any language', () => {
+    const own: Item[] = ['Release', 'v1.2_notes', 'triển-khai', '部署网站'].map((name) => ({ name, line: 'Run this saved playbook', category: 'Playbooks', call: { action: 'run' } }));
+    expect(names(paletteFor('/rel', 4, own))).toEqual(['Release']);
+    expect(names(paletteFor('/Release', 8, own))).toEqual(['Release']);
+    expect(names(paletteFor('/v1.2_n', 7, own))).toEqual(['v1.2_notes']);
+    expect(names(paletteFor('/triển', 6, own))).toEqual(['triển-khai']);
+    expect(names(paletteFor('/部署', 3, own))).toEqual(['部署网站']);
+    expect(pickText('/rel', paletteFor('/rel', 4, own)!, own[0]!).text).toBe('/Release ');
+    expect(paletteFor('/usr/rel', 8, own)).toBeNull();   // a path stays plain text
+    const tag: Item = { name: 'mode', line: 'Tag. See rule 12.', category: 'Tags', chip: 'tags' };
+    expect(paletteFor('see #12.', 8, [tag])).toBeNull();   // the end of a sentence does not match a description
+  });
+
   it('shows commands and playbooks only when the trigger is first in the box', () => {
     expect(names(paletteFor('/', 1, items))).toContain('stop');
     expect(names(paletteFor('do it /', 7, items))).toEqual(['release-notes', 'gate', 'until', 'read-only']);

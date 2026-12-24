@@ -72,6 +72,16 @@ describe('turns', () => {
     expect(v.words).toBe('No memory mod is installed.');
   });
 
+  it('a note the agent looked up counts as used, so the tidy pass does not hide it; one it did not see stays as it was', async () => {
+    const { mem, fake } = make();
+    store.touchUsage('fake-store', [{ id: 'n_1', title: 'One' }, { id: 'n_2', title: 'Two' }], 1000, 'seen');
+    fake.toolAnswer = '[{"id":"n_1","title":"One"}]';
+    expect(await mem.callTool(cwd, 'fake_read', {}, new AbortController().signal)).toContain('n_1');
+    const used = (id: string) => store.listUsage('fake-store').find((u) => u.id === id)?.lastUsed;
+    expect(used('n_1')).toBeGreaterThan(1000);
+    expect(used('n_2')).toBeUndefined();
+  });
+
   it('3: a factory with a gap is words, never a throw', () => {
     const r = openBackend({ id: 'x', factory: () => ({ id: 'x' }) as any }, host());
     expect(r).toEqual({ words: 'The memory mod x is broken: label is missing.' });
@@ -428,6 +438,39 @@ describe('settings and routes', () => {
     expect(await mem.feedback(cwd, 'k_1', true)).toEqual({ title: 'Mine', backend: 'fake-memory' });
   });
 
+  it('16c: a full list keeps room for the hidden notes, and says there may be more', async () => {
+    const { mem, fake } = make();
+    const all = Array.from({ length: 25 }, (_, i) => item(`k_${i}`, `T${i}`));
+    fake.items = [...all, { ...item('h_1', 'Hidden one'), hidden: true }];
+    const r = await mem.items(cwd, { hidden: true, limit: 25 }) as { items: Array<{ id: string }>; more: boolean };
+    expect(r.items).toHaveLength(25);
+    expect(r.items.at(-1)!.id).toBe('h_1');
+    expect(r.more).toBe(true);
+    // the backend itself gives no more than 25: a full answer is not said to be all there is
+    expect(await mem.items(cwd, { limit: 25 })).toMatchObject({ more: true });
+    fake.items = all.slice(0, 24);
+    expect(await mem.items(cwd, { limit: 25 })).toMatchObject({ more: false });
+  });
+
+  it('16d: a note too long for the page cannot be saved over with its cut text; its title still can', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'Long', `${'a'.repeat(9000)}THE END`)];
+    const seen = (await mem.item(cwd, 'k_1') as { item: { text: string } }).item.text;
+    expect(await mem.edit(cwd, 'k_1', { text: `Fixed: ${seen}` })).toMatch(/too long to edit here/);
+    expect(fake.calls.some((c) => c.fn === 'edit')).toBe(false);
+    expect(await mem.edit(cwd, 'k_1', { title: 'New' })).toBeUndefined();
+  });
+
+  it('16e: a key Reins knows never reaches the long memory: the agent tool, a page edit', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'Mine')];
+    await mem.callTool(cwd, 'fake_write', { title: 'Login', content: `login ${KEY}`, tags: [KEY] }, new AbortController().signal);
+    await mem.edit(cwd, 'k_1', { text: `login ${KEY}` });
+    const sent = JSON.stringify(fake.calls.filter((c) => c.fn === 'callTool' || c.fn === 'edit').map((c) => c.args[2] ?? c.args[1]));
+    expect(sent).not.toContain(KEY);
+    expect(sent.split(MARK)).toHaveLength(4);
+  });
+
   it('17: receipt counts are the non-zero ones', () => {
     const row = (data: unknown, seq = 1): LogRow => ({ sessionId: 's', seq, ts: 0, type: 'memory', data });
     expect(memoryCounts([
@@ -591,5 +634,28 @@ describe('callTool: an engine with no MCP client runs a backend tool', () => {
     const p = a.mem.callTool(cwd, 'knowl_query', {}, sig());
     await vi.advanceTimersByTimeAsync(10_100);
     expect(await p).toBe('Memory took longer than 10 s.');
+  });
+  it('a page edit or a hide that is late says it may still come through', async () => {
+    vi.useFakeTimers();
+    type Mem = ReturnType<typeof make>['mem'];
+    for (const [fn, go] of [['edit', (m: Mem) => m.edit(cwd, 'n1', { title: 'new' })], ['hide', (m: Mem) => m.hide(cwd, 'n1', true)]] as const) {
+      const a = make();
+      a.fake.hang.add(fn);
+      const p = go(a.mem);
+      await vi.advanceTimersByTimeAsync(10_100);
+      expect(await p, fn).toBe('Memory took longer than 10 s. The change may still come through: reload the note to see.');
+    }
+  });
+  it('a save gets longer, and one that is still late says it may be there, so the agent does not save it twice', async () => {
+    vi.useFakeTimers();
+    const a = make();
+    a.fake.hang.add('callTool');
+    let answer: string | undefined;
+    const p = a.mem.callTool(cwd, 'fake_write', {}, sig()).then((t) => { answer = t; });
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await p;
+    expect(answer).toBe('Memory took longer than 30 s. The change may still have been saved: look for it before you send it again.');
   });
 });

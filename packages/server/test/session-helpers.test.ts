@@ -181,6 +181,28 @@ describe('reins_helpers', () => {
     expect(w.opens[1]!.maxUsd).toBeUndefined();
   });
 
+  it('spend: a second set in the same turn gets only what the first one left, and a third is refused when nothing is left', async () => {
+    const w = await setup({ cap: 1, childCost: 0.3 });
+    const rooms: number[] = [];
+    let third = '';
+    await w.message(async () => {
+      await w.helpers({ tasks: TASKS });
+      await w.helpers({ tasks: TASKS });
+      for (const k of [4, 5, 6]) rooms.push(w.opens[k]!.usdRoom!()!);
+      third = await w.helpers({ tasks: TASKS });
+    });
+    expect(rooms.reduce((a, b) => a + b, 0)).toBeCloseTo(0.1, 9);
+    expect(w.opens).toHaveLength(7);
+    expect(third).toContain('has $0 left');
+  });
+
+  it('a second set in the same turn is refused when the first one\'s cost is not known', async () => {
+    const w = await setup({ cap: 1, childCost: null });
+    let second = '';
+    await w.message(async () => { await w.helpers({ tasks: TASKS }); second = await w.helpers({ tasks: TASKS }); });
+    expect(second).toBe(SPEND_UNKNOWN_WORDS);
+  });
+
   it('a child whose cost is not known makes the turn\'s cost unknown', async () => {
     const w = await setup({ cap: 1, childCost: null });
     await w.message(async () => { await w.helpers({ tasks: TASKS }); });

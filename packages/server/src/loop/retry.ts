@@ -68,6 +68,8 @@ const CONTEXT: RegExp[] = [
   /context_length_exceeded/,
   /maximum context length/,
   /exceeds? the context window/,
+  /exceeds? the available context size/,
+  /exceeds? (the )?context limit/,
   /prompt is too long/,
   /input is too long/,
   /too many tokens/,

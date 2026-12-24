@@ -7,7 +7,7 @@ import type { Media } from './media.js';
 import { NODES, opOf, type ExecCtx, type ModInfo, type OpType, type SwitchOutcome, type TrackResult, type TrackSpec, type VmCtx } from './nodes/index.js';
 import { policyOf, skillNames } from './nodes/turn.js';
 import { CARDS } from './cards/index.js';
-import { condAtoms, evalCond, evalCondSync, printCond, type EvalCtx } from './cond.js';
+import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx } from './cond.js';
 import { CONDS } from './conds/index.js';
 import { usdText } from './format/print.js';
 import { USD_UNKNOWN } from './display.js';
@@ -60,6 +60,11 @@ export interface Track {
   changeRequest?: { note: string; gate: PauseReason };
   /** Notes typed with Resume for this track: its next TURN (or a resumed subagent) carries them. The main line's wait in `pendingCards`. */
   notes?: string[];
+  /**
+   * What the commands in a loop's body already answered in this pass, by the loop's exit: the condition was asked and is not true (`no`), and the commands that failed.
+   * The end of the pass reads it, so nothing is asked or run twice. Not saved: after a resume the end of the pass asks.
+   */
+  answered?: Map<number, { no?: true; failed: Map<string, CommandOutcome> }>;
 }
 
 /** A track's money record, like `SubagentRecord`: its totals open its session again, never the main line's. */
@@ -214,7 +219,10 @@ export interface RunOptions {
   /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
   ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
-  diffLines?: () => Promise<number>;
+  /** The lines changed since `start`, the run's own start commit (`startCommit`, kept over a resume). */
+  diffLines?: (start?: string) => Promise<number>;
+  /** The commit the project is on now. A new run keeps it as its start; a restored run keeps the one it was saved with. */
+  startCommit?: string;
   /** The project folder: passed to the engine, and guard paths are matched relative to it. */
   cwd?: string;
   /** Called for every event as it is logged (the store persists them). */
@@ -318,6 +326,10 @@ export interface RunSnapshot {
   lastRecallContext: string[];
   lastTurnText?: string;
   loopLimitExtensions?: Record<string, number>;
+  /** What `loopCounters` said when a loop was entered again: its `max` counts from there. Written only while there is one. */
+  loopStarts?: Record<string, number>;
+  /** The commit the project was on when the run started; absent when the host gave none. */
+  startCommit?: string;
   linkLimitExtensions?: Record<string, number>;
   /** USD counted over the whole run. */
   runCost?: number;
@@ -425,6 +437,9 @@ export class Run {
   private lastStepId?: string;
   private lastTurnText?: string;
   private loopLimitExtensions = new Map<string, number>();
+  private loopStarts = new Map<string, number>();
+  /** The last allowed turn is over and no step followed it at once (it ended a loop, say): the next step that starts pauses the run. */
+  private turnsUsed = false;
   // ponytail: keyed by instruction index, so a live edit() that recompiles loses the extra allowance; key by step ids if it matters
   private linkLimitExtensions = new Map<string, number>();
 
@@ -441,7 +456,8 @@ export class Run {
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
   private storeFn?: (what: string, summary: string) => Promise<void>;
-  private diffLines?: () => Promise<number>;
+  private diffLines?: (start?: string) => Promise<number>;
+  private startCommit?: string;
   private cwd?: string;
   private onEvent?: (ev: RunEventRecord) => void;
   private resumeSessionId?: string;
@@ -519,6 +535,7 @@ export class Run {
     this.ruleText = opts.ruleText;
     this.storeFn = opts.store;
     this.diffLines = opts.diffLines;
+    this.startCommit = opts.startCommit || undefined;
     this.cwd = opts.cwd;
     this.onEvent = opts.onEvent;
     this.borrowed = opts.session;
@@ -1060,6 +1077,14 @@ export class Run {
     // The host's recall function is called with the Run as its receiver, as `this.recall(...)` always did.
     const recall = () => (this.recall ? (topics: string[]) => this.recall!(topics) : undefined);
     const store = () => (this.storeFn ? (what: string, summary: string) => this.storeFn!(what, summary) : undefined);
+    const at = t.pc;
+    const exit = (this.program[at] as { loopExit?: number } | undefined)?.loopExit;   // the loop whose condition this instruction took
+    const pass = (to: number) => {
+      const all = (t.answered ??= new Map());
+      const p = all.get(to) ?? { failed: new Map() };
+      all.set(to, p);
+      return p;
+    };
     return {
       get program() { return program(); },
       get services() { return { recall: recall(), store: store() }; },
@@ -1070,6 +1095,7 @@ export class Run {
       command: async (cmd) => {
         const res = await this.commandRunner(cmd);
         this.recordCommandResult(cmd, res.exitCode, res.stdout || res.stderr, t);
+        if (exit !== undefined && res.exitCode !== 0) pass(exit).failed.set(cmd, res);
         return res;
       },
       turnText: (step, handed, top) => compileTurn(step, {
@@ -1083,18 +1109,27 @@ export class Run {
         bump: (step) => {
           const attempts = (this.loopCounters.get(step) || 0) + 1;
           this.loopCounters.set(step, attempts);
-          return attempts;
+          return attempts - (this.loopStarts.get(step) ?? 0);
         },
         extra: (step) => this.loopLimitExtensions.get(step) || 0,
       },
-      at: t.pc,
+      at,
       next: () => { t.pc++; },
       goto: (i) => { t.pc = i; },
       running: () => this.alive(t),
       log: (type, data) => this.logEvent(type, data, t),
       cwd: this.cwd ?? '',
       claim: (step) => this.claim(step, t),
-      judge: (c) => this.judgeCond(c, false, t),
+      judge: async (c) => {
+        // At the end of a loop (the instruction before its exit): what the body answered in this pass is not asked again.
+        const known = t.answered?.get(at + 1);
+        t.answered?.delete(at + 1);
+        // A turn after that "no" may have changed it (`agent says done`). Asked again only where that is free: no command, no model.
+        if (known?.no && !condAtoms(c).every((a) => judgeOf(a) === 'agent' || judgeOf(a) === 'deterministic')) return false;
+        const yes = await this.judgeCond(c, false, t, known?.failed);
+        if (!yes && exit !== undefined) pass(exit).no = true;
+        return yes;
+      },
       pause: (p) => this.pauseTrack(t, p),
       setRecall: (ctx) => { t.recall = ctx; },
       tracks: { start: (group, list) => this.startTracks(t, group, list), take: (group) => this.takeTracks(group) },
@@ -1576,7 +1611,8 @@ export class Run {
     }
   }
 
-  private evalCtx(t: Track): EvalCtx {
+  /** `known`: commands that already failed in this pass of a loop. Their result stands: they are not run, or recorded, a second time. */
+  private evalCtx(t: Track, known?: Map<string, CommandOutcome>): EvalCtx {
     const results = () => this.commandResults, logged = () => this.events;
     const mine = t === this.main ? undefined : t.key;   // a track reads only what it recorded and logged; the main line, only what carries no track
     return {
@@ -1584,6 +1620,8 @@ export class Run {
       // Getters: a condition that records a command result while it is judged (`not tests pass and same error twice`) reads it in its next operand.
       get commandResults() { return results().filter((c) => c.track === mine); },
       runCommand: async (cmd) => {
+        const had = known?.get(cmd);
+        if (had) return had;
         const res = await this.commandRunner(cmd);
         this.recordCommandResult(cmd, res.exitCode, res.stdout || res.stderr, t);
         return res;
@@ -1595,7 +1633,7 @@ export class Run {
       atRun: opOf(this.program[t.pc]?.op)?.ranCommand === true,
       judge: this.judge,
       logEvent: (type, data) => this.logEvent(type, data, t),
-      diffLines: this.diffLines,
+      diffLines: this.diffLines && (() => this.diffLines!(this.startCommit)),
     };
   }
 
@@ -1603,8 +1641,8 @@ export class Run {
     return evalCondSync(c, this.evalCtx(t));
   }
 
-  private judgeCond(c: Cond, forAutoCard: boolean, t: Track): Promise<boolean> {
-    return evalCond(c, this.evalCtx(t), forAutoCard);
+  private judgeCond(c: Cond, forAutoCard: boolean, t: Track, known?: Map<string, CommandOutcome>): Promise<boolean> {
+    return evalCond(c, this.evalCtx(t, known), forAutoCard);
   }
 
   edit(newWorkflow: Workflow) {
@@ -1621,6 +1659,7 @@ export class Run {
     this.workflow = newWorkflow;
     this.starts = starts;
     this.program = program;
+    this.main.answered = undefined;   // it names places of the old program
 
     if (currentStepId) {
       const stepExists = this.findStepById(newWorkflow.steps, currentStepId);
@@ -1661,6 +1700,8 @@ export class Run {
       lastRecallContext: [...this.lastRecallContext],
       lastTurnText: this.lastTurnText,
       loopLimitExtensions: Object.fromEntries(this.loopLimitExtensions),
+      ...(this.loopStarts.size ? { loopStarts: Object.fromEntries(this.loopStarts) } : {}),
+      ...(this.startCommit ? { startCommit: this.startCommit } : {}),
       linkLimitExtensions: Object.fromEntries(this.linkLimitExtensions),
       runCost: this.runCost,
       usdSpent: { ...this.usdSpent },
@@ -1811,6 +1852,7 @@ export class Run {
       ruleText: opts.ruleText,
       store: opts.store,
       diffLines: opts.diffLines,
+      startCommit: snapshot.startCommit ?? opts.startCommit,   // a run saved without one counts from this resume, as it always did
       cwd: opts.cwd,
       session: opts.session,
       switchModel: opts.switchModel,
@@ -1842,6 +1884,7 @@ export class Run {
     if (snapshot.loopLimitExtensions) {
       run.loopLimitExtensions = new Map(Object.entries(snapshot.loopLimitExtensions));
     }
+    if (snapshot.loopStarts) run.loopStarts = new Map(Object.entries(snapshot.loopStarts));
     if (snapshot.linkLimitExtensions) {
       run.linkLimitExtensions = new Map(Object.entries(snapshot.linkLimitExtensions));
     }
@@ -1999,6 +2042,29 @@ export class Run {
     await s?.close().catch(() => {});
   }
 
+  /** A step that is a loop starts: its `max` is for this visit, so the count goes on from here and what "Allow more" added to the last visit is over. */
+  private enterLoop(step: string, t: Track) {
+    for (const exit of t.answered?.keys() ?? []) if ((this.program[exit - 1] as { step?: string } | undefined)?.step === step) t.answered!.delete(exit);
+    const count = this.loopCounters.get(step);
+    if (!count) return;
+    // A block that loops back to its own first instruction is not entered again by that: its count must go on, or it would never end.
+    if (this.program.some((i, k) => i.op !== 'JUMP' && (i as { step?: string }).step === step && (opOf(i.op)?.next?.(i, k) ?? []).includes(t.pc))) return;
+    this.loopStarts.set(step, count);
+    this.loopLimitExtensions.delete(step);
+  }
+
+  /** Whether another step starts where this track goes on. Plain jumps are followed (not counted); the end of the program is no step, and neither is the end of a loop, which may be over. */
+  private stepLeft(t: Track): boolean {
+    let at = t.pc;
+    for (let hops = 0; hops <= this.program.length; hops++) {
+      const i = this.program[at];
+      if (!i) return false;
+      if (i.op !== 'JUMP') return this.starts.has(at) && 'step' in i;   // the instruction that ends a program names no step
+      at = i.target;
+    }
+    return true;
+  }
+
   private async stepTrack(t: Track): Promise<RunStatus> {
     if (this.status !== 'running') {
       return this.status;
@@ -2022,7 +2088,17 @@ export class Run {
     if (instr.op !== 'END' && this.usdOver(t.openSlice, t)) return this.status;
 
     // ponytail: a step re-run after a stop card or REINS: blocked reports its start again; a TURN that hits the run turn budget reports its start, then pauses
-    for (const s of this.starts.get(t.pc) ?? []) this.logEvent('step_started', s, t);
+    // Asked again here: an edit may have raised the budget since. Said once: a run set going again goes on to its next turn, which asks for itself.
+    if (this.turnsUsed && this.totalTurns >= (this.workflow.budget.turns || Infinity) && this.starts.has(t.pc) && this.stepLeft(t)) {
+      this.turnsUsed = false;
+      this.status = 'paused';
+      this.pauseReason = { type: 'run-turn-budget-used' };
+      return this.status;
+    }
+    for (const s of this.starts.get(t.pc) ?? []) {
+      this.enterLoop(s.step, t);
+      this.logEvent('step_started', s, t);
+    }
 
     const op = opOf(instr.op);
     if (op) {
@@ -2105,8 +2181,10 @@ export class Run {
 
         t.pc++;
 
-        // Check if turn limit reached right after turn
-        if (this.workflow.budget.turns && this.totalTurns >= this.workflow.budget.turns) {
+        // The last allowed turn: pause when a step is left. With none left here the run goes on to its end, or to the end of a loop: a step that would start after that pauses it.
+        const used = !!this.workflow.budget.turns && this.totalTurns >= this.workflow.budget.turns;
+        this.turnsUsed = used && !this.stepLeft(t);
+        if (used && !this.turnsUsed) {
           this.status = 'paused';
           this.pauseReason = { type: 'run-turn-budget-used' };
           return this.status;

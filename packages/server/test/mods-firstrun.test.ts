@@ -2,6 +2,7 @@
 // and the list that asks no local program (W22: the `local` probe is gone). A real server over HTTP on a temp Reins folder, a temp catalog,
 // the fake provider server. No network, no key.
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -148,7 +149,11 @@ describe('POST /api/mods/first-run/done', () => {
     const state = (await w.call('GET', '/api/state')).json as { providers: Array<{ id: string }> };
     expect(state.providers.map((p) => p.id)).toContain('up');
     expect((await w.list()).firstRun).toBe(true);
+    const lists = vi.spyOn(fsp, 'readdir');
+    expect((await w.call('GET', '/api/mods/first-run')).json).toEqual({ firstRun: true });   // what the app asks when it opens
+    expect(lists).not.toHaveBeenCalled();   // W63: it reads no skill folder
     await w.call('POST', '/api/mods/first-run/done');
+    expect((await w.call('GET', '/api/mods/first-run')).json).toEqual({ firstRun: false });
     expect((await w.list()).firstRun).toBe(false);
   });
 });

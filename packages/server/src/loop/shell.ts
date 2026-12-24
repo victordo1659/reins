@@ -34,6 +34,8 @@ export const MAX_S = 600;
 export const HEAD = 10_000;
 export const TAIL = 20_000;
 const LIMIT = HEAD + TAIL;
+/** An output of up to this many characters is kept whole, for the file the engine writes; of a longer one only the head and the tail are. */
+export const KEEP_WHOLE = 2_000_000;
 /** After the shell exits, how long the pipes get to drain before a background child that holds them open is let go. */
 export const DRAIN_MS = 200;
 /** After a timeout kill, how long to wait for the exit before the call ends anyway. */
@@ -91,30 +93,44 @@ const isHigh = (c: string | undefined) => c !== undefined && c >= '\ud800' && c 
 const isLow = (c: string | undefined) => c !== undefined && c >= '\udc00' && c <= '\udfff';
 
 /**
- * Keeps the first HEAD characters, a rolling tail (trimmed only when it doubles) and the total, of text that is ALREADY redacted. Memory is
- * bounded whatever the output. A cut never splits a surrogate pair.
+ * Keeps the first HEAD characters, a rolling tail (trimmed only when it doubles) and the total, of text that is ALREADY redacted, and the whole of it
+ * up to KEEP_WHOLE. Memory is bounded whatever the output. A cut never splits a surrogate pair.
  */
 export class Collector {
   head = '';
   tail = '';
   total = 0;
+  /** The whole output; undefined once it is over KEEP_WHOLE. */
+  whole: string | undefined = '';
 
   add(s: string) {
     if (s === '') return;
     this.total += s.length;
+    if (this.whole !== undefined) this.whole = this.total <= KEEP_WHOLE ? this.whole + s : undefined;
     if (this.head.length < HEAD) this.head += s.slice(0, HEAD - this.head.length);
     this.tail += s;
     if (this.tail.length > 2 * TAIL) this.tail = this.tail.slice(-TAIL);
   }
 
-  /** Over 30,000 characters: the head, the cut said, the tail. The tail is only trimmed past double its size, so up to 30,000 it holds everything. */
-  shape(): string {
-    if (this.total <= LIMIT) return this.tail;
+  private cut(): { head: string; tail: string; lost: number } {
     const head = isHigh(this.head.at(-1)) ? this.head.slice(0, -1) : this.head;
     let tail = this.tail.slice(-TAIL);
     if (isLow(tail[0])) tail = tail.slice(1);
-    // No file holds the cut part (the live stream is capped as it comes), so the note says how to get at it.
-    return `${head}\n[Reins: ${this.total - head.length - tail.length} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]\n${tail}`;
+    return { head, tail, lost: this.total - head.length - tail.length };
+  }
+
+  /** What `shape` leaves out: the whole text when it was kept, else how many characters are gone. Nothing for an output that `shape` gives whole. */
+  rest(end: (body: string) => string): Pick<ToolOut, 'full' | 'lost'> {
+    if (this.total <= LIMIT) return {};
+    return this.whole !== undefined ? { full: end(this.whole) } : { lost: this.cut().lost };
+  }
+
+  /** Over 30,000 characters: the head, the cut said, the tail. The tail is only trimmed past double its size, so up to 30,000 it holds everything. */
+  shape(): string {
+    if (this.total <= LIMIT) return this.tail;
+    const { head, tail, lost } = this.cut();
+    // This text is what is seen when no file could be written, so the note says how to get at the cut part.
+    return `${head}\n[Reins: ${lost} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]\n${tail}`;
   }
 }
 
@@ -208,11 +224,9 @@ export function runShell(input: { command: string; timeout?: number; background?
         out.add(p.red.push(p.dec.end()));
         out.add(p.red.end());
       }
-      const body = out.shape();
-      const more = (t: string) => (noBg ? withLine(t, noBg) : t);
-      if (timedOut) return resolve(fail(more(withLine(body, `[timed out after ${secs} s]`))));
-      const n = exit?.code ?? exit?.signal ?? 'unknown';
-      resolve({ text: more(withLine(body, `exit ${n}`)), ...(exit?.code === 0 ? {} : { isError: true }) });
+      const last = timedOut ? `[timed out after ${secs} s]` : `exit ${exit?.code ?? exit?.signal ?? 'unknown'}`;
+      const end = (t: string) => (noBg ? withLine(withLine(t, last), noBg) : withLine(t, last));
+      resolve({ text: end(out.shape()), ...out.rest(end), ...(!timedOut && exit?.code === 0 ? {} : { isError: true }) });
     };
     // Hands the running command to the registry: the output so far goes to its log, the pipes stay open and keep feeding it, and this call lets go
     // (no abort listener, no timers, no later result). Everything below that checks `finished` is then quiet.

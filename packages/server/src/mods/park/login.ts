@@ -11,6 +11,8 @@ export type LoginDeps = PlanPaths & {
 };
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+/** Text inside a VBScript string. The script host reads a file as the PC's old code page, so a letter outside plain ASCII goes in as `ChrW(number)`. */
+const vb = (s: string) => s.replace(/[^\x20-\x7e]+/g, (run) => `" & ${run.split('').map((c) => `ChrW(${c.charCodeAt(0)})`).join(' & ')} & "`);
 /**
  * W61: the script waits for the server and starts it again when it dies. It ends when the server was stopped on purpose or
  * one already runs (exit code 0), when the setting was turned off (the script file is gone), and after five short runs in a row.
@@ -21,7 +23,7 @@ const vbsText = (p: PlanPaths) => [
   'quick = 0',
   'Do',
   '  began = Now',
-  `  code = sh.Run("""${p.node}"" ""${p.cli}"" serve", 0, True)`,
+  `  code = sh.Run("""${vb(p.node)}"" ""${vb(p.cli)}"" serve", 0, True)`,
   '  If code = 0 Then Exit Do',
   '  If DateDiff("s", began, Now) < 60 Then quick = quick + 1 Else quick = 0',
   '  If quick >= 5 Then Exit Do',
@@ -65,8 +67,8 @@ export function loginPlan(platform: string, p: PlanPaths): Plan | { unsupported:
 
 /** Turn the login item on or off. A word for the owner comes back in `note` when it did not work. */
 export function applyLogin(on: boolean, d: LoginDeps): { ok: true } | { ok: false; note: string } {
-  const plan = loginPlan(d.platform, d);
-  if ('unsupported' in plan) return { ok: false, note: plan.unsupported };
+  const plan = loginPlan(d.platform, on ? d : { ...d, node: '', cli: '' });   // off writes neither path, so a path Reins refuses to write does not stop it
+  if ('unsupported' in plan) return on ? { ok: false, note: plan.unsupported } : { ok: true };   // nothing was ever set there
   if ('error' in plan) return { ok: false, note: plan.error };
   try {
     if (on) {

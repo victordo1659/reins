@@ -31,7 +31,7 @@ const words = (r: FileReply, over: string) =>
 
 /** The file's numbered lines with the cursors at their lines; a cursor with no place in the text, or no text at all (no git), sits in the list. */
 export function FileBody({ reply, cursors, overWords = OVER }: { reply?: FileReply | undefined; cursors: Cursor[]; overWords?: string }) {
-  const lines = reply && 'text' in reply ? reply.text.replace(/\n$/, '').split('\n') : undefined;
+  const lines = reply && 'text' in reply ? reply.text.replace(/\r?\n$/, '').split(/\r?\n/) : undefined;
   const placed = (c: Cursor) => lines !== undefined && c.line !== undefined && c.line >= 1 && c.line <= lines.length;
   return (
     <div className="cv-viewer">
@@ -43,7 +43,7 @@ export function FileBody({ reply, cursors, overWords = OVER }: { reply?: FileRep
             <div key={i} className="cv-row">
               <span className="cv-ln">{i + 1}</span>
               <span className="cv-at">{cursors.filter((c) => placed(c) && c.line === i + 1).map((c) => <Mark key={c.agent} c={c} />)}</span>
-              <span className="cv-src">{showText(l) || ' '}</span>
+              <span className="cv-src">{showText(l, { lines: true }) || ' '}</span>
             </div>
           ))}
         </pre>

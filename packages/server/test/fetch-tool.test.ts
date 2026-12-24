@@ -144,6 +144,49 @@ describe('web_fetch by body type', () => {
   });
 });
 
+describe('a page that is not UTF-8', () => {
+  const drinks = (head: string) => Buffer.from(`<!doctype html><html><head>${head}</head><body><article><h1>Drinks</h1>${'<p>Caf\xe9 au lait is made with strong coffee and hot milk, and it is served in a large cup.</p>'.repeat(12)}</article></body></html>`, 'latin1');
+  const FILL = `<style>${'a{}'.repeat(200)}</style>`;
+  const read = async (type: string, body: Buffer) => {
+    routes['/old'] = { type, body };
+    try { return text(await runFetch({ url: `${await serve()}/old` }, ctxOf())); } finally { delete routes['/old']; }
+  };
+
+  it('is read in the charset of its meta tag, or of the header, with an accent early or late', async () => {
+    for (const [type, head] of [
+      ['text/html', '<meta charset="iso-8859-1"><title>Caf\xe9</title>'],
+      ['text/html', '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><title>Caf\xe9</title>'],
+      ['text/html; charset=iso-8859-1', '<title>Caf\xe9</title>'],
+      ['text/html; charset="ISO-8859-1"', `<title>Drinks</title>${FILL}`],
+    ]) expect(await read(type!, drinks(head!)), `${type} ${head}`).toContain('Café au lait');
+  });
+
+  it('plain text is read in the charset of the header', async () => {
+    expect(await read('text/plain; charset=windows-1252', Buffer.from('Caf\xe9 \x80 5', 'latin1'))).toMatch(/Café € 5$/);
+  });
+
+  it('the header beats the meta tag', async () => {
+    expect(await read('text/html; charset=utf-8', Buffer.from(drinks('<meta charset="iso-8859-1">').toString('latin1'), 'utf8'))).toContain('Café au lait');
+  });
+
+  it('what the browser printed is not decoded a second time by the meta tag', async () => {
+    const base = await serve();
+    const dom = drinks('<meta charset="iso-8859-1"><title>Drinks</title>').toString('latin1');
+    const { parse } = await import('../src/mods/fetch/parse-worker.js');
+    const out = text(await runFetch({ url: `${base}/thin` }, ctxOf(), { parse, browser: () => '/fake/browser', dumpDom: async () => dom }));
+    expect(out).toContain('Read with: browser');
+    expect(out).toContain('Café au lait');
+  });
+
+  it('bytes that are not text are still a file, whatever the header says', async () => {
+    const junk = Buffer.from([0x89, 0xff, 0xfe, 0x00, 0x13, 0x37, 0xc3, 0x28]);
+    expect(await read('text/html; charset=iso-8859-1', junk)).toMatch(/^This is a file/);
+    const noNul = Buffer.from(junk.filter((b) => b !== 0));
+    expect(await read('text/html; charset=utf-8', noNul)).toMatch(/^This is a file/);
+    expect(await read('application/zip; charset=iso-8859-1', noNul)).toMatch(/^This is a file/);
+  });
+});
+
 describe('the browser fallback', () => {
   const LONG = page('Rendered', prose(40));
   const deps = (dom: () => Promise<string>, exe: string | null = '/fake/browser') => ({ browser: vi.fn(() => exe ?? undefined), dumpDom: vi.fn(dom) });

@@ -1,30 +1,47 @@
 import { Fragment, memo } from 'react';
-import Markdown from 'react-markdown';
+import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { showText } from '../../core/src/display.js';
 import { CopyButton } from './copy.js';
 
-// No raw HTML (react-markdown drops it) and the default urlTransform drops javascript: links; links open in a new tab.
+// No raw HTML (react-markdown drops it). A web or mail link opens in a new tab; any other has nowhere to go from here (a file of the project, a
+// part of the page), so it is drawn as its words, with the path after them when it is one.
 const plugins = [remarkGfm];
 const textOf = (n: any): string => (n?.type === 'text' ? n.value : (n?.children ?? []).map(textOf).join(''));
+const WEB = /^(https?|mailto):/i;
+/** A web link, a path or a file: address as it is; any other scheme (javascript:) is dropped. "C:" is a drive, not a scheme. */
+const urlOf = (url: string, key: string) => (key === 'href' && /^(file:|[a-z]:)/i.test(url) ? url : defaultUrlTransform(url));
+/** The path as it was written: markdown gives it percent-encoded. */
+const pathOf = (url: string) => { try { return showText(decodeURI(url)); } catch { return showText(url); } };
+const Link = ({ node, href = '', children, ...p }: any) => {
+  if (WEB.test(href)) return <a {...p} href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  const path = href.startsWith('#') ? '' : pathOf(href);
+  return <>{children}{path && path !== textOf(node) && ` (${path})`}</>;
+};
 // a fenced block gets its own Copy code button, shown on hover and focus of the block (chat.css)
-const components = { a: ({ node: _n, ...p }: any) => <a {...p} target="_blank" rel="noreferrer noopener" />,
+const components = { a: Link,
   pre: ({ node, ...p }: any) => <div className="codewrap"><pre {...p} /><CopyButton text={textOf(node).replace(/\n$/, '')} name="Copy code" /></div> };
 
 /**
  * Cut the text at blank lines outside code fences, so a streaming reply re-renders only its last block: every finished block is the same string as
  * last time and Block's memo skips it. A blank line followed by an indented line or a list item stays inside its block (a loose list is one list).
+ * A fence closes as in CommonMark: its own character, at least as long, nothing after it, and not set in four more than it. One that is left open only
+ * makes a longer block, which still reads right.
  * ponytail: a reference link or footnote defined in a later block is not seen by an earlier one; use remark's own top-level nodes if that ever bites.
  */
 export function blocks(text: string): string[] {
   const out: string[] = [];
   let cur = '';
-  let fence = false;
+  let fence: { mark: string; indent: number } | undefined; // the open one
   let gap = false; // a blank line outside a fence just passed: the next line decides whether the block ends here
   const lines = text.split('\n');
   for (const [i, line] of lines.entries()) {
     if (gap && line !== '' && !/^(\s|[-*+] |\d+[.)] )/.test(line)) { out.push(cur); cur = ''; }
     if (line !== '') gap = false;
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const m = /^((?:\s|[-*+] |\d+[.)] )*)(`{3,}|~{3,})(.*)$/.exec(line);
+    if (m && !fence) {
+      if (m[2]![0] === '~' || !m[3]!.includes('`')) fence = { mark: m[2]!, indent: m[1]!.length };
+    } else if (m && fence && m[2]!.startsWith(fence.mark) && !m[3]!.trim() && !m[1]!.trim() && m[1]!.length <= fence.indent + 3) fence = undefined;
     cur += i < lines.length - 1 ? `${line}\n` : line;
     if (!fence && line === '') gap = true;
   }
@@ -33,7 +50,7 @@ export function blocks(text: string): string[] {
 }
 
 const Block = memo(function Block({ text }: { text: string }) {
-  return <Markdown remarkPlugins={plugins} components={components}>{text}</Markdown>;
+  return <Markdown remarkPlugins={plugins} components={components} urlTransform={urlOf}>{text}</Markdown>;
 });
 
 export const Md = memo(function Md({ text }: { text: string }) {

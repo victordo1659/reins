@@ -70,6 +70,10 @@ export interface Target {
 export interface ToolOut {
   text: string;
   isError?: boolean;
+  /** Set when `text` was cut by the tool itself: the whole of it, for the file the engine writes. */
+  full?: string;
+  /** Set when `text` was cut by the tool itself and the whole was not kept: how many characters are gone. */
+  lost?: number;
   /** Files the tool returns (an image, a PDF): refs of stored bytes; the text stays in `text`. */
   media?: Media[];
   /** True: the chat shows this answer's media right after the tool bead (the tool event carries it). */
@@ -107,6 +111,8 @@ interface Prop {
 export const RESULT_CAP = 100_000;
 export const CUT_NOTE = '\n[output cut]';
 export const READ_NOTE = '[output cut: use offset to read more]';
+/** The most of one line that one Read shows: the cap less room for the line number and the notes. */
+const LINE_PART = RESULT_CAP - 300;
 export const MAX_LINES = 2000;
 export const MAX_PATHS = 500;
 export const MAX_MATCHES = 500;
@@ -187,6 +193,7 @@ const read: Tool = {
       file_path: { type: 'string', description: 'The file to read: a path inside the project folder.' },
       offset: { type: 'integer', description: 'The line number to start at (from 1).', minimum: 1 },
       limit: { type: 'integer', description: 'How many lines to read.', minimum: 1 },
+      column: { type: 'integer', description: 'Only for a line too long for one call: the character of the line at offset to start at (from 1).', minimum: 1 },
     },
     required: ['file_path'],
     additionalProperties: false,
@@ -232,6 +239,17 @@ const read: Tool = {
     const offset = (input.offset as number | undefined) ?? 1;
     if (offset > lines.length) return fail(`offset ${offset} is past the end of ${shown}, which has ${lines.length} lines.`);
     const end = Math.min(offset - 1 + Math.min((input.limit as number | undefined) ?? MAX_LINES, MAX_LINES), lines.length);
+    // A first line longer than one call shows is read in parts. The parts are cut from the REDACTED line, so no key can come out in two halves.
+    const column = (input.column as number | undefined) ?? 1;
+    let first = lines[offset - 1]!.replace(/\r$/, '');
+    if (column > 1 || first.length > LINE_PART) first = ctx.redactAll(first);
+    if (column > 1 && column > first.length) return fail(`column ${column} is past the end of line ${offset} of ${shown}, which has ${first.length} characters.`);
+    first = first.slice(column - 1);
+    if (first.length > LINE_PART) {
+      const part = first.slice(0, LINE_PART).replace(/[\ud800-\udbff]$/, '');
+      return ok(`${String(offset).padStart(6)}\t${part}\n[Line ${offset} goes on: use offset ${offset} and column ${column + part.length} for the rest of it, or Grep.]\n${READ_NOTE}`);
+    }
+    lines[offset - 1] = first;
     const out: string[] = [];
     let size = 0;
     let at = offset - 1;
@@ -308,10 +326,23 @@ const write: Tool = {
       if (st && st.nlink > 1) return fail(HARD_LINK_WORDS);
       const unread = mustRead(ctx, t, shown);
       if (unread) return fail(unread);
+      let content = input.content as string;
+      let note = '';
+      const had = st ? readBoundedSync(t.abs, MAX_FILE) : undefined;
+      if (had && typeof had !== 'string' && !had.over && !isBinary(had.buf)) {
+        const before = had.buf.toString('utf8');
+        // Read showed the letters it could not decode as U+FFFD: written back, they are gone for good.
+        if (content.includes('\ufffd') && !Buffer.from(before, 'utf8').equals(had.buf)) return fail(`${shown} is not UTF-8 text, and the content has the \ufffd that stands for its letters, so writing it would lose them. Nothing was changed. Convert the file to UTF-8 first, or change it with a command that knows its encoding.`);
+        // Read does not show Windows line ends, so a file that has only those keeps them.
+        if (!content.includes('\r\n') && /\r\n/.test(before) && !/(^|[^\r])\n/.test(before)) {
+          content = toCrlf(content);
+          if (content.includes('\n')) note = ' (its Windows line ends were kept)';
+        }
+      }
       fs.mkdirSync(path.dirname(t.abs), { recursive: true });
-      replaceFile(t.abs, input.content as string);
+      replaceFile(t.abs, content);
       wrote(ctx, t);
-      return ok(`Wrote ${Buffer.byteLength(input.content as string)} bytes to ${shown}`);
+      return ok(`Wrote ${Buffer.byteLength(content)} bytes to ${shown}${note}`);
     } catch (e) {
       return fail(`Cannot write ${shown}: ${errText(e)}`);
     }
@@ -323,6 +354,28 @@ const count = (text: string, find: string) => {
   for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + find.length)) n++;
   return n;
 };
+
+const toLf = (s: string) => s.replace(/\r\n/g, '\n');
+const toCrlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
+/** The line end used at `at`: of the first line break from there on, else of the last one before. */
+const eolAt = (text: string, at: number): string => {
+  let k = text.indexOf('\n', at);
+  if (k < 0) k = text.lastIndexOf('\n', at);
+  return k > 0 && text[k - 1] === '\r' ? '\r\n' : '\n';
+};
+/** `old` (LF) replaced in a text that has CRLF line ends, some or all: it matches over either kind, and the new text takes the line end of its place. */
+function replaceOverEols(text: string, old: string, now: string, all: boolean): string {
+  const flat = toLf(text);
+  let out = '', i = 0, j = 0;   // i in text, j the same place in flat
+  const move = (to: number) => { for (; j < to; j++) i += text[i] === '\r' && text[i + 1] === '\n' ? 2 : 1; };
+  for (let hit = flat.indexOf(old); hit >= 0; hit = all ? flat.indexOf(old, hit + old.length) : -1) {
+    const from = i;
+    move(hit);
+    out += text.slice(from, i) + (eolAt(text, i) === '\r\n' ? toCrlf(now) : now);
+    move(hit + old.length);
+  }
+  return out + text.slice(i);
+}
 
 const EDIT_AROUND = 60;
 // Under the engine's SPILL_AT, so these lines are never cut.
@@ -337,9 +390,8 @@ const EDIT_SHOWN_MAX = 12_000;
 function editLines(ctx: ToolCtx, t: Target, shown: string, got: Bounded, old: string): string | undefined {
   const text = got.buf.toString('utf8');
   if (isBinary(got.buf) || !Buffer.from(text, 'utf8').equals(got.buf)) return undefined;
-  const lf = (s: string) => s.replace(/\r\n/g, '\n');
-  const all = lf(text);
-  const want = lf(old);
+  const all = toLf(text);
+  const want = toLf(old);
   if (count(all, want) !== 1) return undefined;
   const first = all.slice(0, all.indexOf(want)).split('\n').length - 1;
   const size = want.replace(/\n$/, '').split('\n').length;
@@ -377,7 +429,9 @@ function looseMatch(text: string, old: string, repl: string): { start: number; u
   if (found.length !== 1) return undefined;
   const i = found[0]!;
   const last = lines[i + want.length - 1]!;
-  const upto = starts[i + want.length - 1]! + last.replace(/\r$/, '').length;
+  // Whole lines taken out (old_string ends with its line break, new_string is empty): the break goes too, or a blank line stays.
+  const drop = repl === '' && /\n$/.test(old);
+  const upto = (drop ? starts[i + want.length] : undefined) ?? starts[i + want.length - 1]! + last.replace(/\r$/, '').length;
   const indent = (l: string) => /^[ \t]*/.exec(l)![0];
   // The shift of each non-blank line: `+` text the file has more, `-` text old_string has more. Zero is `+`.
   const shifts = new Set<string>();
@@ -392,7 +446,7 @@ function looseMatch(text: string, old: string, repl: string): { start: number; u
   const [shift] = shifts;
   if (shifts.size !== 1 || shift === '?' || !/^[+-]( +|\t+)?$/.test(shift!)) return undefined;
   const by = shift!.slice(1);
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const eol = eolAt(text, starts[i]!);
   const body = repl.split(/\r?\n/);
   // old_string ended with a line break, which the span leaves to the file: drop the one new_string ends with.
   if (/\n$/.test(old) && body.at(-1) === '') body.pop();
@@ -427,8 +481,8 @@ const edit: Tool = {
   // Synchronous on purpose: the read and the write happen with no await between, so two sessions in one process never interleave a read-modify-write.
   run(input, ctx, t) {
     const shown = rel(t, ctx);
-    let old = input.old_string as string;
-    let now = input.new_string as string;
+    const old = input.old_string as string;
+    const now = input.new_string as string;
     if (nameHoldsSecret(ctx, input, t)) return fail(KEY_IN_FILE_WORDS);
     if (old === '') return fail('old_string is empty. To make a new file use Write.');
     if (old === now) return fail('old_string and new_string are the same, so there is nothing to change.');
@@ -446,15 +500,9 @@ const edit: Tool = {
       const text = buf.toString('utf8');
       // Text that does not survive a round trip through UTF-8 would be damaged by the write.
       if (isBinary(buf) || !Buffer.from(text, 'utf8').equals(buf)) return fail(`${shown} is not plain UTF-8 text, so Edit does not change it.`);
-      // The model writes line breaks as \n. In a CRLF file the match may use CRLF, and the text put in always does; an LF file stays LF.
+      // The model writes line breaks as \n. In a file with CRLF, some or all, old_string matches over either kind and each place keeps its own; an LF file stays LF.
       const crlf = text.includes('\r\n');
-      const toCrlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
-      let n = count(text, old);
-      if (n === 0 && crlf) {
-        n = count(text, toCrlf(old));
-        if (n > 0) old = toCrlf(old);
-      }
-      if (crlf) now = toCrlf(now);
+      const n = crlf ? count(toLf(text), toLf(old)) : count(text, old);
       const all = input.replace_all === true;
       if (n === 0 && !all) {
         const hit = looseMatch(text, old, now);
@@ -470,10 +518,10 @@ const edit: Tool = {
       if (n === 0) return fail(`old_string was not found in ${shown}. Read the file again and copy the text exactly.`);
       if (n > 1 && !all) return fail(`old_string was found ${n} times in ${shown}; add more context or set replace_all.`);
       // The size of the result is known before the result is built, so a replacement that blows a file up is refused, not allocated.
-      const grown = buf.length + (all ? n : 1) * (Buffer.byteLength(now) - Buffer.byteLength(old));
+      const grown = buf.length + (all ? n : 1) * (Buffer.byteLength(crlf ? toCrlf(now) : now) - Buffer.byteLength(crlf ? toLf(old) : old));
       if (grown > MAX_FILE) return fail(`The result would be over ${MAX_FILE / 1024 / 1024} MB, too big to edit. Change less at once.`);
       // split/join, not replace(): a $ in new_string is text.
-      const next = all ? text.split(old).join(now) : text.slice(0, text.indexOf(old)) + now + text.slice(text.indexOf(old) + old.length);
+      const next = crlf ? replaceOverEols(text, toLf(old), toLf(now), all) : all ? text.split(old).join(now) : text.slice(0, text.indexOf(old)) + now + text.slice(text.indexOf(old) + old.length);
       // The whole candidate: a key can be made by the join of the old text, the new text and what is around them.
       if (ctx.holdsSecret?.(next)) return fail(KEY_IN_FILE_WORDS);
       replaceFile(t.abs, next);

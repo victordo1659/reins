@@ -95,7 +95,7 @@ describe.skipIf(skip)('the working line (W33 V2)', () => {
     await toChat(page);
     const line = page.getByRole('region', { name: 'Run log' }).locator('.sx-working');
     await line.waitFor();
-    return { page, line, shown: line.locator('span[aria-hidden=true]'), status: line.getByRole('status') };
+    return { page, line, shown: line.locator('.sx-wtext'), status: line.getByRole('status') };
   }
 
   it('shows phrase and elapsed, not the command; the phrase turns after 4 s; the status line does not', async () => {

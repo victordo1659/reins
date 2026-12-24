@@ -22,7 +22,7 @@ const sess = (more: object = {}) => ({
   engine: 'alpha', model: 'a1', effort: 'low', installed: ['alpha', 'beta'], ...more,
 }) as any;
 const render = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
-  sess: s, providers, takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
+  sess: s, providers, takeRefill: (text: string) => ({ text }), tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
 }));
 
 beforeEach(() => { post.mockClear(); for (const k of Object.keys(seen)) delete seen[k]; });
@@ -84,9 +84,11 @@ describe('a session whose provider is gone', () => {
   });
   it('is greyed in the rail, with the words as its title', () => {
     const s = sess({ missing: words, status: 'closed' });
+    vi.stubGlobal('localStorage', { getItem: () => '{"all":true,"not":[]}' });   // W63: a folder is closed at first; this one was opened
     const html = renderToStaticMarkup(createElement(Rail, {
       state: { sessions: { s1: { ...s, status: 'idle' }, s2: { ...sess({ id: 's2' }) } } }, selected: null, onSelect: () => {}, onNew: () => {}, onPlus: () => {}, onRename: () => {}, pathBox: null,
     }));
+    vi.unstubAllGlobals();
     expect(html).toContain('class="dim"');
     expect(html.match(/class="dim"/g)).toHaveLength(1);
     expect(html).toContain(`title="${words.replace('>', '&gt;')}"`);

@@ -17,6 +17,10 @@ export type FakeReply = {
   incomplete?: string;
   /** The Responses wire: the stream ends in an error event of this shape (`failed`: under `response.error`, `error`: at the top, `nested`: under `error`). */
   streamError?: { shape: 'failed' | 'error' | 'nested'; code?: string; message: string };
+  /** The chat wire: the stream ends in this `error` object, after the text. */
+  chatError?: Record<string, unknown>;
+  /** The chat and the messages wires: the reply ends because it reached the output limit (`length`, `max_tokens`). */
+  limited?: true;
 };
 
 export type FakeRequest = { path: string; headers: Record<string, string>; body: any };
@@ -41,7 +45,8 @@ function chatBody(r: FakeReply, includeUsage: boolean): string {
     out += frame({ tool_calls: [{ index, id: c.id ?? `call_${index}`, type: 'function', function: { name: c.name, arguments: pieces[0] }, ...c.extra }] });
     for (const p of pieces.slice(1)) out += frame({ tool_calls: [{ index, function: { arguments: p } }] });
   });
-  out += frame({}, r.toolCalls?.length ? 'tool_calls' : 'stop');
+  if (r.chatError) return out + sse({ error: r.chatError });
+  out += frame({}, r.limited ? 'length' : r.toolCalls?.length ? 'tool_calls' : 'stop');
   if (includeUsage) out += sse({ id: 'chatcmpl-fake', object: 'chat.completion.chunk', model: 'fake', choices: [], usage: r.usage ?? { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
   return out + 'data: [DONE]\n\n';
 }
@@ -62,7 +67,7 @@ function messagesBody(r: FakeReply): string {
   (r.toolCalls ?? []).forEach((c, i) => {
     block({ type: 'tool_use', id: c.id ?? `toolu_${i}`, name: c.name, input: {}, ...c.extra }, chunks(c.args, r.split ?? 1).map((partial_json) => ({ type: 'input_json_delta', partial_json })));
   });
-  out += sse({ type: 'message_delta', delta: { stop_reason: r.toolCalls?.length ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens } }, 'message_delta');
+  out += sse({ type: 'message_delta', delta: { stop_reason: r.limited ? 'max_tokens' : r.toolCalls?.length ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens } }, 'message_delta');
   return out + sse({ type: 'message_stop' }, 'message_stop');
 }
 

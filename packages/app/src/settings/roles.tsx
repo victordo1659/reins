@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ApiError, get, put } from '../api.js';
+import { ApiError, changeSetting, get, put } from '../api.js';
 import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
+import { LOGIN_EVENT } from '../LogIn.js';
+import { modelOptions } from '../usage.js';
+import { modelName } from '../../../server/src/model-name.js';
 import { Section, useSaved } from './Section.js';
 import type { SectionProps } from './index.js';
 
@@ -19,7 +22,8 @@ export function withRole(map: RoleMap, id: string, entry: RoleEntry | undefined)
 
 /** The model a role runs on, as words: the model's label when the provider lists it. */
 export function modelWords(e: RoleEntry, providers: Provider[]): string {
-  return providers.find((p) => p.id === e.provider)?.models.find((m) => m.id === e.model)?.label ?? e.model;
+  const models = providers.find((p) => p.id === e.provider)?.models;
+  return models?.find((m) => m.id === e.model)?.label ?? modelName(e.model, models);
 }
 
 /** The role picker of a step (the `role` input of the block panel): each role with the model it has now, and "none". */
@@ -54,10 +58,16 @@ export function useRoleData() {
     ]);
     setData({ roles: mods.roles ?? [], map: set['roles.map'] ?? {}, providers: state.providers ?? [] });
   };
-  useEffect(() => { void load().catch((e) => setProblem(sayErr(e))); }, []);
-  const save = async (map: RoleMap) => {
+  useEffect(() => {
+    const read = () => void load().catch((e) => setProblem(sayErr(e)));
+    read();
+    window.addEventListener(LOGIN_EVENT, read);   // also sent when a provider's model list changed
+    return () => window.removeEventListener(LOGIN_EVENT, read);
+  }, []);
+  /** Set or clear one role; the others stay as they are stored now, not as this window last read them. */
+  const save = async (id: string, entry: RoleEntry | undefined) => {
     let ok = true;
-    try { await saveRoles(map); setProblem(''); } catch (e) { setProblem(sayErr(e)); ok = false; }
+    try { await changeSetting<RoleMap>('roles.map', (now) => withRole(now ?? {}, id, entry)); setProblem(''); } catch (e) { setProblem(sayErr(e)); ok = false; }
     await load().catch(() => undefined);
     return ok;
   };
@@ -76,7 +86,7 @@ function RoleRow({ role, entry, providers, onChange }: { role: RoleInfo; entry: 
           options={providerOptions(providers)} onChange={(v) => onChange(startEntry(providers, v))} />
         {entry && p && (
           <>
-            <Dropdown label={`${name} model`} value={entry.model} options={p.models.map((m) => ({ value: m.id, label: m.label }))}
+            <Dropdown label={`${name} model`} value={entry.model} options={modelOptions(p.models, entry.model).map((m) => ({ value: m.id, label: m.label }))}
               onChange={(v) => onChange({ provider: entry.provider, model: v, ...(entry.effort ? { effort: entry.effort } : {}) })} />
             <Dropdown label={`${name} effort`} value={entry.effort ?? ''} options={[{ value: '', label: 'default effort' }, ...p.efforts.map((x) => ({ value: x.id, label: x.label }))]}
               onChange={(v) => onChange({ provider: entry.provider, model: entry.model, ...(v ? { effort: v } : {}) })} />
@@ -87,10 +97,10 @@ function RoleRow({ role, entry, providers, onChange }: { role: RoleInfo; entry: 
   );
 }
 
-export function RolesView({ roles, map, providers, onChange }: { roles: RoleInfo[]; map: RoleMap; providers: Provider[]; onChange: (map: RoleMap) => void }) {
+export function RolesView({ roles, map, providers, onChange }: { roles: RoleInfo[]; map: RoleMap; providers: Provider[]; onChange: (id: string, entry: RoleEntry | undefined) => void }) {
   return (
     <ul className="plist" aria-label="Roles">
-      {roles.map((r) => <RoleRow key={r.id} role={r} entry={map[r.id]} providers={providers} onChange={(e) => onChange(withRole(map, r.id, e))} />)}
+      {roles.map((r) => <RoleRow key={r.id} role={r} entry={map[r.id]} providers={providers} onChange={(e) => onChange(r.id, e)} />)}
     </ul>
   );
 }
@@ -102,7 +112,7 @@ export function RolesBody({ mods }: SectionProps) {
     <Section title="Roles" line="Name a model for each kind of work. Helpers, parallel tasks, playbook steps and the goal judge use them." saved={saved}>
       <p className="hint">{NOT_SET}</p>
       {d.problem && <p className="ferr" role="alert">{d.problem}</p>}
-      {!mods.loaded ? <p className="hint">Loading...</p> : <RolesView roles={d.roles} map={d.map} providers={d.providers} onChange={(m) => void d.save(m).then((ok) => { if (ok) mark(); })} />}
+      {!mods.loaded ? <p className="hint">Loading...</p> : <RolesView roles={d.roles} map={d.map} providers={d.providers} onChange={(id, e) => void d.save(id, e).then((ok) => { if (ok) mark(); })} />}
     </Section>
   );
 }

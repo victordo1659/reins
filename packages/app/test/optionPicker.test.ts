@@ -59,8 +59,9 @@ describe('OptionPicker groups and the typed id', () => {
     expect(list({ options: two.slice(0, 2), value: 'a:m1' }).some((o) => o.group)).toBe(false);
     expect(list({ value: 'm1' }).some((o) => o.group)).toBe(false);
   });
-  it('a current model the list lacks is added to the first group', () => {
-    expect(list({ options: two, value: 'a:typed' })).toContainEqual({ value: 'a:typed', label: 'a:typed', group: 'Alpha' });
+  it('a current model the list lacks is added to its provider\'s group, by its name', () => {
+    expect(list({ options: two, value: 'a:typed' })).toContainEqual({ value: 'a:typed', label: 'typed', group: 'Alpha' });
+    expect(list({ options: two, value: 'b:claude-opus-5-6' })).toContainEqual({ value: 'b:claude-opus-5-6', label: 'Claude Opus 5.6', group: 'Beta' });
   });
   it('the Blocks panel: a model field takes a typed id and a reasoning field does not; the list stays as given', () => {
     const f = (input: string) => ({ input, inherits: false }) as any;

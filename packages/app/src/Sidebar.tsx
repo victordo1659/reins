@@ -34,8 +34,8 @@ export function useNarrow(): boolean {
 export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSettings, onTheme, onNew, onSearch, children }: {
   /** Undefined while Settings shows. */
   side: Side | undefined; settings: boolean; needs: number; theme: Theme;
-  /** The list has something to type into (the path box), so the strip opens. */
-  asking: boolean;
+  /** The list has something to type into (the path box, or the title box of the chat with this id), so the strip opens; a new value opens it again. */
+  asking: boolean | string;
   /** Where the person is; a change closes the overlay. */
   at: string;
   onSide: (s: Side) => void; onSettings: () => void; onTheme: () => void; onNew: () => void; onSearch: () => void; children?: ReactNode;
@@ -44,11 +44,18 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
   const narrow = useNarrow();
   const strip = narrow || !open;
   const [over, setOver] = useState(false);
-  const flip = () => (narrow ? setOver((o) => !o) : toggle());
+  // A title box in the list hears of the close through its blur: React does not tell it when it is just taken out, and the same Rename would then do nothing.
+  const leave = () => { const el = document.activeElement; if (el instanceof HTMLInputElement && el.closest('.side')) el.blur(); };
+  const flip = () => { leave(); if (narrow) setOver((o) => !o); else toggle(); };
   useShortcut('side', flip);
   useEffect(() => { window.addEventListener(SIDE_TOGGLE, flip); return () => window.removeEventListener(SIDE_TOGGLE, flip); });
   useEffect(() => setOver(false), [at, strip]);
-  useEffect(() => { if (asking && strip) setOver(true); }, [asking]);
+  // A rename that ends over an open path box goes from the chat's id back to true: nothing new is asked.
+  const asked = useRef(asking);
+  useEffect(() => {
+    if (asking && strip && !(asking === true && typeof asked.current === 'string')) setOver(true);
+    asked.current = asking;
+  }, [asking]);
   const shown = strip && over;
   // The panel takes the focus when it opens; when it closes and nothing else took it, the panel button gets it back.
   const panel = useRef<HTMLDivElement>(null);
@@ -112,7 +119,7 @@ export function Sidebar({ side, settings, needs, theme, asking, at, onSide, onSe
     <div className={strip ? 'side strip' : 'side'}>
       {!strip ? full : shown ? (
         <>
-          <div className="scrim" onPointerDown={() => setOver(false)} />
+          <div className="scrim" onPointerDown={() => { leave(); setOver(false); }} />
           {/* a pick closes it: a chat, a menu line, New chat or Search */}
           <div className="sideover" role="dialog" aria-label="Side panel" ref={panel} tabIndex={-1}onClick={(e) => { if ((e.target as Element).closest('button.item, [role="menuitem"], .newchat, .search')) setOver(false); }}>{full}</div>
         </>

@@ -375,6 +375,7 @@ describe('a subagent opens on the provider its step names (spec 10.3)', () => {
     } finally {
       setKey(w.dir, 'other', KEY);
     }
+    await new Promise((r) => setImmediate(r));   // key states are read once per turn of the event loop (`checkEnvFrom`)
     // the key goes after the start: only the subagent's open sees it
     const file = put(SUB);
     expect(x.s.runFile(file)).toEqual({ ok: true });

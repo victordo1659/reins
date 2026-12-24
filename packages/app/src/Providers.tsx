@@ -86,7 +86,7 @@ export function FormView({ initial, editing, protocols, original, onDone, onCanc
       <fieldset className="ffield"><legend>Models</legend>
         {f.models.map((m, i) => (
           <div className="mrow" key={i}>
-            <input aria-label="Model id" placeholder="model id" value={m.id} onChange={(e) => { row(i, { id: e.target.value }); if (!f.defaultModel && i === 0) set({ defaultModel: e.target.value }); }} />
+            <input aria-label="Model id" placeholder="model id" value={m.id} onChange={(e) => { row(i, { id: e.target.value }); if (i === 0 && (!f.defaultModel || f.defaultModel === m.id)) set({ defaultModel: e.target.value }); }} />
             <input aria-label="Window" placeholder="window" size={8} value={m.context} onChange={(e) => row(i, { context: e.target.value })} />
             <input aria-label="Max output" placeholder="max output" size={8} value={m.maxOutput} onChange={(e) => row(i, { maxOutput: e.target.value })} />
             <Choice<'' | 'yes' | 'no'> label="Tools" value={m.tools} options={[['', 'Tools: default'], ['yes', 'Tools: yes'], ['no', 'Tools: no']]} onPick={(v) => row(i, { tools: v })} />

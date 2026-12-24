@@ -1,4 +1,8 @@
 // drive.ts: the answer parser, the pause loop, the two ask helpers, and runOptions (plan 15d 3b.2).
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FakeEngine, Run, parseWorkflow, register, validate, type Cond, type ScriptedTurn, type Step, type Workflow } from '@reins/core';
 import { askJudge, askTool, driveRun, parseAnswer, runOptions, type DriveIo, type Question } from '../src/drive.js';
@@ -313,6 +317,28 @@ describe('runOptions', () => {
     await driveRun(run, t.io, () => {});
     expect(t.lines).toEqual(expect.arrayContaining(['$ echo hello', '✓ passed']));
     expect(t.chunks.join('')).toContain('hello');
+  });
+
+  it('`diff > N lines` counts from the start of the run, also after a commit and a resume', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-diff-'));
+    const git = (...a: string[]) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); expect(r.status, r.stderr).toBe(0); };
+    const save = (msg: string) => { git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', msg); };
+    try {
+      git('init', '-q');
+      fs.writeFileSync(path.join(cwd, 'a.txt'), 'one\n');
+      save('start');
+      const workflow = wf([step('r', 'repeat', { attrs: { max: '9' }, cond: { t: 'diff', n: 3 }, kids: [phase('a')] })]);
+      const opts = () => runOptions(testIo().io, { workflow, engine: new FakeEngine(), cwd, resolveBlock: () => undefined, onEvent: () => {} });
+      const first = new Run(opts());
+      while (!first.getEvents().some((e) => e.type === 'turn_ended')) await first.step();
+      const saved = JSON.parse(JSON.stringify(first.snapshot()));
+      fs.writeFileSync(path.join(cwd, 'a.txt'), 'one\n2\n3\n4\n5\n6\n');
+      save('the agent committed its work');
+      const again = Run.restore(saved, opts());
+      for (let i = 0; i < 10 && again.status === 'running'; i++) await again.step();
+      expect(again.status).toBe('done');
+      expect(again.getEvents().filter((e) => e.type === 'turn_ended')).toHaveLength(1);
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
   });
 
   describe('REINS_COMMAND_TIMEOUT_MIN', () => {

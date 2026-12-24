@@ -74,7 +74,8 @@ function forYou(q: Question): string {
   return 'stop';
 }
 
-type Last = 'turn_ended' | 'turn_failed' | 'stopped';
+/** `lost`: the server went away before the chats were idle. */
+type Last = 'turn_ended' | 'turn_failed' | 'stopped' | 'lost';
 const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
 
 /**
@@ -163,7 +164,8 @@ export function watch(host: Host, c: CliCtx, sessionIds: string[], o: { since: n
       }
     };
 
-    stopRows = host.rows(sessionIds, onRow);
+    // all idle already: the end is on its way
+    stopRows = host.rows(sessionIds, onRow, undefined, () => { if (!sessionIds.every((id) => idle.has(id))) finish('lost'); });
     o.signal?.addEventListener('abort', () => finish('stopped'), { once: true });
     if (o.signal?.aborted) finish('stopped');
   });

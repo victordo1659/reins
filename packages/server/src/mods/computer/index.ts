@@ -128,21 +128,37 @@ export default function activate(api: ModApi): void {
   async function targetOf(h: Helper, ctx: ToolRunCtx, c: Chat, input: Record<string, unknown>): Promise<Target> {
     const action = str(input.action);
     if (action === 'focus') { const w = await find(h, ctx, input.window); return { hwnd: w.hwnd, title: w.title, pid: w.pid }; }
+    const fg = input.delivery === 'foreground';
     let p: Pt | undefined;
+    let own: Win | undefined; // the window the element is from: the input goes there, so no other one may be on the card
+    let press = false; // a control UI Automation presses, with no mouse
     if (input.element !== undefined) {
       const el = c.els?.list.find((e) => e.index === Number(input.element));
       if (!c.els || !el) throw new Error('No such element. Ask for the elements again.');
       p = { x: el.x + Math.round(el.w / 2), y: el.y + Math.round(el.h / 2) };
+      press = action === 'click' && el.invoke;
+      own = await find(h, ctx, c.els.hwnd);
+      const named = input.window === undefined ? own : await find(h, ctx, input.window);
+      if (named.hwnd !== own.hwnd) throw new Error(`Element ${el.index} is from "${own.title}", not from "${named.title}". Ask for the elements of "${named.title}" first, or leave window out.`);
     } else {
       const a = action === 'drag' ? pt(input.from) : pt(input);
       if (a) p = toScreen(c.map, a.x, a.y);
     }
     // Background: the named window (or the one the element came from) takes the input even when another one covers it; the real front window is not the aim.
-    const scope = input.delivery === 'foreground' ? undefined : input.window ?? (input.element !== undefined ? c.els?.hwnd : undefined);
-    if (scope !== undefined) { const w = await find(h, ctx, scope); return { hwnd: w.hwnd, title: w.title, pid: w.pid, ...(p ? { pt: p } : {}) }; }
-    if (!p) { const w = await front(h, ctx); return { hwnd: w.hwnd, title: w.title, pid: w.pid }; }
+    const scope = fg && !press ? undefined : own?.hwnd ?? input.window;
+    if (scope !== undefined) { const w = own ?? (await find(h, ctx, scope)); return { hwnd: w.hwnd, title: w.title, pid: w.pid, ...(p ? { pt: p } : {}) }; }
+    // Foreground: a click, drag or scroll lands in the window on top at its point; the real keys always go to the front window.
+    const lands = (hwnd: number, title: string) => {
+      if (own && own.hwnd !== hwnd) throw new Error(`Element ${String(input.element)} is in "${own.title}", but the input would land in "${title}". Bring "${own.title}" to the front first.`);
+    };
+    if (!p || (fg && (action === 'type' || action === 'key'))) {
+      const w = await front(h, ctx);
+      lands(w.hwnd, w.title);
+      return { hwnd: w.hwnd, title: w.title, pid: w.pid, ...(p ? { pt: p } : {}) };
+    }
     const at = await h.call('windowAt', { ...p }, ctx.signal);
     if (!at.hwnd) throw new Error('There is no window at that point.');
+    lands(at.hwnd as number, str(at.title));
     return { hwnd: at.hwnd as number, title: str(at.title), pid: at.pid as number, pt: p };
   }
 

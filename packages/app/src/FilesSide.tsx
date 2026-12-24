@@ -16,10 +16,12 @@ export function FilesSide({ sess, onOpen }: { sess: Sess | undefined; onOpen: (p
   const asked = useRef(new Set<string>());
   const id = sess?.id;
   const load = useCallback((dir: string) => {
-    if (!id || asked.current.has(dir)) return;
-    asked.current.add(dir);
-    listFiles(id, dir).then((l) => setLists((p) => (asked.current.has(dir) ? { ...p, [dir]: l } : p)), (e) => {
-      asked.current.delete(dir);
+    const mine = asked.current; // another chat, or Refresh, starts a new set: an answer to an older one is dropped
+    if (!id || mine.has(dir)) return;
+    mine.add(dir);
+    listFiles(id, dir).then((l) => { if (asked.current === mine) setLists((p) => ({ ...p, [dir]: l })); }, (e) => {
+      if (asked.current !== mine) return;
+      mine.delete(dir);
       setOpen((p) => { const n = new Set(p); n.delete(dir); return n; });
       say(`Could not list ${dir || 'the folder'}: ${words(e)}`);
     });

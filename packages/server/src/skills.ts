@@ -211,8 +211,10 @@ const found = (dir: string, hasPlaybook: boolean): Found => (hasPlaybook ? { dir
 /** The folder lists, valid while every folder they looked at keeps its modified time (a skill added or removed changes its parent's); `at`: when they were last checked. */
 const ROOTS = new Map<string, { at: number; seen: Map<string, number>; out: Found[] }>();
 const mtimeOf = (d: string): number => { try { return fs.statSync(d).mtimeMs; } catch { return -1; } };
-const keepRoot = (key: string, seen: Map<string, number>, out: Found[]) => {
-  if ([...seen.values()].every((m) => m < Date.now() - TRUST_MS)) ROOTS.set(key, { at: Date.now(), seen, out });
+/** Counts `forgetSkills` calls: a scan that began before one is kept, but the next lookup checks it. */
+let forgot = 0;
+const keepRoot = (key: string, seen: Map<string, number>, out: Found[], began = forgot) => {
+  if ([...seen.values()].every((m) => m < Date.now() - TRUST_MS)) ROOTS.set(key, { at: began === forgot ? Date.now() : -Infinity, seen, out });
   else ROOTS.delete(key);
 };
 
@@ -220,6 +222,10 @@ const keepRoot = (key: string, seen: Map<string, number>, out: Found[]) => {
 async function warmScan(root: string, links: boolean): Promise<Found[]> {
   const mtime = async (d: string) => { try { return (await fsp.stat(d)).mtimeMs; } catch { return -1; } };
   const file = async (f: string) => { try { return (await fsp.lstat(f)).isFile(); } catch { return false; } };
+  const began = forgot;
+  const key = `${links}|${root}`;
+  const hit = ROOTS.get(key);
+  if (hit && (await Promise.all([...hit.seen].map(async ([d, m]) => (await mtime(d)) === m))).every(Boolean)) { keepRoot(key, hit.seen, hit.out, began); return hit.out; }   // nothing moved: no new scan
   const seen = new Map<string, number>([[root, await mtime(root)]]);
   const out: Found[] = [];
   const go = async (dir: string, level: number): Promise<void> => {
@@ -237,7 +243,7 @@ async function warmScan(root: string, links: boolean): Promise<Found[]> {
     }
   };
   await go(root, 1);
-  keepRoot(`${links}|${root}`, seen, out);
+  keepRoot(key, seen, out, began);
   return out;
 }
 
@@ -314,7 +320,7 @@ export async function warmSkills(o: SkillsAsk): Promise<void> {
 }
 
 /** The skills this process wrote changed: the next lookup looks at the disk, whatever `ttl` says. */
-export const forgetSkills = (): void => { for (const r of ROOTS.values()) r.at = -Infinity; };
+export const forgetSkills = (): void => { forgot++; for (const r of ROOTS.values()) r.at = -Infinity; };
 
 /**
  * The text `reins_load` returns for a skill: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with

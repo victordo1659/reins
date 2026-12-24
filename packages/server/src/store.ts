@@ -10,6 +10,11 @@ import type { CallRow, Sums, Who } from './usage-types.js';
 
 export const defaultStorePath = () => path.join(os.homedir(), '.reins', 'reins.db');
 
+/** Whether a text holds `q`, in any case of any alphabet (the search page finds its snippet the same way). */
+const anyCase = (q: string): RegExp => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+/** How many chat lines one step of a search reads. */
+const FIND_PAGE = 1000;
+
 export type Store = ReturnType<typeof openStore>;
 
 export interface SessionRow {
@@ -133,6 +138,41 @@ export class KeyInIdentity extends Error {
   }
 }
 
+/** How much log text `keptLogs` holds, in characters over all chats. The chat in use is held even when it alone is larger. */
+const LOG_KEEP = 128_000_000;
+const sizeOf = (v: unknown): number => (typeof v === 'string' ? v.length : v !== null && typeof v === 'object' ? Object.values(v).reduce((n: number, x) => n + 8 + sizeOf(x), 16) : 8);
+
+/**
+ * The logs of the chats in use, parsed and redacted once. A turn asks for its chat's whole log many times; reading, parsing and redacting all of it each
+ * time froze the server for seconds in a long chat. Log rows are only ever added, so a read asks the database for the rows after the last one held.
+ * Rows redacted with other secrets than the ones known now are dropped (`version`), so a new key is out of old rows at once.
+ * The array is the caller's own; the rows are shared, so no caller may change one. The chat not used for longest goes first,
+ * the one just read never: a long chat over the limit would be read whole again at each step.
+ */
+function keptLogs(store: Pick<Store, 'readLog'>, redact: <T>(v: T) => T, version: () => number, keep: number): (id: string, after?: number, limit?: number) => LogRow[] {
+  const held = new Map<string, { version: number; size: number; rows: LogRow[] }>();
+  return (id, after = 0, limit = -1) => {
+    const now = version();
+    let e = held.get(id);
+    if (e && e.version !== now) { held.delete(id); e = undefined; }
+    if (!e && (after > 0 || limit >= 0)) return redact(store.readLog(id, after, limit));   // a short piece of a chat that is not held: no need to hold it
+    const last = e?.rows.at(-1)?.seq ?? 0;
+    let fresh = store.readLog(id, last);
+    if (e && !fresh.length && store.readLog(id, last - 1).length === 0) { held.delete(id); return []; }   // the chat was deleted
+    fresh = redact(fresh);
+    e ??= { version: now, size: 0, rows: [] };
+    for (const row of fresh) { e.rows.push(row); e.size += sizeOf(row); }
+    held.delete(id);
+    if (e.rows.length) held.set(id, e);
+    let total = 0;
+    for (const x of held.values()) total += x.size;
+    for (const [k, x] of held) { if (total <= keep || k === id) break; held.delete(k); total -= x.size; }
+    let from = e.rows.length;
+    while (from > 0 && e.rows[from - 1]!.seq > after) from--;
+    return e.rows.slice(from, limit < 0 ? undefined : from + limit);
+  };
+}
+
 /**
  * The same store with a known secret kept out of everything it writes and everything it returns (spec 8.3).
  * Two kinds of field:
@@ -149,8 +189,9 @@ export class KeyInIdentity extends Error {
  * Known limit: the bytes already on disk (the database, its write-ahead log, free pages) from before a key was registered are not
  * scrubbed; only what is read back and what is written from now on is clean.
  */
-export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'>): Store {
+export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJson' | 'has'> & Partial<Pick<Redactor, 'version'>>, keep = LOG_KEEP): Store {
   const { redactJson: r, has } = redactor;
+  const readLog = redactor.version ? keptLogs(store, r, redactor.version, keep) : undefined;
   const holds = (...v: unknown[]) => v.some((x) => typeof x === 'string' && has(x));
   const refuse = (...v: unknown[]) => { if (holds(...v)) throw new KeyInIdentity(); };
   const session = (row: SessionRow | undefined) => (row && !holds(row.id, row.cwd, row.engine, row.engineSessionId) ? r(row) : undefined);
@@ -186,9 +227,9 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
       });
     },
     appendLog: (sessionId, row) => { refuse(sessionId, row.runId); return store.appendLog(sessionId, { ...row, type: r(row.type), ...(row.data !== undefined ? { data: r(row.data) } : {}) }); },
-    readLog: (sessionId, after) => r(store.readLog(sessionId, after)),
+    readLog: (sessionId, after, limit) => (readLog ? readLog(sessionId, after, limit) : r(store.readLog(sessionId, after, limit))),
     // A hit whose redacted text no longer holds `q` matched a key's own letters: it goes.
-    findText: (q, limit) => store.findText(q, limit).map((h) => ({ ...h, text: r(h.text) })).filter((h) => h.text.toLowerCase().includes(q.toLowerCase())),
+    findText: (q, limit) => { const re = anyCase(q); return store.findText(q, limit).map((h) => ({ ...h, text: r(h.text) })).filter((h) => re.test(h.text)); },
     sessionOfRun: (runId) => r(store.sessionOfRun(runId)),
     isTrusted: (cwd, p, hash) => store.isTrusted(cwd, p, hash),
     trust: (cwd, p, hash) => { refuse(cwd, p, hash); store.trust(cwd, p, hash); },
@@ -340,11 +381,16 @@ export function openStore(file: string) {
   const listSessions = db.prepare('select * from sessions order by created_at, rowid');
   const maxSeq = db.prepare('select max(seq) as m from session_log where session_id = ?');
   const insLog = db.prepare('insert into session_log (session_id, seq, ts, run_id, type, data) values (?, ?, ?, ?, ?, ?)');
-  const getLog = db.prepare('select * from session_log where session_id = ? and seq > ? order by seq');
-  const findRows = db.prepare(`select session_id, seq, ts, type, json_extract(data, '$.text') as text from session_log
-    where (type = 'message' or (type = 'engine' and json_extract(data, '$.type') = 'text'))
-      and instr(lower(json_extract(data, '$.text')), lower(?)) > 0
-    order by ts desc, seq desc limit ?`);
+  const getLog = db.prepare('select * from session_log where session_id = ? and seq > ? order by seq limit ?');
+  // One page of chat lines, newest first (rows are only added, so rowid is the order they were written in). SQLite's lower() knows English letters
+  // only: `ascii` drops what cannot match, findText does the real test.
+  const findRows = db.prepare(`select id, session_id, seq, ts, type, text, cards from (
+      select rowid as id, session_id, seq, ts, type, json_extract(data, iif(type = 'card_queued', '$.card', '$.text')) as text,
+        iif(type = 'message', json_extract(data, '$.fromCards'), 0) as cards
+      from session_log where rowid < :before and (type = 'message' or (type = 'engine' and json_extract(data, '$.type') = 'text')
+        or (type = 'card_queued' and json_extract(data, '$.kind') in ('steer', 'now') and json_extract(data, '$.by') is null and json_extract(data, '$.source') is not 'auto')))
+    where :ascii = '' or instr(lower(text), :ascii) > 0
+    order by id desc limit ${FIND_PAGE}`);
   const runOwner = db.prepare('select session_id from session_log where run_id = ? limit 1');
   const getTrust = db.prepare('select 1 as ok from trust where cwd = ? and path = ? and hash = ?');
   const putTrust = db.prepare('insert or replace into trust (cwd, path, hash, ts) values (?, ?, ?, ?)');
@@ -446,6 +492,18 @@ export function openStore(file: string) {
       db.prepare('update sessions set pinned_at = ? where id = ?').run(at, id);
     },
     /**
+     * The conversation files that are this chat's alone: its own, and those of its helpers, steps, reviews and learning passes, by the calls they
+     * made. A file whose chat was only guessed (`sure` 0), or that another chat uses too, is left out.
+     */
+    conversationsOf(id: string): string[] {
+      const own = (db.prepare('select engine_session_id as conv from sessions where id = ?').get(id) as { conv: string | null } | undefined)?.conv;
+      const convs = new Set((db.prepare("select distinct substr(id, 1, instr(id, ':') - 1) as conv from usage_calls where chat = ?").all(id) as Array<{ conv: string }>).map((r) => r.conv));
+      const foreign = db.prepare("select 1 from usage_calls where id >= ? || ':' and id < ? || ';' and (sure = 0 or chat is not ?) limit 1");
+      const inUse = db.prepare('select 1 from sessions where engine_session_id = ? and id <> ?');
+      const mine = [...convs].filter((c) => c && c !== own && !foreign.get(c, c, id));
+      return [...(own ? [own] : []), ...mine].filter((c) => !inUse.get(c, id));
+    },
+    /**
      * W42: remove a chat for good, in one transaction: its `sessions` row, its `session_log` rows and its `auto_seen` marks.
      * A draft that named it keeps its place and loses the id. Runs, costs and the notes that came from it are not the chat's own and stay.
      */
@@ -497,12 +555,34 @@ export function openStore(file: string) {
     },
     /** How many log rows a failed write dropped since this store opened. */
     droppedLogs: () => dropped,
-    readLog(sessionId: string, after = 0): LogRow[] {
-      return getLog.all(sessionId, after).map(toLog);
+    /** The rows after `after`, oldest first; at most `limit` of them (a negative limit: all). */
+    readLog(sessionId: string, after = 0, limit = -1): LogRow[] {
+      return getLog.all(sessionId, after, limit).map(toLog);
     },
-    /** Chat lines (what a person wrote, what the AI answered) that hold `q`, newest first. ponytail: a full scan; add an FTS5 table when one search takes over 300 ms on a real home. */
+    /**
+     * Chat lines (what a person wrote, what the AI answered) that hold `q` in any case of any alphabet, newest first. It stops at `limit` hits.
+     * ponytail: words that are nowhere scan the whole log; add an FTS5 table when that takes over 300 ms on a real home.
+     */
     findText(q: string, limit: number): TextHit[] {
-      return (findRows.all(q, limit) as Array<{ session_id: string; seq: number; ts: number; type: string; text: string }>).map((x) => ({ sessionId: x.session_id, seq: x.seq, ts: x.ts, who: x.type === 'message' ? 'you' : 'ai', text: x.text }));
+      const re = anyCase(q);
+      const ascii = (q.match(/[ -~]+/g) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '').toLowerCase();
+      const hits: TextHit[] = [];
+      const later = new Map<string, string[]>();   // per chat: the messages found that were made of cards
+      for (let before = Number.MAX_SAFE_INTEGER; hits.length < limit;) {
+        const page = findRows.all({ before, ascii }) as Array<{ id: number; session_id: string; seq: number; ts: number; type: string; text: unknown; cards: unknown }>;
+        for (const x of page) {
+          if (typeof x.text !== 'string' || !re.test(x.text)) continue;
+          const text = x.text;
+          const sent = later.get(x.session_id) ?? [];
+          if (x.cards) later.set(x.session_id, [...sent, text]);
+          // A card the reply did not take became the next message: one hit, not two.
+          if (x.type === 'card_queued' && sent.some((m) => m.includes(text))) continue;
+          hits.push({ sessionId: x.session_id, seq: x.seq, ts: x.ts, who: x.type === 'engine' ? 'ai' : 'you', text });
+        }
+        if (page.length < FIND_PAGE) break;
+        before = page.at(-1)!.id;
+      }
+      return hits.sort((a, b) => b.ts - a.ts || b.seq - a.seq).slice(0, limit);
     },
     sessionOfRun(runId: string): string | undefined {
       return (runOwner.get(runId) as any)?.session_id;

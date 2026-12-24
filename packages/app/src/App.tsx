@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
-import { linkNext, type Link } from './link.js';
+import { linkNext, setGone, type Link } from './link.js';
 import { busyPhase, groupedIds, type ParallelView } from './parallel.js';
 import { ParallelStart } from './ParallelStart.js';
 import { JobPrompt } from './JobPrompt.js';
@@ -77,16 +77,19 @@ export function App() {
   const stRef = useRef<State>(st);
   // Which provider new chats use, as the server says (/api/state); the app never works it out.
   const [defaultProvider, setDefaultProvider] = useState('');
+  const [plainFolder, setPlainFolder] = useState('');
   const [providers, setProviders] = useState<Provider[]>([]);
   const [ready, setReady] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   // W49 T9: the time of the last word from the server (a row or the stream's beat), and the bar made from it.
   const lastWord = useRef(Date.now());
+  const down = useRef(false);   // the last try to connect found nothing at the server's address
   const [link, setLink] = useState<Link>({ gone: false });
   useEffect(() => {
-    const t = setInterval(() => setLink((p) => linkNext(p, Date.now(), lastWord.current)), 1000);
+    const t = setInterval(() => setLink((p) => linkNext(p, Date.now(), lastWord.current, down.current)), 1000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => setGone(link.gone), [link.gone]);
   const [selected, setSelected] = useState<string | null>(fromHash);
   // The panes and the open chats in each (reins-layout). Changed through setLayout, which keeps layoutRef current at once, so a handler never reads a stale layout.
   // Each window has its own copy (W59). Made once: `w=1` in the address marks a window opened for one chat.
@@ -185,8 +188,10 @@ export function App() {
 
     async function connect() {
       try {
-        const r = await get<{ sessions: SessionView[]; autoApprove?: boolean; defaultProvider?: string; providers?: Provider[] }>('/api/state');
+        const r = await get<{ sessions: SessionView[]; autoApprove?: boolean; plainFolder?: string; defaultProvider?: string; providers?: Provider[] }>('/api/state');
         if (stopped) return;
+        down.current = false;
+        setPlainFolder(r.plainFolder ?? '');
         commit(dropSessions(loadSessions(stRef.current, r.sessions, r.autoApprove),Object.keys(stRef.current.sessions).filter((id) => !r.sessions.some((v) => v.id === id))));
         setDefaultProvider(r.defaultProvider ?? '');
         setProviders(r.providers ?? []);
@@ -194,6 +199,7 @@ export function App() {
       } catch (e) {
         if (stopped) return;
         if (e instanceof ApiError && e.status === 401) return setToken(null);
+        down.current = e instanceof ApiError && e.status === 0;
         setReconnecting(true);
         setTimeout(() => void connect(), 1000);
         return;
@@ -201,9 +207,11 @@ export function App() {
       void refreshParallel();
       readParkNow();
       flush();
-      es = stream(afterOf(stRef.current));
+      const { panes } = layoutRef.current;
+      es = stream(afterOf(stRef.current), [view.current.selected, ...Object.values(panes).map((p) => p.active)].filter((id): id is string => !!id));
       es.addEventListener('park', readParkNow);   // W48: the park state changed
       es.addEventListener('chats', () => window.dispatchEvent(new CustomEvent<string>(CHAT_GONE, { detail: '' })));   // W57: a pin changed, here or in another window
+      es.addEventListener('models', () => window.dispatchEvent(new Event(LOGIN_EVENT)));   // a provider's own model list changed: the pickers read it
       es.onopen = () => { lastWord.current = Date.now(); setReconnecting(false); };
       es.addEventListener('beat', () => { lastWord.current = Date.now(); });
       es.addEventListener('replay_done', () => {
@@ -235,8 +243,12 @@ export function App() {
       setDefaultProvider(r.defaultProvider ?? '');
       setProviders(r.providers ?? []);
     }).catch(() => {});
+    // A window open for days: coming back to it asks again, so a model that came out meanwhile shows with no restart. The server asks a provider once per 10 minutes at most.
+    let at = Date.now();
+    const back = () => { if (Date.now() - at > 10 * 60_000) { at = Date.now(); reread(); } };
     window.addEventListener(LOGIN_EVENT, reread);
-    return () => window.removeEventListener(LOGIN_EVENT, reread);
+    window.addEventListener('focus', back);
+    return () => { window.removeEventListener(LOGIN_EVENT, reread); window.removeEventListener('focus', back); };
   }, []);
 
   // Every chat's provider status, the providers and the default, as the server has them now.
@@ -363,7 +375,7 @@ export function App() {
   setResume(resumeItemNow);
   useEffect(() => { window.addEventListener(PARK_ASK, askPark); return () => window.removeEventListener(PARK_ASK, askPark); }, []);
   // The card sits above the panes; with no open item the main area is as it was (no wrapper in the shell grid).
-  const card = <ResumeCard view={parked} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
+  const card = <ResumeCard view={parked} name={(id) => { const s = st.sessions[id]; return s && sessionTitle(s); }} busy={(id) => ['running', 'waiting'].includes(st.sessions[id]?.status ?? '')} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
   const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length || parked.stopped ?<div className="parkwrap">{card}{main}</div> : main);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
@@ -475,7 +487,7 @@ export function App() {
   const judged = useRef(false);
   useEffect(() => {
     if (!token) return;
-    get<{ firstRun?: boolean }>('/api/mods').then((r) => setFirstRun(!!r.firstRun)).catch(() => {});
+    get<{ firstRun?: boolean }>('/api/mods/first-run').then((r) => setFirstRun(!!r.firstRun)).catch(() => {});
   }, [token]);
   useEffect(() => {
     if (!ready || firstRun === null || judged.current) return;
@@ -490,9 +502,11 @@ export function App() {
   const marketChanged = () => { window.dispatchEvent(new Event(LOGIN_EVENT)); void readKinds(); void rereadState(); };
 
   // `inline`: the caller shows the server's words itself (the front door's box), so no toast.
-  const start = async (cwd: string, inline = false): Promise<string | undefined> => {
+  const start = (cwd: string, inline = false) => open({ cwd }, inline);
+  const startPlain = () => void open({ plain: true });
+  const open = async (where: { cwd: string } | { plain: true }, inline = false): Promise<string | undefined> => {
     try {
-      const v = await post<SessionView>('/api/sessions', { cwd, sameAsLast: true });
+      const v = await post<SessionView>('/api/sessions', { ...where, sameAsLast: true });
       commit(loadSessions(stRef.current, [v]));
       select(v.id);
       return undefined;
@@ -514,6 +528,7 @@ export function App() {
   }, [choosing]);
   const newSession = async () => {
     setChoosing(side);
+    setPathBox(false);   // asked for again: a small window's panel opens on the change (what was typed stays in `path`)
     try {
       const r = await post<{ path?: string; cancelled?: boolean }>('/api/pick-folder');
       setChoosing(null);
@@ -655,6 +670,14 @@ export function App() {
     return () => window.removeEventListener('keydown', h);
   }, []);
   useShortcut('bar', () => barRef.current());
+  // Under the command bar or the shortcuts list the app's keys rest: one would move the keyboard behind it. Capture, so this runs before every useShortcut.
+  const covering = bar !== null || keys;
+  useEffect(() => {
+    if (!covering) return;
+    const rest = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey || e.altKey) && matchShortcut(e)) e.preventDefault(); };
+    window.addEventListener('keydown', rest, true);
+    return () => window.removeEventListener('keydown', rest, true);
+  }, [covering]);
   useEffect(() => {
     const fresh = () => void newRef.current();
     window.addEventListener(NEW_CHAT, fresh);
@@ -706,7 +729,7 @@ export function App() {
     sessions: Object.values(st.sessions), sess, playbooks: bar ?? [], theme, settings: settings !== null, side, desktop: isDesktop(navigator.userAgent), panelOpen: panelOpen && !narrow, tabs,
     compressWords: sess ? compressBlock({ busy: compressBusy(sess.status, openQuestions(sess).map((r) => (r.data as { kind?: string }).kind)), replied: hasReplied(sess.rows) }) : undefined,
     sections: SECTIONS.map(({ id, label }) => ({ id, label })),
-    newChat: () => void newSession(), newHere, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => say(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
+    newChat: () => void newSession(), newHere, newPlain: startPlain, open: select, runPlaybook: (p) => { post(`/api/sessions/${sess?.id}/run`, { path: p }).catch((e) => say(e.message)); }, flip, goSide, openMods: openMarketplace, openSettings,
     stop: () => { if (sess) void stopSession(sess, say); }, rename: () => { goSide('sessions'); if (sess) setRenaming(sess.id); }, archive: () => { if (sess) archiveWithUndo(sess.id); },
     pin: () => { if (sess) togglePin(sess); },
     exportChat: () => { if (sess) downloadChat(sess.id, sessionTitle(sess)).catch((e) => say(`Could not export the chat: ${(e as Error).message}`)); },
@@ -733,10 +756,10 @@ export function App() {
   return (
     <div className="shell">
       {link.text && <div className={link.gone ? 'toast linkbar' : 'toast linkbar calm'} role="status">{link.text}</div>}
-      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={pathBox || renaming !== null} at={`${side}|${selected}|${settings}|${door}`}
+      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={renaming ?? pathBox} at={`${side}|${selected}|${settings}|${door}`}
         onSide={goSide} onSettings={() => openSettings()} onTheme={flip} onNew={() => void newSession()} onSearch={openBar}>
         <Rail
-          state={st} selected={chatShown ? selected : null} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
+          state={st} selected={chatShown ? selected : null} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList} plain={plainFolder} onPlain={startPlain}
           onStartPage={() => { if (!leave()) return; dirty.current = false; setSettings(null); setDetail(null); setDoor(true); }}
           onRename={(id, title) => { post(`/api/sessions/${id}/settings`, { title }).catch((e) => say(e.message)); }}
           renaming={renaming} onRenaming={setRenaming}
@@ -756,7 +779,7 @@ export function App() {
       {list}
       {settings ? <Settings open={settings} onOpen={setSettings} onUsage={() => goSide('usage')} folders={[...new Set(openSessions.map((s) => s.cwd))]} /> : front ? (
         <FrontDoor recent={recentFolders(Object.values(st.sessions), Date.now())} defaultProvider={defaultProvider} providers={providers}
-          onOpen={() => void newSession()} onStart={(c) => start(c, true)} focusBox={late && choosing !== null}
+          onOpen={() => void newSession()} onPlain={startPlain} onStart={(c) => start(c, true)} focusBox={late && choosing !== null}
           suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
           onSettings={() => openSettings('providers')}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
@@ -804,7 +827,7 @@ export function App() {
                     takeRefill={(input) => {
                       const r = takeRefill(stRef.current, cur.id, input);
                       if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
-                      return r.text;
+                      return r;
                     }}
                   />
                 ) : <main className="chat empty"><p className="hint">Select a chat.</p></main>}

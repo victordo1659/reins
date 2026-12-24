@@ -46,7 +46,7 @@ type AppSession = { id: string; cwd: string; model?: string; title?: string };
 type AppState = { sessions: AppSession[]; autoApprove: boolean };
 type Bindings = Record<string, { chat: string; name?: string }>;
 
-async function boot(turns: Parameters<typeof bootLoop>[0] = [], { legacy = false, efforts = false } = {}) {
+async function boot(turns: Parameters<typeof bootLoop>[0] = [], { legacy = false, efforts = false, tool = '' } = {}) {
   const fd = await startFakeDiscord({ user: { id: BOT } });
   fakes.push(fd);
   fd.channel(CHANNEL, { type: 0, guild_id: GUILD, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024' }] });
@@ -67,7 +67,15 @@ async function boot(turns: Parameters<typeof bootLoop>[0] = [], { legacy = false
   const data = path.join(dir, 'discord-loopback');
   const folder = path.join(dir, 'mods', 'discord-loopback');
   fs.cpSync(FIX, folder, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ 'discord-loopback': hashFiles(readFolder(folder, 'discord-loopback')) }));
+  const own = path.join(dir, 'mods', 'toy-card');
+  if (tool) { // `tool`: the code of a tool mod of the user's own, with the one tool toy_card
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, 'mod.json'), JSON.stringify({ reins: 1, id: 'toy-card', kind: 'tool', version: '1.0.0', label: 'Toy card', description: 'One tool for a test.', main: 'index.js', order: 100, provides: { tools: ['toy_card'] } }));
+    fs.writeFileSync(path.join(own, 'index.js'), tool);
+  }
+  fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({
+    'discord-loopback': hashFiles(readFolder(folder, 'discord-loopback')), ...(tool ? { 'toy-card': hashFiles(readFolder(own, 'toy-card')) } : {}),
+  }));
   fs.mkdirSync(data);
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({
     bot: BOT, guild: GUILD, users: [USER], ...(legacy ? { thread: THREAD, cwd: dir } : {}),
@@ -275,6 +283,25 @@ describe('the Discord bridge in the real server', () => {
     });
     await w.settled(id, 2);
     expect(w.rows(id, 'answer')).toHaveLength(2);
+  });
+
+  it('an approval card shows hidden characters, of a command and of the words a tool adds to its card', async () => {
+    const w = await boot([
+      { tools: [shell('echo a\u202eb\u200bc')], text: 'SHELL DONE' },
+      { tools: [{ name: 'toy_card', input: {} }], text: 'TOOL DONE' },
+    ], { tool: "export default (api) => api.registerTool({ spec: { name: 'toy_card', description: 'Press it.', schema: { type: 'object', properties: {} } }, preview: async () => ({ text: 'in window \"x\\u202ey\\u200bz\".' }), run: async () => 'ok' });\n" });
+    await w.project();
+    const { id } = await w.startThread('run this');
+    const first = await askedQuestion(w.store, id, 'tool');
+    const one = (await w.waitContent(THREAD, /^Approval needed:[\s\S]*echo a/, 'POST')).body.content as string;
+    expect(one).toContain('echo a<U+202E\\>b<U+200B\\>c');
+    expect(one).toContain('"echo a<U+202E>b<U+200B>c"');
+    expect((await w.answer(id, first.id, 'n')).status).toBe(200);
+    await w.settled(id, 1);
+    w.send('and this');
+    await askedQuestion(w.store, id, 'tool');
+    const two = (await w.waitContent(THREAD, /^Approval needed:[\s\S]*in window/, 'POST')).body.content as string;
+    expect(two).toContain('in window "x<U+202E\\>y<U+200B\\>z"');
   });
 
   it('shows the spending limit without buttons and refuses both a forged press and a direct channel-host answer', async () => {

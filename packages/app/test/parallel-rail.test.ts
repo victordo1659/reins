@@ -35,7 +35,8 @@ describe('ParallelGroup', () => {
     expect(rail).toContain('title="/w"');                // W53: /w has a group while its task c waits
     expect(rail).toContain('title-c');
     expect(rail).toContain('Needs you');
-    expect(rail).toContain('title-z');
+    expect(rail).toContain('title="/other"');            // W63: a folder is closed at first, its head shows
+    expect(rail).not.toContain('title-z');
   });
 
   it('has Stop all, Resume all and a labelled cap input', () => {
@@ -46,7 +47,7 @@ describe('ParallelGroup', () => {
 
   it('still renders with today\'s props only', () => {
     const plain = renderToStaticMarkup(createElement(Rail, props));
-    expect(plain).toContain('title-z');
+    expect(plain).toContain('title="/other"');
     expect(plain).not.toContain('Stop all');
   });
 });

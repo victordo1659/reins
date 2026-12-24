@@ -19,7 +19,7 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { migrateMods } from './mods/migrate.js';
-import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, importApply, importPreview, installMods, listMods, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, isFirstRun, importApply, importPreview, installMods, listMods, warmModSkills, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
@@ -32,6 +32,7 @@ import { createMcpPool, type McpServer } from './mcp/pool.js';
 import { createLiveModels } from './live-models.js';
 import { sharedFallback } from './fallback.js';
 import { ID_SHAPE, listModels, parseModel, type PickerModel } from './models.js';
+import { modelName } from './model-name.js';
 import { roleFor, roleModel, rolesOf, type RoleModel } from './roles.js';
 import { servedKinds } from './mods/kinds-view.js';
 import { priceOf } from './loop/cost.js';
@@ -72,7 +73,7 @@ import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, refusedWords, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -83,6 +84,7 @@ import type { PointRow, ProjectCheck } from './safety-types.js';
 import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
+import { removeConversation } from './loop/store.js';
 import { TOOLS } from './loop/tools.js';
 import { withCatalog } from './model-fill.js';
 import { startBackfill } from './usage-backfill.js';
@@ -188,8 +190,8 @@ type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
-  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
-  replaces?: unknown;
+  state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; plain?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
+  replaces?: unknown; was?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -458,6 +460,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     consented: (provider) => asks(provider) === undefined,
     holdsSecret: (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t),
   });
+  // A list that came back with other models tells the open windows (`models` on the stream), or their pickers would stay as they were at the start.
+  const modelSubs = new Set<() => void>();
+  const refreshModels = async (id: string): Promise<void> => {
+    const before = live.ids(id).join('\n');
+    await live.refresh(id);
+    if (live.ids(id).join('\n') !== before) for (const f of modelSubs) f();
+  };
   // The model list of a provider, kept until one of what it is made of changes: the provider as installed (a new view after a mod change), the catalog, the live ids or the limit.
   const listed = new WeakMap<ProviderView, { cat: CatalogModel[]; ids: string; limit: unknown; out: PickerModel[] }>();
   const list = (p: ProviderView): PickerModel[] => {
@@ -485,8 +494,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const provider = providers.find((p) => p.id === engine);
     const found = provider && list(provider).find((m) => m.id === model);
     const price = provider && used !== undefined ? priceFor(provider, catalogOf(provider), model, used) : undefined;
-    // A live id the picker's limit cut is still a listed model.
-    return { listed: !!found || (!!provider && live.ids(provider.id).includes(model)), label: found?.label ?? model, estimate: switchEstimate(used, price), ...(price ? { source: price.source } : {}) };
+    // A live id the picker leaves out (a dated copy) is still a listed model.
+    return { listed: !!found || (!!provider && live.ids(provider.id).includes(model)), label: found?.label ?? modelName(model, provider?.models), estimate: switchEstimate(used, price), ...(price ? { source: price.source } : {}) };
   };
   const describeEffort: DescribeEffort = (engine, id) => {
     const found = providers.find((p) => p.id === engine)?.efforts.find((e) => e.id === id);
@@ -1096,8 +1105,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
   };
 
+  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
+  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
+
   function create(b: Body): Reply {
     if (park.parked()) return fail(409, PARKED_WORDS);
+    if (b.plain === true) b.cwd = plainFolder;
+    if (b.cwd === plainFolder) {
+      try { fs.mkdirSync(plainFolder, { recursive: true }); } catch (e) { return fail(500, `Reins could not make the folder for chats without a project: ${(e as Error).message}`); }
+    }
     if (!str(b.cwd) || !path.isAbsolute(b.cwd)) return fail(400, 'cwd must be an absolute path.');
     // A root (a drive, a share, `/`) is refused as text, before the filesystem is asked anything about it (a `stat` of a share root can hang).
     const root = rootFolderWords(b.cwd);
@@ -1615,6 +1631,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     providers = providerViews(mods);
     o.redactor?.refresh();
   };
+  /** The skill folders were just read without blocking (`warmModSkills`): the list uses that and does not look at each folder again. */
+  const WARM_MS = 10_000;
   async function modsApi(req: http.IncomingMessage, sub: string | undefined, action: string | undefined): Promise<Reply> {
     const env = modEnv();
     const given = async <T>(use: (b: Record<string, unknown>) => Promise<T> | T): Promise<T | Reply> => {
@@ -1626,7 +1644,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // A key in the address would sit in logs and history; the route refuses before it reads the body, and never repeats the address.
     if (action === 'key' && (req.url ?? '').includes('?')) return fail(400, 'A key goes in the request body, never in the address.');
     const cwd = new URL(req.url ?? '/', 'http://x').searchParams.get('cwd'); // the project of the skill rows (W23 2.7)
-    if (req.method === 'GET' && id === undefined) return listMods(env, cwd);
+    if (req.method === 'GET' && id === undefined) { await warmModSkills(env, cwd); return listMods(env, cwd, WARM_MS); }
+    if (req.method === 'GET' && id === 'first-run' && !action) return ok({ firstRun: isFirstRun(env) });   // asked at every open of the app: no list, no skill folder
     if (req.method === 'GET' && id !== undefined && action === 'icon') return modIcon(env, id); // reads a file, changes nothing
 
     let reply: Reply | undefined;
@@ -1930,11 +1949,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (req.method === 'GET' && p === '/api/state') {
       void catalog?.refresh(); // never rejects; a no-op inside 4 hours
       // The live lists are asked for here (a keyed provider only with consent); the answer shows in the next state. Never rejects.
-      // A provider that works by a login (a file another app may also own) is asked only when it is the default or a session uses it: the list call sends, and may refresh, that token.
-      const used = new Set([defaultProvider()?.id, ...[...sessions.values()].map((s) => s.info().engine)]);
-      for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void live.refresh(pr.id);
+      // A provider that works by a login (a file another app may also own) is asked only when it is the default, a role names it or a session uses it: the list call sends, and may refresh, that token.
+      const used = new Set([defaultProvider()?.id, ...Object.values(readSetting(o.store, 'roles.map')).map((r) => r.provider), ...[...sessions.values()].map((s) => s.info().engine)]);
+      for (const pr of providers) if (deps.providers!.installed(pr.id) && (!deps.providers!.facts(pr.id)?.login || used.has(pr.id))) void refreshModels(pr.id);
       // Provider and model names come from manifests and the catalog: text a mod or a provider wrote.
-      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
+      return ok(hide({ autoApprove: readSetting(o.store, 'autoApprove'), plainFolder, sessions: [...sessions.values()].map((s) => ({ ...view(s), ...providerState(s) })), engines: engines.filter((e) => providers.some((pr) => pr.id === e.id)), groups: groups(), defaultProvider: defaultProvider()?.id ?? '', providers: providers.map((pr) => ({ id: pr.id, label: pr.label, defaultModel: pr.defaultModel, defaultEffort: pr.defaultEffort, efforts: pr.efforts, models: list(pr), ...readinessOf(engines.find((e) => e.id === pr.id), deps.providers!.facts(pr.id)), ...(deps.providers!.facts(pr.id)?.login ? { login: true } : {}) })) }));
     }
     if (req.method === 'POST' && p === '/api/state/probe') { engines = await probeNow(); return ok({ engines }); }
     if (req.method === 'GET' && p === '/api/kinds') return ok(hide(servedKinds(mods, readSetting(o.store, 'vibe.pack')))); // the faces of the blocks: core's and the mods' manifests, never code
@@ -2086,14 +2105,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a known setting.');
       const range = RESTORE_RANGES[key];
       const inRange = !range || (typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]);
-      if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
-      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
-      o.store.putSetting(key, value);
-      // W48 (review B10): the plain server's login item follows the setting; the desktop app sets its own.
+      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);   // first: the next words repeat a bad line
+      if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, refusedWords(key as keyof typeof SETTINGS, value));
+      // W48 (review B10): the plain server's login item follows the setting; the desktop app sets its own. Refused by the system: nothing is stored.
       if (key === 'start.atLogin' && !inDesktop) {
         const done = applyLogin(value === true, loginDeps());
-        if (!done.ok) return ok({ note: done.note });
+        if (!done.ok) return fail(409, done.note);
       }
+      o.store.putSetting(key, value);
       return ok();
     }
     if (req.method === 'PUT' && p === '/api/providers/default') {
@@ -2143,14 +2162,20 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (del) {
       const s = sessions.get(del[1]!);
       if (!s) return fail(404, 'No such chat.');
+      // Calls of an old file that the usage table does not have yet: read in first, so the totals stay when the file goes. Before the checks below, which nothing may come between.
+      for (const c of o.store.conversationsOf(s.id)) await backfill?.count(c);
+      if (sessions.get(s.id) !== s) return fail(404, 'No such chat.');   // a second Delete got here first
       if (s.status() === 'running' || s.status() === 'waiting') return fail(409, 'Stop the chat first.');
       if (o.store.listParallel().some((r) => r.tasks.some((t) => t.sessionId === s.id))) return fail(409, 'This chat is part of a parallel run. Use Forget run on the Agents board.');
       await s.close();
+      const convs = o.store.conversationsOf(s.id);
       o.store.deleteSession(s.id); // the database first: if it throws, the chat is still in the app
       sessions.delete(s.id);
       calls.drop(s.id);
       for (const f of pinSubs) f();   // W59: the other windows drop it too
-      return ok({ ok: true });
+      const left: string[] = [];
+      for (const c of convs) await removeConversation(o.dir, c).catch(() => left.push(path.join(o.dir, 'conversations', `${c}.jsonl`)));
+      return ok({ ok: true, ...(left.length ? { left } : {}) });
     }
     const m = /^\/api\/sessions\/([^/]+)\/([a-z]+)$/.exec(p);
     if (m) {
@@ -2237,10 +2262,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);
         if ('fail' in r) return r.fail;
-        const { path: p, text, create } = r.b;
+        const { path: p, text, create, was } = r.b;
         if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
         if (create !== undefined && typeof create !== 'boolean') return fail(400, 'create must be a boolean.');
-        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!));
+        if (was !== undefined && !str(was)) return fail(400, 'was must be a string.');
+        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!), was);
       }
       if (req.method === 'POST' && m[2] === 'preview') {
         const r = await parse(req);
@@ -2348,6 +2374,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       pinsChanged: () => { for (const f of pinSubs) f(); } };
   }
 
+  /** Rows of one chat the replay reads and sends before it lets other work run. */
+  const REPLAY_STEP = 200;
   function stream(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     const after = new Map<string, number>();
     for (const part of (url.searchParams.get('after') ?? '').split(',')) {
@@ -2360,25 +2388,53 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const only = asked === null ? undefined : new Set(asked.split(',').filter(Boolean));
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.flushHeaders();
-    const write = (row: LogRow) => { if (!only || only.has(row.sessionId)) res.write(`data: ${JSON.stringify(row)}\n\n`); };
-    // Replay and subscribe in one tick, so no row can fall between the two.
-    for (const id of sessions.keys()) for (const row of o.store.readLog(id, after.get(id) ?? 0)) write(row);
-    res.write('event: replay_done\ndata: {}\n\n');
+    // The replay goes chat by chat with a breath between, so many or long chats do not freeze the server. The chats on screen (`first`) go first.
+    // A new row of a chat whose turn is still to come is not sent live: the replay reads it from the store, in order.
+    const first = (url.searchParams.get('first') ?? '').split(',').filter((id) => sessions.has(id));
+    const waiting = new Set([...first, ...sessions.keys()].filter((id) => !only || only.has(id)));
+    const sent = new Map<string, number>();
+    let gone = false;
+    const put = (row: LogRow) => { sent.set(row.sessionId, row.seq); return res.write(`data: ${JSON.stringify(row)}\n\n`); };
+    const write = (row: LogRow) => { if ((!only || only.has(row.sessionId)) && !waiting.has(row.sessionId) && row.seq > (sent.get(row.sessionId) ?? 0)) put(row); };
     subs.add(write);
-    // W55: a named event, so the CLI's reader of rows never sees it. What is held now, then each change.
-    const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
-    calls.all().forEach(figure);
-    const offCalls = calls.subscribe(figure);
+    const breath = (full: boolean) => new Promise<void>((next) => {
+      if (!full || gone) return void setImmediate(next);
+      const on = () => { res.off('drain', on); res.off('close', on); next(); };
+      res.on('drain', on);
+      res.on('close', on);
+    });
+    let offCalls = () => {};
+    const replay = async () => {
+      for (const id of waiting) {
+        // Read step by step until nothing is new (W63: reading a long chat in one go froze the server for over a second). Rows may come while this
+        // waits. The last read and the delete are in one tick, so no row falls between.
+        for (let rows = o.store.readLog(id, after.get(id) ?? 0, REPLAY_STEP); rows.length; rows = o.store.readLog(id, sent.get(id), REPLAY_STEP)) {
+          let room = true;
+          for (const row of rows) room = put(row);
+          await breath(!room);
+          if (gone) return;
+        }
+        waiting.delete(id);
+      }
+      res.write('event: replay_done\ndata: {}\n\n');
+      // W55: a named event, so the CLI's reader of rows never sees it. What is held now, then each change.
+      const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
+      calls.all().forEach(figure);
+      offCalls = calls.subscribe(figure);
+    };
+    replay().catch((e: unknown) => { console.error('[reins] the chats could not be sent to the app:', e); res.destroy(); });   // the app connects again
     // W48: the park state changed; the page reads GET /api/park again.
     const parkEvent = () => res.write('event: park\ndata: {}\n\n');
     parkSubs.add(parkEvent);
     // W57: a chat was pinned or unpinned. Not a log row: that would change the chat's "last used" time.
     const chatsEvent = () => res.write('event: chats\ndata: {}\n\n');
     pinSubs.add(chatsEvent);
+    const modelsEvent = () => res.write('event: models\ndata: {}\n\n');
+    modelSubs.add(modelsEvent);
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); offCalls(); watchers--; });
+    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -2701,10 +2757,15 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const sweep = () => {
     void restore.prune().catch(() => undefined);
     const conv = path.join(o.dir, 'conversations');
-    // ponytail: a fixed 14 days; the conversation files themselves are never deleted
+    // ponytail: a fixed 14 days; a conversation file itself goes only when its chat is deleted
     for (const n of fs.existsSync(conv) ? fs.readdirSync(conv) : []) {
       const d = path.join(conv, n);
-      try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
+      try {
+        if (!n.endsWith('.out')) continue;
+        // The newest file counts, not the folder's own time: a log that still grows does not change that one.
+        const newest = Math.max(fs.statSync(d).mtimeMs, ...fs.readdirSync(d).map((f) => fs.statSync(path.join(d, f)).mtimeMs));
+        if (Date.now() - newest > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true });
+      } catch { /* a folder in use stays */ }
     }
     // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
     pruneOutput(o.dir, Date.now());

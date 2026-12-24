@@ -75,6 +75,51 @@ describe('chatMarkdown', () => {
   });
 });
 
+describe('chatMarkdown: text sent while the agent works, a stopped reply, the total', () => {
+  const count = (s: string, w: string) => s.split(w).length - 1;
+  const card = (text: string, more: object = {}) => row('card_queued', { card: text, kind: 'steer', ...more });
+  const said = (text: string, more: object = {}) => row('engine', { type: 'text', text, ...more });
+
+  it('a text taken during the reply is there once, before the reply', () => {
+    const out = md([row('message', { role: 'user', text: 'go' }), card('use the blue theme'), row('engine', { type: 'card_delivered', card: 'use the blue theme', channel: 'mid-turn' }), row('turn_ended', { text: 'Done.', cost: 1 })]);
+    expect(count(out, 'use the blue theme')).toBe(1);
+    expect(out.indexOf('use the blue theme')).toBeLessThan(out.indexOf('Done.'));
+    expect(out).toContain('## You, while the agent worked');
+  });
+
+  it('a text that became the next message is there once, and one never sent is there too', () => {
+    const out = md([
+      card('first card'), card('second card'), row('turn_ended', { text: 'Done.', cost: 1 }), row('message', { role: 'user', text: 'first card\n\nsecond card', fromCards: true }),
+      card('left over'), row('cards_unsent', { cards: ['left over'] }),
+    ]);
+    for (const w of ['first card', 'second card', 'left over']) expect(count(out, w), w).toBe(1);
+  });
+
+  it('a Stop, a playbook\'s own card and the words of Reins are not yours', () => {
+    const out = md([card('halt', { kind: 'stop' }), card('auto words', { source: 'auto' }), card('wake words', { by: 'reins' })]);
+    expect(out).not.toMatch(/halt|auto words|wake words/);
+  });
+
+  it('a reply cut by Stop or by a failure keeps what it had said, without the words of a helper', () => {
+    const out = md([
+      row('message', { role: 'user', text: 'go' }), said('I looked first.'), said('helper talk', { step: 'h1' }), said('Now I write.'),
+      row('turn_ended', { text: '', by: 'review', cost: 1 }), row('turn_ended', { text: '', stopped: true, cost: 0.25 }),
+      row('message', { role: 'user', text: 'again' }), said('Half a word'), row('turn_failed', { error: 'server restarted' }),
+      row('message', { role: 'user', text: 'more' }), said('Let me see.'), row('turn_ended', { text: 'All done.', cost: 1 }),
+    ]);
+    expect(out).toMatch(/## Reply, stopped · [^\n]* · \$0\.25\n\nI looked first\.\n\nNow I write\.\n/);
+    expect(out).toMatch(/## Reply, not finished · [^\n]*\n\nHalf a word\n/);
+    expect(out).not.toContain('helper talk');
+    expect(out).toContain('All done.');
+  });
+
+  it('the total is the sum the app shows: background helpers and Read aloud too, and "at least" when a part is not known', () => {
+    const rows = [row('turn_ended', { text: 'yo', cost: 1 }), row('bg_ended', { bg: 'b1', cost: 2 }), row('media_spent', { cost: 0.5 })];
+    expect(md(rows)).toContain('· total $3.5\n');
+    expect(md([...rows, row('turn_ended', { text: 'no figure' })])).toContain('· total at least $3.5\n');
+  });
+});
+
 describe('GET /api/sessions/:id/export', () => {
   const get = async (title?: string) => {
     const w = await bootLoop();

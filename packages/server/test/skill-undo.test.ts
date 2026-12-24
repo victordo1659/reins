@@ -53,8 +53,18 @@ describe('the skill save line: See changes and Undo', () => {
     w.put('made', 'SKILL.md', NEW);
     w.put('made', 'references/a.md', 'a');
     const c = w.row({ skill: 'made', action: 'create', file: 'SKILL.md', sha: shaOf(NEW) });
+    const later = w.row({ skill: 'made', action: 'file', file: 'references/a.md', sha: shaOf('a') });
+    expect((await w.undo(later)).status).toBe(200);
     expect((await w.undo(c)).status).toBe(200);
     expect(fs.existsSync(path.join(w.skills, 'made'))).toBe(false);
+
+    // the same file with no save behind it is a person's: it stops the undo
+    w.put('mine', 'SKILL.md', NEW);
+    w.put('mine', 'references/a.md', 'a');
+    const m = await w.undo(w.row({ skill: 'mine', action: 'create', file: 'SKILL.md', sha: shaOf(NEW) }));
+    expect(m.status).toBe(409);
+    expect(m.json.error).toMatch(/references\/a\.md.*Nothing was removed/);
+    expect(fs.readdirSync(path.join(w.skills, 'mine')).sort()).toEqual(['SKILL.md', 'references']);
 
     w.put('keep', 'SKILL.md', NEW);
     w.put('keep', 'references/b.md', 'b');

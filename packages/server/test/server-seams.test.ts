@@ -108,11 +108,11 @@ describe('active()', () => {
 });
 
 /** An SSE client with the Bearer header and `only`. */
-function streamOnly(srv: { port: number; token: string }, only: string[] | undefined) {
+function streamOnly(srv: { port: number; token: string }, only: string[] | undefined, first: string[] = []) {
   const rows: LogRow[] = [];
   let done = false;
   let buf = '';
-  const req = http.request({ host: '127.0.0.1', port: srv.port, path: `/api/stream${only ? `?only=${only.join(',')}` : ''}`, agent: false, headers: { authorization: `Bearer ${srv.token}` } }, (res) => {
+  const req = http.request({ host: '127.0.0.1', port: srv.port, path: `/api/stream?first=${first.join(',')}${only ? `&only=${only.join(',')}` : ''}`, agent: false, headers: { authorization: `Bearer ${srv.token}` } }, (res) => {
     res.setEncoding('utf8');
     res.on('error', () => {});
     res.on('data', (d: string) => {
@@ -151,6 +151,23 @@ describe('GET /api/stream?only=', () => {
     expect(new Set(all.rows.map((r) => r.sessionId))).toEqual(new Set([a, b]));
     st.close();
     all.close();
+  });
+
+  it('sends the chats on screen first, and a row that comes during the replay once and in order', async () => {
+    const w = await bootLoop([]);
+    const a = await w.session();
+    const b = await w.session();
+    for (const id of [a, b]) for (let i = 0; i < 900; i++) w.store.appendLog(id, { type: 'note', data: { text: `${i} ${'x'.repeat(500)}` } });
+    const st = streamOnly(w.srv, undefined, [b]);
+    let n = 0;
+    while (!st.replayed()) { await w.api('POST', `/api/sessions/${n++ % 2 ? a : b}/settings`, { body: { title: `name ${n}` } }); }
+    expect(n).toBeGreaterThan(0);
+    await w.api('POST', `/api/sessions/${a}/settings`, { body: { title: 'last' } });
+    const seqs = (rows: LogRow[], id: string) => rows.filter((r) => r.sessionId === id).map((r) => r.seq);
+    await until(() => st.rows.length === w.store.readLog(a).length + w.store.readLog(b).length);
+    for (const id of [a, b]) expect(seqs(st.rows, id)).toEqual(seqs(w.store.readLog(id), id));
+    expect(st.rows[0]!.sessionId).toBe(b);
+    st.close();
   });
 });
 

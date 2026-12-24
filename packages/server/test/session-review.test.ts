@@ -60,7 +60,7 @@ function setup(o: Opts = {}) {
       skills: () => o.skills ?? [], mcpLabels: () => [], blocks: () => [],
     },
     ...(o.fenced ? { parallel: { fenced: () => true, capWords: () => undefined } as unknown as SessionDeps['parallel'] } : {}),
-    ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }] }), writes: (n: string) => n !== 'knowl_query', noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async () => 'stored', release: () => {} } as unknown as SessionDeps['memory'] } : {}),
+    ...(o.knowl ? { memory: { hostConfig: async () => ({ tools: [{ name: 'knowl_query' }, { name: 'knowl_store' }, { name: 'knowl_update' }] }), writes: (n: string) => n !== 'knowl_query', noteTool: () => {}, beforeTurn: async (m: { text: string }) => m.text, callTool: async (_c: string, _n: string, input: { text?: string }) => (input.text === 'refused' ? 'NOT STORED' : 'stored'), storedId: (a: string) => (a === 'stored' ? 'n1' : undefined), release: () => {} } as unknown as SessionDeps['memory'] } : {}),
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
   if (o.auto !== false) store.putSetting('autoApprove', true);
@@ -242,7 +242,8 @@ describe('the background review: what it gets and what it writes', () => {
     await w.say();
     await w.made[0]!.hostConfig!('claude-sub');
     for (let i = 0; i < 9; i++) w.add('message', { role: 'user', text: `q${i}` });
-    w.review.run = async (k) => { await w.made[k]!.hostConfig!('claude-sub'); await w.opens[k]!.onAgentTool!('knowl_store', { text: 'a finding' }); };
+    // the second one is refused by the backend: it is not counted
+    w.review.run = async (k) => { await w.made[k]!.hostConfig!('claude-sub'); for (const text of ['a finding', 'refused']) await w.opens[k]!.onAgentTool!('knowl_store', { text }); };
     await w.say(); await w.reviewed();
     expect(w.result()?.text).toBe('Reins reviewed this chat: stored 1 memory finding.');
   });

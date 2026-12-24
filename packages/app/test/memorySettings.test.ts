@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatNoteSettings, MemoryFilesGroup, MemorySettings, fileSizeWords } from '../src/MemorySettings.js';
+import { ChatNoteSettings, MemoryFilesGroup, MemorySettings, fileSizeWords, typedNumber } from '../src/MemorySettings.js';
 
 vi.mock('../src/api.js', () => ({ get: vi.fn(() => new Promise(() => undefined)), post: vi.fn(() => Promise.resolve({})), put: vi.fn(() => Promise.resolve({})), ApiError: class extends Error {} }));
 
@@ -52,6 +52,16 @@ describe('Settings > Memory > Memory files', () => {
     expect(group()).not.toMatch(/Preferences|preference/i);
   });
   it('contains no provider name', () => expect(tag(group())).not.toMatch(/claude|anthropic|openai|gemini/i));
+});
+
+describe('Settings > Memory > a number box', () => {
+  it('saves a typed 0, and nothing when it was emptied or not touched', () => {
+    expect(typedNumber('0')).toBe(0);
+    expect(typedNumber('900')).toBe(900);
+    expect(typedNumber('')).toBeUndefined();
+    expect(typedNumber(' ')).toBeUndefined();
+    expect(typedNumber(undefined)).toBeUndefined();
+  });
 });
 
 describe('Settings > Memory > chat notes', () => {

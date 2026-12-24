@@ -10,6 +10,9 @@ import './memory-settings.css';
 
 const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 
+/** What a number box saves when it is left. An empty box saves nothing, so the old value comes back (Number('') is 0). */
+export const typedNumber = (draft: string | undefined): number | undefined => (draft === undefined || draft.trim() === '' ? undefined : Number(draft));
+
 /** The core numbers: the key, its label. The words of a refusal come from the server. */
 const NUMBERS = [
   ['memory.turnTokens', 'Tokens per reply'],
@@ -59,7 +62,7 @@ function FileLine({ title, file, label, value, save }: { title: string; file: Fi
       <p className={file.budget > 0 && file.tokens > file.budget ? 'mset-warn' : 'hint'}>{fileSizeWords(file)}</p>
       <label className="ffield">{label}
         <input type="number" aria-label={label} value={draft ?? String(value)} onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => { if (draft !== undefined) { save(Number(draft)); setDraft(undefined); } }} />
+          onBlur={() => { const n = typedNumber(draft); if (n !== undefined) save(n); setDraft(undefined); }} />
       </label>
     </div>
   );
@@ -129,7 +132,11 @@ export function MemorySettings({ folders = [] }: { folders?: string[] }) {
     <label key={key} className="ffield">{label}
       <input type="number" aria-label={label} value={drafts[key] ?? String(view.core[key.slice(7) as keyof typeof view.core])}
         onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-        onBlur={() => { if (drafts[key] !== undefined) void save(key, Number(drafts[key])); }} />
+        onBlur={() => {
+          const n = typedNumber(drafts[key]);
+          if (n !== undefined) void save(key, n);
+          else setDrafts(({ [key]: _gone, ...rest }) => rest);
+        }} />
     </label>
   );
   const b = view.backend;

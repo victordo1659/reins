@@ -55,7 +55,22 @@ describe('the Resume card', () => {
       item('t'), item('s', { what: 'scheduled' }), item('p', { what: 'parallel' }),
       item('b', { what: 'background', bg: { command: 'npm run dev', cwd: '/w', name: 'dev' } }), item('u', { title: '' }),
     ])));
-    for (const w of ['A reply', 'A scheduled run', 'A parallel run', 'A background command: npm run dev', 'Untitled chat']) expect(t).toContain(w);
+    for (const w of ['A reply', 'A scheduled run', 'A parallel run', 'A background command', 'npm run dev', 'Untitled chat']) expect(t).toContain(w);
+  });
+  it('W63: a command is folded away, work with no command says so, and a chat has the name the rail gives it', () => {
+    const v = viewOf([item('b', { title: '', what: 'background', bg: { command: 'npm run dev', cwd: '/w', name: 'dev' } }), item('h', { what: 'background', bg: { command: '', cwd: '/w', name: '' } })]);
+    const h = renderToStaticMarkup(createElement(ResumeCard, { ...card(v), name: (id: string) => (id === 's-b' ? 'Fix the login' : undefined) }));
+    expect(h).toMatch(/<details[^>]*><summary>A background command<\/summary><code>npm run dev<\/code><\/details>/);
+    expect(text(h)).toContain('Fix the login');
+    expect(text(h)).not.toContain('Untitled chat');
+    expect(text(h)).toContain('Chat h Background work');
+    expect(h.match(/<details/g)).toHaveLength(1);
+  });
+  it('W63: a chat that already works again has no Resume, only Dismiss', () => {
+    const tree = ResumeCard({ ...card(viewOf([item('a'), item('b')])), busy: (id: string) => id === 's-a' });
+    expect(named(tree, 'Resume')).toHaveLength(1);
+    expect(named(tree, 'Dismiss')).toHaveLength(2);
+    expect(text(renderToStaticMarkup(tree as never))).toContain('Working again');
   });
   it('Resume and Dismiss call back with the item key', () => {
     const calls: string[] = [];

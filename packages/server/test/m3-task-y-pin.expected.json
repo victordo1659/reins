@@ -1368,9 +1368,10 @@
      "step": "run-1",
      "cmd": "npm run lint",
      "repeatCond": {
-      "t": "tests"
+      "t": "cmd",
+      "cmd": "npm run lint"
      },
-     "loopExit": 7,
+     "loopExit": 4,
      "onPassJump": 4,
      "top": 0
     },
@@ -1426,12 +1427,12 @@
    "commands": {
     "list": [
      "npm run lint",
-     "tests pass",
+     "`npm run lint` passes",
      "npm test",
      "tests pass",
      "npm test"
     ],
-    "hash": "192ded8c95f6206680434bc2ef1f8e74855728fd13a92855b2f90761e12dbad7"
+    "hash": "3ba8cfb812aefea5c738eb9a9b1dfafa8013284c7a5f9d723ed10ca4846db568"
    }
   },
   "repeatNot": {
@@ -4341,8 +4342,11 @@
    ],
    "commands": [
     "npm test",
+    "npm run lint",
     "npm test",
-    "npm test"
+    "npm run lint",
+    "npm test",
+    "npm run lint"
    ],
    "texts": [
     "[Reins · playbook \"repeat-other\" · step 1 of 1: fix]\n\nfix\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
@@ -4951,7 +4955,6 @@
    ],
    "commands": [
     "",
-    "",
     "npm test"
    ],
    "texts": [],
@@ -5006,35 +5009,6 @@
     {
      "id": "ev-5",
      "timestamp": 5000,
-     "type": "loop_iteration",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 1
-     }
-    },
-    {
-     "id": "ev-6",
-     "timestamp": 6000,
-     "type": "step_started",
-     "data": {
-      "step": "run-1",
-      "parents": [
-       "repeat-1"
-      ]
-     }
-    },
-    {
-     "id": "ev-7",
-     "timestamp": 7000,
-     "type": "command_result",
-     "data": {
-      "step": "run-1",
-      "exitCode": 0
-     }
-    },
-    {
-     "id": "ev-8",
-     "timestamp": 8000,
      "type": "run_finished",
      "data": {}
     }
@@ -5043,13 +5017,13 @@
     "workflow": "repeat-nocmd",
     "status": "done",
     "totalTurns": 0,
-    "totalTimeMs": 7000,
+    "totalTimeMs": 4000,
     "totalCostUsd": 0,
     "gatesHeld": 0,
     "guardRefusals": 0,
     "readOnlyRefusals": 0,
     "totalRefusals": 0,
-    "loopAttempts": 1,
+    "loopAttempts": 0,
     "autoCardsFired": 0,
     "liveCardsDelivered": 0,
     "verifyResults": {
@@ -5960,6 +5934,26 @@
     {
      "id": "ev-9",
      "timestamp": 9000,
+     "type": "step_started",
+     "data": {
+      "step": "run-2",
+      "parents": [
+       "repeat-1"
+      ]
+     }
+    },
+    {
+     "id": "ev-10",
+     "timestamp": 10000,
+     "type": "command_result",
+     "data": {
+      "step": "run-2",
+      "exitCode": 0
+     }
+    },
+    {
+     "id": "ev-11",
+     "timestamp": 11000,
      "type": "run_finished",
      "data": {}
     }
@@ -5968,7 +5962,7 @@
     "workflow": "repeat-nested",
     "status": "done",
     "totalTurns": 0,
-    "totalTimeMs": 8000,
+    "totalTimeMs": 10000,
     "totalCostUsd": 0,
     "gatesHeld": 0,
     "guardRefusals": 0,
@@ -5988,15 +5982,9 @@
    "counter": 7
   },
   "repeatNot": {
-   "status": "paused",
+   "status": "done",
    "pauses": [
-    [
-     {
-      "type": "budget-used",
-      "stepId": "repeat-1",
-      "limit": 2
-     }
-    ]
+    []
    ],
    "commands": [
     "npm test",
@@ -6083,34 +6071,21 @@
     {
      "id": "ev-8",
      "timestamp": 8000,
-     "type": "loop_iteration",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 2
-     }
-    },
-    {
-     "id": "ev-9",
-     "timestamp": 9000,
-     "type": "loop_budget_exceeded",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 2,
-      "max": 2
-     }
+     "type": "run_finished",
+     "data": {}
     }
    ],
    "receipt": {
     "workflow": "repeat-not",
-    "status": "running",
+    "status": "done",
     "totalTurns": 0,
-    "totalTimeMs": 8000,
+    "totalTimeMs": 7000,
     "totalCostUsd": 0,
     "gatesHeld": 0,
     "guardRefusals": 0,
     "readOnlyRefusals": 0,
     "totalRefusals": 0,
-    "loopAttempts": 2,
+    "loopAttempts": 1,
     "autoCardsFired": 0,
     "liveCardsDelivered": 0,
     "verifyResults": {
@@ -6121,7 +6096,7 @@
     "knowlStores": 0,
     "knowlSkipped": 0
    },
-   "counter": 2
+   "counter": 3
   },
   "repeatEmpty": {
    "status": "done",

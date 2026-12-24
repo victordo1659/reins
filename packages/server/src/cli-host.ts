@@ -2,7 +2,7 @@
 import path from 'node:path';
 import type { CliCtx } from './cli-command.js';
 import { serveOptions } from './cli/serve.js';
-import { runningLock, type LockInfo } from './lock.js';
+import { healLock, runningLock, type LockInfo } from './lock.js';
 import { hostServer, type Hosted } from './serve.js';
 import type { LogRow } from './store.js';
 
@@ -10,10 +10,10 @@ export interface Host {
   /** True when this process started the server. */
   own: boolean;
   url: string;
-  /** Never throws on a 4xx or 5xx: the status and the json come back. */
+  /** Never throws on a 4xx or 5xx: the status and the json come back. A server that went away throws `LOST`. */
   call<T = any>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; json: T }>;
-  /** The live rows of these chats only (replay first, `after` = the last seq of each chat already seen). Returns stop. */
-  rows(only: string[], onRow: (r: LogRow) => void, after?: Record<string, number>): () => void;
+  /** The live rows of these chats only (replay first, `after` = the last seq of each chat already seen). `onLost`: the stream ended and we did not stop it. Returns stop. */
+  rows(only: string[], onRow: (r: LogRow) => void, after?: Record<string, number>, onLost?: () => void): () => void;
   /** An own host stays up while another job or the app uses it, then closes. A client: nothing to wait for. */
   release(): Promise<void>;
   /** Stops the streams this client opened; an own host also closes. */
@@ -30,6 +30,7 @@ export interface ConnectOptions {
   appDir?: string;
 }
 
+export const LOST = 'Reins stopped answering: it was closed or it crashed. Open it again with reins; what was done so far is saved in the chat.';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const base = (port: number) => `http://127.0.0.1:${port}`;
 
@@ -44,8 +45,8 @@ async function send(lock: Pick<LockInfo, 'port' | 'token'>, method: string, rout
   });
 }
 
-/** Reads the `data:` lines of an event stream; the end of the stream, an abort or a reset is a stop, not an error. */
-function readRows(lock: Pick<LockInfo, 'port' | 'token'>, only: string[], onRow: (r: LogRow) => void, after: Record<string, number> | undefined): () => void {
+/** Reads the `data:` lines of an event stream. An end that is not our own stop (the server closed or crashed) calls `onLost`. */
+function readRows(lock: Pick<LockInfo, 'port' | 'token'>, only: string[], onRow: (r: LogRow) => void, after: Record<string, number> | undefined, onLost?: () => void): () => void {
   const ctl = new AbortController();
   const query = `only=${encodeURIComponent(only.join(','))}` + (after ? `&after=${encodeURIComponent(Object.entries(after).map(([id, n]) => `${id}:${n}`).join(','))}` : '');
   void (async () => {
@@ -64,6 +65,8 @@ function readRows(lock: Pick<LockInfo, 'port' | 'token'>, only: string[], onRow:
       }
     } catch {
       // aborted by stop(), or the server went away
+    } finally {
+      if (!ctl.signal.aborted) onLost?.();
     }
   })();
   return () => ctl.abort();
@@ -77,11 +80,13 @@ function clientOf(lock: Pick<LockInfo, 'port' | 'token'>, mine: Hosted | undefin
     own: mine !== undefined,
     url: base(lock.port),
     async call(method, route, body, headers) {
-      const res = await send(lock, method, route, body, undefined, headers);
-      return { status: res.status, json: (await res.json().catch(() => undefined)) as never };
+      const got = await send(lock, method, route, body, undefined, headers).then(async (r) => ({ status: r.status, text: await r.text() })).catch(() => { throw new Error(LOST); });
+      let json: unknown;
+      try { json = JSON.parse(got.text); } catch { /* an answer that is not json */ }
+      return { status: got.status, json: json as never };
     },
-    rows(only, onRow, after) {
-      const stop = readRows(lock, only, onRow, after);
+    rows(only, onRow, after, onLost) {
+      const stop = readRows(lock, only, onRow, after, onLost);
       stops.add(stop);
       return () => { stops.delete(stop); stop(); };
     },
@@ -119,6 +124,7 @@ function clientOf(lock: Pick<LockInfo, 'port' | 'token'>, mine: Hosted | undefin
 /** Asks the lock's server until it answers. A lock that goes away: undefined. Still silent when `retryMs` is up: 'dead', the words printed. */
 async function viaLock(c: CliCtx, file: string, o: ConnectOptions): Promise<Host | 'dead' | undefined> {
   const end = Date.now() + (o.retryMs ?? 10_000);
+  await healLock(file);   // a corrected clock makes a running server's lock look old
   let held = runningLock(file);
   while (held) {
     const answered = await send(held, 'GET', '/api/state').then((r) => r.ok, () => false);

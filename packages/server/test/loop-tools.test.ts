@@ -122,6 +122,26 @@ describe('Read', () => {
     expect(one.endsWith(READ_NOTE)).toBe(true);
   });
 
+  it('one line longer than a call shows can be read to its end the way the note says', async () => {
+    const text = Array.from({ length: 30_000 }, (_, i) => String(i).padStart(9, '.')).join('');
+    put('min.js', `first\n${text}\nlast\n`);
+    let got = '';
+    let column: number | undefined;
+    for (let i = 0; i < 5; i++) {
+      const out = (await run('Read', { file_path: 'min.js', offset: 2, ...(column ? { column } : {}) })).text;
+      expect(out.length).toBeLessThanOrEqual(RESULT_CAP);
+      got += /^ +2\t(.*)/.exec(out)![1];
+      const next = /offset 2 and column (\d+)/.exec(out);
+      if (!next) {
+        expect(out).toContain('last');
+        break;
+      }
+      column = Number(next[1]);
+    }
+    expect(got === text).toBe(true);
+    expect((await run('Read', { file_path: 'min.js', offset: 2, column: 270_001 })).text).toContain('past the end');
+  });
+
   it('a binary file, a folder and a missing file are plain error results', async () => {
     put('bin.dat', Buffer.from([1, 2, 0, 3]));
     fs.mkdirSync(path.join(cwd, 'dir'));

@@ -299,7 +299,8 @@ export function runOptions(io: DriveIo, o: {
       return r;
     },
     judge: (c, ev) => askJudge(io, c, ev),
-    diffLines: async () => (startCommit ? diffLines(cwd, startCommit, o.env) : 0),
+    startCommit,   // core saves it with the run and hands it back: after a resume the count still starts where the run did
+    diffLines: async (start) => (start ? diffLines(cwd, start, o.env) : 0),
     onEvent: o.onEvent,
   };
 }

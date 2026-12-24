@@ -16,7 +16,7 @@ export default function activate(api: Pick<ModApi, 'registerCondition'>): void {
       if (qRes.diag) return { diag: qRes.diag };
       return { t: 'llm', q: qRes.val! };
     },
-    print(c) { return `llm says "${c.q}"`; },
+    print(c) { return `llm says "${c.q.replace(/["\\]/g, '\\$&')}"`; },
     judge: 'model',
     auto: false,
     modelCall: 'llm says',

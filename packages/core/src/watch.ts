@@ -31,8 +31,13 @@ export const WATCH = {
   /** Reins stopped a call that gave no output for a long time; the agent reads this as the result. */
   stopped: (what: string, ms: number): string => `${what} was stopped by Reins: it gave no output for ${secsOf(ms)}. The work may be unfinished. Try again, or do it another way. (The limit is the setting silence.stopSecs; 0 turns it off.)`,
   back: (what: string): string => `${what} is writing again.`,
-  /** The app's bar. */
-  gone: (ms: number): string => `Reins is not answering (${secsOf(ms)})`,
+  /** The app's bar: the server is there but says nothing. */
+  gone: (ms: number): string => `Reins is not answering (${ms < 120_000 ? secsOf(ms) : `${Math.floor(ms / 60_000)} min`})`,
+  /** The app's bar: nothing listens at the server's address any more. */
+  down: 'Reins has stopped. Open Reins again. What you typed is kept.',
+  /** A click or a send that did not reach the server. */
+  unreached: 'Reins is not running, so this was not done. Open Reins again, then retry.',
+  unsent: 'Not sent: Reins is not running. Your text stays here. Send it again when Reins is back.',
   returned: 'Reins is back',
   over: (what: string): string => `${what} is over.`,
 } as const;

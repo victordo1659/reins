@@ -10,6 +10,7 @@ declare module '@reins/core' {
     RUN: {
       step: string;
       cmd: string;
+      /** Not followed any more (the condition decides, see `exec`). It stays so that a run saved earlier still finds the same program. */
       onPassJump?: number;
       onFailJump?: number;
       linkMax?: number;
@@ -25,6 +26,7 @@ const RUN: OpType<Extract<Instr, { op: 'RUN' }>> = {
     vm.log('command_result', { step: i.step, exitCode: cmdRes.exitCode });
 
     if (cmdRes.exitCode === 0) {
+      // Also when this is the very command the loop waits for: `tests pass` may mean another one (`test:` in the front matter), so its answer decides.
       if (i.repeatCond && i.loopExit !== undefined) {
         const passed = await vm.judge(i.repeatCond);
         if (!vm.running()) return;
@@ -33,11 +35,7 @@ const RUN: OpType<Extract<Instr, { op: 'RUN' }>> = {
           return;
         }
       }
-      if (i.onPassJump !== undefined) {
-        vm.goto(i.onPassJump);
-      } else {
-        vm.next();
-      }
+      vm.next();
     } else {
       if (i.onFailJump !== undefined) {
         if (!vm.takeLink(`${i.step}->${i.onFailJump}`, i.onFailJump, i.linkMax)) {
@@ -52,8 +50,9 @@ const RUN: OpType<Extract<Instr, { op: 'RUN' }>> = {
   next: (i, at) => [at + 1, i.onFailJump, i.onPassJump, i.loopExit],
   commands: (i) => [i.cmd],
   ranCommand: true,
-  // In the body of a loop: the loop's condition is judged after a passing command, and the loop is left at once when that condition is this very command passing.
-  inLoop: (_i, loop) => ({ repeatCond: loop.cond, loopExit: loop.exit, ...(loop.passes ? { onPassJump: loop.exit } : {}) }),
+  // In the body of a loop: the loop's condition is judged after a passing command, and the loop is left at once when it is true.
+  // The nearest loop is told first and keeps the command: a loop around it judges its own condition at its own end.
+  inLoop: (i, loop) => (i.loopExit !== undefined ? undefined : { repeatCond: loop.cond, loopExit: loop.exit, ...(loop.passes ? { onPassJump: loop.exit } : {}) }),
 };
 
 export default function activate(api: Pick<ModApi, 'registerBlock'>): void {

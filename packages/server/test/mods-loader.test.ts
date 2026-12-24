@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { kindOf, registerKind } from '../src/mods/kinds.js';
-import { caseAlias, hashFiles, loadMods } from '../src/mods/loader.js';
+import { ACTIVATE, caseAlias, hashFiles, loadMods, readFolder } from '../src/mods/loader.js';
 import { Registry } from '../src/mods/registry.js';
 import type { LoadedMod, LoadOptions } from '../src/mods/types.js';
+import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 import { tempHome } from './mods-harness.js';
 
 let h: ReturnType<typeof tempHome>;
@@ -34,6 +35,48 @@ const baseProtocols = () => {
 const load = (o: Partial<LoadOptions> = {}) =>
   loadMods({ bundledDir, userDir: h.modsDir, home: h.home, disabled: new Set(), trusted: () => false, env: {}, ...o });
 const find = (mods: LoadedMod[], id: string) => mods.find((m) => m.id === id);
+
+describe('a mod whose file never finishes loading (an await at its top level)', () => {
+  const TOP = 'await new Promise(() => {});\nexport default function () {}\n';
+  const runner = (id: string) => ({ reins: 1, id, kind: 'runner', version: '1.0.0', label: id, main: 'index.js' });
+  const within = <T>(p: Promise<T>, ms: number): Promise<T | 'STUCK'> => Promise.race([p, new Promise<'STUCK'>((ok) => { setTimeout(() => ok('STUCK'), ms); })]);
+  let was: number;
+  beforeEach(() => { was = ACTIVATE.ms; ACTIVATE.ms = 300; });
+  afterEach(async () => { ACTIVATE.ms = was; await cleanup(); });
+
+  it('fails that mod with words, and the next mod still loads', async () => {
+    baseProtocols();
+    h.writeMod('stuck', runner('stuck'), { 'index.js': TOP });
+    h.writeMod('acme', provider('acme'));
+    const out = await within(load({ trusted: () => true }), 10_000);
+    if (out === 'STUCK') throw new Error('the load never ended');
+    expect(find(out.mods, 'stuck')!.problems).toEqual(['`stuck`: its code did not load: did not finish loading within 0.9 seconds.']);
+    expect(find(out.mods, 'acme')!.problems).toEqual([]);
+    out.dispose();
+  }, 30_000);
+
+  it('a server with such a trusted mod in its home starts, and trusting one answers, twice', async () => {
+    const dir = tmpDir();
+    const put = (id: string) => {
+      const mod = path.join(dir, 'mods', id);
+      fs.mkdirSync(mod, { recursive: true });
+      fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify(runner(id)));
+      fs.writeFileSync(path.join(mod, 'index.js'), TOP);
+      return hashFiles(readFolder(mod, id));
+    };
+    fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ stuck: put('stuck') }));
+    ACTIVATE.ms = 3_000; // a real start loads the bundled mods too
+    const hash = put('second');
+    const w = await within(bootLoop([], { dir }), 60_000);
+    if (w === 'STUCK') throw new Error('the server did not start');
+    const list = await w.api('GET', '/api/mods');
+    expect(list.json.mods.find((m: { id: string }) => m.id === 'stuck').problems.join()).toContain('did not finish loading within 9 seconds');
+    for (let i = 0; i < 2; i++) {
+      const r = await within(w.api('POST', '/api/mods/second/trust', { body: { hash } }), 40_000);
+      expect(r === 'STUCK' ? r : r.status).toBe(200);
+    }
+  }, 180_000);
+});
 
 describe('1. a valid provider', () => {
   it('loads, dispose forgets it, and a mod loaded again is present', async () => {

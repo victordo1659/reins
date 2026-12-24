@@ -1,18 +1,18 @@
 // What the chat's "Saved skill" line does after the fact: show the file as it is now and as it was, and undo a `reins_skill` save.
 // The row (`dir`, `file`, `backup`, `sha`) is only a pointer: every path is checked again here against `<home>/skills` and `<home>/skill-undo`, and a file
 // that changed since the save is never touched.
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isUnder } from './loop/paths.js';
-import { pathProblem } from './skill-save.js';
+import { madeFiles, madePath, pathProblem, shaOf } from './skill-save.js';
 import { homeSkillDir, SKILL_NAME } from './skills.js';
+
+export { shaOf };
 
 export interface SkillRow { skill: string; action: string; file: string; backup?: string; sha?: string }
 
 /** Text shown in the app is cut here, so one huge file cannot fill the reply. */
 const SHOW_MAX = 100_000;
-export const shaOf = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
 type Where = { dir: string; target: string; backup?: string };
 
@@ -54,9 +54,43 @@ export function skillChange(home: string, row: SkillRow): { file: string; before
   return { file: row.file, before: cut(old), after: cut(now), changed: row.sha !== undefined && now !== null && shaOf(now) !== row.sha };
 }
 
+/** Everything below `dir`: the files (a link counts as one and is not followed) as relative paths with `/`, and the folders, inner ones first. */
+function below(dir: string, rel = ''): { files: string[]; dirs: string[] } {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (!e.isDirectory()) { files.push(r); continue; }
+    const in1 = below(dir, r);
+    files.push(...in1.files);
+    dirs.push(...in1.dirs, r);
+  }
+  return { files, dirs };
+}
+
+/** Remove a skill folder a save made, file by file, and only when every file in it is as that save left it. `md`: its SKILL.md, which has the hash of the save. */
+function removeMade(home: string, name: string, dir: string, md: Buffer): { undone: string } | { refused: string } {
+  const { files: made, noted } = madeFiles(home, name, md);
+  const { files, dirs } = below(dir);
+  const own = files.filter((f) => { const b = nowBytes(dir, path.join(dir, f)); return b === null || made[f] !== shaOf(b); });
+  if (own.length) {
+    const list = `${own.slice(0, 5).join(', ')}${own.length > 5 ? ` and ${own.length - 5} more` : ''}`;
+    const why = noted ? `These files in the skill ${name} were added or changed after the save: ${list}.` : `This save is from before Reins noted each file it wrote, so these files in the skill ${name} may be yours: ${list}.`;
+    return { refused: `${why} Nothing was removed. Move them away and undo again, or delete the folder by hand.` };
+  }
+  try {
+    // SKILL.md last: when a file is held open, the save can be undone again.
+    for (const f of [...files.filter((x) => x !== 'SKILL.md'), 'SKILL.md']) fs.unlinkSync(path.join(dir, f));
+  } catch { return { refused: `Reins could not remove every file of the skill ${name}; one may be open. Close it and undo again.` }; }
+  // rmdir takes only an empty folder, so a file that came in meanwhile stays
+  for (const d of [...dirs, '']) try { fs.rmdirSync(path.join(dir, d)); } catch { /* not empty, or in use: it stays */ }
+  try { fs.rmSync(madePath(home, name, md), { force: true }); } catch { /* a note nobody reads any more */ }
+  return { undone: `Removed the skill ${name}.` };
+}
+
 /**
  * Undo one save: put the backup back, or remove what the save created (the file for `file`, the folder for `create` and `playbook`).
- * Refused when the file is not as the save left it (its hash differs), so a later edit by the user or another chat is never lost.
+ * Refused when the file, or for a whole skill any file in its folder, is not as the save left it, so nothing the user or another chat wrote is lost.
  */
 export function undoSkill(home: string, row: SkillRow): { undone: string } | { refused: string } {
   const w = where(home, row);
@@ -73,7 +107,7 @@ export function undoSkill(home: string, row: SkillRow): { undone: string } | { r
     fs.renameSync(tmp, w.target);
     return { undone: `Put back the old ${row.file} of the skill ${row.skill}.` };
   }
-  if (whole) { fs.rmSync(w.dir, { recursive: true }); return { undone: `Removed the skill ${row.skill}.` }; }
+  if (whole) return removeMade(home, row.skill, w.dir, now);
   fs.unlinkSync(w.target);
   return { undone: `Removed ${row.file} from the skill ${row.skill}.` };
 }

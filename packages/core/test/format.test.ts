@@ -286,4 +286,107 @@ describe('budget line', () => {
     expect(text).not.toContain('usd');
     expect('usd' in parseWorkflow(text).workflow!.budget).toBe(false);
   });
+  it('a budget value that is not a number is an error at its line, and gives no playbook to run or to edit', () => {
+    for (const [budget, word, line] of [
+      ['budget: { turns: 10, minutes: 10, usd: $5 }', '$5', 4],
+      ['budget: { turns: 20 turns, minutes: 10 }', '20 turns', 4],
+      ['budget:\n  turns: 10\n  minutes: ten', 'ten', 6],
+      ['budget: { turns: -1 }', '-1', 4],
+      ['budget: { usd: "" }', 'usd', 4],
+      ['budget: { usd: .nan }', 'usd', 4],
+      ['budget: 10 turns', '10 turns', 4],
+    ] as const) {
+      const r = parseWorkflow(head(budget));
+      expect(r.workflow, budget).toBeUndefined();
+      expect(r.diagnostics, budget).toHaveLength(1);
+      expect(r.diagnostics[0]).toMatchObject({ severity: 'error', pos: { line } });
+      expect(r.diagnostics[0]!.message).toContain(word);
+    }
+  });
+  it('a number in quotes still counts, and an empty value is no limit', () => {
+    expect(parseWorkflow(head('budget: { turns: "10", minutes: 0.5, usd: }'))).toMatchObject({ diagnostics: [], workflow: { budget: { turns: 10, minutes: 0.5 } } });
+    expect('usd' in parseWorkflow(head('budget: { turns: 1, usd: }')).workflow!.budget).toBe(false);
+  });
+});
+
+describe('always rules as people write them', () => {
+  const read = (always: string) => parseWorkflow(`---\nreins: 1\nname: t\n${always}\n---\n\n## phase a\n> Go.\n`);
+  it('keeps a rule with a plain meaning, and it survives a print', () => {
+    for (const [src, rules] of [
+      ['always: Never touch prod', ['Never touch prod']],
+      ['always:\n  - Never: touch prod', ['Never: touch prod']],
+      ['always:\n  - Never: touch prod   # the live one\n  - Two', ['Never: touch prod', 'Two']],
+      ['always:\n  - Never: touch prod\n      or staging\n  - Two', ['Never: touch prod or staging', 'Two']],
+      ['always:\n  Never: touch prod', ['Never: touch prod']],
+      ['always:\n  - Check these:\n  - Two', ['Check these:', 'Two']],
+      ['always:\n  - 1.50\n  - true\n  -\n  - Two', ['1.50', 'true', 'Two']],
+      ['always: 5', ['5']],
+      ['always:', []],
+      ['always: []', []],
+    ] as const) {
+      const r = read(src);
+      expect(r.diagnostics, src).toEqual([]);
+      expect(r.workflow!.always, src).toEqual(rules);
+      expect(parseWorkflow(printWorkflow(r.workflow!)).workflow!.always, src).toEqual(rules);
+    }
+  });
+  it('says so at the line when a rule is not one text, and gives no playbook that would lose it', () => {
+    for (const [src, line] of [
+      ['always:\n  - One\n  - never: a\n    ever: b', 6],
+      ['always:\n  - [a, b]', 5],
+      ['always:\n  - {task} must pass: x', 5],
+      ['always:\n  never: a\n  ever: b', 5],
+    ] as const) {
+      const r = read(src);
+      expect(r.workflow, src).toBeUndefined();
+      expect(r.diagnostics.map((d) => d.severity), src).toEqual(['error']);
+      if (!r.diagnostics[0]!.message.startsWith('Invalid YAML')) expect(r.diagnostics[0]!.pos.line, src).toBe(line);
+    }
+  });
+});
+
+describe('any text survives a print', () => {
+  const ODD = [
+    'plain words', 'Fix: login', "vitest run -t 'cart: total'", 'say "hi"', '"quoted"', "'single'", 'it\'s', 'a # b', '#1 bug', 'a#b', 'http://x.y/z?a=b#c',
+    '@reins/core', '`npm test` is red', '!important', '!!!', '%done', '- fix it', '* x', '*x', '&x', '? x', ': x', 'x:', '| x', '> x', '|', '>', '[a, b]', '{task}', ',x',
+    '---', '...', '~', 'null', 'true', 'no', '123', '1.50', '0x10', '1e3', '2026-01-02', ' lead', 'trail ', 'tab\tinside', '\ttab', 'C:\\temp\\new', '\\', '\\n',
+    'two\nlines', 'two\n\nparas', 'ends\n', '\nstarts', 'a\n---\nb', 'a\r\nb', 'Überprüfe: größe', '修复: 登录', 'שלום: עולם', 'مرحبا # x', '🚀 ship: it', 'e\u0301', '\u00a0nbsp\u00a0', '\u2028sep', '\u0085nel', '\ufeffbom', '\u0007bell', '\ud800lone', 'x'.repeat(300) + ': ' + 'word '.repeat(60),
+  ];
+  const base = parseWorkflow('---\nreins: 1\nname: t\nbudget: { turns: 1, minutes: 1 }\nalways: []\n---\n\n## phase a\n> Go.\n').workflow!;
+  it('name, task, test and always', () => {
+    for (const s of ODD) {
+      const r = parseWorkflow(printWorkflow({ ...base, name: s, task: s, test: s, always: [s, 'last'] }));
+      expect(r.diagnostics, JSON.stringify(s)).toEqual([]);
+      expect(r.workflow, JSON.stringify(s)).toMatchObject({ name: s, task: s, test: s, always: [s, 'last'], steps: [{ id: 'a', prompt: 'Go.' }] });
+    }
+  });
+  it('the name of a block file', () => {
+    for (const s of ODD) expect(parseWorkflow(printWorkflow({ ...base, name: s, block: s })).workflow, JSON.stringify(s)).toMatchObject({ name: s, block: s });
+  });
+  it('a file a person wrote with quotes or a two-line task', () => {
+    const src = '---\nreins: 1\nname: "Fix: login"\ntask: |\n  First line\n  Second: line\ntest: "vitest run -t \'cart: total\'"\nalways: []\n---\n\n## phase a\n> Go.\n';
+    const one = parseWorkflow(src).workflow!;
+    const two = parseWorkflow(printWorkflow(one));
+    expect(two.diagnostics).toEqual([]);
+    expect(two.workflow).toMatchObject({ name: 'Fix: login', task: 'First line\nSecond: line\n', test: "vitest run -t 'cart: total'" });
+  });
+  it('plain values stay unquoted', () => {
+    const text = printWorkflow({ ...base, name: 'fix-login', task: 'Fix the login', test: 'npm test -- --run' });
+    expect(text).toContain('\nname: fix-login\ntask: Fix the login\ntest: npm test -- --run\n');
+  });
+});
+
+describe('a line that is not part of anything', () => {
+  const read = (body: string) => parseWorkflow(`---\nreins: 1\nname: t\nalways: []\n---\n\n${body}`);
+  it('a prompt line without its > is named, at its line', () => {
+    for (const lost of ['make sure tests pass.', '  > indented', '修复登录']) {
+      const r = read(`## phase build\n> Build the page and\n${lost}\n`);
+      expect(r.workflow!.steps[0]!.prompt).toBe('Build the page and');
+      expect(r.diagnostics, lost).toMatchObject([{ severity: 'warning', pos: { line: 9 } }]);
+      expect(r.diagnostics[0]!.message).toContain(lost.trim());
+    }
+  });
+  it('a comment, a rule and a blank line say nothing', () => {
+    expect(read('## phase build\n> Build.\n\n<!-- later -->\n---\n   \n').diagnostics).toEqual([]);
+  });
 });
