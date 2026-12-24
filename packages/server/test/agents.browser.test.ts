@@ -288,7 +288,7 @@ describe.skipIf(skip)('the Agents board (B6a, B6b)', () => {
     await choose(runPick, 'Migrate 4 packages · 0 of 2 done');
     const group = page.locator('.agwrap .group.parallel', { hasText: 'Migrate 4 packages' });
     await group.waitFor();
-    await group.getByRole('spinbutton', { name: 'Cap in USD' }).waitFor();
+    await group.getByRole('textbox', { name: 'Cap in USD' }).waitFor();
     expect(await page.locator('.agents .ag').count()).toBe(2);
     await page.locator('.agents .ag .agname').first().click();
     const task = page.getByRole('complementary', { name: /^Agent: (core|app)$/ });

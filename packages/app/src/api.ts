@@ -50,6 +50,13 @@ export const get = <T>(path: string) => call<T>('GET', path);
 export const post = <T = unknown>(path: string, body: unknown = {}) => call<T>('POST', path, body);
 export const put = <T = unknown>(path: string, body: unknown, init?: RequestInit) => call<T>('PUT', path, body, init);
 export const del = <T = unknown>(path: string) => call<T>('DELETE', path);
+let lastChange: Promise<unknown> = Promise.resolve();
+/** Change a part of a setting that holds many things (a map, a list). `change` gets what is stored now, one change after the other, so what another window saved stays. */
+export function changeSetting<T>(key: string, change: (now: T | undefined) => T): Promise<unknown> {
+  const mine = lastChange.then(async () => put('/api/restore/settings', { key, value: change((await get<Record<string, T | undefined>>('/api/restore/settings'))[key]) }));
+  lastChange = mine.catch(() => undefined);
+  return mine;
+}
 /** A file the server sends as itself (a mod's logo), read with the token: an <img> cannot send one. */
 export async function getBlob(path: string): Promise<Blob> {
   const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });

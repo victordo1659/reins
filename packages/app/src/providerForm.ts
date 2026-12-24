@@ -8,30 +8,36 @@ export interface ModelRow {
   /** Price fields the form does not show (cacheRead, cacheWrite). */
   priceExtra: Record<string, unknown>;
 }
-export interface EffortRow { id: string; label: string; body: string }
+/** `extra`: effort fields the form does not show (hint). */
+export interface EffortRow { id: string; label: string; body: string; extra?: Record<string, unknown> }
 export interface ProviderForm {
   label: string; id: string; protocol: string; baseUrl: string; modelsUrl: string;
   auth: AuthStyle; header: string; keyEnv: string; key: string;
   models: ModelRow[]; defaultModel: string; priceIn: string; priceOut: string;
   efforts: EffortRow[]; defaultEffort: string;
+  /** Price fields the form does not show (cacheRead, cacheWrite), kept so an edit does not drop them. */
+  priceExtra: Record<string, unknown>;
 }
 type Obj = Record<string, unknown>;
 
 export const emptyModel = (): ModelRow => ({ id: '', context: '', maxOutput: '', tools: '', priceIn: '', priceOut: '', extra: {}, priceExtra: {} });
 export const emptyForm = (protocol = ''): ProviderForm => ({
   label: '', id: '', protocol, baseUrl: '', modelsUrl: '', auth: 'bearer', header: '', keyEnv: '', key: '',
-  models: [emptyModel()], defaultModel: '', priceIn: '', priceOut: '', efforts: [], defaultEffort: '',
+  models: [emptyModel()], defaultModel: '', priceIn: '', priceOut: '', efforts: [], defaultEffort: '', priceExtra: {},
 });
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const numText = (v: unknown) => (typeof v === 'number' ? String(v) : '');
 const names = (s: string) => s.split(/[\s,]+/).filter(Boolean);
+/** A price as the manifest has it. None when both boxes are empty: the prices the form does not show mean nothing without an input price. */
+const priceOf = (input: number | undefined, output: number | undefined, extra: Obj): Obj | undefined =>
+  input === undefined && output === undefined ? undefined : { ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...extra };
 
 export function manifestToForm(m: unknown): ProviderForm {
   const raw: Obj = isObj(m) ? m : {};
-  const auth = isObj(raw.auth) ? raw.auth : {};
-  const price = isObj(raw.price) ? raw.price : {};
+  const { style, keyEnv, header } = isObj(raw.auth) ? raw.auth : { style: 'none' } as Obj;   // no `auth` is what the server reads as no key
+  const { input: priceIn, output: priceOut, ...priceExtra } = isObj(raw.price) ? raw.price : {};
   const models = (Array.isArray(raw.models) ? raw.models : []).filter(isObj).map((x): ModelRow => {
     const p = isObj(x.price) ? x.price : {};
     const { id, context, maxOutput, tools, price: _p, ...extra } = x;
@@ -41,15 +47,15 @@ export function manifestToForm(m: unknown): ProviderForm {
       priceIn: numText(input), priceOut: numText(output), extra, priceExtra,
     };
   });
-  const efforts = (Array.isArray(raw.efforts) ? raw.efforts : []).filter(isObj).map((e): EffortRow => ({
-    id: str(e.id), label: str(e.label), body: e.body === undefined ? '' : JSON.stringify(e.body),
+  const efforts = (Array.isArray(raw.efforts) ? raw.efforts : []).filter(isObj).map(({ id, label, body, ...extra }): EffortRow => ({
+    id: str(id), label: str(label), body: body === undefined ? '' : JSON.stringify(body), ...(Object.keys(extra).length ? { extra } : {}),
   }));
   return {
     label: str(raw.label), id: str(raw.id), protocol: str(raw.protocol), baseUrl: str(raw.baseUrl), modelsUrl: str(raw.modelsUrl),
-    auth: auth.style === 'header' || auth.style === 'none' ? auth.style : 'bearer', header: str(auth.header),
-    keyEnv: (Array.isArray(auth.keyEnv) ? auth.keyEnv.filter((n): n is string => typeof n === 'string') : []).join(', '), key: '',
-    models, defaultModel: str(raw.defaultModel), priceIn: numText(price.input), priceOut: numText(price.output),
-    efforts, defaultEffort: str(raw.defaultEffort),
+    auth: style === 'header' || style === 'none' ? style : 'bearer', header: str(header),
+    keyEnv: (Array.isArray(keyEnv) ? keyEnv.filter((n): n is string => typeof n === 'string') : []).join(', '), key: '',
+    models, defaultModel: str(raw.defaultModel), priceIn: numText(priceIn), priceOut: numText(priceOut),
+    efforts, defaultEffort: str(raw.defaultEffort), priceExtra,
   };
 }
 
@@ -76,16 +82,16 @@ export function formToManifest(f: ProviderForm): { manifest: Obj; errors: Record
     if (r.tools) o.tools = r.tools === 'yes';
     const input = num(r.priceIn, 'models', 'A price');
     const output = num(r.priceOut, 'models', 'A price');
-    if (input !== undefined || output !== undefined || Object.keys(r.priceExtra).length) {
-      o.price = { ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...r.priceExtra };
-    }
+    const price = priceOf(input, output, r.priceExtra);
+    if (price) o.price = price;
     return o;
   });
   const input = num(f.priceIn, 'price', 'The price');
   const output = num(f.priceOut, 'price', 'The price');
-  if (input !== undefined || output !== undefined) m.price = { ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}) };
+  const price = priceOf(input, output, f.priceExtra);
+  if (price) m.price = price;
   const efforts = f.efforts.filter((e) => e.id.trim() || e.label.trim() || e.body.trim()).map((e) => {
-    const o: Obj = { id: e.id.trim(), label: e.label.trim() };
+    const o: Obj = { id: e.id.trim(), label: e.label.trim(), ...e.extra };
     if (e.body.trim()) {
       try {
         const body: unknown = JSON.parse(e.body);

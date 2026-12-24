@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ApiError, get, put } from '../api.js';
+import { MONEY_WORDS, moneyFrom } from '../money.js';
 import { Card } from '../parts.js';
 import { Section, useSaved } from './Section.js';
 
 const ROUTE = '/api/restore/settings';
 type Values = Record<string, unknown>;
 /** `none`: the stored value that means "no limit", drawn as an empty box. */
-interface Field { key: string; label: string; none: 0 | null; step: number; max?: number; hint?: string }
-const whole = (key: string, label: string, more: Partial<Field> = {}): Field => ({ key, label, none: 0, step: 1, ...more });
-const money = (key: string, label: string, hint?: string): Field => ({ key, label, none: 0, step: 0.01, ...(hint ? { hint } : {}) });
+interface Field { key: string; label: string; none: 0 | null; dollars?: boolean; max?: number; hint?: string }
+const whole = (key: string, label: string, more: Partial<Field> = {}): Field => ({ key, label, none: 0, ...more });
+const money = (key: string, label: string, hint?: string): Field => ({ key, label, none: 0, dollars: true, ...(hint ? { hint } : {}) });
 
 const OPEN: Array<[string, Field[]]> = [
   ['Chats', [money('chatCapUsd', 'Dollars per chat', 'Reins asks before it spends more.'), whole('maxCallsPerTurn', 'Model calls per reply')]],
@@ -43,10 +44,10 @@ export function LimitsBody() {
     await load();   // puts the server's value back when it refused
     setDrafts((d) => { const { [key]: _gone, ...rest } = d; return rest; });
   };
-  const field = ({ key, label, none, step, max, hint }: Field) => (
+  const field = ({ key, label, none, dollars, max, hint }: Field) => (
     <div key={key} className="lim-field">
       <label className="ffield">{label}
-        <input type="number" min="0" max={max} step={step} placeholder="None" aria-label={label}
+        <input {...(dollars ? { type: 'text', inputMode: 'decimal' as const } : { type: 'number', min: 0, max, step: 1 })} placeholder="None" aria-label={label}
           value={drafts[key] ?? (values![key] === none ? '' : String(values![key] ?? ''))}
           onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
           onWheel={(e) => e.currentTarget.blur()}   // a focused number box steps on scroll, and leaving it would save that
@@ -54,7 +55,9 @@ export function LimitsBody() {
             const text = drafts[key];
             // A number box holding "1e" reports '': that is a typo, not "no limit".
             if (text === undefined || e.target.validity.badInput) return;
-            void save(key, text.trim() === '' ? none : Number(text));
+            const value = text.trim() === '' ? none : dollars ? moneyFrom(text) : Number(text);
+            if (value === undefined) return setProblem(`${label}: ${MONEY_WORDS}`);   // the text stays in the box to be put right
+            void save(key, value);
           }} />
       </label>
       {hint && <p className="hint">{hint}</p>}

@@ -38,7 +38,7 @@ async function press(host: Host, c: CliCtx, id: string): Promise<boolean> {
  * Follows the run itself, not its chats: a fix turn restarts a task that went idle, so the chats going idle is not the end. The end is the run's phase:
  * done, failed, or still `running` with every task ended (twice in a row: the fix turn or the landing starts a moment after the idle row) = it waits for Merge.
  */
-async function follow(host: Host, c: CliCtx, id: string, merging: boolean, signal: AbortSignal): Promise<number> {
+async function follow(host: Host, c: CliCtx, id: string, merging: boolean, signal: AbortSignal, stopped: () => boolean): Promise<number> {
   let still = 0;
   const told = new Set<string>();
   while (!signal.aborted) {
@@ -50,7 +50,8 @@ async function follow(host: Host, c: CliCtx, id: string, merging: boolean, signa
     const words = run.job?.words ? `\n${run.job.words}` : '';
     if (run.phase === 'done') {
       c.out(`Done.${run.job?.merged.length ? ` Merged: ${run.job.merged.join(', ')}.` : ''}${run.job?.notMerged.length ? ` Not merged: ${run.job.notMerged.map((x) => `${x.name} (${x.why})`).join(', ')}.` : ''}`);
-      return 0;
+      // a task that changed nothing is fine, and so is a run the person stopped here; one that failed, or did not land, is not a success
+      return !stopped() && run.job?.notMerged.some((x) => x.why !== 'no changes') ? 1 : 0;
     }
     if (run.phase === 'failed' || run.phase === 'interrupted') { c.out(`The run ${run.phase}.${words}`); return 1; }
     still = run.phase === 'running' && run.ended && run.tasks.length > 0 ? still + 1 : 0;
@@ -99,10 +100,13 @@ export async function followRun(host: Host, c: CliCtx, id: string, o: { merging?
     if (run && o.since !== undefined) {
       const names = new Map(run.tasks.map((t) => [t.sessionId, t.name]));
       printing = (async () => {
-        for (let from = o.since!; !over.signal.aborted; from = Date.now()) await watch(host, c, [...names.keys()], { since: from, label: (sid) => `[${names.get(sid)}] `, signal: over.signal });
+        for (let from = o.since!; !over.signal.aborted; from = Date.now()) {
+          const w = await watch(host, c, [...names.keys()], { since: from, label: (sid) => `[${names.get(sid)}] `, signal: over.signal });
+          if (w.last === 'lost') return;   // the next look at the run says so
+        }
       })();
     }
-    return follow(host, c, id, o.merging === true, over.signal);
+    return follow(host, c, id, o.merging === true, over.signal, () => presses > 0);
   };
   try {
     return await Promise.race([going(), gone]);
@@ -117,13 +121,14 @@ export const command: CliCommand = {
   name: 'parallel',
   usage: [
     '  reins parallel <tasks.txt>       (one task per line, each in its own copy of this git project)',
-    '    --cap <usd>  all tasks together (default 5)',
+    '    --cap <usd>  the dollar limit of all tasks together (default: no limit)',
     '  reins parallel --merge <run id>  (merge a run that waited for you)',
     '  reins parallel --rerun <run id> <task>  (run one task that did not land again; a task number or name)',
     '    --hint <text>  tell the task what to do differently',
   ],
   order: 20,
   booleans: ['yes'],
+  values: ['cap', 'merge', 'rerun', 'hint'],
   async run(c) {
     const cap = c.flags.cap === undefined ? undefined : Number(c.flags.cap);   // no flag: no cap; '' (no value) is 0
     if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {

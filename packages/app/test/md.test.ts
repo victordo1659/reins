@@ -30,6 +30,20 @@ describe('markdown in the chat', () => {
     expect(a).toContain('rel="noreferrer noopener"');
   });
 
+  it('a link that is not http, https or mailto is its words with the path, not a dead link', () => {
+    expect(md('See [the file](src/a.ts).')).toContain('<p>See the file (src/a.ts).</p>');
+    expect(md('[a.ts](E:/my%20app/a.ts#L12)')).toContain('<p>a.ts (E:/my app/a.ts#L12)</p>');
+    expect(md('[a.ts](<E:\\my app\\a.ts>)')).toContain('<p>a.ts (E:\\my app\\a.ts)</p>');
+    expect(md('[a.ts](file:///E:/x/a.ts)')).toContain('<p>a.ts (file:///E:/x/a.ts)</p>');
+    expect(md('[**src/a.ts**](src/a.ts)')).toContain('<p><strong>src/a.ts</strong></p>');   // the path is there already
+    expect(md('[x](a%E2%80%AEb.ts)')).toContain('<p>x (a&lt;U+202E&gt;b.ts)</p>');
+    expect(md('[x](100%.txt)')).toContain('<p>x (100%.txt)</p>');
+    expect(md('[part](#part)')).toContain('<p>part</p>');
+    expect(md('[x](javascript:alert(1))')).toContain('<p>x</p>');
+    expect(md('[me](mailto:a@example.com) and https://example.com/a and www.example.com').match(/<a /g)).toHaveLength(3);
+    expect(md('![x](javascript:alert(1))')).not.toContain('javascript:');
+  });
+
   it('plain text keeps its words; the agent text, its reasoning and a subagent result draw it', () => {
     expect(md('just words here')).toContain('just words here');
     expect(renderToStaticMarkup(renderRow(row('engine', { type: 'text', text: '**hi**' }), ctx))).toContain('<div class="msg agent txt"><div class="md"><p><strong>hi</strong></p></div><button class="chip speaker"');

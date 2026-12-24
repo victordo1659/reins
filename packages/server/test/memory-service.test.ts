@@ -428,6 +428,39 @@ describe('settings and routes', () => {
     expect(await mem.feedback(cwd, 'k_1', true)).toEqual({ title: 'Mine', backend: 'fake-memory' });
   });
 
+  it('16c: a full list keeps room for the hidden notes, and says there may be more', async () => {
+    const { mem, fake } = make();
+    const all = Array.from({ length: 25 }, (_, i) => item(`k_${i}`, `T${i}`));
+    fake.items = [...all, { ...item('h_1', 'Hidden one'), hidden: true }];
+    const r = await mem.items(cwd, { hidden: true, limit: 25 }) as { items: Array<{ id: string }>; more: boolean };
+    expect(r.items).toHaveLength(25);
+    expect(r.items.at(-1)!.id).toBe('h_1');
+    expect(r.more).toBe(true);
+    // the backend itself gives no more than 25: a full answer is not said to be all there is
+    expect(await mem.items(cwd, { limit: 25 })).toMatchObject({ more: true });
+    fake.items = all.slice(0, 24);
+    expect(await mem.items(cwd, { limit: 25 })).toMatchObject({ more: false });
+  });
+
+  it('16d: a note too long for the page cannot be saved over with its cut text; its title still can', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'Long', `${'a'.repeat(9000)}THE END`)];
+    const seen = (await mem.item(cwd, 'k_1') as { item: { text: string } }).item.text;
+    expect(await mem.edit(cwd, 'k_1', { text: `Fixed: ${seen}` })).toMatch(/too long to edit here/);
+    expect(fake.calls.some((c) => c.fn === 'edit')).toBe(false);
+    expect(await mem.edit(cwd, 'k_1', { title: 'New' })).toBeUndefined();
+  });
+
+  it('16e: a key Reins knows never reaches the long memory: the agent tool, a page edit', async () => {
+    const { mem, fake } = make();
+    fake.items = [item('k_1', 'Mine')];
+    await mem.callTool(cwd, 'fake_write', { title: 'Login', content: `login ${KEY}`, tags: [KEY] }, new AbortController().signal);
+    await mem.edit(cwd, 'k_1', { text: `login ${KEY}` });
+    const sent = JSON.stringify(fake.calls.filter((c) => c.fn === 'callTool' || c.fn === 'edit').map((c) => c.args[2] ?? c.args[1]));
+    expect(sent).not.toContain(KEY);
+    expect(sent.split(MARK)).toHaveLength(4);
+  });
+
   it('17: receipt counts are the non-zero ones', () => {
     const row = (data: unknown, seq = 1): LogRow => ({ sessionId: 's', seq, ts: 0, type: 'memory', data });
     expect(memoryCounts([

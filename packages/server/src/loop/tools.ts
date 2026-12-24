@@ -70,6 +70,10 @@ export interface Target {
 export interface ToolOut {
   text: string;
   isError?: boolean;
+  /** Set when `text` was cut by the tool itself: the whole of it, for the file the engine writes. */
+  full?: string;
+  /** Set when `text` was cut by the tool itself and the whole was not kept: how many characters are gone. */
+  lost?: number;
   /** Files the tool returns (an image, a PDF): refs of stored bytes; the text stays in `text`. */
   media?: Media[];
   /** True: the chat shows this answer's media right after the tool bead (the tool event carries it). */
@@ -107,6 +111,8 @@ interface Prop {
 export const RESULT_CAP = 100_000;
 export const CUT_NOTE = '\n[output cut]';
 export const READ_NOTE = '[output cut: use offset to read more]';
+/** The most of one line that one Read shows: the cap less room for the line number and the notes. */
+const LINE_PART = RESULT_CAP - 300;
 export const MAX_LINES = 2000;
 export const MAX_PATHS = 500;
 export const MAX_MATCHES = 500;
@@ -187,6 +193,7 @@ const read: Tool = {
       file_path: { type: 'string', description: 'The file to read: a path inside the project folder.' },
       offset: { type: 'integer', description: 'The line number to start at (from 1).', minimum: 1 },
       limit: { type: 'integer', description: 'How many lines to read.', minimum: 1 },
+      column: { type: 'integer', description: 'Only for a line too long for one call: the character of the line at offset to start at (from 1).', minimum: 1 },
     },
     required: ['file_path'],
     additionalProperties: false,
@@ -232,6 +239,17 @@ const read: Tool = {
     const offset = (input.offset as number | undefined) ?? 1;
     if (offset > lines.length) return fail(`offset ${offset} is past the end of ${shown}, which has ${lines.length} lines.`);
     const end = Math.min(offset - 1 + Math.min((input.limit as number | undefined) ?? MAX_LINES, MAX_LINES), lines.length);
+    // A first line longer than one call shows is read in parts. The parts are cut from the REDACTED line, so no key can come out in two halves.
+    const column = (input.column as number | undefined) ?? 1;
+    let first = lines[offset - 1]!.replace(/\r$/, '');
+    if (column > 1 || first.length > LINE_PART) first = ctx.redactAll(first);
+    if (column > 1 && column > first.length) return fail(`column ${column} is past the end of line ${offset} of ${shown}, which has ${first.length} characters.`);
+    first = first.slice(column - 1);
+    if (first.length > LINE_PART) {
+      const part = first.slice(0, LINE_PART).replace(/[\ud800-\udbff]$/, '');
+      return ok(`${String(offset).padStart(6)}\t${part}\n[Line ${offset} goes on: use offset ${offset} and column ${column + part.length} for the rest of it, or Grep.]\n${READ_NOTE}`);
+    }
+    lines[offset - 1] = first;
     const out: string[] = [];
     let size = 0;
     let at = offset - 1;

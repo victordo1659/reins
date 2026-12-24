@@ -1,4 +1,5 @@
 // W14 T1: the two memory files (USER.md and .reins/MEMORY.md): the block read into the prompt and the batch the tool applies.
+import { execFileSync } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -89,6 +90,55 @@ describe('applyBatch', () => {
     expect(await run(m, [{ op: 'add', target: 'user' }])).toEqual({ refused: WORDS.shape });
     expect(WORDS.shape).toBe('Not saved: each change needs op, target and the text its op needs. Nothing changed.');
     expect(rd(userPath(m.dir))).toBe(before);
+  });
+
+  it('the whole text of an entry means that entry, also when a longer one holds the same words', async () => {
+    const m = mk();
+    await run(m, [{ op: 'add', target: 'user', text: 'Use tabs' }, { op: 'add', target: 'user', text: 'Use tabs in Go files' }]);
+    expect(await run(m, [{ op: 'remove', target: 'user', old_text: 'Use tab' }])).toEqual({ refused: WORDS.many(2, 'user', 'Use tab') });
+    expect(await run(m, [{ op: 'remove', target: 'user', old_text: 'use  tabs' }])).toMatchObject({ changes: [{ op: 'remove', old: 'Use tabs' }] });
+    expect(lines(userPath(m.dir)).filter((l) => l.startsWith('- '))).toEqual(['- Use tabs in Go files']);
+  });
+
+  it('a replace with the text of another entry leaves one of it, and is logged as a remove', async () => {
+    const m = mk();
+    await run(m, [{ op: 'add', target: 'user', text: 'Use tabs' }, { op: 'add', target: 'user', text: 'Use spaces' }]);
+    const r = await run(m, [{ op: 'replace', target: 'user', old_text: 'Use spaces', text: 'Use tabs' }]);
+    expect(r).toMatchObject({ changes: [{ target: 'user', op: 'remove', old: 'Use spaces' }] });
+    expect(lines(userPath(m.dir)).filter((l) => l.startsWith('- '))).toEqual(['- Use tabs']);
+  });
+
+  it('an entry a file already holds twice can be removed and replaced', async () => {
+    const m = mk();
+    const twice = '# About you\n\n- Use tabs\n- Likes tea\n- Use tabs\n';
+    fs.writeFileSync(userPath(m.dir), twice);
+    expect(await run(m, [{ op: 'remove', target: 'user', old_text: 'Use tabs' }])).toHaveProperty('answer');
+    expect(rd(userPath(m.dir))).toBe('# About you\n\n- Likes tea\n');
+    fs.writeFileSync(userPath(m.dir), twice);
+    expect(await run(m, [{ op: 'replace', target: 'user', old_text: 'Use tabs', text: 'Use spaces' }])).toHaveProperty('answer');
+    expect(rd(userPath(m.dir))).toBe('# About you\n\n- Use spaces\n- Likes tea\n');
+  });
+
+  it('a file that is not UTF-8 is left as it is and the words say why; a UTF-8 file with a BOM still works', async () => {
+    const m = mk();
+    const ansi = Buffer.from('# About you\r\n\r\n- Name is Jos\u00e9\r\n', 'latin1');
+    fs.writeFileSync(userPath(m.dir), ansi);
+    expect(await run(m, [{ op: 'add', target: 'user', text: 'Likes tea' }])).toEqual({ refused: WORDS.notUtf8(userPath(m.dir)) });
+    expect(fs.readFileSync(userPath(m.dir)).equals(ansi)).toBe(true);
+    fs.writeFileSync(userPath(m.dir), '\ufeff# About you\n\n- Name is Jos\u00e9\n');
+    expect(await run(m, [{ op: 'add', target: 'user', text: 'Likes tea' }])).toHaveProperty('answer');
+    expect(rd(userPath(m.dir))).toBe('\ufeff# About you\n\n- Name is Jos\u00e9\n- Likes tea\n');
+  });
+
+  it('the project file stays out of git, at the top of the repo and in a subfolder with odd letters', async () => {
+    const m = mk();
+    const git = async (c: string, args: string[]) => execFileSync('git', args, { cwd: c, stdio: 'pipe' }).toString().trim();
+    await git(m.cwd, ['init', '-q']);
+    const sub = path.join(m.cwd, 'packages', 'web [new]');
+    fs.mkdirSync(sub, { recursive: true });
+    for (const cwd of [m.cwd, sub]) expect(await run({ ...m, cwd }, [{ op: 'add', target: 'project', text: 'One.' }], { git })).toHaveProperty('answer');
+    expect(fs.existsSync(projectPath(sub))).toBe(true);
+    expect(await git(m.cwd, ['status', '--porcelain', '-uall'])).toBe('');
   });
 
   it('the no-entry words cut the old text to 60 characters', () => {

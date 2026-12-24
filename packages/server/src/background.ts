@@ -10,6 +10,10 @@ import type { BgChat } from './mods/types.js';
 export const BUFFER = 4_000;
 /** After the command exits, how long its pipes get to drain before the item ends anyway (a grandchild may hold them open). */
 const DRAIN_MS = 200;
+/** After a stop, how long a helpers set gets to close its helpers and say what they cost. Then it ends with its cost not known. */
+export const STOP_WAIT_MS = 10_000;
+/** The longest wait one timer takes: Node fires a longer one at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface BgItem {
   id: string;
@@ -61,6 +65,8 @@ interface Live {
   held?: HeldShell | HeldHelpers;
   timers: Array<ReturnType<typeof setTimeout>>;
   kill?: () => void;
+  /** Why the time limit ended a helpers set: its owner's later `end` brings the cost, not the reason. */
+  over?: { why: string; failed: true };
   finish(by: { exit?: number; why?: string; cost?: number; unknown?: boolean; failed?: boolean; stoppedBy?: BgItem['stoppedBy'] }): void;
 }
 
@@ -105,8 +111,9 @@ export function createBackground(o: BackgroundOptions) {
     announced = true;
     if (item.lost) lostNote();
 
-    live.finish = (by) => {
+    live.finish = (end) => {
       if (item.endedAt !== undefined) return;
+      const by = { ...end, ...live.over };
       for (const t of live.timers) clearTimeout(t);
       if (held?.pipes) for (const p of held.pipes) { write(p.red.push(p.dec.end())); write(p.red.end()); }
       item.endedAt = now();
@@ -139,17 +146,25 @@ export function createBackground(o: BackgroundOptions) {
     }
     const mins = o.maxMinutes?.() ?? 0;
     if (mins > 0) {
-      live.timers.push(setTimeout(() => {
-        live.finish({ why: `ran over ${mins} minutes`, failed: true });
-        stopLive(live);
-      }, mins * 60_000));
+      const over = { why: `ran over ${mins} minutes`, failed: true as const };
+      const arm = (ms: number) => {
+        live.timers.push(setTimeout(() => {
+          if (ms > MAX_TIMER_MS) return arm(ms - MAX_TIMER_MS);
+          if (a.kind === 'shell') live.finish(over);
+          else if (item.stoppedBy) return; // already stopping
+          else live.over = over;
+          stopLive(live);
+        }, Math.min(ms, MAX_TIMER_MS)));
+      };
+      arm(mins * 60_000);
     }
     return { id, log };
   };
 
   const stopLive = (live: Live) => {
-    if (live.kill) live.kill();
-    else (live.held as HeldHelpers | undefined)?.stop?.();
+    if (live.kill) { live.kill(); return; }
+    if (live.item.endedAt === undefined) live.timers.push(setTimeout(() => live.finish({ why: 'stopped', unknown: true }), STOP_WAIT_MS));
+    (live.held as HeldHelpers | undefined)?.stop?.();
   };
 
   const stop = (id: string, by: 'agent' | 'person' | 'close', why?: string, sessionId?: string): boolean => {

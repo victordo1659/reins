@@ -77,6 +77,7 @@ export const command: CliCommand = {
   name: 'serve',
   usage: ['  reins serve [--port <n>]   (the local server the UI talks to; prints its address)'],
   order: 150,
+  values: ['port'],
   async run(c) {
     return serveCommand(c, false);
   },

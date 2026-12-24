@@ -167,7 +167,35 @@ function itemOf(r: QueryRow, own: boolean): MemoryItem {
   };
 }
 
+/** How long one call can hold up the next one of its project. */
+const TURN_MS = 30_000;
+/**
+ * One call at a time for each key. Knowl closes a project's database when any call for it ends, also under a call that still runs: that one then fails
+ * with "The client is closed" and a save is lost. A caller that stops waiting gets its error at once; the next call still waits for Knowl's answer
+ * (Knowl goes on with a cancelled call), at most `ms`. A call nobody waits for any more when its turn comes is not sent.
+ */
+export function oneAtATime(ms = TURN_MS): <T>(key: string, send: () => Promise<T>, signal?: AbortSignal) => Promise<T> {
+  const last = new Map<string, Promise<void>>();
+  return <T>(key: string, send: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    const why = (): Error => (signal!.reason instanceof Error ? signal!.reason : new Error('Cancelled.'));
+    const before = last.get(key) ?? Promise.resolve();
+    const answer = before.then(() => { if (signal?.aborted) throw why(); return send(); });
+    last.set(key, before.then(() => new Promise<void>((free) => {
+      const t = setTimeout(free, ms);
+      const done = () => { clearTimeout(t); free(); };
+      answer.then(done, done);
+    })));
+    if (!signal) return answer;
+    return new Promise<T>((ok, no) => {
+      const stop = () => no(why());
+      if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+      answer.then(ok, no).finally(() => signal.removeEventListener('abort', stop));
+    });
+  };
+}
+
 export function knowlBackend(host: MemoryHost): MemoryBackend {
+  const inTurn = oneAtATime();
   const pool = new Map<string, Slot>();
   let hub: Hub | undefined;
   const found = new Map<string, Found>();
@@ -367,7 +395,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       s.hub = h;
       const shared = await Promise.race([h.opening, new Promise<never>((_, no) => ac.signal.addEventListener('abort', () => no(ac.signal.reason), { once: true }))]);
       if (s.stopping) return bare('stopped');
-      const client: Client = { ...shared, call: (name, input, signal) => shared.call(name, { ...input, __projectRoot: s.root }, signal), close: () => {} };
+      const client: Client = { ...shared, call: (name, input, signal) => inTurn(s.key, () => shared.call(name, { ...input, __projectRoot: s.root }), signal), close: () => {} };
       const { range, need, use } = modJson().knowl;
       const names = new Set(client.tools.map((t) => t.name));
       for (const t of client.tools) { const line = typeof t.description === 'string' ? t.description.split('\n')[0]!.trim().slice(0, 300) : ''; if (line) described.set(t.name, line); }
@@ -454,6 +482,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return bare('error', said(e));
     }
   }
+  /** The backup files this run has named: one still being written is not on the disk yet. */
+  const backups = new Set<string>();
   /** The last tool list `hostConfig` gave per folder, for a turn that starts while Knowl is still starting. */
   const lastHost = new Map<string, HostConfig>();
   /** How long a first turn with no last list waits for Knowl (the same bound as the skill index), and what the chat is told if it is still not ready. */
@@ -534,7 +564,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     },
     async list(scope, q) {
       const { s, c } = await ready(scope);
-      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: Math.min(25, q.limit) });
+      const ask = (status?: string) => query(c, { ...(q.text ? { query: q.text.slice(0, 500) } : {}), ...(q.kind ? { category: q.kind } : {}), ...(q.byReins ? { tags: ['reins'] } : {}), ...(status ? { status } : {}), limit: Math.min(25, q.limit) });
       let rows = await ask();
       const hidden = new Set<string>();
       if (q.hidden) {
@@ -543,8 +573,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         for (const r of more) hidden.add(r.id);
         rows = [...rows, ...more];
       }
-      if (q.kind) rows = rows.filter((r) => r.category === q.kind);
-      return ownIds(s, rows).map((i) => ({ ...i, status: hidden.has(i.id) ? 'archived' : 'active' }));
+      if (q.kind) rows = rows.filter((r) => r.category === q.kind);   // Knowl asks again without the category when it finds none
+      return ownIds(s, rows).map((i) => (hidden.has(i.id) ? { ...i, status: 'archived', hidden: true } : { ...i, status: 'active' }));
     },
     async get(scope, id) {
       const { s, c } = await ready(scope);
@@ -717,7 +747,11 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
           const lines = r.out.split(/\r?\n/).map((l) => l.trim().slice(0, 300)).filter(Boolean).slice(0, 60);
           return { words: r.code === 0 ? 'All good.' : 'Knowl found problems in this project.', ...(lines.length ? { lines } : {}) };
         }
-        const file = path.join(host.home, 'memory-backups', `${path.basename(root)}-${new Date().toISOString().slice(0, 10)}.jsonl`);
+        // Two projects can share a folder name: a name that is taken gets a number, so no backup is written over.
+        const stem = path.join(host.home, 'memory-backups', `${path.basename(root)}-${new Date().toISOString().slice(0, 10)}`);
+        let file = `${stem}.jsonl`;
+        for (let n = 2; has(file) || backups.has(file); n++) file = `${stem}-${n}.jsonl`;
+        backups.add(file);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const r = await cli(['export', file], root);
         return { words: r.code === 0 && has(file) ? `Backed up to ${file}.` : `The backup did not work: ${lineOf(r.out) || 'Knowl made no file.'}` };

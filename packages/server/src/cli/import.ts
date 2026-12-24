@@ -28,6 +28,7 @@ export const command: CliCommand = {
   ],
   order: 46,
   booleans: ['dry-run'],
+  values: ['from', 'folder'],
   async run(c) {
     if (c.pos[0] !== 'hermes') {
       if (c.pos[0]) c.err(`reins import ${c.pos[0]}: not a command.`);

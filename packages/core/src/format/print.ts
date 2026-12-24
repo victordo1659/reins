@@ -3,8 +3,9 @@ import type { Workflow, Step } from '../model.js';
 import { printCond } from '../cond.js';
 import { NODES, defaultId, headingOwns } from '../nodes/index.js';
 
-// An always rule is printed bare only when YAML reads it back as the same string; else as a JSON string (valid YAML).
+// A frontmatter text is printed bare only when YAML reads it back as the same string; else as a JSON string (valid YAML).
 const plain = (s: string) => { try { return YAML.parse(s, { logLevel: 'error' }) === s; } catch { return false; } };
+const yamlText = (s: string) => (plain(s) ? s : JSON.stringify(s));
 
 /** A USD limit as text: two decimals when that loses nothing, else the number as it is (0.0001 stays 0.0001). */
 export const usdText = (usd: number): string => (Number(usd.toFixed(2)) === usd ? usd.toFixed(2) : String(usd));
@@ -26,18 +27,12 @@ export function printWorkflow(w: Workflow): string {
   // 1. Frontmatter
   const isBlock = !!w.block;
   if (isBlock) {
-    parts.push(`---\nreins: 1\nblock: ${w.block}\n---`);
+    parts.push(`---\nreins: 1\nblock: ${yamlText(w.block!)}\n---`);
   } else {
-    const fm: string[] = ['---', 'reins: 1', `name: ${w.name}`];
-    // ponytail: `task:` keeps this weaker check (a task starting with @, `, ! or % still breaks the file); use `plain` there too if it bites
-    const quoteYaml = (s: string) => {
-      if (s.includes(':') || s.includes('#') || s.startsWith('"') || s.startsWith("'")) {
-        return JSON.stringify(s);
-      }
-      return s;
-    };
-    if (w.task) fm.push(`task: ${quoteYaml(w.task)}`);
-    if (w.test) fm.push(`test: ${w.test}`);
+    const fm: string[] = ['---', 'reins: 1', `name: ${w.name && yamlText(w.name)}`];
+    // a task with any : or # is quoted even where YAML could read it bare: files are written that way already
+    if (w.task) fm.push(`task: ${/[:#]/.test(w.task) ? JSON.stringify(w.task) : yamlText(w.task)}`);
+    if (w.test) fm.push(`test: ${yamlText(w.test)}`);
 
     const usdStr =
       w.budget.usd !== undefined
@@ -51,7 +46,7 @@ export function printWorkflow(w: Workflow): string {
     } else {
       fm.push('always:');
       for (const item of w.always) {
-        fm.push(`  - ${plain(item) ? item : JSON.stringify(item)}`);
+        fm.push(`  - ${yamlText(item)}`);
       }
     }
 

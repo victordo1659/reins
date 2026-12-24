@@ -6,7 +6,7 @@ import type { LoadedMod, ProviderManifest } from '../mods/types.js';
 
 export const command: CliCommand = {
   name: 'login',
-  usage: ['  reins login [provider]   (log in to your AI provider: opens a page, then asks for the code it shows)'],
+  usage: ['  reins login [provider]   (log in to your AI provider: prints an address to open in your browser, then asks for the code the page shows)'],
   order: 125,
   async run(c) {
     if (!c.io.tty) {
@@ -30,7 +30,6 @@ export const command: CliCommand = {
     }
     const pending = beginLogin(found.spec);
     c.out(`Open this address in your browser and log in:\n${pending.url}`);
-    c.io.open?.(pending.url);
     const code = await askLine(c, 'Paste the code the page shows. If the page does not load, paste the address from the address bar.');
     if (!code) {
       c.err('No code was given. Run reins login again.');

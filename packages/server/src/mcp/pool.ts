@@ -99,6 +99,8 @@ interface Slot {
 }
 
 const STOP_WAIT_MS = 3000;
+/** How long the pipes of a server that has exited may stay open (its last lines are still read). */
+const PIPES_MS = 1000;
 // ponytail: one start bound for every server; a setting if users need another
 const START_SECS = 60;
 // The same memory bound as the client's (`client.ts` MAX_LINE).
@@ -292,6 +294,11 @@ export function createMcpPool(deps: PoolDeps) {
       s.child = child;
       s.link = link;
       s.exited = new Promise<void>((ok) => { child.once('close', ok); child.once('error', (e) => { fail(s, said(e)); ok(); }); });
+      // `close` waits for the pipes, and a process the dead server left behind can hold them for ever: the open call and a stop would wait with it.
+      child.once('exit', () => {
+        const t = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); link.destroy(); }, PIPES_MS);
+        child.once('close', () => clearTimeout(t));
+      });
       s.starting = handshake(s);
     } catch (e) {
       fail(s, said(e));

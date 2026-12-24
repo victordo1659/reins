@@ -2,20 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { resetFields } from '../../loop/retry.js';
 import { parseSse } from '../../loop/sse.js';
 import { nativeImageOf, nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
-import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
+import { CODE_STATUS, MAX_ARGS, MAX_CALLS, MAX_EXTRA, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
-
-/** What an error code inside a 200 stream means as an HTTP status, so the loop classes it as it does the same answer over HTTP. An unknown code has none. */
-const CODE_STATUS: Record<string, number> = {
-  context_length_exceeded: 400,
-  invalid_prompt: 400,
-  rate_limit_exceeded: 429,
-  usage_limit_reached: 429,
-  usage_not_included: 429,
-  insufficient_quota: 429,
-  server_error: 500,
-  server_is_overloaded: 503,
-};
 
 const argsOf = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v ?? {}));
 

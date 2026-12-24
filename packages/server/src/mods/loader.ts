@@ -21,6 +21,18 @@ const MAX_MANIFEST = 256 * 1024;
 const MAX_DEPTH = 32;
 /** How long a mod's `activate` may take before it fails. An object so a test can shorten it. */
 export const ACTIVATE = { ms: 10_000 };
+/** The value of `p`, or a throw with words once the limit is over: a mod that never settles must not hold the start of the server, nor every later mod change. */
+async function inTime<T>(p: T | Promise<T>, doing: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`did not finish ${doing} within ${ACTIVATE.ms / 1000} seconds.`)), ACTIVATE.ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 interface Found {
   folder: string;
@@ -748,7 +760,9 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         let m: { default?: unknown };
         try {
           // The cache is as trusted as the home folder: a process that can write there can already do anything the mod's code could (spec 5.6).
-          m = (await import(/* @vite-ignore */ pathToFileURL(path.join(codeDir, main!)).href)) as { default?: unknown };
+          const code = import(/* @vite-ignore */ pathToFileURL(path.join(codeDir, main!)).href) as Promise<{ default?: unknown }>;
+          // A file can wait for ever at its top level. Not for a bundled mod: Reins cannot do without it, and a slow disk only makes it late.
+          m = f.source === 'user' ? await inTime(code, 'loading') : await code;
         } catch (e) {
           mod.problems.push(`\`${id}\`: its code did not load: ${errorText(e)}`);
           return;
@@ -767,15 +781,9 @@ export async function loadMods(o: LoadOptions): Promise<Mods> {
         if (d) tx.undo.push(d);
         if (activate) {
           const { api, close } = buildApi(kindId, raw, env, o.home, tracked, kind.startOnly ? own : tx, may);
-          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            // An activate that never settles must not hold the start of the server: after the limit it fails like one that threw.
-            await Promise.race([
-              activate(api),
-              new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`did not finish starting within ${ACTIVATE.ms / 1000} seconds.`)), ACTIVATE.ms); }),
-            ]);
+            await inTime(activate(api), 'starting'); // after the limit it fails like one that threw
           } finally {
-            clearTimeout(timer);
             close(); // settled, by return or by throw (or by the limit): from now on every member refuses
           }
         }

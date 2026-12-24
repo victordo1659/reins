@@ -51,6 +51,7 @@ function usageWords(u: Usage): string {
 }
 
 const CONFIRM = 'Hide this from recall? It stays in history and you can show it again.';
+const TOO_LONG = 'This note is too long to edit here: the page shows only its start. Ask the agent to change it.';
 const LIST_MAX = 25;
 const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -175,7 +176,8 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
     } catch (e) { setTidyWords(say(e)); }
     setTidyTick((n) => n + 1); setListed((n) => n + 1);
   };
-  const isHidden = (id: string) =>moved[id] ?? only.has(id);
+  // The open note says it itself: after a reload the list has no hidden notes to tell it by.
+  const isHidden = (id: string) => moved[id] ?? ((item?.id === id && item.hidden === true) || only.has(id));
   const can = (c: MemoryCan) => view?.health?.can.includes(c) === true;
   const kinds = view?.health?.kinds ?? [];
   const restart = view?.actions.find((a) => a.id === 'restart');
@@ -203,7 +205,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
     setAsking(false);
     try {
       await post(`/api/memory/items/${encodeURIComponent(item.id)}/hide`, { cwd, hidden });
-      back.current = 'hide'; setMoved((m) => ({ ...m, [item.id]: hidden })); setWords('');
+      back.current = 'hide'; setMoved((m) => ({ ...m, [item.id]: hidden })); setItem((i) => (i?.id === item.id ? { ...i, hidden } : i)); setWords('');
     } catch (e) { back.current = 'hide'; setWords(say(e)); }
   };
   const act = async (id: string) => {
@@ -249,7 +251,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
     const title = shown?.title ?? items.find((i) => i.id === sel)?.title ?? 'Note';
     const acts = shown?.own && !edit ? (
       <>
-        {can('edit') && <button type="button" className="primary" ref={editBtn} onClick={() => setEdit({ title: shown.title, text: shown.text, kind: shown.kind })}>Edit</button>}
+        {can('edit') && !shown.cut && <button type="button" className="primary" ref={editBtn} onClick={() => setEdit({ title: shown.title, text: shown.text, kind: shown.kind })}>Edit</button>}
         {can('hide') && !asking && (isHidden(shown.id) ? <button type="button" ref={hideBtn} onClick={() => void hide(false)}>Show again</button> : <button type="button" ref={hideBtn} onClick={() => setAsking(true)}>Hide</button>)}
       </>
     ) : undefined;
@@ -285,6 +287,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
                   </div>
                 </form>
               ) : <p className="memp-text">{shown.text}{shown.cut && ' (cut short)'}</p>}
+              {shown.cut && shown.own && can('edit') && <p className="hint">{TOO_LONG}</p>}
               {shown.paths && shown.paths.length > 0 && <p className="memp-meta">Files: {shown.paths.join(', ')}</p>}
               {shown.session && sessions.some((s) => s.id === shown.session) && <button type="button" onClick={() => onOpen(shown.session!)}>Open chat</button>}
               {can('history') && shown.history && shown.history.length > 0 && (
@@ -333,7 +336,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
             </Card>
           )}
         </div>
-        {rows?.more && <p className="hint">Showing {LIST_MAX}. Narrow the search to see others.</p>}
+        {rows?.more && <p className="hint">Showing {items.length}. There may be more: search or pick a kind to see others.</p>}
       </>
     );
   }

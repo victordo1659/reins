@@ -19,7 +19,6 @@ export type Verdict = { block: string } | { ask: string } | undefined;
 const MAX_WORDS = 200;
 const MAX_PATTERN = 300;
 export const MAX_RULES = 100;
-const MAX_COMMAND = 10_000;
 const MAX_PROMPT = 4_000;
 const MORE = '- (more rules on the Rules page)';
 // ponytail: each pattern gets a 50 ms vm timer, then one more try with 4 times that (a busy machine is slow, a bad pattern stays slow); a call gets 2 s in all
@@ -114,7 +113,8 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
   const end = clock() + TOTAL_MS;
   const test = tester();
   let ask: string | undefined;
-  const cmd = typeof call.input.command === 'string' ? call.input.command.slice(0, MAX_COMMAND) : undefined;
+  // The whole command, never a cut one: a rule must not let a text by that it did not read. A pattern too slow for a long one blocks (the timers above).
+  const cmd = typeof call.input.command === 'string' ? call.input.command : undefined;
   const p = call.input.file_path ?? call.input.path;
   for (const r of rules) {
     const c = r.check;

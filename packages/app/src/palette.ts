@@ -28,8 +28,11 @@ export const readRecent = (): string[] => {
 };
 export const writeRecent = (list: string[]) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* storage is off: no memory of picks */ } };
 
-/** 0 name prefix, 1 name contains, 2 description contains, else no match. */
-const rank = (i: Item, q: string) => (i.name.startsWith(q) ? 0 : i.name.includes(q) ? 1 : i.line.toLowerCase().includes(q) ? 2 : 3);
+/** 0 name prefix, 1 name contains, 2 description contains, else no match. A `.` or `_` at the end is looked for in names only: "see #12." is the end of a sentence. */
+const rank = (i: Item, q: string) => { const name = i.name.toLowerCase(); return name.startsWith(q) ? 0 : name.includes(q) ? 1 : !/[._]$/.test(q) && i.line.toLowerCase().includes(q) ? 2 : 3; };
+
+/** A `/` or `#` word at the end of the text: what the popup opens on. A playbook is named by its file, so capitals, `.`, `_` and letters of any language count. */
+export const TRIGGER = /(?:^|\s)[/#]([\p{L}\p{M}\p{N}._-]*)$/u;
 
 /**
  * `/` or `#` at a word start opens the popup. The name and the description are matched anywhere, case-insensitive; the order is name prefix, name contains,
@@ -37,7 +40,7 @@ const rank = (i: Item, q: string) => (i.name.startsWith(q) ? 0 : i.name.includes
  */
 export function paletteFor(text: string, caret: number, items: Item[], recent: string[] = []): Picker | null {
   const before = text.slice(0, caret);
-  const m = /(?:^|\s)[/#]([a-z0-9-]*)$/i.exec(before);
+  const m = TRIGGER.exec(before);
   if (!m) return null;
   const first = before.slice(0, before.length - m[1]!.length - 1).trim() === '';
   const q = m[1]!.toLowerCase();

@@ -116,6 +116,15 @@ describe.skipIf(skip)('Settings > Memory (W3 D3)', () => {
     await turn.fill('900');
     await turn.blur();
     await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(900));
+    // an emptied box goes back to the old value and saves nothing; a typed 0 is saved
+    const perReply = mem.getByRole('spinbutton', { name: 'Notes per reply' });
+    await perReply.fill('');
+    await perReply.blur();
+    await vi.waitFor(async () => expect(await perReply.inputValue()).toBe('5'));
+    await turn.fill('0');
+    await turn.blur();
+    await vi.waitFor(async () => expect((await view()).core.turnTokens).toBe(0));
+    expect((await view()).core.recallItems).toBe(5);
 
     // 4. a served choice saves
     await choose(mem.getByRole('combobox', { name: 'Mode' }), 'b');

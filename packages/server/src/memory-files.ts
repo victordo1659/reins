@@ -1,5 +1,6 @@
 // W14: the two memory files, USER.md (about the user, every project) and <chat folder>/.reins/MEMORY.md (this project). readBlock puts them in the
 // prompt once per engine open; applyBatch is the whole of what the memory tool does to them.
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,7 @@ export const WORDS = {
   hard: (t: string, tokens: number, budget: number): string => none(`${t} would be ${tokens} tokens, over the budget of ${budget} you set.`),
   big: (t: string): string => none(`${t} would be over 1 MB, which Reins cannot read back. Merge entries.`),
   write: (file: string, why: string): string => none(`Reins could not write ${file} (${why}).`),
+  notUtf8: (file: string): string => none(`${file} is not saved as UTF-8, so a change by Reins would damage its accented letters. Open it in an editor and save it as UTF-8 first.`),
   shape: none('each change needs op, target and the text its op needs.'),
 };
 
@@ -49,7 +51,8 @@ const inside = (real: string, root: string): boolean => {
 const sizeWords = (tokens: number, budget: number): string =>
   budget > 0 ? `${fmt(tokens)} of ${fmt(budget)} tokens${tokens > budget ? `, over the budget by ${fmt(tokens - budget)}: merge or remove entries` : ''}` : `${fmt(tokens)} tokens`;
 
-interface Plain { text?: string; note?: string; big?: boolean }
+/** `lossy`: the bytes are not UTF-8, so `text` has lost letters and must not be written back. */
+interface Plain { text?: string; lossy?: boolean; note?: string; big?: boolean }
 /** A plain file only (no link), the project file's real path inside `root`, at most 1 MB. A missing file is `{}`. */
 function readPlain(file: string, root?: string): Plain {
   let st: fs.Stats;
@@ -58,7 +61,8 @@ function readPlain(file: string, root?: string): Plain {
   try {
     if (root !== undefined && !inside(fs.realpathSync(file), fs.realpathSync(root))) return { note: `Reins did not load ${file}: it is not inside this folder.` };
     if (st.size > MAX_READ) return { note: `Reins did not load ${file}: it is over 1 MB.`, big: true };
-    return { text: fs.readFileSync(file, 'utf8') };
+    const bytes = fs.readFileSync(file);
+    return { text: bytes.toString('utf8'), ...(isUtf8(bytes) ? {} : { lossy: true }) };
   } catch (e) {
     return { note: `Reins did not load ${file}: ${(e as Error).message}.` };
   }
@@ -123,15 +127,29 @@ function shaped(ops: unknown): Op[] | undefined {
 interface Doc { target: Target; file: string; eol: string; lines: string[]; orig?: string; before: number }
 const isEntry = (l: string): boolean => l.startsWith('- ');
 
+/** The exclude line for the project file of `cwd`. Git reads it from the top of the repo (the nearest folder with a `.git`), so a chat in a subfolder names the way there. */
+function excludeLine(cwd: string): string {
+  const real = fs.realpathSync.native(cwd);
+  let top = real;
+  while (!fs.existsSync(path.join(top, '.git'))) {
+    const up = path.dirname(top);
+    if (up === top) return EXCLUDE;
+    top = up;
+  }
+  const way = path.relative(top, real).split(path.sep).filter(Boolean).map((s) => `/${s.replace(/[\\*?[\]]/g, '\\$&')}`).join('');
+  return `${way}${EXCLUDE}`;
+}
+
 /** Adds the repo's local exclude line for the project file once, only if missing. A folder that is not a repo, or any failure, does nothing. */
 export async function ensureExclude(cwd: string, git: Git): Promise<void> {
   try {
     const p = path.resolve(cwd, await git(cwd, ['rev-parse', '--git-path', 'info/exclude']));
     let cur = '';
     try { cur = fs.readFileSync(p, 'utf8'); } catch { /* none yet */ }
-    if (cur.split(/\r?\n/).includes(EXCLUDE)) return;
+    const line = excludeLine(cwd);
+    if (cur.split(/\r?\n/).includes(line)) return;
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.appendFileSync(p, `${cur && !cur.endsWith('\n') ? '\n' : ''}${EXCLUDE}\n`);
+    fs.appendFileSync(p, `${cur && !cur.endsWith('\n') ? '\n' : ''}${line}\n`);
   } catch { /* not a repo */ }
 }
 
@@ -154,6 +172,7 @@ export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; ha
     for (const t of targets) {
       const r = readPlain(file[t], t === 'project' ? o.cwd : undefined);
       if (r.note) return { refused: r.big ? WORDS.big(t) : WORDS.write(file[t], r.note.replace(/^Reins did not load \S+: /, '').replace(/\.$/, '')) };
+      if (r.lossy) return { refused: WORDS.notUtf8(file[t]) };
       const eol = r.text?.includes('\r\n') ? '\r\n' : r.text?.includes('\n') ? '\n' : os.EOL;
       const lines = r.text === undefined ? [TITLE[t], WORDS.keptLine, ''] : r.text.split(/\r?\n/);
       if (r.text !== undefined && lines[lines.length - 1] === '') lines.pop();
@@ -169,13 +188,23 @@ export async function applyBatch(o: { dir: string; cwd: string; ops: unknown; ha
         else { d.lines.push(`- ${p.text}`); changes.push({ target: p.target, op: 'add', text: p.text }); }
         continue;
       }
-      const hit = d.lines.flatMap((l, i) => (isEntry(l) && same(l.slice(2)).includes(same(p.old)) ? [i] : []));
+      const entries = d.lines.flatMap((l, i) => (isEntry(l) ? [{ i, key: same(l.slice(2)) }] : []));
+      // The whole text of an entry means that entry, also when a longer one holds the same words.
+      const exact = entries.filter((e) => e.key === same(p.old));
+      const hit = exact.length ? exact : entries.filter((e) => e.key.includes(same(p.old)));
       if (hit.length === 0) return { refused: WORDS.noEntry(p.target, p.old) };
-      if (hit.length > 1) return { refused: WORDS.many(hit.length, p.target, p.old) };
-      const old = d.lines[hit[0]!]!.slice(2);
-      if (p.op === 'replace' && same(old) === same(p.text)) { already++; continue; }   // the rule says this already: no change, no log line
-      if (p.op === 'replace') { d.lines[hit[0]!] = `- ${p.text}`; changes.push({ target: p.target, op: 'replace', text: p.text, old }); }
-      else { d.lines.splice(hit[0]!, 1); changes.push({ target: p.target, op: 'remove', old }); }
+      if (new Set(hit.map((e) => e.key)).size > 1) return { refused: WORDS.many(hit.length, p.target, p.old) };
+      const first = hit[0]!;   // more than one hit here: the same entry written twice, changed as one
+      const old = d.lines[first.i]!.slice(2);
+      if (p.op === 'replace' && first.key === same(p.text)) { already++; continue; }   // the rule says this already: no change, no log line
+      // The new text is an entry already: the old one only goes. Logged as a remove, so an undo puts it back and leaves the other alone.
+      const there = p.op === 'replace' && entries.some((e) => e.key === same(p.text));
+      if (there) already++;
+      const swap = p.op === 'replace' && !there;
+      if (swap) d.lines[first.i] = `- ${p.text}`;
+      const gone = new Set(hit.slice(swap ? 1 : 0).map((e) => e.i));
+      d.lines = d.lines.filter((_, i) => !gone.has(i));
+      changes.push(swap ? { target: p.target, op: 'replace', text: p.text, old } : { target: p.target, op: 'remove', old });
     }
     const next = {} as Record<Target, { content: string; tokens: number }>;
     for (const t of targets) {

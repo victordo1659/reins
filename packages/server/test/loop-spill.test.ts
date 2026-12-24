@@ -153,6 +153,36 @@ describe('spill of a big result', () => {
     expect(fs.existsSync(path.join(r.host.home, 'conversations', `${s.sessionId}.out`))).toBe(false);
   });
 
+  /** One shell command that prints `head` a's, MIDDLE and `tail` b's, through the engine: what the agent is told. */
+  const printed = async (head: number, tail: number) => {
+    const cwd = loopTmp('reins-sp-');
+    const r = await make();
+    fs.writeFileSync(path.join(cwd, 'z.js'), `process.stdout.write('a'.repeat(${head}) + 'MIDDLE' + 'b'.repeat(${tail}));`);
+    r.push(call('a', shellToolName(process.platform), { command: `${process.platform === 'win32' ? '& $env:NODE' : '"$NODE"'} 'z.js'` }), { text: 'done' });
+    const s = await r.open({ cwd, policy, onApprove: async () => ({ behavior: 'allow' }) });
+    await s.turn('go');
+    return toolResults(r.fake.requests[1]!.body)[0]!.content;
+  };
+
+  it('80,000 characters of a shell command: the file holds the middle too, and the hidden count is true', async () => {
+    const answer = await printed(40_000, 40_000);
+    const kept = fs.readFileSync(pathOf(answer), 'utf8');
+    expect(kept).toContain('MIDDLE');
+    expect(kept.startsWith(`${'a'.repeat(40_000)}MIDDLE${'b'.repeat(40_000)}`)).toBe(true);
+    expect(kept.trimEnd().endsWith('exit 0')).toBe(true);
+    expect(Number(/\[Reins: (\d+) characters/.exec(answer)![1])).toBe(kept.length - 12_000);
+    expect(answer.length).toBeLessThan(13_000);
+  });
+
+  it('a shell output over what Reins keeps does not claim the whole is in the file', async () => {
+    const answer = await printed(1_500_000, 1_500_000);
+    expect(answer).not.toContain('The whole output is in');
+    expect(answer).toContain('were not saved');
+    const m = /(\d+) more characters from the middle were not saved/.exec(answer)!;
+    expect(Number(m[1])).toBe(3_000_006 - 30_000);
+    expect(answer.length).toBeLessThan(13_000);
+  });
+
   it('a shell result over the bound also spills (one rule)', async () => {
     const cwd = loopTmp('reins-sp-');
     const r = await make();

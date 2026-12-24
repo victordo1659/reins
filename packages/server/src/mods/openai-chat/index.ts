@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { resetFields } from '../../loop/retry.js';
 import { parseSse } from '../../loop/sse.js';
 import type { Extra, Msg, ModelRequest, WireEvent, WireMedia } from '../../loop/types.js';
-import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
+import { CODE_STATUS, MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, failures, given, isObj, listModelIds, mergeBodies, setOwn, usageOf, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
 const reasoningField = (p: ProviderManifest) => p.reasoning?.field ?? 'reasoning_content';
@@ -52,9 +53,22 @@ function requestBody(req: ModelRequest, p: ProviderManifest): Obj {
   return setOwn(mergeBodies(base, p, req.model, req.effort), 'stream', true);
 }
 
-interface Call { id?: string; name: string; args: string; extra: Obj }
+interface Call { at: number; id?: string; name: string; args: string; extra: Obj }
 
 const TOOL_KNOWN = new Set(['index', 'id', 'type', 'function']);
+
+/** The error types that many servers of this protocol send with no code. */
+const TYPE_STATUS: Record<string, number> = { ...CODE_STATUS, invalid_request_error: 400, rate_limit_error: 429, overloaded_error: 529 };
+
+/** The HTTP status an error object inside a 200 stream stands for: `code`, `status` or `type`, as a number (some servers put the status in `code`) or as a known word. */
+function statusOf(e: Obj): number | undefined {
+  for (const v of [e.code, e.status, e.type]) {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{3}$/.test(v) ? Number(v) : undefined;
+    if (n !== undefined && Number.isInteger(n) && n >= 400 && n <= 599) return n;
+    if (typeof v === 'string' && Object.hasOwn(TYPE_STATUS, v)) return TYPE_STATUS[v];
+  }
+  return undefined;
+}
 
 async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, signal: AbortSignal): AsyncGenerator<WireEvent> {
   if (!h.send) throw new Error('This host cannot send requests to a provider.');
@@ -69,7 +83,13 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
 
   const known = new Set(['role', 'content', 'tool_calls', 'reasoning_content', 'reasoning', reasoningField(p)]);
   const reasoningFields = [...new Set([reasoningField(p), 'reasoning_content', 'reasoning'])];
-  const calls = new Map<number, Call>(); // by the provider's `index`, not by arrival
+  const calls: Call[] = []; // joined by the provider's `index`, not by arrival
+  /** An error object in the stream: with a status it is classed as the same answer over HTTP. The text keeps the code word, which the loop looks for. */
+  const failed = (e: Obj): Error => {
+    const status = statusOf(e);
+    const word = status === undefined ? undefined : [e.code, e.type].find((v) => typeof v === 'string' && Object.hasOwn(TYPE_STATUS, v));
+    return Object.assign(fail((who) => `${who} reported an error`, `${word ? `${String(word)}: ` : ''}${String(e.message ?? 'no details')}`, status), resetFields(e));
+  };
   const messageExtra: Obj = {};
   let extraSize = 0;
   const addExtra = (into: Obj, k: string, v: unknown) => {
@@ -95,7 +115,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
         continue; // one bad line does not end the reply
       }
       if (!isObj(j)) continue;
-      if (isObj(j.error)) throw fail((who) => `${who} reported an error`, String(j.error.message ?? 'no details'));
+      if (isObj(j.error)) throw failed(j.error);
       if (isObj(j.usage)) usage = j.usage;
       const choice = Array.isArray(j.choices) ? j.choices[0] : undefined;
       if (!isObj(choice)) continue;
@@ -119,13 +139,17 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
           ? raw.index
           : typeof raw.id === 'string' && raw.id !== '' ? last + 1 : Math.max(last, 0);
         last = at;
-        let c = calls.get(at);
-        if (!c) {
-          if (calls.size >= MAX_CALLS) throw fail((who) => `${who} sent more than ${MAX_CALLS} tool calls in one reply.`);
-          calls.set(at, (c = { name: '', args: '', extra: {} }));
-        }
-        if (typeof raw.id === 'string' && raw.id !== '' && !c.id) c.id = raw.id;
         const fn = isObj(raw.function) ? raw.function : {};
+        const id = typeof raw.id === 'string' && raw.id !== '' ? raw.id : undefined;
+        const here = calls.filter((x) => x.at === at);
+        let c = (id !== undefined ? here.find((x) => x.id === id) : undefined) ?? here.at(-1);
+        // Some providers give every call the index 0: another id WITH a name is the next call. Another id alone is not (some servers make a new id for each piece).
+        if (c?.id !== undefined && id !== undefined && c.id !== id && typeof fn.name === 'string' && fn.name !== '') c = undefined;
+        if (!c) {
+          if (calls.length >= MAX_CALLS) throw fail((who) => `${who} sent more than ${MAX_CALLS} tool calls in one reply.`);
+          calls.push((c = { at, name: '', args: '', extra: {} }));
+        }
+        if (id !== undefined && !c.id) c.id = id;
         if (typeof fn.name === 'string' && fn.name !== '' && !c.name) c.name = fn.name;
         if (typeof fn.arguments === 'string') {
           if (c.args.length + fn.arguments.length > MAX_ARGS) throw fail((who) => `${who} sent a tool call with more arguments than Reins accepts.`);
@@ -143,7 +167,7 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   // Neither [DONE] nor a finish_reason: a cut connection or a proxy, not a reply (the other wire needs message_stop for the same reason).
   if (!finished && stop === undefined) throw fail(() => 'The reply ended before it was complete.');
 
-  for (const [, c] of [...calls].sort((a, b) => a[0] - b[0])) {
+  for (const c of calls.sort((a, b) => a.at - b.at)) {
     const extra: Extra = c.extra;
     yield { type: 'tool_call', id: c.id ?? `call_${randomUUID().slice(0, 8)}`, name: c.name, args: c.args === '' ? '{}' : c.args, ...(Object.keys(extra).length ? { extra } : {}) };
   }

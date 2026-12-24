@@ -109,6 +109,17 @@ describe('cron api', () => {
     expect(readJobs(t.dir).jobs.find((j) => j.id === mine.id)!.capUsd).toBe(1);
   });
 
+  it('a cap that is not a number is refused with words, and the old cap stays', async () => {
+    const t = setup();
+    expect((await t.call('POST', '', good(t.cwd, { capUsd: 'five' }))).status).toBe(400);
+    expect((await t.call('GET', '')).body.jobs).toEqual([]);
+    const id = (await t.call('POST', '', good(t.cwd, { capUsd: 0.5 }))).body.job.id as string;
+    const r = await t.call('PUT', id, { capUsd: '1,000' });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toBe('Not saved: the most to spend must be a number over 0, like 0.50 or 1000.');
+    expect(readJobs(t.dir).jobs[0]!.capUsd).toBe(0.5);
+  });
+
   it('a job\'s own autoApprove: the agent cannot change it, a user null clears it', async () => {
     const t = setup();
     const id = (await t.call('POST', '', good(t.cwd, { autoApprove: true }))).body.job.id as string;

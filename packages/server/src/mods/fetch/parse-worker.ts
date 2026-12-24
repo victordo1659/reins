@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 export type HtmlResult = { title: string; markdown: string; chars: number };
 export type PdfResult = { text: string; pages: number; scan: boolean };
-type Opts = { timeoutMs: number; heapMb?: number };
+type Opts = { timeoutMs: number; heapMb?: number; charset?: string };
 
 const TOO_LONG = 'Reading this page took too long.';
 const TOO_BIG = 'This page is too big to read.';
@@ -18,7 +18,7 @@ export function parse(kind: string, bytes: Uint8Array, url: string, o: Opts): Pr
   return new Promise((resolve) => {
     // ponytail: a new worker each call (about 30 ms); a pool if it shows in a profile
     const worker = new Worker(fileURLToPath(import.meta.url), {
-      workerData: { reinsParse: { kind, bytes, url } },
+      workerData: { reinsParse: { kind, bytes, url, charset: o.charset } },
       resourceLimits: { maxOldGenerationSizeMb: o.heapMb ?? 512 },
       execArgv: [], // the parent's flags (an --input-type, say) are not the worker's
     });
@@ -37,20 +37,22 @@ export function parse(kind: string, bytes: Uint8Array, url: string, o: Opts): Pr
   });
 }
 
-// ponytail: the page's own <meta charset> is the only hint read (no Content-Type charset reaches here); a wrong one falls back to UTF-8
-function decode(bytes: Uint8Array): string {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 2048));
-  const cs = /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1];
+/** The charset a page names in its own `<meta>`. */
+export const metaCharset = (bytes: Uint8Array): string | undefined =>
+  /<meta[^>]+charset=["']?([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.subarray(0, 2048)))?.[1];
+
+/** The bytes as text. `cs` is the charset of the Content-Type header, which beats the page's own `<meta charset>`; a wrong one falls back to UTF-8. */
+export function decode(bytes: Uint8Array, cs = metaCharset(bytes)): string {
   if (cs && !/^utf-?8$/i.test(cs)) {
     try { return new TextDecoder(cs).decode(bytes); } catch { /* an unknown label: read it as UTF-8 */ }
   }
   return new TextDecoder().decode(bytes);
 }
 
-async function run(job: { kind: string; bytes: Uint8Array; url: string }) {
+async function run(job: { kind: string; bytes: Uint8Array; url: string; charset?: string }) {
   const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   try {
-    if (job.kind === 'html') parentPort!.postMessage((await import(`./html.${ext}`)).htmlToText(decode(job.bytes), job.url));
+    if (job.kind === 'html') parentPort!.postMessage((await import(`./html.${ext}`)).htmlToText(decode(job.bytes, job.charset), job.url));
     else if (job.kind === 'pdf') parentPort!.postMessage(await (await import(`./pdf.${ext}`)).pdfToText(job.bytes));
     else if (process.env.REINS_PARSE_TEST === '1' && job.kind === 'spin') for (;;) { /* never ends: the timer must cut it */ }
     else if (process.env.REINS_PARSE_TEST === '1' && job.kind === 'heap') { const keep: number[][] = []; for (;;) keep.push(new Array(1e6).fill(1)); }

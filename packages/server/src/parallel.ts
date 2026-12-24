@@ -12,8 +12,11 @@ import type { LogRow, ParallelRow, Store } from './store.js';
 export function spentOf(rows: LogRow[]): { usd: number; unknown: boolean } {
   let usd = 0;
   let unknown = false;
+  const sets = new Set<unknown>();   // helper sets that run: one cut by a crash ends with no cost on its row, and that is not free
   for (const row of rows) {
-    const x = (row.data ?? {}) as { cost?: unknown; unknown?: unknown };
+    const x = (row.data ?? {}) as { cost?: unknown; unknown?: unknown; bg?: unknown; kind?: unknown };
+    if (row.type === 'bg_started' && x.kind === 'helpers') sets.add(x.bg);
+    if (row.type === 'bg_ended' && sets.delete(x.bg) && typeof x.cost !== 'number') unknown = true;
     if (row.type === 'turn_ended') {
       if (typeof x.cost === 'number') usd += x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') unknown = true;

@@ -78,7 +78,7 @@ describe('reins "<prompt>" with a run', () => {
   it('--auto (the flag, as the ProgramBench runs use it) offers reins_parallel and merges with no question', async () => {
     const f = await fakeHome(CALL(), { cwd: repo() });
     const r = reins(['ask', '--auto', '--cap', '1000', 'build three libs'], f);
-    expect(await r.done).toBe(0);
+    expect(await r.done, r.said.out + r.said.err).toBe(0);
     expect(r.said.out).toContain('Started 3 tasks in parallel');
     expect(r.said.out).toContain('Done.');
     expect(r.said.out).not.toContain('Merge now?');

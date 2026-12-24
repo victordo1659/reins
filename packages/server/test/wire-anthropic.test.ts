@@ -410,6 +410,13 @@ describe('usage', () => {
       .toEqual({ input: 100, output: 30, cacheRead: 60, cacheWrite: 20, reasoning: 0 });
   });
 
+  it('a larger final input or cache count wins over the start (a built-in web search adds its pages); a smaller one does not, and they are never summed', async () => {
+    expect(await usageFor({ input_tokens: 100, cache_read_input_tokens: 60, cache_creation_input_tokens: 20 }, { input_tokens: 9000, output_tokens: 5, cache_read_input_tokens: 70, cache_creation_input_tokens: 30 }))
+      .toEqual({ input: 9000, output: 5, cacheRead: 70, cacheWrite: 30, reasoning: 0 });
+    expect(await usageFor({ input_tokens: 100, cache_read_input_tokens: 60, cache_creation_input_tokens: 20 }, { input_tokens: 100, output_tokens: 5, cache_read_input_tokens: 0 }))
+      .toEqual({ input: 100, output: 5, cacheRead: 60, cacheWrite: 20, reasoning: 0 });
+  });
+
   it('cache counts absent are 0', async () => {
     expect(await usageFor({ input_tokens: 12, output_tokens: 1 }, { output_tokens: 3 })).toEqual({ input: 12, output: 3, cacheRead: 0, cacheWrite: 0, reasoning: 0 });
     expect(await usageFor({ input_tokens: 12 }, { output_tokens: 3, cache_read_input_tokens: 4 })).toEqual({ input: 12, output: 3, cacheRead: 4, cacheWrite: 0, reasoning: 0 });

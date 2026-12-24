@@ -308,6 +308,7 @@ reins check <file>             validate a playbook
 reins print <file> [--write]   print it in standard form
 reins doctor [--no-probe]      check Node, SQLite and your AI
 reins --version                print the version
+reins <command> --help         the words and flags of one command; it runs nothing
 reins serve [--port <n>]       the local server, without opening a browser
 ```
 

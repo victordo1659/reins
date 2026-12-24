@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enumOf } from '../src/mods/memory-knowl/client.js';
-import activate, { globalKnowl, knowlBackend, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
+import activate, { globalKnowl, knowlBackend, oneAtATime, WARM_QUERY } from '../src/mods/memory-knowl/index.js';
 import type { MemoryBackend, MemoryHost } from '../src/mods/types.js';
 import { PACK_DIR, packMods } from '../../core/test/pack.js';
 import { checkReal } from './knowl-env.js';
@@ -77,6 +77,64 @@ const ready = async (w: ReturnType<typeof world>, cwd: string) => {
 };
 const keyOf = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const row = (id: string, ns?: string) => ({ id, category: 'fact', title: `T ${id}`, content: `C ${id}`, ...(ns ? { namespace: ns } : {}) });
+
+describe('oneAtATime', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const held = () => { let ok!: (v: string) => void; const p = new Promise<string>((r) => { ok = r; }); return { p, ok }; };
+  it('sends the next call of a key when the one before has answered, also after an error; another key does not wait', async () => {
+    const turn = oneAtATime();
+    const a = held();
+    const sent: string[] = [];
+    const go = (key: string, name: string, p: Promise<string>) => turn(key, () => { sent.push(name); return p; });
+    const one = go('p', 'one', a.p);
+    const two = go('p', 'two', Promise.reject(new Error('no')));
+    const three = go('p', 'three', Promise.resolve('3'));
+    expect(await go('q', 'other', Promise.resolve('o'))).toBe('o');
+    expect(sent).toEqual(['one', 'other']);
+    a.ok('1');
+    expect(await one).toBe('1');
+    await expect(two).rejects.toThrow('no');
+    expect(await three).toBe('3');
+    expect(sent).toEqual(['one', 'other', 'two', 'three']);
+  });
+  it('a caller that stops waiting is told at once, the next still waits for the answer, and a stopped call in the queue is never sent', async () => {
+    const turn = oneAtATime();
+    const a = held();
+    const sent: string[] = [];
+    const [s1, s2] = [new AbortController(), new AbortController()];
+    const one = turn('p', () => { sent.push('one'); return a.p; }, s1.signal);
+    const two = turn('p', () => { sent.push('two'); return Promise.resolve('2'); }, s2.signal);
+    const three = turn('p', () => { sent.push('three'); return Promise.resolve('3'); });
+    await tick();
+    s1.abort(new Error('late'));
+    s2.abort(new Error('gone'));
+    await expect(one).rejects.toThrow('late');
+    await expect(two).rejects.toThrow('gone');
+    await tick();
+    expect(sent).toEqual(['one']);
+    a.ok('1');
+    expect(await three).toBe('3');
+    expect(sent).toEqual(['one', 'three']);
+  });
+  it('a call that never answers holds up the next one only for so long', async () => {
+    const turn = oneAtATime(20);
+    void turn('p', () => new Promise(() => undefined));
+    expect(await turn('p', () => Promise.resolve('next'))).toBe('next');
+  });
+});
+
+describe('list: the kind and the hidden notes', () => {
+  it('asks Knowl for the kind, so a note older than the newest 25 is found', async () => {
+    const w = world({ answers: { knowl_query: [text([{ ...row('d1', 'project'), category: 'decision' }])] } });
+    expect((await w.backend.list({ cwd: project() }, { kind: 'decision', limit: 25 })).map((i) => i.id)).toEqual(['d1']);
+    expect(w.calls[0]!.arguments).toMatchObject({ category: 'decision', limit: 25 });
+  });
+  it('marks the hidden notes, which come after the others', async () => {
+    const w = world({ answers: { knowl_query: [text([row('a1', 'project')]), text([row('h1', 'project')])] } });
+    const got = await w.backend.list({ cwd: project() }, { hidden: true, limit: 25 });
+    expect(got.map((i) => [i.id, i.status, i.hidden === true])).toEqual([['a1', 'active', false], ['h1', 'archived', true]]);
+  });
+});
 
 describe('activate', () => {
   it('registers one factory and does nothing else', () => {
@@ -623,6 +681,17 @@ describe('12 packaging facts and actions', () => {
     expect(c.words).toBeTruthy();
     expect(w.spawns.every((s) => !s.args.includes('serve'))).toBe(true);
     expect((await w.backend.act('backup')).words).toMatch(/project/i);
+  });
+  it('a backup never writes over another: a taken name and a second backup get their own', async () => {
+    const w = world();
+    const cwd = project();
+    const dir = path.join(w.home, 'memory-backups');
+    const taken = path.join(dir, `${path.basename(cwd)}-${new Date().toISOString().slice(0, 10)}.jsonl`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(taken, 'the notes of another project');
+    await Promise.all([w.backend.act('backup', { cwd }), w.backend.act('backup', { cwd })]);
+    const files = w.spawns.filter((s) => s.args[1] === 'export').map((s) => s.args[2]!);
+    expect(new Set([taken, ...files]).size).toBe(3);
   });
   it('bundled and an unknown action answer in words', async () => {
     const w = world();

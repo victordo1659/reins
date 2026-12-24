@@ -20,7 +20,7 @@ export default function activate(api: Pick<ModApi, 'registerCondition'>): void {
       }
       return { t: 'review' };
     },
-    print(c) { return c.q ? `reviewer approves "${c.q}"` : 'reviewer approves'; },
+    print(c) { return c.q ? `reviewer approves "${c.q.replace(/["\\]/g, '\\$&')}"` : 'reviewer approves'; },
     judge: 'subagent',
     auto: false,
     modelCall: 'reviewer approves',

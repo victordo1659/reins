@@ -190,6 +190,19 @@ describe('the shell and the registry', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('a bg.maxMinutes longer than one timer can wait ends the item at the limit, not at once', () => {
+    vi.useFakeTimers();
+    try {
+      const bg = make({ maxMinutes: () => 80_000 });   // more than two timers long
+      const child = Object.assign(new EventEmitter(), { pid: undefined });
+      bg.forChat('s1').start({ kind: 'shell', name: 'x', command: 'x', cwd, outDir, held: { child, link: { destroy: vi.fn() }, pipes: [], initial: '' } });
+      vi.advanceTimersByTime(80_000 * 60_000 - 1000);
+      expect(bg.count()).toBe(1);
+      vi.advanceTimersByTime(1000);
+      expect(bg.count()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('the shell tool has the new fields, and workdir is its path argument', () => {
     const t = findTool(SHELL)!;
     expect(Object.keys(t.schema.properties)).toEqual(['command', 'timeout', 'background', 'workdir']);

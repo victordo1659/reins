@@ -50,6 +50,14 @@ describe('dock facts', () => {
     expect(meter(v, w.budget, 0)[0]).toMatchObject({ key: 'turns', level, enforced: true });
     expect(meter(v, w.budget, 0)[0]!.text).toContain(`${turns} / 40 turns`);
   });
+  it('a playbook with no budget line has no limit to be over', () => {
+    const none = parseWorkflow('---\nreins: 1\nname: demo\nalways: []\n---\n\n## phase plan\n> Plan.\n').workflow!.budget;
+    const v = view([started()]); v.startedAt = 0; v.turns = 3;
+    expect(meter(v, none, 65_000)).toEqual([
+      { key: 'turns', text: '3 turns', level: 'ok', enforced: true },
+      { key: 'minutes', text: '1m 05s', level: 'ok', enforced: false },
+    ]);
+  });
   it('near says so in words for turns, minutes and money, not by colour alone', () => {
     const v = view([started()]); v.startedAt = 0; v.turns = 32; v.cost = 3.2;
     const items = meter(v, w.budget, 24 * 60_000);

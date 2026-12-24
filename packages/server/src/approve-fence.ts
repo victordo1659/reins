@@ -16,55 +16,149 @@ export const DENY_GIT = 'n Not needed: Reins saves your work in git itself when 
 export const DENY_BRANCH = DENY_GIT;
 /** The words for a refused command: a refused git part gets the "Reins saves it" words, so the agent never reads "blocked". */
 export const denyFor = (command: string, other: string, cwd: string, home: string): string => {
-  const c = typeof command === 'string' ? splitChain(command) : null;
+  const c = typeof command === 'string' ? read(command, OWN) : null;
   // Only a git part that is itself refused (a read-only `git status` next to a refused `cat` keeps the plain words).
-  return (c ? c.parts.some((p) => GIT_PROGRAM.test(p) && !savePart(p) && !shellOk(p.trim(), cwd, home)) : /\bgit\b/i.test(String(command))) ? DENY_GIT : other;
+  return (c ? c.parts.some((p) => !gitPartOk(p, cwd, home, OWN)) : /\bgit\b/i.test(String(command))) ? DENY_GIT : other;
 };
 
-type Chain = { parts: string[]; seps: string[] };
-/** Splits at `&&`, `||`, `|`, `&`, `;` and newlines outside quotes. null: an open quote. */
-function splitChain(command: string): Chain | null {
-  const parts: string[] = [];
+/** A command is read as the shell that gets it reads it: Windows PowerShell on Windows (`ps`), bash or sh elsewhere (`sh`). */
+type Shell = 'ps' | 'sh';
+const OWN: Shell = process.platform === 'win32' ? 'ps' : 'sh';
+/** `words`: split as the shell does, the quotes dropped. `plain` false: something in it is not a plain word (the shell may run, expand or redirect it).
+ * `code`: the text with every quoted string that only means itself left out. */
+interface Part { text: string; words: string[]; plain: boolean; code: string }
+type Chain = { parts: Part[]; seps: string[] };
+
+/** What the two read differently: PowerShell takes curly quotes as quotes, and any Unicode space (and U+0085) as a space. */
+const SYNTAX = {
+  ps: { single: /['\u2018-\u201b]/, double: /["\u201c-\u201e]/, space: /[\t\v\f \x85\p{Z}]/u, line: /[\r\n]/, sep: /[;|&\r\n]/ },
+  sh: { single: /'/, double: /"/, space: /[ \t]/, line: /\n/, sep: /[;|&\n]/ },
+};
+/** The characters outside quotes that mean only themselves. Anything else makes the part not plain. */
+const PLAIN = /[\p{L}\p{N}\p{M}_./\\:=+@%~^!?*[\]-]/u;
+const HERE_STRING = /^@(?:['\u2018-\u201b]\s*?\n(?:[\s\S]*?\n)??['\u2018-\u201b]|["\u201c-\u201e]\s*?\n(?:[\s\S]*?\n)??["\u201c-\u201e])@/;
+/** PowerShell reads the rest of the line by other rules after this word, quoted or not. */
+const VERBATIM = /^[-\u2013-\u2015]{2}%/;
+/** A quote mark in a PowerShell block comment, in a comment inside brackets or in a `${name}` is no quote. */
+const oddPs = (rest: string, prev: string): boolean => rest.startsWith('<#') || (rest[0] === '#' && !/[\p{L}\p{N}_./\\-]/u.test(prev)) || /^\$\{[^}]*["'`#\u2018-\u201e]/.test(rest);
+
+/** Splits a command at `&&`, `||`, `|`, `&`, `;` and line ends outside quotes. null: Reins cannot tell for sure where the quotes end. */
+function read(command: string, shell: Shell): Chain | null {
+  const S = SYNTAX[shell];
+  const ps = shell === 'ps';
+  const parts: Part[] = [];
   const seps: string[] = [];
+  let start = 0;
+  let words: string[] = [];
+  let plain = true;
+  let code = '';
+  let merged = false; // after `2>&1`: only the end of the part may follow
   let cur = '';
-  let q = '';
+  let has = false;
+  let redirect = -2; // where the last unquoted `>` was: a `&` right after it is no separator
+  let heredoc: RegExp | undefined; // sh: the text that starts at the next line, with its end line
+  const word = () => { if (has) { words.push(cur); if (merged) plain = false; } cur = ''; has = false; };
+  const part = (end: number) => { word(); parts.push({ text: command.slice(start, end), words, plain, code }); words = []; plain = true; code = ''; merged = false; };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i]!;
-    if (q) { if (ch === q) q = ''; cur += ch; continue; }
-    if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
-    if (ch === '&' && command[i - 1] === '>') { cur += ch; continue; } // `2>&1` is one word, not a separator
-    if (/[;|&\r\n]/.test(ch)) {
-      let s = ch;
-      while (i + 1 < command.length && /[;|&\r\n]/.test(command[i + 1]!)) s += command[++i];
-      parts.push(cur); seps.push(s); cur = '';
+    const prev = command[i - 1] ?? '\n';
+    const next = command[i + 1] ?? '\n';
+    const quote = S.single.test(ch) ? S.single : S.double.test(ch) ? S.double : undefined;
+    if (quote) {
+      if (!ps && prev === '$') return null; // $'..' has its own escapes
+      const first = !has;
+      const from = i;
+      let live = false; // the shell runs something inside the string
+      let depth = 0; // open brackets of a `$(` or `${` in it
+      has = true;
+      for (i++; ; i++) {
+        const c = command[i];
+        if (c === undefined) return null;
+        const after = command[i + 1] ?? '';
+        if (depth && /[\\`#'"\u2018-\u201e]/.test(c)) return null; // quotes or a comment of its own in there
+        if (quote.test(c)) {
+          if (ps && quote.test(after)) { cur += c; i++; continue; } // a doubled quote is one quote
+          break;
+        }
+        if (quote === S.double) {
+          if (ps ? c === '`' : c === '\\' && /["$`\\\n]/.test(after)) { cur += after; i++; continue; }
+          if (c === '`') return null;
+          if (c === '$' && /[({]/.test(after)) { live = true; depth++; i++; cur += c + after; continue; }
+          if (depth) {
+            if (/[({]/.test(c)) depth++;
+            else if (/[)}]/.test(c)) depth--;
+          }
+        }
+        cur += c;
+      }
+      if (live) plain = false;
+      code += live ? command.slice(from, i + 1) : '""';
+      if (ps && first) { if (VERBATIM.test(cur)) return null; word(); } // "a"b is two words there
       continue;
     }
+    if (ps && ch === '@' && (S.single.test(next) || S.double.test(next))) {
+      const here = has ? undefined : HERE_STRING.exec(command.slice(i))?.[0];
+      if (!here) return null;
+      if (S.double.test(next) && /\$[({]/.test(here)) { plain = false; code += here; }
+      cur = here.slice(2, -2).trim();
+      has = true;
+      word();
+      i += here.length - 1;
+      continue;
+    }
+    if (ch === '#' && !has && (S.space.test(prev) || S.sep.test(prev))) {
+      while (i + 1 < command.length && !S.line.test(command[i + 1]!)) i++; // a comment
+      continue;
+    }
+    if (ps ? oddPs(command.slice(i, i + 200), prev) || VERBATIM.test(command.slice(i, i + 3)) : ch === '#' && /[()]/.test(prev)) return null;
+    if (S.space.test(ch) || (ch === '\r' && next === '\n')) { word(); code += ' '; continue; }
+    if (S.sep.test(ch) && !(ch === '&' && redirect === i - 1)) {
+      const end = i;
+      part(end);
+      if (heredoc && ch === '\n') {
+        const body = heredoc.exec(command.slice(i));
+        if (!body) return null;
+        i += body[0].length - 1;
+        heredoc = undefined;
+      }
+      while (!heredoc && i + 1 < command.length && S.sep.test(command[i + 1]!)) i++;
+      seps.push(command.slice(end, i + 1));
+      start = i + 1;
+      continue;
+    }
+    if (!has && /^2>&1(?:[\s;|&]|$)/.test(command.slice(i, i + 5))) { merged = true; i += 3; continue; }
+    if (!ps && ch === '<' && next === '<') {
+      // With no quotes round the end word the shell runs a `$(` or a backtick in the text: such a one is refused.
+      const tag = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))/.exec(command.slice(i, i + 200));
+      const name = tag?.[2] ?? tag?.[3] ?? tag?.[4];
+      if (!tag || !name || heredoc) return null;
+      const line = `\\n${tag[1] ? '\\t*' : ''}${name.replace(/\./g, '\\.')}(?=\\n|$)`;
+      heredoc = new RegExp(tag[4] ? `^(?:(?!\\$\\(|\`|${line})[^])*${line}` : `^(?:(?!${line})[^])*${line}`);
+      plain = false;
+      i += tag[0].length - 1;
+      continue;
+    }
+    if (ch === (ps ? '`' : '\\')) {
+      if (ps) plain = false;
+      if (ps && next === '\r' && command[i + 2] === '\n') i++;
+      else if (next !== '\n') { cur += next; code += next; has = true; }
+      i++;
+      continue;
+    }
+    if (ch === '#' ? !/[\p{L}\p{N}_./\\-]/u.test(prev) : !PLAIN.test(ch) || (ps && !has && /[@\]]/.test(ch))) plain = false;
+    if (ch === '>') redirect = i;
     cur += ch;
+    code += ch;
+    has = true;
   }
-  if (q) return null;
-  parts.push(cur);
+  if (heredoc) return null;
+  part(command.length);
   return { parts, seps };
 }
 
-/** Words of one part: split at spaces outside quotes, the quotes dropped. null on an unquoted `<` or `>`. */
-function words(part: string): string[] | null {
-  const out: string[] = [];
-  let cur = '';
-  let has = false;
-  let q = '';
-  for (const ch of part) {
-    if (q) { if (ch === q) q = ''; else cur += ch; continue; }
-    if (ch === '"' || ch === "'") { q = ch; has = true; continue; }
-    if (ch === '<' || ch === '>') return null;
-    if (/\s/.test(ch)) { if (has || cur) out.push(cur); cur = ''; has = false; continue; }
-    cur += ch;
-  }
-  if (has || cur) out.push(cur);
-  return out;
-}
-
 const GIT_IDENT = /^user\.(?:name|email)=/;
-const addPath = (t: string) => !t.startsWith('-') && !t.startsWith('~') && !t.includes(':') && !t.startsWith('/') && !t.startsWith('\\') && !t.replace(/\\/g, '/').split('/').includes('..');
+/** No option, nothing outside the folder. `.*` and `.?` can stand for `..` in a shell that expands them. */
+const addPath = (t: string) => !/^[-~/\\]/.test(t) && !t.includes(':') && !t.replace(/\\/g, '/').split('/').some((s) => s === '..' || /^\.[*?[]/.test(s));
 
 /** One `git add` or `git commit` that saves work (spec D1b). */
 function saveOne(w: string[]): boolean {
@@ -86,40 +180,54 @@ function saveOne(w: string[]): boolean {
 const PIPE_END = /^\s*(?:Select-Object -(?:First|Last) \d+|(?:tail|head) -\d+)\s*$/;
 const FILTER_FLAG = /^[-/](?:i|v|n|c|E|I|V|N|SimpleMatch|NotMatch|CaseSensitive)$/;
 /** A read-only filter at the end of a pipe: it reads the pipe, never a file (one pattern, no path), so it can only shorten the output. */
-const filterOk = (p: string): boolean => {
-  if (PIPE_END.test(p)) return true;
-  const w = words(p);
-  if (!w || !/^(?:Select-String|grep|findstr)$/i.test(w[0] ?? '')) return false;
+const filterOk = (p: Part): boolean => {
+  if (PIPE_END.test(p.text)) return true;
+  const w = p.words;
+  if (!p.plain || !/^(?:Select-String|grep|findstr)$/i.test(w[0] ?? '')) return false;
   const rest = w.slice(1).filter((t) => !FILTER_FLAG.test(t));
-  return rest.length === 1 && w.length - 1 - rest.length <= 3;
+  // The pattern is not one more option (`-f<file>`, `/g:<file>`), and has no bare `*` the shell would turn into file names.
+  const option = /^findstr$/i.test(w[0]!) ? /^[-/]/ : /^-/;
+  return rest.length === 1 && w.length - 1 - rest.length <= 3 && !option.test(rest[0]!) && !/[*?[]/.test(p.code);
 };
-const savePart = (p: string): boolean => { const w = words(p.replace(/\s2>&1\s*$/, '')); return w !== null && w[0] === 'git' && saveOne(w); };
+/** Words git would not get as they are read here: Windows PowerShell drops an empty one, and does not escape a `"`, or a last `\` in one with a space. */
+const UNSAFE_WORD = { ps: /^$|"|\s[^]*\\$/, sh: /^$/ };
+const savePart = (p: Part, shell: Shell): boolean => p.plain && p.words[0] === 'git' && !p.words.some((w) => UNSAFE_WORD[shell].test(w)) && saveOne(p.words);
 
 /** `git add` and `git commit` that only save the work, as a chain of them joined by `&&` or `;`, each part with a trailing `2>&1`, the chain with a trailing pipe to Select-Object, tail or head.
- * `other`: a check for a part that is not git (the run's test commands). `$` and backticks are refused anywhere (they expand inside double quotes), so are any other `|`, `&`, `>`, `<` outside the message. */
-export function gitSaveOk(command: string, other?: (part: string) => boolean): boolean {
+ * `other`: a check for a part that is not git (the run's test commands). `$` and backticks are refused anywhere (they expand inside double quotes), so is anything outside quotes that is not a plain word. */
+export function gitSaveOk(command: string, other?: (part: string) => boolean, shell: Shell = OWN): boolean {
   try {
     if (typeof command !== 'string' || /[$`]|\\["']|''|""/.test(command)) return false;
-    const c = splitChain(command.trim());
+    const c = read(command.trim(), shell);
     if (!c) return false;
     return c.parts.every((p, i) => {
       const sep = i === 0 ? '' : c.seps[i - 1]!;
       if (sep === '|') return filterOk(p);
       if (sep !== '' && sep !== '&&' && sep !== ';') return false;
-      return savePart(p) || (other !== undefined && other(p.trim()));
+      return savePart(p, shell) || (other !== undefined && other(p.text.trim()));
     });
   } catch {
     return false;
   }
 }
 
-const GIT_PROGRAM = /^[\s({&]*(?:\S*[\\/])?git(?:\.exe)?(?=\s|$)/i;
+const GIT = /^[({]*(?:.*[\\/])?git(?:\.exe)?$/i;
+/** Words before the program: an assignment, a shell keyword, a program that starts another. */
+const BEFORE = /^(?:\w+=.*|[.!{(]|if|then|elif|else|while|until|do|command|builtin|exec|env|time|nohup|sudo)$/s;
+/** A git command in brackets, in backticks or after `$x =`. */
+const INNER_GIT = /[(){`=]\s*((?:[^\s"'(){}`]{0,300}[\\/])?git(?:\.exe)?\s[^(){}`]*)/gi;
+/** True when the git commands of a part, if any, save work or are one of the read-only shapes. */
+function gitPartOk(p: Part, cwd: string, home: string, shell: Shell): boolean {
+  const at = p.words.findIndex((w) => !BEFORE.test(w));
+  if (at >= 0 && GIT.test(p.words[at]!) && !savePart(p, shell) && !shellOk(p.words.slice(at).join(' '), cwd, home)) return false;
+  return p.plain || [...p.code.matchAll(INNER_GIT)].every((m) => shellOk(m[1]!.trim(), cwd, home));
+}
 /** True when every part of the command whose program is `git` saves work or is one of the read-only shapes. A command with no git part is true. */
-export function gitSafe(command: string, cwd: string, home: string): boolean {
+export function gitSafe(command: string, cwd: string, home: string, shell: Shell = OWN): boolean {
   try {
-    const c = splitChain(command);
+    const c = read(command, shell);
     if (!c) return !/\bgit\b/i.test(command);
-    return c.parts.every((p) => !GIT_PROGRAM.test(p) || savePart(p) || shellOk(p.trim(), cwd, home));
+    return c.parts.every((p) => gitPartOk(p, cwd, home, shell));
   } catch {
     return false;
   }
@@ -203,7 +311,10 @@ const SHAPES: Shape[] = [
 
 /** A path token of a shell command: the file tools' `inside`, no `..` part (`\` counts as `/` on every platform), no leading `~` or `\\`, no leading `/` on Windows (MSYS and UNC spellings; elsewhere an absolute path goes through `inside`), a `:` only as `X:\` or `X:/`. */
 function pathToken(t: string, cwd: string, home: string): boolean {
-  if (t.replace(/\\/g, '/').split('/').includes('..') || t.startsWith('~') || t.startsWith('\\\\')) return false;
+  // bash drops a `\`: `.\./x` is `../x` there. PowerShell puts a variable's words in place of `@name`.
+  const bare = t.replace(/\\/g, '');
+  if ([t.replace(/\\/g, '/'), bare].some((s) => s.split('/').includes('..')) || /^~|^@\w+$/.test(t) || t.startsWith('\\\\')) return false;
+  if (bare !== t && bare.startsWith('/')) return false;
   if (process.platform === 'win32' && t.startsWith('/')) return false;
   if (t.includes(':') && !/^[A-Za-z]:[\\/]/.test(t)) return false;
   return inside(t, cwd, home);

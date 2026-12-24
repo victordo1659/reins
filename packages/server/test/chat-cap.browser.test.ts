@@ -80,7 +80,7 @@ describe.skipIf(skip)('the per-chat limit in the app (W12)', () => {
     await openSetting(page, 'Limits');
     const main = page.getByRole('main', { name: 'Settings' });
     const limits = main.locator('section.mset[aria-label="Limits"]');
-    const box = limits.getByRole('spinbutton', { name: 'Dollars per chat' });
+    const box = limits.getByRole('textbox', { name: 'Dollars per chat' });
     await box.waitFor();
     expect(await box.inputValue()).toBe('0.3');
     await limits.getByText('Reins asks before it spends more.').waitFor();

@@ -16,7 +16,7 @@ export interface AgentRow {
   name: string; project: string; branch?: string; playbook?: string; state: AgentState;
   steps: Array<{ colour: string; at: 'todo' | 'past' | 'live' }>; line: string;
   turns?: number; cost: number; costUnknown?: true; budgetUsd?: number; actions: AgentAction[];
-  word?: string;   // a parallel task's state in a word: queued, running, needs you, done
+  word?: string;   // a parallel task's state in a word: queued, running, needs you, done, or how its run ended without being done (stopped, failed, paused)
   bg?: string;     // a live background item's id: its Stop is the background stop
 }
 
@@ -37,6 +37,7 @@ const data = (r: LogRow) => (r.data ?? {}) as Data;
 const first = (t: unknown) => (typeof t === 'string' ? t.split('\n').find((l) => l.trim()) ?? '' : '');
 
 export const stateOf = (s: Sess): AgentState => agentState(s.status, s.open.length);
+const NOT_DONE: readonly string[] = ['stopped', 'failed', 'paused'];
 const RANK: Record<AgentState, number> = { need: 0, running: 1, over: 2 };
 
 function stepsOf(v: RunView): AgentRow['steps'] {
@@ -87,7 +88,7 @@ function rowOf(s: Sess, f: { role: 'session' | 'task'; name: string; runGroup?: 
   const self: AgentRow = {
     key: s.id, role: f.role, sessionId: s.id, ...tail, name: f.name, project: s.cwd,
     ...(branch === undefined ? {} : { branch }), ...(playbook === undefined ? {} : { playbook }), state,
-    ...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : v.runId ? 'done' : 'queued' } : {}),
+    ...(f.role === 'task' ? { word: state === 'need' ? 'needs you' : state === 'running' ? 'running' : !v.runId ? 'queued' : NOT_DONE.includes(v.phase) ? v.phase : 'done' } : {}),
     steps: stepsOf(v), line: lineOf(s, v), ...(v.runId ? { turns: v.turns } : {}), cost: s.cost, ...(s.costUnknown ? { costUnknown: true as const } : {}),
     ...(v.budget?.usd === undefined ? {} : { budgetUsd: v.budget.usd }),
     // Changes only where a branch is known: a folder with no git has nothing to show

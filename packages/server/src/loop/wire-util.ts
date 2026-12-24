@@ -68,6 +68,18 @@ export const count = (v: unknown) => {
 /** Whether a provider gave this counter at all: a number from 0 up (an explicit 0 is a real count; a missing, negative or odd value is not one). */
 export const given = (v: unknown): boolean => typeof v === 'number' && v >= 0 && Number.isSafeInteger(v);
 
+/** What an error code inside a 200 stream means as an HTTP status, so the loop classes it as it does the same answer over HTTP. An unknown code has none. */
+export const CODE_STATUS: Record<string, number> = {
+  context_length_exceeded: 400,
+  invalid_prompt: 400,
+  rate_limit_exceeded: 429,
+  usage_limit_reached: 429,
+  usage_not_included: 429,
+  insufficient_quota: 429,
+  server_error: 500,
+  server_is_overloaded: 503,
+};
+
 /** Most of a provider's error text that is shown, after redacting. */
 const MAX_ERROR_TEXT = 500;
 /** What an error says when the host's sanitizer fails: built without calling it again. */

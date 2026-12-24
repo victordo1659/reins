@@ -1,5 +1,6 @@
 // The checks and writes behind `reins_skill`: create, patch, file and playbook, only in `<home>/skills`. Fully sync; no chat wiring here.
 // Every new byte is built and checked in memory first; a write is a dot-named temp file or folder and one rename, so a refusal leaves nothing behind.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'yaml';
@@ -39,7 +40,23 @@ export function pathProblem(rel: string): string | undefined {
   if (parts.some((s) => DEVICE_NAME.test(s))) return 'has a name Windows cannot use';
   return undefined;
 }
-const dirProblem = (rel: string) => (rel.split('/').length >= 2 && DIRS.includes(rel.split('/')[0]!) ? undefined : `must be under ${DIRS.join('/, ')}/`);
+/** What a new file's path must be on top of `pathProblem`. */
+const dirProblem = (rel: string) => (rel.split('/').length < 2 || !DIRS.includes(rel.split('/')[0]!) ? `must be under ${DIRS.join('/, ')}/`
+  : rel.split('/').some((s) => /[. ]$/.test(s)) ? 'has a name that ends in a dot or a space, which Windows cannot open' : undefined);
+
+export const shaOf = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+/** The note of what a create or playbook save wrote: `{ <path in the skill>: <sha256> }`, named by the hash of its SKILL.md (the `sha` of the chat's row). Undo removes only these files. */
+export const madePath = (home: string, name: string, md: Buffer | string) => path.join(home, 'skill-undo', name, `made-${shaOf(md)}.json`);
+
+/** What the save that left this SKILL.md wrote. `noted` false: a save from before the note, where only SKILL.md and a playbook built from its steps are known. */
+export function madeFiles(home: string, name: string, md: Buffer): { files: Record<string, unknown>; noted: boolean } {
+  try {
+    const v = JSON.parse(fs.readFileSync(madePath(home, name, md), 'utf8')) as unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v)) return { files: v as Record<string, unknown>, noted: true };
+  } catch { /* no note */ }
+  const steps = md.toString('utf8').split(`\n\n${LINK_LINE}\n\n`)[1];
+  return { files: { 'SKILL.md': shaOf(md), ...(steps ? { 'playbook.reins.md': shaOf(playbookFile(name, steps)) } : {}) }, noted: false };
+}
 
 /** `{ count, bytes }` of the plain files below `dir`. */
 function tree(dir: string): { count: number; bytes: number } {
@@ -110,6 +127,7 @@ function make(action: string, name: string, description: string, text: string, f
       const bad = pathProblem(rel) ?? dirProblem(rel);
       if (bad) return refuse(notSavedWords(`the file ${JSON.stringify(rel.slice(0, 80))} ${bad}`));
     }
+    if (new Set(fc.files.map(([rel]) => rel.toLowerCase())).size < fc.files.length) return refuse(notSavedWords('two files have names that differ only in capital letters'));   // one file on Windows and Mac
     out.push(...fc.files);
   }
   const md = skillMd(name, description, body);
@@ -130,6 +148,11 @@ function make(action: string, name: string, description: string, text: string, f
     fs.rmSync(tmp, { recursive: true, force: true });
     return refuse(notSavedWords('Reins could not write the skill'));
   }
+  try {
+    const note = madePath(o.home, name, md);
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    fs.writeFileSync(note, JSON.stringify(Object.fromEntries([['SKILL.md', md], ...out].map(([rel, t]) => [rel, shaOf(t!)]))));
+  } catch { /* the save is done; Undo then takes only what it can tell is from Reins */ }
   return { saved: `Saved the skill ${name} (${action}). It is in ${target}.`, name, action };
 }
 
@@ -177,6 +200,7 @@ function patch(name: string, old: string, text: string, file: string | undefined
     before = fs.readFileSync(abs);
   } catch { return refuse(`There is no file "${rel}" in the skill ${name}.`); }
   const raw = before.toString('utf8');
+  if (!Buffer.from(raw).equals(before)) return refuse(notSavedWords(`the file ${rel} is not UTF-8 text, and a patch would break its other letters`));
   const body = raw; // a leading BOM stays in the text, so it is kept
   if (!old) return refuse(notSavedWords('old_text is empty'));
   const crlf = body.includes('\r\n') && !old.includes('\r\n');

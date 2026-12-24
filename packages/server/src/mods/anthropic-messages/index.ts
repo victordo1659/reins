@@ -285,9 +285,10 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
             sawOutput = given(j.usage.output_tokens);
             if (sawOutput) u.output = count(j.usage.output_tokens);
             if (given(j.usage.input_tokens)) sawInput = true;
-            u.input ||= count(j.usage.input_tokens); // only when the start gave none
-            u.cacheRead ||= count(j.usage.cache_read_input_tokens);
-            u.cacheWrite ||= count(j.usage.cache_creation_input_tokens);
+            // cumulative too: a built-in web search adds the pages it read, so the larger count is the true one (never the sum)
+            u.input = Math.max(u.input, count(j.usage.input_tokens));
+            u.cacheRead = Math.max(u.cacheRead, count(j.usage.cache_read_input_tokens));
+            u.cacheWrite = Math.max(u.cacheWrite, count(j.usage.cache_creation_input_tokens));
             searched(j.usage);
           }
           break;

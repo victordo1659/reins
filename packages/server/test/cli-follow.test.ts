@@ -76,6 +76,36 @@ describe('followRun', () => {
     expect(t.out.join('\n')).toContain('Stopped before the tasks started.');
   });
 
+  it('done with a task that did not land exits 1; a task with no changes is fine', async () => {
+    const ended = (notMerged: Array<{ name: string; why: string }>) => ({
+      own: false, url: '', rows: () => () => {}, release: async () => {}, close: async () => {},
+      call: async () => ({ status: 200, json: { runs: [{ id: 'r1', phase: 'done', ended: true, tasks: [{ name: 'a', sessionId: 's' }], job: { merged: [], notMerged } }] } }),
+    }) as unknown as Host;
+    const t = ctx();
+    expect(await followRun(ended([{ name: 'a', why: 'no changes' }]), t.c, 'r1', { interrupts: t.interrupts })).toBe(0);
+    expect(await followRun(ended([{ name: 'a', why: 'failed' }, { name: 'b', why: 'no changes' }]), t.c, 'r1', { interrupts: t.interrupts })).toBe(1);
+    expect(t.out.join('\n')).toContain('Not merged: a (failed), b (no changes).');
+    // the person stopped it here: that end is what they asked for
+    const u = ctx();
+    const done = followRun(ended([{ name: 'a', why: 'run_stopped' }]), u.c, 'r1', { interrupts: u.interrupts });
+    u.press();
+    expect(await done).toBe(0);
+  });
+
+  it('a stream that is lost is not opened again and again; the look at the run says what happened', async () => {
+    let opened = 0;
+    let looks = 0;
+    const run = { id: 'r1', phase: 'running', ended: false, tasks: [{ name: 'a', sessionId: 's' }], job: { merged: [], notMerged: [] } };
+    const host = {
+      own: false, url: '', release: async () => {}, close: async () => {},
+      rows: (_o: string[], _r: unknown, _a: unknown, onLost?: () => void) => { opened++; setTimeout(() => onLost?.(), 5); return () => {}; },
+      call: async () => { if (looks++) throw new Error('gone'); return { status: 200, json: { runs: [run] } }; },
+    } as unknown as Host;
+    const t = ctx();
+    await expect(followRun(host, t.c, 'r1', { since: 0, interrupts: t.interrupts })).rejects.toThrow('gone');
+    expect(opened).toBe(1);
+  });
+
   it('merging: true presses Merge with no question', async () => {
     const s = scripted([{ phase: 'running', tasks: 1, ended: true }, { phase: 'running', tasks: 1, ended: true }, { phase: 'running', tasks: 1, ended: true }, { phase: 'done', tasks: 1 }]);
     const t = ctx();

@@ -8,6 +8,7 @@ import { OptionPicker } from './OptionPicker.js';
 import type { Provider } from './Chat.js';
 import { modelGroups } from './usage.js';
 import { whenWords } from './elapsed.js';
+import { moneyFrom } from './money.js';
 import { spentWords } from './unknown.js';
 import { plural } from './feedGroups.js';
 import { Card, Empty, ListRow, Page, PageHeader } from './parts.js';
@@ -41,7 +42,8 @@ export const approvalLabel = (j: { autoApprove?: boolean }): string => APPROVALS
 export const took =(r: Run): string => {
   if (r.endedAt === undefined) return '';
   const s = Math.max(0, Math.round((r.endedAt - r.at) / 1000));
-  return s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+  const min = Math.round(s / 60);
+  return s < 60 ? `${s} s` : min < 60 ? `${min} min` : `${(s / 3600).toFixed(1)} h`;
 };
 
 const DAYS: Record<string, string> = { '*': '', '1-5': ' on weekdays', '0,6': ' on weekends', '6,0': ' on weekends', '0': ' on Sundays', '7': ' on Sundays', '1': ' on Mondays', '2': ' on Tuesdays', '3': ' on Wednesdays', '4': ' on Thursdays', '5': ' on Fridays', '6': ' on Saturdays' };
@@ -53,12 +55,13 @@ function everyWords(n: number, unit: string): string {
   return count === 1 ? `Every ${word}` : `Every ${plural(count, word)}`;
 }
 
-/** "Every 30 minutes", "At 09:00 on weekdays"; a line it does not know stays as typed. */
-export function scheduleWords(text: string): string {
+/** "Every 30 minutes", "At 09:00 on weekdays"; a line it does not know stays as typed. `at`: the job's own time, which "Once, in 30 minutes" would stop being true about. */
+export function scheduleWords(text: string, at?: number): string {
   const s = text.trim();
   const every = /^every\s+(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i.exec(s);
   if (every) return everyWords(Number(every[1]), every[2]!.toLowerCase()[0]!);
   const once = /^(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i.exec(s);
+  if (once && at !== undefined) return `Once, ${whenWords(at, Date.now())}`;
   if (once) { const n = Number(once[1]); const u = once[2]!.toLowerCase()[0]; return `Once, in ${u === 'm' ? plural(n, 'minute') : u === 'h' ? plural(n, 'hour') : plural(n, 'day')}`; }
   const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/.exec(s);
   if (cron && cron[3]! in DAYS) return `At ${pad(Number(cron[2]))}:${pad(Number(cron[1]))}${DAYS[cron[3]!]}`;
@@ -82,7 +85,7 @@ export function lastWords(j: CronJob): string {
 export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
 export const remove = (id: string) => del(`/api/cron/${encodeURIComponent(id)}`);
 
-export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | null; autoApprove?: boolean | null; deliver?: string[] };
+export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | string | null; autoApprove?: boolean | null; deliver?: string[] };
 /** Saves a new job; the words of a refusal come back (the server's, as they are), nothing when it saved. */
 export async function createJob(body: FormBody): Promise<string | undefined> {
   try { await post('/api/cron', body); return undefined; } catch (e) { return say(e); }
@@ -101,6 +104,9 @@ export function MissedChoice({ j, onPick }: { j: { catchUp?: boolean }; onPick: 
   return <Dropdown label="If missed while Reins is off" value={j.catchUp === false ? 'skip' : 'run'} onChange={(v) => onPick(v === 'run')} options={[{ value: 'run', label: 'Run once now' }, { value: 'skip', label: 'Skip' }]} />;
 }
 
+/** The cap typed, in dollars. What cannot be read goes back as typed, so the server refuses it with words: a NaN would be sent as null, which is no limit. */
+const capFrom = (text: string): number | string => moneyFrom(text) || text.trim();
+
 /** Model, reasoning and cap for a save. An edit sends null for a cleared field, so the server clears it; a new job leaves it out. */
 export function optionFields(editing: boolean, f: { provider: string; model: string; effort: string; cap: string; approve?: string }): Partial<FormBody> {
   const clear = editing ? null : undefined;
@@ -108,7 +114,7 @@ export function optionFields(editing: boolean, f: { provider: string; model: str
     autoApprove: f.approve === 'ask' ? false : f.approve === 'all' ? true : clear,
     ...(f.model ? { provider: f.provider, model: f.model } : { provider: clear, model: clear }),
     effort: f.effort || clear,
-    capUsd: f.cap.trim() ? Number(f.cap) : clear,
+    capUsd: f.cap.trim() ? capFrom(f.cap) : clear,
   };
 }
 
@@ -262,7 +268,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
             <Card list label="Jobs">
               {list.jobs.map((j) => (
                 <ListRow key={j.id} id={j.id} label={j.name} onOpen={() => go(j.id)} onMenu={(e) => menu.open(e, items(j))} tone={toneOf(j.last?.status)} end={lastWords(j)}
-                  line={<>{scheduleWords(j.schedule)}, {j.ended ? 'ended' : j.paused ? 'paused' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
+                  line={<>{scheduleWords(j.schedule, j.nextAt)}, {j.ended ? 'ended' : j.paused ? 'paused' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}
                   actions={<button type="button" onClick={() => doAct(j.id, 'run')}>Run now</button>}>
                   {j.last?.why || started[j.id] ? <>{j.last?.why && <p className="hint">{j.last.why}</p>}{startedLine(j.id)}</> : null}
                 </ListRow>

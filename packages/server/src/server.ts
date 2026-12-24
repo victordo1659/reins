@@ -72,7 +72,7 @@ import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
-import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, SETTINGS, switchEstimate } from './settings.js';
+import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, refusedWords, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
 import { tagCatalogue, type Tag } from './tags.js';
 import { deleteWorkflow, previewWorkflow, readWorkflow, writeWorkflow } from './workflow-files.js';
@@ -189,7 +189,7 @@ interface Body {
   text?: unknown; tags?: unknown; skills?: unknown; media?: unknown; template?: unknown; task?: unknown; kind?: unknown; questionId?: unknown; answer?: unknown; autoApprove?: unknown; strict?: unknown;
   title?: unknown; path?: unknown; create?: unknown; stepId?: unknown; runId?: unknown; cwd?: unknown; engine?: unknown; model?: unknown; effort?: unknown;
   state?: unknown; workflow?: unknown; file?: unknown; spec?: unknown; files?: unknown; dir?: unknown; sameAsLast?: unknown; capUsd?: unknown; approve?: unknown; off?: unknown; hold?: unknown; wait?: unknown; send?: unknown; lang?: unknown; owner?: unknown; code?: unknown;
-  replaces?: unknown;
+  replaces?: unknown; was?: unknown;
 }
 const MAX_EDITOR_STATE = 64 * 1024;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -2086,14 +2086,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (!str(key) || !(RESTORE_KEYS as readonly string[]).includes(key)) return fail(400, 'key must be a known setting.');
       const range = RESTORE_RANGES[key];
       const inRange = !range || (typeof value === 'number' && Number.isInteger(value) && value >= range[0] && value <= range[1]);
-      if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, `${key} does not take that value.`);
-      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);
-      o.store.putSetting(key, value);
-      // W48 (review B10): the plain server's login item follows the setting; the desktop app sets its own.
+      if (o.redactor?.has(JSON.stringify(value) ?? '')) return fail(400, KEY_IN_IDENTITY);   // first: the next words repeat a bad line
+      if (!inRange || !SETTINGS[key as keyof typeof SETTINGS].valid(value)) return fail(400, refusedWords(key as keyof typeof SETTINGS, value));
+      // W48 (review B10): the plain server's login item follows the setting; the desktop app sets its own. Refused by the system: nothing is stored.
       if (key === 'start.atLogin' && !inDesktop) {
         const done = applyLogin(value === true, loginDeps());
-        if (!done.ok) return ok({ note: done.note });
+        if (!done.ok) return fail(409, done.note);
       }
+      o.store.putSetting(key, value);
       return ok();
     }
     if (req.method === 'PUT' && p === '/api/providers/default') {
@@ -2237,10 +2237,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       if (req.method === 'PUT' && m[2] === 'workflow') {
         const r = await parse(req);
         if ('fail' in r) return r.fail;
-        const { path: p, text, create } = r.b;
+        const { path: p, text, create, was } = r.b;
         if (!str(p) || !p || !str(text)) return fail(400, 'path and text must be strings.');
         if (create !== undefined && typeof create !== 'boolean') return fail(400, 'create must be a boolean.');
-        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!));
+        if (was !== undefined && !str(was)) return fail(400, 'was must be a string.');
+        return writeWorkflow(cwd, o.dir, p, text, create === true, o.redactor?.has, skillPlaybooks(cwd).map((s) => s.playbook!), was);
       }
       if (req.method === 'POST' && m[2] === 'preview') {
         const r = await parse(req);

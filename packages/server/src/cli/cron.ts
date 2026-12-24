@@ -22,6 +22,7 @@ export const command: CliCommand = {
     `  ${KEEP}`,
   ],
   order: 45,
+  values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook'],
   async run(c) {
     const [sub, ...rest] = c.pos;
     if (sub !== 'list' && sub !== 'add' && !ACTS.includes(sub ?? '')) {

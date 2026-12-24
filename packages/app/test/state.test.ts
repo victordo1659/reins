@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { LogRow } from '@reins/server/store.js';
 import {
   afterOf, finishReplay, initial, isFresh, loadSessions, mergeOutput, openQuestions, pageTitle, railGroups, reduce, reduceAll, takeRefill, title, type State,
@@ -172,6 +172,62 @@ describe('reduce', () => {
     expect(fresh.refill).toBe('a\n\nb');
   });
 
+  it('a card left unsent before the page opened comes back when the replay is done, unless something was sent after it', () => {
+    seq = 0;
+    const user = (text: string, o: object = {}) => row('message', { role: 'user', text, ...o }, { ts: 60 });
+    const unsent = (...cards: string[]) => row('cards_unsent', { cards }, { ts: 50 });
+    const opened = (...rows: LogRow[]) => finishReplay(fold(rows, 100));
+    const replaying = fold([created(), unsent('also the header')], 100);
+    expect(takeRefill(replaying, S, '').text).toBe('');   // a later row may still say it was sent
+    expect(takeRefill(finishReplay(replaying), S, '').text).toBe('also the header');
+    expect(takeRefill(opened(unsent('a'), user('go on')), S, '').text).toBe('');
+    expect(takeRefill(opened(unsent('a'), row('card_queued', { card: 'b', kind: 'steer' }, { ts: 60 })), S, '').text).toBe('');
+    expect(takeRefill(opened(unsent('a'), user('a helper ended', { by: 'reins' })), S, '').text).toBe('a');
+    expect(takeRefill(opened(unsent('a'), unsent('b')), S, '').text).toBe('a\n\nb');
+  });
+
+  it('words Reins queued itself do not go into the box', () => {
+    seq = 0;
+    const st = fold([created(), row('card_queued', { card: 'Background b1 ended.', kind: 'steer', by: 'reins' }), row('card_queued', { card: 'mine', kind: 'steer' }),
+      row('cards_unsent', { cards: ['Background b1 ended.', 'mine'] })]);
+    expect(takeRefill(st, S, '').text).toBe('mine');
+  });
+
+  it('a card that came back once does not come back at the next load, and a new one reaches every open window', () => {
+    seq = 0;
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    try {
+      const rows = [created(), row('cards_unsent', { cards: ['a'] }, { ts: 50 })];
+      const first = takeRefill(finishReplay(fold(rows, 100)), S, '');
+      expect(first.text).toBe('a');
+      const second = takeRefill(finishReplay(fold(rows, 100)), S, '');
+      expect(second.text).toBe('');
+      expect(second.state.sessions[S]!.refill).toBeUndefined();
+      const live = [row('cards_unsent', { cards: ['b'] }, { ts: 200 })];
+      for (const window of [first.state, second.state]) expect(takeRefill(fold(live, 100, window), S, '').text).toBe('b');
+      expect(takeRefill(finishReplay(fold([...rows, ...live], 300)), S, '').text).toBe('');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('a waiting refill goes when its text was sent, and two of them are both kept', () => {
+    seq = 0;
+    const two = fold([created(), row('cards_unsent', { cards: ['a'] }), row('cards_unsent', { cards: ['b'] })]);
+    expect(two.sessions[S]!.refill).toBe('a\n\nb');
+    expect(fold([row('message', { role: 'user', text: 'other words' })], 0, two).sessions[S]!.refill).toBe('a\n\nb');
+    expect(fold([row('message', { role: 'user', text: 'a\n\nb' })], 0, two).sessions[S]!.refill).toBeUndefined();
+  });
+
+  it('takeRefill hands the attachments of an unsent card over too', () => {
+    seq = 0;
+    const pic = { kind: 'image', sha: 'a'.repeat(64), name: 'shot.png', mime: 'image/png', size: 10, tokens: 5 };
+    const st = fold([created(), row('cards_unsent', { cards: ['look'], media: [pic] })]);
+    expect(takeRefill(st, S, '')).toMatchObject({ text: 'look', media: [pic] });
+    expect(takeRefill(st, S, 'typed').media).toBeUndefined();
+    expect(takeRefill(takeRefill(st, S, '').state, S, '').media).toBeUndefined();
+    expect(takeRefill(fold([created(), row('cards_unsent', { cards: [], media: [pic] })]), S, '')).toMatchObject({ text: '', media: [pic] });
+  });
+
   it('takeRefill hands the refill to an empty box only', () => {
     seq = 0;
     const st = fold([row('cards_unsent', { cards: ['a'] }, { ts: 5 })], 0);
@@ -222,6 +278,28 @@ describe('tool pairing', () => {
     const s = fold([a, b, result('Read', 'first')]).sessions[S]!;
     expect(s.calls[a.seq]).toEqual({ result: 'first', ms: 2 });
     expect(s.calls[b.seq]).toBeUndefined();
+  });
+
+  it('with ids, a blocked call keeps its own result and the next call of the same tool gets its own', () => {
+    seq = 0;
+    const a = eng({ type: 'tool_call', tool: 'Read', id: 't1' });
+    const b = eng({ type: 'tool_call', tool: 'Read', id: 't2' });
+    const s = fold([a, b, refusal('Blocked by Reins'), eng({ type: 'tool_result', tool: 'Read', id: 't1', output: 'Blocked by Reins', error: true }),
+      eng({ type: 'tool_result', tool: 'Read', id: 't2', output: 'the file' })]).sessions[S]!;
+    expect(s.calls[a.seq]).toMatchObject({ refused: 'Blocked by Reins' });
+    expect(s.calls[a.seq]!.failed).toBeUndefined();
+    expect(s.calls[b.seq]).toEqual({ result: 'the file', ms: 3 });
+    expect(s.queue).toEqual([]);
+  });
+
+  it('with ids, a refusal lands on the call its result names, not on the oldest open call', () => {
+    seq = 0;
+    const helper = eng({ type: 'tool_call', tool: 'Bash', id: 'h1' });
+    const a = eng({ type: 'tool_call', tool: 'Write', id: 't1' });
+    const s = fold([helper, a, refusal('no'), eng({ type: 'tool_result', tool: 'Write', id: 't1', output: 'no', error: true }),
+      eng({ type: 'tool_result', tool: 'Bash', id: 'h1', output: 'fine' })]).sessions[S]!;
+    expect(s.calls[helper.seq]).toMatchObject({ result: 'fine' });
+    expect(s.calls[a.seq]).toMatchObject({ refused: 'no' });
   });
 
   it('drops a result with no open call, and open calls at turn_ended or turn_failed', () => {

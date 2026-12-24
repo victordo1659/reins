@@ -379,6 +379,68 @@ describe('find waits for a server that is still starting (2.1)', () => {
   });
 });
 
+describe('one id in two folders', () => {
+  const two = () => ctxOf({ playbooks: [{ id: 'ship', purpose: 'Ship this project.', steps: 'Project step.' }, { id: 'ship', purpose: 'Ship any project.', steps: 'Home step.' }] });
+
+  it('the first (the project\'s) loads, and find, the counts and the names show it once', async () => {
+    const r = await loadItem(two(), 'playbook:ship');
+    expect(r.error).toBeUndefined();
+    expect(r.text).toContain('Project step.');
+    expect(r.text).not.toContain('Home step.');
+    expect((await loadItem(two(), 'ship')).text).toContain('Project step.');
+    expect(await find(two(), 'ship')).toBe('playbook:ship: Ship this project.');
+    expect(countsLine(two())).toContain('1 playbook.');
+    expect(namesBlock(items(two()))).toContain('Playbooks: ship\n');
+  });
+
+  it('a skill and a playbook that share a name still ask', async () => {
+    const c = ctxOf({ skills: [skill('ship', 'Ship.')], playbooks: two().playbooks() });
+    expect(await loadItem(c, 'ship')).toMatchObject({ error: true, text: 'More than one item is named "ship": skill:ship, playbook:ship. Use the full id.' });
+  });
+});
+
+describe('words of other languages', () => {
+  const other = Array.from({ length: 10 }, (_, i) => skill(`other-${i}`, `Handles subject${i} for the team.`));
+  const hits = async (description: string, query: string) => idsOf(await find(ctxOf({ skills: [...other, skill('it', description)] }), query));
+
+  it.each([
+    ['Chinese', '部署网站到服务器', '部署'],
+    ['Chinese, two words with no space', '部署网站到服务器', '网站服务器'],
+    ['Chinese next to English', '把Web应用部署到服务器', '部署'],
+    ['Japanese', 'サーバーにデプロイする', 'デプロイ'],
+    ['Thai', 'แปลงไฟล์เป็นเอกสาร', 'เอกสาร'],
+    ['Thai with vowel marks', 'สร้างรายงานจากตารางตัวเลข', 'รายงาน'],
+    ['Vietnamese', 'Triển khai trang web lên máy chủ', 'triển khai'],
+    ['Vietnamese typed with no marks', 'Triển khai trang web lên máy chủ', 'may chu'],
+    ['Vietnamese, a description with no marks', 'Trien khai trang web len may chu, dong goi', 'đóng gói'],
+    ['Vietnamese in split-up letters', 'Triển khai trang web'.normalize('NFD'), 'triển'],
+  ])('%s: a word inside the description is found', async (_l, description, query) => {
+    expect(await hits(description, query)).toEqual(['skill:it']);
+  });
+
+  it('a word that is not there is not found', async () => {
+    expect(await hits('部署网站到服务器', '天气')).toEqual([]);
+    expect(await hits('แปลงไฟล์เป็นเอกสาร', 'อากาศ')).toEqual([]);
+    expect(await hits('Triển khai trang web', 'hình ảnh')).toEqual([]);
+  });
+
+  it('a trigger inside a Chinese message brings its item up', () => {
+    const list: Item[] = [{ id: 'skill:it', kind: 'skill', name: 'it', line: 'x', words: 'it x', triggers: ['部署'] }];
+    expect(suggest('请部署网站', list, new Set()).map((i) => i.id)).toEqual(['skill:it']);
+  });
+
+  it('English stays as strict: part of a word is no match, and an emoji by a word changes nothing', async () => {
+    expect(await hits('Redeployment planner', 'deploy')).toEqual([]);
+    expect(await hits('⚙️Deploy the app', 'deploy')).toEqual(['skill:it']);
+  });
+
+  it('a very long pasted text in Chinese or Vietnamese does not hang or throw', () => {
+    const t0 = Date.now();
+    for (const t of ['部署网站到服务器'.repeat(15_000), 'triển'.repeat(24_000), 'Triển khai máy chủ. '.repeat(6_000)]) suggest(t, items(ctxOf({ skills: other })), new Set());
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+});
+
 describe('resolve and pin', () => {
   it('resolve gives the item for an id, a unique bare name or a pending mcp id; else words', async () => {
     const c = ctxOf({ skills: [skill('pdf', 'x')], tools: [tool('fake', 'echo', 'Echo.')] });

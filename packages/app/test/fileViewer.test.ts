@@ -22,6 +22,12 @@ describe('FileBody', () => {
     expect(h).toContain('three');
   });
 
+  it('a tab stays a tab and a Windows line end is not shown; other hidden characters are', () => {
+    const h = html({ text: 'one\r\n\ttwo\tx\r\na\rb\u202ec\u200b\r\n' });
+    expect(h.match(/class="cv-ln"/g)).toHaveLength(3);
+    expect([...h.matchAll(/class="cv-src">([^<]*)</g)].map((m) => m[1])).toEqual(['one', '\ttwo\tx', 'a&lt;U+000D&gt;b&lt;U+202E&gt;c&lt;U+200B&gt;']);
+  });
+
   it('draws one cursor per agent with data-solid, labelled by name', () => {
     const h = html({ text: 'one\ntwo\nthree\n' });
     expect(h.match(/class="cv-cursor"/g)).toHaveLength(2);

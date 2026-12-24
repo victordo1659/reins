@@ -16,9 +16,12 @@ export const isScheduled = (s: Sess): boolean => title(s).startsWith('Scheduled:
 
 function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) => void; onDone: () => void }) {
   const [draft, setDraft] = useState(title(s));
+  const box = useRef<HTMLInputElement>(null);
+  // a box in a closed fold (Scheduled, Archived) cannot be seen or take the focus: the fold opens first
+  useLayoutEffect(() => { const fold = box.current?.closest('details'); if (fold && !fold.open) { fold.open = true; box.current!.focus(); } }, []);
   return (
     <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(draft.trim()); onDone(); }}>
-      <input aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
+      <input ref={box} aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
     </form>
   );
 }
@@ -59,7 +62,9 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   onRename: (id: string, title: string) => void; renaming?: string | null; onRenaming?: (id: string | null) => void; pathBox: ReactNode;
   parallel?: ParallelView[]; recent?: Recent[];
 }) {
-  const { pinned, groups, archived } = railGroups(state, groupedIds(parallel));
+  const grouped = groupedIds(parallel);
+  if (renaming !== null) grouped.delete(renaming);   // a run's task chat is not in this list; its title box has to be
+  const { pinned, groups, archived } = railGroups(state, grouped);
   // a scheduled chat that waits for you is not tucked into the closed fold
   const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
   const menu = useRowMenu();

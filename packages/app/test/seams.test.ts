@@ -12,7 +12,7 @@ vi.mock('../src/Dropdown.js', async (orig) => {
   return { ...m, Dropdown: (p: object) => createElement(m.Dropdown, { ...p, startOpen: true } as never) };
 });
 
-const composer = (extra: object = {}) => renderToStaticMarkup(createElement(Composer, { id: 's1', cwd: '/w', busy: false, takeRefill: (i: string) => i, ...extra }));
+const composer = (extra: object = {}) => renderToStaticMarkup(createElement(Composer, { id: 's1', cwd: '/w', busy: false, takeRefill: (text: string) => ({ text }), ...extra }));
 const files = [
   { path: 'a.js', add: 3, del: 1, was: 'changed' as const },
   { path: 'b.js', add: 5, del: 0, was: 'added' as const },
@@ -22,7 +22,7 @@ const sess = (rows: object[] = []) => ({
   id: 's1', cwd: 'D:\\p', status: 'idle', rows, lastSeq: 0, lastTs: 0, cost: 0, open: [], answers: {}, closed: {}, detached: [], calls: {}, queue: [],
 }) as any;
 const chat = (s: any, extra: object = {}) => renderToStaticMarkup(createElement(Chat, {
-  sess: s, providers: [], takeRefill: (i: string) => i, tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
+  sess: s, providers: [], takeRefill: (text: string) => ({ text }), tab: 'chat', onTab: () => {}, onRename: () => {}, onState: () => {}, onDirty: () => {}, onError: () => {}, ...extra,
 }));
 const message = { sessionId: 's1', seq: 1, ts: 1, type: 'message', data: { text: 'hello' } };
 

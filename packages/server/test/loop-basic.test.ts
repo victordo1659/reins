@@ -115,6 +115,75 @@ describe('interrupt (4.10)', () => {
   });
 });
 
+describe.each(WIRES)('a Stop in the middle of a reply on %s', (wireId) => {
+  it('is not free: the call counts with an estimated cost, and a chat with a USD limit goes on', async () => {
+    const r = await make(wireId);
+    r.push({ text: 'half a reply', delayMs: 1000 }, { text: 'again' });
+    const s = await r.open({ maxUsd: 1 });
+    const t = s.turn('x'.repeat(4000));
+    while (r.fake.requests.length < 1) await new Promise((ok) => setTimeout(ok, 10));
+    await new Promise((ok) => setTimeout(ok, 300));
+    await s.interrupt();
+    const res = await t;
+    expect(res.text).toBe('');
+    expect(res.unknownCost).toBeUndefined();
+    // the 4,000 characters of the message alone are 1,000 tokens at 1 USD per million
+    expect(res.cost).toBeGreaterThanOrEqual(0.001);
+    expect(res.cost).toBeLessThan(0.1);
+    const next = await s.turn('hello');
+    expect(next.text).toBe('again');
+    expect(next.total).toBeGreaterThan(res.cost!);
+  });
+});
+
+describe.each(WIRES)('a reply that reached the output limit on %s', (wireId) => {
+  it('the text says that it was cut; the history keeps what the model wrote', async () => {
+    const r = await make(wireId);
+    r.push({ text: 'the first half of', limited: true }, { text: 'ok' });
+    const s = await r.open();
+    const res = await s.turn('go');
+    expect(res.isError).toBeUndefined();
+    expect(res.text).toMatch(/^the first half of\n\n\[Reins: .*output limit/);
+    expect(res.events!.filter((e) => e.type === 'text')).toEqual([{ type: 'text', text: res.text }]);
+    await s.turn('continue');
+    expect(JSON.stringify(r.fake.requests[1]!.body.messages)).toContain('the first half of');
+    expect(JSON.stringify(r.fake.requests[1]!.body.messages)).not.toContain('[Reins:');
+  });
+
+  it.each([['in its arguments', '{"file_path":"a.txt","content":"aaaa'], ['before its arguments', '']])('a tool call cut %s is not run, and the model is told why and what to do', async (_where, args) => {
+    const r = await make(wireId);
+    r.push({ toolCalls: [{ id: 'c1', name: 'Write', args }], limited: true }, { text: 'ok' });
+    const s = await r.open();
+    await s.turn('go');
+    const said = toolResults(r.fake.requests[1]!.body)[0]!.content;
+    expect(said).toContain('output limit');
+    expect(said).toContain('smaller');
+    expect(said).not.toContain('valid JSON');
+  });
+
+  it('a whole tool call in such a reply still runs', async () => {
+    const r = await make(wireId);
+    r.push({ ...toolReply(0), limited: true }, { text: 'ok' });
+    await (await r.open()).turn('go');
+    expect(toolResults(r.fake.requests[1]!.body)[0]!.content).toBe(MISSING_RESULT);
+  });
+});
+
+describe('an error inside a 200 stream of the chat wire', () => {
+  it('"too long" is not a network failure: one request, and the words say the conversation is too long', async () => {
+    const r = await make('openai-chat');
+    r.push(...Array.from({ length: 4 }, () => ({ chatError: { code: 'context_length_exceeded', message: 'Your input is over the limit.' } })));
+    await expect((await r.open()).turn('hi')).rejects.toMatchObject({ cls: 'context' });
+    expect(r.fake.requests).toHaveLength(1);
+  });
+
+  it.each([[429, 'rate'], ['insufficient_quota', 'limit'], [503, 'overloaded']])('code %s says why, so the chat can move to the fallback model', async (code, why) => {
+    const r = await make('openai-chat');
+    r.push(...Array.from({ length: 4 }, () => ({ chatError: { code, message: 'no' } })));
+    await expect((await r.open()).turn('hi')).rejects.toMatchObject({ why });
+  });
+});
+
 describe('missing key (8.2)', () => {
   it('sends nothing and says exactly what to do', async () => {
     const r = await make('openai-chat', { noKey: true });

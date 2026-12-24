@@ -266,13 +266,13 @@ describe('no memory', () => {
 });
 
 describe('task (P19)', () => {
-  it('a task that would not read back loses its leading symbols; a plain one is kept', async () => {
+  it('a task with leading symbols reads back as typed; a plain one too', async () => {
     const s = setup();
     const a = await make(s);
     const c = withPreview(await s.d.change(a.id, A, { task: '- fix it' }));
-    expect(c.draft.body).toMatchObject({ task: 'fix it' });
+    expect(c.draft.body).toMatchObject({ task: '- fix it' });
     expect(c.preview.diagnostics.filter((x) => x.severity === 'error')).toEqual([]);
-    expect(parseWorkflow(c.preview.text).workflow?.task).toBe('fix it');
+    expect(parseWorkflow(c.preview.text).workflow?.task).toBe('- fix it');
     expect(made(await s.d.change(a.id, A, { task: 'plain' })).body).toMatchObject({ task: 'plain' });
   });
 });

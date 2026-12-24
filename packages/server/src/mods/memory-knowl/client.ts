@@ -79,7 +79,7 @@ export async function callText(c: Client, name: string, input: Record<string, un
   }
 }
 
-export async function query(c: Client, q: { query?: string; id?: string; status?: string; tags?: string[]; limit?: number }, signal?: AbortSignal): Promise<QueryRow[]> {
+export async function query(c: Client, q: { query?: string; id?: string; category?: string; status?: string; tags?: string[]; limit?: number }, signal?: AbortSignal): Promise<QueryRow[]> {
   // explain:true is the single-store read: without it Knowl layers the owner's GLOBAL store into every answer and labels no row
   // (probed on 5.28.1: both the text-less and the text query returned a global note with no namespace key). Project-only reads are a rule of memory.scope.
   // scope:'local' keeps a linked workspace (peer repos, the team cloud) out of it: federation runs whatever `explain` is.

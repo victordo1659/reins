@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, ScheduleForm, scheduleWords, setCatchUp, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
+import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, ScheduleForm, scheduleWords, setCatchUp, took, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
 import { jobFacts, RunHistory } from '../src/ScheduleJob.js';
 import { Facts } from '../src/parts.js';
 import { isScheduled, Rail } from '../src/Rail.js';
@@ -30,6 +30,18 @@ describe('the edit form clears a field', () => {
   it('a set field is sent as it is', () => {
     expect(optionFields(true, { provider: 'p', model: 'm', effort: 'high', cap: '0.5' })).toEqual({ autoApprove: null, provider: 'p', model: 'm', effort: 'high', capUsd: 0.5 });
   });
+  // JSON makes a NaN null, and null clears the cap: a typed limit must never turn into no limit.
+  it('a typed cap is a number over 0 or it goes to the server as typed, which refuses it; never no limit', () => {
+    const cap = (editing: boolean, text: string) => (JSON.parse(JSON.stringify(optionFields(editing, { ...empty, cap: text }))) as { capUsd?: unknown }).capUsd;
+    for (const editing of [true, false]) {
+      for (const [text, usd] of [['0,50', 0.5], ['$5', 5], ['$ 0.5', 0.5], ['5 $', 5], [' 2.25 ', 2.25], ['0,125', 0.125], [',5', 0.5]] as const) expect(cap(editing, text), text).toBe(usd);
+      for (const text of ['five', '$', '5 euro', '1,000', '1,000.50', 'NaN', 'Infinity', '-3', '0']) {
+        const sent = cap(editing, text);
+        expect(sent, text).toBeTypeOf('string');
+        expect(sent, text).not.toBe('');
+      }
+    }
+  });
 });
 
 describe('the schedule page words', () => {
@@ -38,6 +50,23 @@ describe('the schedule page words', () => {
     expect(scheduleWords('every 1h')).toBe('Every hour');
     expect(scheduleWords('0 9 * * 1-5')).toBe('At 09:00 on weekdays');
     expect(scheduleWords('*/5 * * * *')).toBe('*/5 * * * *');
+  });
+  it('a one-time job says when, not how long after it was made', () => {
+    vi.setSystemTime(new Date(2026, 11, 22, 12, 0));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const at = new Date(2026, 11, 22, 11, 30).getTime();
+    for (const ended of [true, false]) {
+      const facts = Object.fromEntries(jobFacts(job({ schedule: '30m', nextAt: at, ended }), [], () => {}));
+      expect(facts.Repeats).toBe('Once, today 11:30');
+    }
+    expect(scheduleWords('every 30m', at)).toBe('Every 30 minutes');
+  });
+  it('a run just under an hour is an hour, not 60 min', () => {
+    const t = (s: number) => took({ at: 0, endedAt: s * 1000, status: 'done' });
+    expect(t(59)).toBe('59 s');
+    expect(t(125)).toBe('2 min');
+    expect(t(3540)).toBe('59 min');
+    for (const s of [3570, 3599, 3600]) expect(t(s)).toBe('1.0 h');
   });
   it('shows a missed row with its count and a done row with its cost', () => {
     expect(lastWords(job({ last: { at: 1, status: 'missed', count: 3 } }))).toBe('missed x3');

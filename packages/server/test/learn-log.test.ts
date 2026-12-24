@@ -110,6 +110,13 @@ describe('the log', () => {
 });
 
 describe('undo', () => {
+  it('undoes a rule whose words are inside a longer rule', async () => {
+    const l = await memory([{ op: 'add', target: 'user', text: 'Use tabs' }]);
+    await memory([{ op: 'add', target: 'user', text: 'Use tabs in Go files' }]);
+    expect(await undoChange(home, l.id, deps())).toHaveProperty('undone');
+    expect(read(userPath(home)).split(/\r?\n/).filter((x) => x.startsWith('- '))).toEqual(['- Use tabs in Go files']);
+  });
+
   it('undoes a memory add after an unrelated save, once', async () => {
     const l = await memory([{ op: 'add', target: 'user', text: 'Use pnpm, not npm.' }], { what: 'a rule in About you: "Use pnpm, not npm."' });
     await memory([{ op: 'add', target: 'user', text: 'Answer short.' }]);

@@ -28,12 +28,20 @@ export function aheadIndex(options: DropOption[], at: number, typed: string): nu
   return -1;
 }
 
+const TALL = 320;   // .dd-menu's max-height in dropdown.css
+/** Where the list goes in a window `h` high: under the button when a whole list fits there, else on the side with more room, never past the window's edge. */
+export function placeMenu(r: { top: number; bottom: number }, h: number): { top?: number; bottom?: number; maxHeight: number } {
+  const below = h - r.bottom - 12, above = r.top - 12;   // 4 to the button, 8 to the edge
+  const up = below < TALL && above > below;
+  return { ...(up ? { bottom: h - r.top + 4 } : { top: r.bottom + 4 }), maxHeight: Math.max(0, Math.min(TALL, up ? above : below)) };
+}
+
 /** The one dropdown of the app: a button and a popup list, in place of every native select. The popup is fixed to the screen so no clipped parent hides it. */
 export function Dropdown({ options, value, onChange, label, placeholder, className, disabled, title, startOpen }: Props) {
   const id = useId();
   const [open, setOpen] = useState(!!startOpen);
   const [cur, setCur] = useState(-1);
-  const [at, setAt] = useState<{ top?: number; bottom?: number; left: number; minWidth: number } | null>(startOpen ? { left: 0, minWidth: 0 } : null);
+  const [at, setAt] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number; minWidth: number } | null>(startOpen ? { left: 0, minWidth: 0 } : null);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: '', at: 0 });
@@ -41,8 +49,7 @@ export function Dropdown({ options, value, onChange, label, placeholder, classNa
 
   const show = () => {
     const r = rect(btn.current!), win = page();
-    const up = win.h - r.bottom < 240 && r.top > win.h - r.bottom;
-    setAt({ left: Math.max(8, Math.min(r.left, win.w - 208)), minWidth: Math.max(r.width, 200), ...(up ? { bottom: win.h - r.top + 4 } : { top: r.bottom + 4 }) });
+    setAt({ left: Math.max(8, Math.min(r.left, win.w - 208)), minWidth: Math.max(r.width, 200), ...placeMenu(r, win.h) });
     setCur(chosen >= 0 && !options[chosen]!.disabled ? chosen : stepIndex(options, -1, 1));
     setOpen(true);
   };

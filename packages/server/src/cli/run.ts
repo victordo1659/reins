@@ -22,6 +22,7 @@ export const command: CliCommand = {
   ],
   order: 100,
   booleans: ['yes'],
+  values: ['provider', 'model', 'effort', 'resume'],
   async run(c) {
     const { io, flags, pos, err, mods, redactor, dir } = c;
     if (!(pos[0] || typeof flags.resume === 'string')) return c.usage();

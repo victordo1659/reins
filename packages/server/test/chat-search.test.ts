@@ -27,6 +27,40 @@ describe('GET /api/search', () => {
     expect(hits[1].snippet.slice(hits[1].at, hits[1].at + 5)).toBe('whale');
   });
 
+  it('finds words of any alphabet in any case', async () => {
+    const w = await bootLoop();
+    const a = await w.session();
+    for (const text of ['Привет, мир', 'ĐÀ NẴNG', 'ÇA VA', 'ΟΔΟΣ']) w.store.appendLog(a, { type: 'message', data: { text } });
+    for (const [q, found] of [['привет', 'Привет, мир'], ['ПРИВЕТ', 'Привет, мир'], ['đà nẵng', 'ĐÀ NẴNG'], ['ça', 'ÇA VA'], ['οδος', 'ΟΔΟΣ']] as const) {
+      const hits = (await search(w, q)).json as Hit[];
+      expect(hits.map((h) => h.snippet), q).toEqual([found]);
+      expect(hits[0]!.at, q).toBe(0);
+    }
+  });
+
+  it('signs in the words are plain signs', async () => {
+    const w = await bootLoop();
+    const a = await w.session();
+    for (const text of ['Знак [а-я]* здесь?', 'знак б здесь', '100%_done ^x']) w.store.appendLog(a, { type: 'message', data: { text } });
+    for (const [q, n] of [['знак [а-я]*', 1], ['здесь?', 1], ['знак *', 0], ['я]', 1], ['%_D', 1], ['^X', 1]] as const) expect((await search(w, q)).json, q).toHaveLength(n);
+  });
+
+  it('a text sent while the agent worked is one hit, whether it was taken at once or became the next message', async () => {
+    const w = await bootLoop();
+    const a = await w.session();
+    const card = (text: string, more: object = {}) => w.store.appendLog(a, { type: 'card_queued', data: { card: text, kind: 'steer', ...more } });
+    const c = card('use the blue theme');
+    w.store.appendLog(a, { type: 'engine', data: { type: 'card_delivered', card: 'use the blue theme', channel: 'mid-turn' } });
+    expect(((await search(w, 'Blue')).json as Hit[]).map((h) => [h.seq, h.who, h.snippet])).toEqual([[c.seq, 'you', 'use the blue theme']]);
+    card('later words');
+    const m = w.store.appendLog(a, { type: 'message', data: { role: 'user', text: 'later words\n\nand more', fromCards: true } });
+    expect(((await search(w, 'later')).json as Hit[]).map((h) => h.seq)).toEqual([m.seq]);
+    card('auto zebra', { source: 'auto' });
+    card('wake zebra', { by: 'reins' });
+    card('stop zebra', { kind: 'stop' });
+    expect((await search(w, 'zebra')).json).toEqual([]);
+  });
+
   it('tool calls and command output are not hits', async () => {
     const w = await bootLoop();
     const a = await w.session();

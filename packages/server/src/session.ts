@@ -11,6 +11,7 @@ import {
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
 import { USD_EPSILON } from './loop/cost.js';
+import { STOP_WAIT_MS } from './background.js';
 import { spentOf } from './parallel.js';
 import { pathOf, put as putMedia } from './media.js';
 import { SETTINGS, contextSize, contextWindow, detachedRuns, editCap, modelWithoutWindow, readSetting, stillOverAfterCompaction, switchCheck, type SwitchCheck } from './settings.js';
@@ -519,7 +520,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
     const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
-    log('question', { ...q, prompt: show(q.prompt), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
+    log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined && !q.human) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);
@@ -1061,9 +1062,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       // The run borrows this session, so its USD room is read here live; the chat limit's room joins it (the less of the two) while the chat holds the job.
       usdRoom: () => {
         const own = run?.usdRoom();
-        const chat = chatRoom();
-        const room = own === undefined ? chat : chat === undefined ? own : Math.min(own, chat);
-        return room === undefined ? undefined : room - debit;
+        const chat = chatRoom();   // already less the debit
+        return own === undefined ? chat : chat === undefined ? own - debit : Math.min(own - debit, chat);
       },
     });
     live = s;
@@ -1088,6 +1088,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
   // W33: the files of background helpers that run now, by item id. The chat's own policy guards them (the forms siblings get).
   const bgFiles = new Map<string, Array<[glob: string, name: string]>>();
+  const bgWork = new Set<Promise<void>>();
   /** Closing the chat stops its background items, shell and helpers (a Stop of the chat does not). A `close` stop gives no wake. */
   const stopBg = () => { const bg = deps.background?.forChat(id); for (const b of bg?.list() ?? []) if (b.state === 'running') bg!.stop(b.id, 'close'); };
   const outDirOf = () => path.join(dir, 'conversations', `${lent.sessionId}.out`);
@@ -1120,7 +1121,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const spent = cap - left;
       const a = await ask({
         id: questionId(), kind: 'usd', prompt: 'allow $<amount> more / stop',
-        detail: `This chat has spent $${spent.toFixed(2)} of its $${cap.toFixed(2)} limit, so Reins paused before the next AI call.`,
+        detail: `This chat has spent $${(spent - bgHeld()).toFixed(2)} of its $${cap.toFixed(2)} limit${bgHeld() > 0 ? ` and keeps $${bgHeld().toFixed(2)} for its background helpers` : ''}, so Reins paused before the next AI call.`,
       });
       const ans = a === null ? undefined : parseAnswer('usd', a);   // no answer is a stop
       if (ans?.t === 'allowUsd') {
@@ -1140,11 +1141,16 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** Held by the chat limit: not a parallel task (its run's cap), and not a run that carries its own USD budget (the user wrote that one). */
   const chatHeld = () => !deps.parallel?.fenced(id) && (run === undefined || ownUsd === undefined);
+  /** The money given to each background helper set. It counts while the set's item runs; the end of the item, however it comes, gives it back and books the real cost. */
+  const bgMoney = new Map<string, number>();
+  const bgHeld = () => (bgMoney.size ? deps.background!.forChat(id).list().reduce((n, b) => n + (b.state === 'running' ? bgMoney.get(b.id) ?? 0 : 0), 0) : 0);
+  /** What the chat limit has left: less what is spent, what this turn's helpers spent (not in the log yet), and what running background helpers may still spend. */
   // ponytail: reads the whole log per call; keep a running sum if long chats make it slow.
   const chatLeft = (): number | undefined => {
     const cap = chatHeld() ? chatCap() : 0;
-    return cap > 0 ? cap - spentOf(store.readLog(id)).usd : undefined;
+    return cap > 0 ? cap - spentOf(store.readLog(id)).usd - debit - bgHeld() : undefined;
   };
+  const spendUnknown = () => helpersUnknown || spentOf(store.readLog(id)).unknown;
   /** What Reins' own loop gets between model calls: only with a known spend and a priced model, else the loop would refuse by its own rules (no price, spend unknown). */
   const chatRoom = (): number | undefined => {
     const left = chatLeft();
@@ -1490,6 +1496,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
             if (paid.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
           }
           pre = undefined;
+          debit = helpersCost;   // what this turn's helpers spent is not in the log yet
           if ((e as { partial?: boolean }).partial) sent = CONTINUE;
           tryOnce = false;
           continue;
@@ -2252,7 +2259,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) throw new Error(SPEND_UNKNOWN_WORDS);
+      if (spendUnknown()) throw new Error(SPEND_UNKNOWN_WORDS);
       if (left !== undefined && left <= USD_EPSILON) throw new Error(moneyWords(Math.max(left, 0), cap));
     }
     const parallelCap = deps.parallel?.capWords(id);
@@ -2836,7 +2843,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         fs.mkdirSync(path.dirname(backup), { recursive: true });
         fs.writeFileSync(backup, before);
         row.backup = backup;
-      } catch { /* the save is done; the row then has no undo */ }
+      } catch { delete row.sha; /* the save is done; the row then has no undo (a sha with no backup would let undo remove the file) */ }
     }
     const learn = newId();
     const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);
@@ -2922,7 +2929,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (spendUnknown()) return SPEND_UNKNOWN_WORDS;
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;   // before the checks: their words repeat a name
@@ -2960,7 +2967,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const cap = chatCap();
     const left = chatLeft();
     if (cap > 0) {
-      if (spentOf(store.readLog(id)).unknown) return SPEND_UNKNOWN_WORDS;
+      if (spendUnknown()) return SPEND_UNKNOWN_WORDS;
       if (left! <= USD_EPSILON) return moneyWords(Math.max(left!, 0), cap);
     }
     if (holdsKey(JSON.stringify(a))) return KEY_IN_IDENTITY;
@@ -2972,8 +2979,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const held = [...bgFiles.values()].flat().find(([g]) => filesOverlap(mine, [g]));
       if (held) return `Not started: ${t.files.join(', ')} belong to background helper ${held[1]} until it ends.`;
     }
-    const share = left === undefined ? undefined : left / tasks.length;
     const background = a.background === true;
+    // The chat goes on while a background set runs, so it keeps one equal share for itself.
+    const share = left === undefined ? undefined : left / (tasks.length + (background ? 1 : 0));
     if (background && !deps.background) return 'Not started: background work is not available here. Call again without background, or do the job in this chat.';
     const first = helperSeq;
     helperSeq += tasks.length;
@@ -3056,11 +3064,12 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       for (const k of [...kids]) void k.session.close().catch(() => {});
       for (const s of steps) closeQuestions('the helpers were stopped', 'tool', s);
     } } });
+    if (share !== undefined) bgMoney.set(item.id, share * tasks.length);
     bgFiles.set(item.id, tasks.flatMap((t) => t.files.flatMap(forms).map((g): [string, string] => [g, redactText(t.name)])));
     for (const t of tasks) if (t.files.length) log('note', { text: `Helper ${redactText(t.name)} owns ${redactText(t.files.join(', '))} until it ends.` });
     bgChat.note(item.id, `${tasks.length} helper${tasks.length === 1 ? '' : 's'} started.`);
     let unsaved: string | undefined;   // W58: the wake reads the answers from this file
-    void Promise.all(tasks.map(one)).then((results) => {
+    const work = Promise.all(tasks.map(one)).then((results) => {
       try { fs.appendFileSync(item.log, handback(results)); } catch (e) { unsaved = `the answers could not be saved: ${redactText(msg(e))}`; }
     }).finally(() => {
       bgFiles.delete(item.id);
@@ -3069,7 +3078,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const last = unsaved ?? failed[0]!;
       if (why) log('watch', watchRow('died', item.id, `Background helpers ${item.id}`, WATCH.failed(`Background helpers ${item.id}`, last), { last }) as unknown as Record<string, unknown>);
       deps.background!.end?.(item.id, { cost: spent, ...(spentUnknown ? { unknown: true } : {}), ...(stopped ? { why: 'stopped' } : why ? { why, failed: true } : {}) });
-    });
+      bgMoney.delete(item.id);
+    }).catch(() => {}).finally(() => { bgWork.delete(work); });
+    bgWork.add(work);
     return `Started ${tasks.length} helpers in the background as ${item.id}.`;
   }
 
@@ -3220,6 +3231,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
   }
 
+  /** The background helper sets after a stop, until each has booked its cost: the store closes after a server stop. A stuck one ends by itself after STOP_WAIT_MS, cost not known. */
+  async function bgEnded() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.allSettled([...bgWork]), new Promise<void>((res) => { timer = setTimeout(res, STOP_WAIT_MS + 500); })]);
+    clearTimeout(timer);
+  }
+
   // While it runs, message, card, /run and /resume are 409, so no turn can start between the stop and the engine closing.
   async function endSession() {
     if (busy) stopping = true;   // at once: a turn or run that ends during the awaits below must already see the session closing
@@ -3246,6 +3264,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
+    await bgEnded();
     if (status === 'closed') return;
     closed = true;
     log('closed', {});
@@ -3288,6 +3307,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     await live?.close().catch(() => {});
     live = undefined;
     await retiring;
+    await bgEnded();
   }
 
   return {

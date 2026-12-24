@@ -31,6 +31,13 @@ const VERIFY: OpType<Extract<Instr, { op: 'VERIFY' }>> = {
     const result = await vm.turn(session, i.step, (handed) => vm.turnText(verifyStep, handed, i.top ?? 0));
     if (!result) return;
 
+    // Blocked is no answer: it pauses, as for a phase. Only the last REINS line counts, since a check may quote another step's.
+    const blocked = /^REINS: blocked:\s*(.*)/.exec(result.text.slice(Math.max(0, result.text.lastIndexOf('REINS:'))));
+    if (blocked) {
+      vm.pause({ type: 'agent-blocked', reason: blocked[1] || 'blocked' });
+      return;
+    }
+
     const isFail = result.text.includes('REINS: fail');
     vm.log('verify_result', { pass: !isFail });
 

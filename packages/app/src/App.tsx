@@ -514,6 +514,7 @@ export function App() {
   }, [choosing]);
   const newSession = async () => {
     setChoosing(side);
+    setPathBox(false);   // asked for again: a small window's panel opens on the change (what was typed stays in `path`)
     try {
       const r = await post<{ path?: string; cancelled?: boolean }>('/api/pick-folder');
       setChoosing(null);
@@ -655,6 +656,14 @@ export function App() {
     return () => window.removeEventListener('keydown', h);
   }, []);
   useShortcut('bar', () => barRef.current());
+  // Under the command bar or the shortcuts list the app's keys rest: one would move the keyboard behind it. Capture, so this runs before every useShortcut.
+  const covering = bar !== null || keys;
+  useEffect(() => {
+    if (!covering) return;
+    const rest = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey || e.altKey) && matchShortcut(e)) e.preventDefault(); };
+    window.addEventListener('keydown', rest, true);
+    return () => window.removeEventListener('keydown', rest, true);
+  }, [covering]);
   useEffect(() => {
     const fresh = () => void newRef.current();
     window.addEventListener(NEW_CHAT, fresh);
@@ -733,7 +742,7 @@ export function App() {
   return (
     <div className="shell">
       {link.text && <div className={link.gone ? 'toast linkbar' : 'toast linkbar calm'} role="status">{link.text}</div>}
-      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={pathBox || renaming !== null} at={`${side}|${selected}|${settings}|${door}`}
+      <Sidebar side={settings ? undefined : side} settings={settings !== null} needs={needs} theme={theme} asking={renaming ?? pathBox} at={`${side}|${selected}|${settings}|${door}`}
         onSide={goSide} onSettings={() => openSettings()} onTheme={flip} onNew={() => void newSession()} onSearch={openBar}>
         <Rail
           state={st} selected={chatShown ? selected : null} onSelect={select} onNew={() => void newSession()} onPlus={(cwd) => void start(cwd)} onSearch={openBar} recent={recentList}
@@ -804,7 +813,7 @@ export function App() {
                     takeRefill={(input) => {
                       const r = takeRefill(stRef.current, cur.id, input);
                       if (r.state !== stRef.current) queueMicrotask(() => commit(r.state));
-                      return r.text;
+                      return r;
                     }}
                   />
                 ) : <main className="chat empty"><p className="hint">Select a chat.</p></main>}

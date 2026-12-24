@@ -54,10 +54,14 @@ export interface CliCommand {
   usage: string[];
   /** Its place in USAGE. */
   order: number;
+  /** Flags that take one value; given twice, the last one counts. A flag in none of `booleans`, `values` and `lists` is an error, and the command does not run. */
+  values?: string[];
   /** Flags that take no value. */
   booleans?: string[];
   /** Flags that may repeat: each one's values are all kept (`ctx.lists`), not only the last. */
   lists?: string[];
+  /** First words of this command that are followed by another program's command line: its flags are not ours, so the command reads `ctx.argv` itself. */
+  raw?: string[];
   run(c: CliCtx): Promise<number>;
 }
 

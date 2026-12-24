@@ -1,6 +1,7 @@
 // The `repeat` block of the default pack: a loop over its kids that ends when its condition passes, or pauses when `max` attempts are used.
 // It needs nothing from `api.core`. Where the loop's condition goes into a command in the body (and where the loop is left the moment that command passes) is
 // the body block's own business: `ctx.loopBody` hands the loop to each instruction whose op has `inLoop` (the `run` block's), so this file names no other block.
+// The end of a pass still judges it (a command that failed, or did not run, has not): core answers there from what the body already asked in this pass.
 // The `LOOP_IN` and `LOOP_BK` instructions and the `loop_iteration` and `loop_budget_exceeded` events are its own.
 import type { Cond, Instr, NodeType, OpType } from '@reins/core';
 import type { ModApi } from '../types.js';
@@ -22,7 +23,9 @@ const LOOP_IN: OpType<Extract<Instr, { op: 'LOOP_IN' }>> = {
 
 const LOOP_BK: OpType<Extract<Instr, { op: 'LOOP_BK' }>> = {
   async exec(i, vm) {
-    const passed = i.cond ? await vm.judge(i.cond) : false;
+    // Taken by the body (compile, below): it is on the instructions that leave for this loop's exit.
+    const cond = i.cond ?? (vm.program.find((p) => (p as { loopExit?: number }).loopExit === vm.at + 1) as { repeatCond?: Cond } | undefined)?.repeatCond;
+    const passed = cond ? await vm.judge(cond) : false;
     if (!vm.running()) return;
     if (passed) {
       vm.next();
@@ -72,7 +75,7 @@ export default function activate(api: Pick<ModApi, 'registerBlock'>): void {
       if (step.kids) ctx.compile(step.kids);
 
       const loopExit = ctx.at() + 1;
-      // A command in the body takes the condition and judges it itself: then the loop's own check has nothing left to judge.
+      // A command in the body takes the condition and judges it itself; the loop's own check then reads it from there.
       const taken = ctx.loopBody(step, bodyStart, loopExit);
 
       ctx.push({

@@ -1,5 +1,6 @@
 // What the Discord bot says (W39 spec D7 to D9, D14). Pure: plain strings from plain data.
 // Redaction is the caller's: redact what goes in (a cut can split a key in two) and again what comes out.
+import { showText } from '@reins/core';
 import { QUESTIONS, type QuestionAction } from '../../questions/index.js';
 import type { ChannelChat } from '../types.js';
 
@@ -17,12 +18,28 @@ const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Plain text shown as is: a `_` or `*` in a command must not start italics that run into the next block. */
 export const plainMd = (s: string) => s.replace(/[\\*_~`|>]/g, '\\$&');
 
-/** The live message of a turn: what was appended so far, as message-sized parts. */
-/** The opening line of a code block left open at the end of `s` ("```ts"), else undefined. */
-function fenceOpen(s: string): string | undefined {
-  let open: string | undefined;
-  for (const line of s.split('\n')) if (/^\s*```/.test(line)) open = open === undefined ? line.trim() : undefined;
+const isFence = (line: string) => /^\s*```/.test(line);
+/** "```npm test```": a block that opens and closes on one line leaves nothing open. */
+const oneLine = (line: string) => line.trim().includes('```', 3);
+
+/** The code block left open at the end of `s`: where its opening line starts and ends, and the line that opens it again ("```ts"). Else undefined. */
+function fenceOpen(s: string): { from: number; to: number; again: string } | undefined {
+  let open: { from: number; to: number; again: string } | undefined;
+  let from = 0;
+  for (const line of s.split('\n')) {
+    const to = from + line.length;
+    // only a language is worth repeating: a long opening line would come back in every part
+    if (isFence(line)) open = open || oneLine(line) ? undefined : { from, to, again: /^\s*`{3,}[\w+#.-]{0,30}\s*$/.test(line) ? line.trim() : '```' };
+    from = to + 1;
+  }
   return open;
+}
+
+/** At most `n` characters; a code block the cut leaves open is closed again. */
+export function clipBlock(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const cut = clip(s, n - 4).replace(/\n(`{0,3}|```\n)$/, ''); // not half a fence, nor an opening line with nothing after it
+  return fenceOpen(cut) ? `${cut}\n\`\`\`` : cut;
 }
 
 const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -34,7 +51,7 @@ export function tables(s: string): string {
   let code = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (/^\s*```/.test(line)) code = !code;
+    if (isFence(line)) code = !code && !oneLine(line);
     if (!code && /^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '')) {
       out.push(`**${cells(line).join(' · ')}**`);
       i++;
@@ -46,6 +63,7 @@ export function tables(s: string): string {
   return out.join('\n');
 }
 
+/** The live message of a turn: what was appended so far, as message-sized parts. */
 export class Live {
   private buf = '';
 
@@ -78,13 +96,20 @@ export class Live {
       const max = parts.length === MAX_PARTS - 1 ? MAX - REST.length - 1 : MAX;
       let part = rest;
       if (rest.length > max) {
-        const nl = rest.lastIndexOf('\n', max);
+        let nl = rest.lastIndexOf('\n', max);
+        // An opening line with nothing under it would be an empty block: it goes to the next part with its text, or, when it is first here, the line under it is cut.
+        const top = nl > 0 ? fenceOpen(rest.slice(0, nl)) : undefined;
+        if (top && !rest.slice(top.to, nl).trim()) nl = top.from - 1;
         part = nl > 0 ? rest.slice(0, nl) : clip(rest, max);
         rest = rest.slice(nl > 0 ? nl + 1 : part.length);
       } else rest = '';
-      // a cut inside a code block: close it here and open it again in the next part
+      // a cut inside a code block: close it here and open it again in the next part, unless its closing line is all that is left of it
       const open = fenceOpen(part);
-      if (open !== undefined && rest) { part += '\n```'; rest = `${open}\n${rest}`; }
+      if (open && rest) {
+        part += '\n```';
+        const end = /^\s*```[ \t]*(?:\n|$)/.exec(rest);
+        rest = end ? rest.slice(end[0].length) : `${open.again}\n${rest}`;
+      }
       if (part.trim()) parts.push(part);
     }
     if (rest.trim()) parts[parts.length - 1] += `\n${REST}`;
@@ -131,13 +156,16 @@ export function parseCustomId(id: unknown): { chat: string; question: string; in
   return m ? { chat: m[1]!, question: m[2]!, index: Number(m[3]) } : undefined;
 }
 
+/** A card is where a person decides: what hides or reorders text is shown as <U+XXXX>, also in words the server did not escape. */
+const show = (s: string) => showText(s, { lines: true });
+
 function detailBlock(question: Record<string, unknown>): string {
   let detail = typeof question.detail === 'string' ? question.detail : '';
   if (QUESTIONS.find((c) => c.kind === question.kind)?.detail === 'json') {
     try { detail = JSON.stringify(JSON.parse(detail), null, 2); } catch { /* shown as it came */ }
   }
   if (!detail.trim() || detail === '{}') return '';
-  return `\n\`\`\`\n${clip(detail.replace(/`/g, "'"), 600)}\n\`\`\``;
+  return `\n\`\`\`\n${clip(show(detail).replace(/`/g, "'"), 600)}\n\`\`\``;
 }
 
 /** A logged `question` row's data as a message with buttons, or the app-only line. */
@@ -145,7 +173,7 @@ export function card(question: Record<string, unknown>, chatId: string): Card | 
   const only = appOnly(question);
   if (only) return only;
   const tool = question.kind === 'tool';
-  const line = String((tool && question.plain) || question.prompt || '');
+  const line = show(String((tool && question.plain) || question.prompt || ''));
   const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${tool ? plainMd(clip(line, 1200)) : clip(line, 1200)}${detailBlock(question)}`;
   const buttons: Button[] = [];
   actionsOf(question.kind).forEach((a, i) => {

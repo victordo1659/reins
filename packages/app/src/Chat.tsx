@@ -81,7 +81,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   focused?: boolean;
   /** The parallel runs the app has read; the strip lists the ones this chat started. */
   runs?: ParallelView[];
-  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: (input: string) => string; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
+  slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: Parameters<typeof Composer>[0]['takeRefill']; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;

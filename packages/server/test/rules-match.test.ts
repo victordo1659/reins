@@ -80,6 +80,20 @@ describe('checkRules', () => {
       expect(call([out], 'Read', { file_path: path.resolve(cwd, '..', 'outside-zone', 'f') })).toBeDefined();
     });
   });
+  it('a long command is read to its end: what is after 10,000 characters is blocked or asked about', () => {
+    const notes = `$notes = @'\n${'a line of release notes\n'.repeat(5_000)}'@\n`; // about 120,000 characters
+    const force = (d: Rule['do']): Rule => ({ id: 'r', words: 'Never force push', on: true, do: d, check: { command: 'git push --force\\s*$' } });
+    expect(call([force('block')], 'Bash', { command: `${notes}git push --force` })).toEqual({ block: 'Blocked by rule: Never force push' });
+    expect(call([force('ask')], 'Bash', { command: `${notes}git push --force` })).toEqual({ ask: 'Never force push' });
+    // The other way round: the same long text without it runs, and so does one whose first 10,000 characters end in it (`$` is the real end, not a cut).
+    expect(call([force('block'), force('ask')], 'Bash', { command: `${notes}git push` })).toBeUndefined();
+    const cut = `${'x'.repeat(10_000 - 'git push --force'.length)}git push --force-with-lease`;
+    expect(call([force('block'), force('ask')], 'Bash', { command: cut })).toBeUndefined();
+  });
+  it('a pattern too slow for a long command blocks it, it never lets it by', () => {
+    const slow: Rule = { id: 'r', words: 'Slow one', on: true, do: 'ask', check: { command: 'a.*b.*c.*d$' } };
+    expect(call([slow], 'Bash', { command: 'abc'.repeat(20_000) })).toEqual({ block: 'A rule check took too long, so the call was blocked. Fix the slow pattern on the Rules page.' });
+  });
   it('a catastrophic pattern is a block within a second', () => {
     const bad: Rule = { id: 'r', words: 'Slow one', on: true, do: 'ask', check: { command: '(a+)+$' } };
     const t = Date.now();

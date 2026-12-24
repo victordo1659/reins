@@ -105,6 +105,7 @@ const WRITE_MS = 30_000;   // an agent's save
 const FIRST_MS = 100;   // W49 F1: the first message of a chat never waits on a memory that is still starting; the standing tier goes with the next message (`late`)
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
+const TOO_LONG = 'This note is too long to edit here: the page shows only its first 8,000 characters. Ask the agent to change it.';
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
 const MAX_BEFORE = 20_000;
 const MAX_REPLY = 16 * 1024;
@@ -341,6 +342,7 @@ export function createMemory(o: {
 
   // G2, the one backend write: the ledger gets a `write` row unless the backend says it already had the note.
   async function writeNote(cwd: string, w: MemoryWrite, by: { by: LedgerBy; draftId?: string; from?: LedgerRow['from']; what?: LedgerRow['what'] }): Promise<Awaited<ReturnType<MemoryBackend['write']>> & { seq?: number }> {
+    w = redJson(w);   // no caller can put a known key in the project's store
     let r: Awaited<ReturnType<MemoryBackend['write']>> & { seq?: number } = await within(() => backend!.write({ cwd }, w), ROUTE_MS);
     if (!('skipped' in r) && !r.duplicate) {
       try {
@@ -371,6 +373,20 @@ export function createMemory(o: {
     const c = redJson(it);
     return c.text.length > MAX_TEXT ? { ...c, text: c.text.slice(0, MAX_TEXT), cut: true } : c;
   };
+
+  /** `whole`: the text is the full one Reins kept (an undo), not one from the page, which only ever had the start of a long note. */
+  async function editNote(cwd: string, id: string, patch: { title?: string; text?: string; kind?: string }, whole = false): Promise<string | undefined> {
+    const r = await route(cwd, async (b) => {
+      const was = await b.get({ cwd }, id).catch(() => undefined);
+      if (!whole && patch.text !== undefined && was && capItem(was).cut) throw new Error(TOO_LONG);
+      await b.edit({ cwd }, id, redJson(patch));
+      return was;
+    });
+    if ('error' in r) return r.error;
+    const was = r.value;
+    addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was && was.text.length <= MAX_BEFORE ? { before: { title: cut(red(was.title), 200), text: red(was.text), kind: red(was.kind) } } : {}) });
+    return undefined;
+  }
 
   const noteOf = (s: Parameters<SessionMemory['storeRun']>[0]) => {
     const files = [...new Set(s.rows.filter((r) => r.type === 'agent_edit').map((r) => (r.data as { file?: unknown }).file).filter((f): f is string => typeof f === 'string'))].slice(0, 30);
@@ -544,7 +560,9 @@ export function createMemory(o: {
       // A save the backend already began goes on after Reins stops waiting: it gets longer, and a late one says it may be there, so the agent does not save it twice.
       const writes = b.writeTools.includes(name);
       const ms = writes ? WRITE_MS : ROUTE_MS;
-      try { return red(await within((s) => run({ cwd }, name, input, s), ms, signal)); } catch (e) {
+      // The input is masked too: a key the agent saves would stay in the project's store in plain text.
+      const sent = redJson(input);
+      try { return red(await within((s) => run({ cwd }, name, sent, s), ms, signal)); } catch (e) {
         if ((e as { down?: boolean }).down) throw Object.assign(new Error(why(e, ms)), { down: true });   // the session says it in the chat
         return why(e, ms) + (writes && e instanceof Late ? ' The change may still have been saved: look for it before you send it again.' : '');
       }
@@ -609,11 +627,18 @@ export function createMemory(o: {
       const limit = Math.min(Math.max(1, Math.floor(q.limit) || 1), MAX_ITEMS);
       const r = await route(cwd, (b) => b.list({ cwd }, { ...q, limit: limit + 1 }));
       if ('error' in r) return r;
-      let more = r.value.length > limit;
-      const raw = r.value.slice(0, limit);
-      const items = raw.map(capItem);
-      while (items.length > 0 && JSON.stringify(items).length > MAX_REPLY) { items.pop(); more = true; }
-      await touch(cwd, raw.slice(0, items.length).filter((x) => x.own).map((x) => ({ id: x.id, title: x.title })), 'seen');
+      // Hidden notes come after the others: what does not fit is taken from the end of the longer group, so neither pushes the other out.
+      const shown = r.value.filter((x) => !x.hidden).map(capItem);
+      const hidden = r.value.filter((x) => x.hidden).map(capItem);
+      // A backend may give no more than MAX_ITEMS however many are asked for: a full group can have more behind it.
+      let more = shown.length >= MAX_ITEMS || hidden.length >= MAX_ITEMS;
+      while (shown.length + hidden.length > limit || (shown.length + hidden.length > 0 && JSON.stringify([...shown, ...hidden]).length > MAX_REPLY)) {
+        (hidden.length > shown.length ? hidden : shown).pop();
+        more = true;
+      }
+      const items = [...shown, ...hidden];
+      const kept = new Set(items.map((x) => x.id));
+      await touch(cwd, r.value.filter((x) => x.own && kept.has(x.id)).map((x) => ({ id: x.id, title: x.title })), 'seen');
       return { items, more };
     },
 
@@ -631,17 +656,7 @@ export function createMemory(o: {
       return { item, ...(usage ? { usage } : {}) };
     },
 
-    async edit(cwd, id, patch) {
-      const r = await route(cwd, async (b) => {
-        const was = await b.get({ cwd }, id).catch(() => undefined);
-        await b.edit({ cwd }, id, patch);
-        return was;
-      });
-      if ('error' in r) return r.error;
-      const was = r.value;
-      addRow(await storeOf(cwd), { op: 'edit', id, title: red(patch.title ?? was?.title ?? id), by: 'user', ...(was && was.text.length <= MAX_BEFORE ? { before: { title: cut(red(was.title), 200), text: red(was.text), kind: red(was.kind) } } : {}) });
-      return undefined;
-    },
+    edit: (cwd, id, patch) => editNote(cwd, id, patch),
 
     async hide(cwd, id, hidden, o = { by: 'user' }) {
       const r = await route(cwd, async (b) => {
@@ -754,7 +769,7 @@ export function createMemory(o: {
           const g = await route(cwd, (b) => b.get({ cwd }, row.id));
           if ('error' in g) return g.error;
           if (!g.value) return GONE;
-          if (row.op === 'edit') words = await svc.edit(cwd, row.id, { title: row.before!.title, text: row.before!.text, kind: row.before!.kind });
+          if (row.op === 'edit') words = await editNote(cwd, row.id, { title: row.before!.title, text: row.before!.text, kind: row.before!.kind }, true);
           else {
             words = await svc.hide(cwd, row.id, row.op !== 'hide');
             if (!words && row.op === 'hide') await svc.keepUsage(cwd, [row.id]);

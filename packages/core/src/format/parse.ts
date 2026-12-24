@@ -55,9 +55,11 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
   }
 
   const fmText = lines.slice(1, frontmatterEnd).join('\n');
+  const doc = YAML.parseDocument(fmText);
   let fm: any = {};
   try {
-    fm = YAML.parse(fmText) || {};
+    if (doc.errors.length) throw doc.errors[0];
+    fm = doc.toJS() || {};
   } catch (err: any) {
     diagnostics.push({
       severity: 'error',
@@ -173,6 +175,13 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
         } else {
           attrs[key] = val;
         }
+      } else if (!retired && /[\p{L}\p{N}]/u.test(trimmed) && !trimmed.startsWith('<!--')) {
+        const shown = trimmed.length > 60 ? `${trimmed.slice(0, 60)}…` : trimmed;
+        diagnostics.push({
+          severity: 'warning',
+          message: `"${shown}" is left out: it is not part of the prompt. A prompt line starts with >, with no space before it.`,
+          pos: { line: lineNum, col: 1 },
+        });
       }
     }
 
@@ -335,19 +344,54 @@ export function parseWorkflow(input: string): ParseWorkflowResult {
     });
   }
 
-  const budget = fm.budget
-    ? {
-        turns: Number(fm.budget.turns ?? 0),
-        minutes: Number(fm.budget.minutes ?? 0),
-        ...(fm.budget.usd !== undefined ? { usd: Number(fm.budget.usd) } : {}),
-      }
-    : { turns: 0, minutes: 0 };
+  // A frontmatter value that cannot be read gives no playbook, like YAML that does not parse: a run would go without it, and an edit on the canvas would write the file without it.
+  let unread = false;
+  const cannotRead = (node: unknown, message: string) => {
+    unread = true;
+    const at = YAML.isNode(node) ? node.range?.[0] ?? 0 : 0;
+    diagnostics.push({ severity: 'error', message, pos: { line: fmText.slice(0, at).split('\n').length + 1, col: 1 } });
+  };
+  const said = (v: unknown) => (typeof v === 'string' && v ? v : JSON.stringify(v));
+
+  const limit = (key: 'turns' | 'minutes' | 'usd', like: string): number | undefined => {
+    const v = fm.budget?.[key];
+    if (v === undefined || v === null) return undefined;
+    const n = typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN;
+    if (Number.isFinite(n) && n >= 0) return n;
+    cannotRead(doc.getIn(['budget', key], true), `Budget (${key}) must be a plain number, like ${like}, not ${typeof v === 'number' ? v : said(v)}.`);
+    return undefined;
+  };
+  if (fm.budget && (typeof fm.budget !== 'object' || Array.isArray(fm.budget))) {
+    cannotRead(doc.get('budget', true), `The budget must name its limits, like { turns: 10, minutes: 30, usd: 5.00 }, not ${said(fm.budget)}.`);
+  }
+  const usd = limit('usd', '5.00');
+  const budget = { turns: limit('turns', '10') ?? 0, minutes: limit('minutes', '30') ?? 0, ...(usd !== undefined ? { usd } : {}) };
+
+  // One always rule as it was written: `- Never: touch prod` is a map to YAML and a rule to a person. Nothing for an empty item.
+  const ruleOf = (item: unknown): string[] => {
+    const n = YAML.isAlias(item) ? item.resolve(doc) : item;
+    if (YAML.isScalar(n)) {
+      const s = typeof n.value === 'string' ? n.value : n.source;
+      return s || typeof n.value === 'string' ? [s!] : [];
+    }
+    if (YAML.isMap(n) && !n.flow && n.items.length === 1 && n.range) {
+      const v = n.items[0]!.value;
+      const src = fmText.slice(n.range[0], (YAML.isNode(v) && v.range ? v.range : n.range)[1]).trim();
+      const s = YAML.isScalar(v) && v.type === 'PLAIN' ? src.replace(/\s*\n\s*/g, ' ') : src;
+      if (!s.includes('\n')) return [s];
+    }
+    cannotRead(n, 'An always rule must be one text. Put it in quotes, like - "Never: touch prod".');
+    return [];
+  };
+  const alwaysNode = fm.always ? doc.get('always', true) : undefined;
+  const always = alwaysNode === undefined ? [] : (YAML.isSeq(alwaysNode) ? alwaysNode.items : [alwaysNode]).flatMap(ruleOf);
+  if (unread) return { diagnostics };
 
   const workflow: Workflow = {
     version: 1,
     name,
     budget,
-    always: Array.isArray(fm.always) ? fm.always.map(String) : [],
+    always,
     steps: rootSteps,
     autos,
     ...(fm.task ? { task: String(fm.task) } : {}),

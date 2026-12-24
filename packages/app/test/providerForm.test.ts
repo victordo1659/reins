@@ -79,6 +79,34 @@ describe('editBody', () => {
     expect(body).not.toHaveProperty('key');
     expect(body).not.toHaveProperty('efforts');
   });
+
+  it('keeps what the form does not show: cache prices and an effort hint', () => {
+    const was = {
+      id: 'x', label: 'X', protocol: 'chat-wire', baseUrl: 'https://example.com/v1',
+      auth: { style: 'bearer', keyEnv: ['X_API_KEY'] },
+      defaultModel: 'm', price: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
+      models: [{ id: 'm', label: 'M', hint: 'fast', body: { a: 1 }, price: { input: 3, cacheRead: 0.3 } }],
+      efforts: [{ id: 'hi', label: 'High', hint: 'Thinks more', body: { b: 2 } }], defaultEffort: 'hi',
+    };
+    const { body, errors } = editBody({ ...manifestToForm(was), label: 'Y' }, was);
+    expect(errors).toEqual({});
+    const { id: _id, protocol: _protocol, ...rest } = was;
+    expect(body).toEqual({ ...rest, label: 'Y' });
+  });
+
+  it('a provider with no auth takes no key, and stays so', () => {
+    const was = { id: 'x', label: 'X', protocol: 'chat-wire', baseUrl: 'http://127.0.0.1:1/v1', defaultModel: 'm', models: [{ id: 'm' }] };
+    expect(manifestToForm(was).auth).toBe('none');
+    expect(editBody(manifestToForm(was), was).body.auth).toEqual({ style: 'none', keyEnv: [] });
+  });
+
+  it('emptying both prices drops the price whole, cache prices too: a price needs its input', () => {
+    const was = { label: 'X', price: { input: 1, output: 2, cacheRead: 0.1 }, defaultModel: 'm', models: [{ id: 'm', price: { input: 1, cacheRead: 0.1 } }] };
+    const f = manifestToForm(was);
+    const { body } = editBody({ ...f, priceIn: '', priceOut: '', models: [{ ...f.models[0]!, priceIn: '' }] }, was);
+    expect(body.price).toBeNull();
+    expect(body.models).toEqual([{ id: 'm' }]);
+  });
 });
 
 describe('errorsByField', () => {

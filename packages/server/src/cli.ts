@@ -4,25 +4,43 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { showText } from '@reins/core';
-import { loadCommands, type CliCommand, type CliCtx, type Io } from './cli-command.js';
+import { loadCommands, type CliCommand, type Io } from './cli-command.js';
 import { redactEnvNames, redactLogins, shellEnvFrom, startMods } from './engines.js';
 import { Redactor } from './secrets.js';
 
-/** Split argv into positionals and --flags; a flag takes the next word unless it is boolean. */
-function parseArgs(argv: string[], booleans: string[], listed: string[]) {
+interface Args { pos: string[]; flags: Record<string, string | true>; lists: Record<string, string[]>; help?: true; bad?: string }
+
+/**
+ * Split argv into positionals and the --flags this command declares: `--name value` or `--name=value`; a boolean takes no word.
+ * `help`: --help was asked. `bad`: words about a flag it does not know; the command must not run.
+ */
+function parseArgs(argv: string[], k: CliCommand): Args {
   const pos: string[] = [];
   const flags: Record<string, string | true> = {};
   const lists: Record<string, string[]> = {};
+  const isHelp = (i: number) => argv[i] === '--help' || (i === 0 && argv[i] === '-h');
+  if (k.raw?.includes(argv[0] ?? '')) return { pos: [argv[0]!], flags, lists, ...(isHelp(1) ? { help: true } : {}) };
+  const nameOf = (a: string) => a.slice(2).split('=', 1)[0]!;
+  const isFlag = (a: string) => /^--([a-z][a-z-]*(=|$)|$)/.test(a);
+  let bad: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') { pos.push(...argv.slice(i + 1)); break; }   // a lone `--` ends the flags: the rest is the prompt
-    const value = () => (argv[i + 1] === '--' ? '' : argv[++i] ?? '');   // `--` is never a flag's value: it ends the flags
-    if (!a.startsWith('--')) pos.push(a);
-    else if (booleans.includes(a.slice(2))) flags[a.slice(2)] = true;
-    else if (listed.includes(a.slice(2))) (lists[a.slice(2)] ??= []).push(value());
-    else flags[a.slice(2)] = value();
+    if (isHelp(i)) return { pos, flags, lists, help: true };
+    if (!a.startsWith('--')) { pos.push(a); continue; }
+    const name = nameOf(a);
+    const inline = a.includes('=') ? a.slice(a.indexOf('=') + 1) : undefined;
+    // `--` and a word that looks like a flag are never a value: `--goal --yes` is a goal with no text, and yes. `--goal=--yes` says it is one.
+    const value = () => { const next = argv[i + 1]; return inline ?? (next === undefined || isFlag(next) ? '' : argv[++i]!); };
+    if (k.booleans?.includes(name)) {
+      if (inline === undefined || inline === 'true') flags[name] = true;
+      else if (inline === 'false') delete flags[name];
+      else bad ??= `--${name} takes no value.`;
+    } else if (k.lists?.includes(name)) (lists[name] ??= []).push(value());
+    else if (k.values?.includes(name)) flags[name] = value();
+    else bad ??= `Unknown flag --${name}. Nothing was done.`;
   }
-  return { pos, flags, lists };
+  return { pos, flags, lists, ...(bad ? { bad } : {}) };
 }
 
 /** The lines of every command by `order`; `--version` has no command (it is answered before any is loaded), so its line sits at 140. */
@@ -55,18 +73,23 @@ export async function main(argv: string[], io: Io, commandsDir = fileURLToPath(n
     const out = (s: string) => io.stdout.write(showText(redactor.redact(s), { lines: true }) + '\n');
     const err = (s: string) => io.stderr.write(showText(redactor.redact(s), { lines: true }) + '\n');
     const commands = await loadCommands(commandsDir);
-    const booleans = [...new Set([...commands.values()].flatMap((k) => k.booleans ?? []))];
-    const listed = [...new Set([...commands.values()].flatMap((k) => k.lists ?? []))];
     const usage = usageOf(commands);
+    if (argv[0] === '--help' || argv[0] === '-h') { out(usage); return 0; }
     const base = { io, home, dir, mods, redactor, cwd: io.cwd ?? process.cwd(), out, err, usage: () => { err(usage); return 1; },
       // The one scrubbed env of every child a command starts, worked out when the child starts.
       children: shellEnvFrom(mods, io.env, redactor.has) };
-    const ctx = (rest: string[]): CliCtx => ({ ...base, argv, ...parseArgs(rest, booleans, listed) });
+    const start = async (k: CliCommand, rest: string[]): Promise<number> => {
+      const { help, bad, ...args } = parseArgs(rest, k);
+      const own = ['usage:', ...k.usage].join('\n');
+      if (help) { out(own); return 0; }
+      if (bad) { err(`${bad}\n${own}`); return 1; }
+      return await k.run({ ...base, argv, ...args });
+    };
 
     // No word: the bare command. A command word: that command. Else a prompt for `ask`, except one lone plain word (a typo), which gets usage.
     const first = argv[0];
     const named = argv.length === 0 ? commands.get('') : first ? commands.get(first) : undefined;
-    if (named) return await named.run(ctx(argv.slice(1)));
+    if (named) return await start(named, argv.slice(1));
     const lone = argv.length === 1 && !first!.includes(' ') && /^-?-?[a-z][a-z-]*$/.test(first!);
     const ask = commands.get('ask');
     if (lone || !ask) {
@@ -74,7 +97,7 @@ export async function main(argv: string[], io: Io, commandsDir = fileURLToPath(n
       err(ASK_HINT);
       return 1;
     }
-    return await ask.run(ctx(argv));
+    return await start(ask, argv);
   } catch (e) {
     // The entry point prints a rejection's message; it must not carry a key.
     throw new Error(redactor.redact(e instanceof Error ? e.message : String(e)));

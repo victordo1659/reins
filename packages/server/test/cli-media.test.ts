@@ -31,7 +31,7 @@ function run(argv: string[], o: { home: string; cwd: string; env?: NodeJS.Proces
 describe('a list flag', () => {
   it('--file twice gives two values, in order; a plain flag still keeps the last', async () => {
     const dir = tmpDir();
-    fs.writeFileSync(path.join(dir, 'probe.ts'), `export const command = { name: 'probe', usage: [], order: 1, lists: ['file'],
+    fs.writeFileSync(path.join(dir, 'probe.ts'), `export const command = { name: 'probe', usage: [], order: 1, lists: ['file'], values: ['cap'],
       async run(c) { c.out(JSON.stringify({ lists: c.lists, flags: c.flags, pos: c.pos })); return 0; } };`);
     const home = tmpDir();
     const r = run(['probe', 'a', '--file', 'one.png', '--cap', '1', '--file', 'two.pdf', '--cap', '2'], { home, cwd: home }, dir);

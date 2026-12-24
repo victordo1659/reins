@@ -92,6 +92,31 @@ describe('changes routes', () => {
     expect((await w.api('GET', `/api/sessions/${id}/branch`)).json).toEqual({ branch: 'main' });
   }, T);
 
+  it('a repo with no commits lists its staged files too, as they are on disk now, and diffs one', async () => {
+    const d = tmpDir();
+    git(d, 'init', '-q', '-b', 'main');
+    put(d, 'a.txt', 'x\n');
+    put(d, 'b.txt', 'one\n');
+    put(d, 'gone.txt', 'gone\n');
+    git(d, 'add', '.');
+    put(d, 'b.txt', 'one\ntwo\n');   // changed again after it was staged
+    fs.rmSync(path.join(d, 'gone.txt'));
+    put(d, 'c.txt', 'never staged\n');
+    const w = await bootLoop();
+    const id = await w.session({ cwd: d });
+    const r = await w.api('GET', `/api/sessions/${id}/changes`);
+    expect(byPath(r.json.files)).toEqual([
+      { path: 'a.txt', add: 1, del: 0 },
+      { path: 'b.txt', add: 2, del: 0 },
+      { path: 'c.txt', add: null, del: null, untracked: true },
+    ]);
+    const b = await w.api('GET', `/api/sessions/${id}/changes?file=b.txt`);
+    expect(b.status).toBe(200);
+    expect(b.json.diff).toContain('+one\n+two\n');
+    // a base that is not there in a repo with commits is not "everything is new"
+    expect((await changesOf(repo(), 'f'.repeat(40), process.env)).files).toEqual([]);
+  }, T);
+
   it('no git, or the folder gone, is empty and not an error', async () => {
     const plain = tmpDir();
     const w = await bootLoop();

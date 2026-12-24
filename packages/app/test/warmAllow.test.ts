@@ -28,7 +28,7 @@ import { RestoreSettingsView } from '../src/RestoreSettings.js';
 
 const focusOf = (id: string) => {
   seen.props.length = 0;
-  renderToStaticMarkup(createElement(Composer, { id, cwd: '/w', busy: false, takeRefill: (i: string) => i }));
+  renderToStaticMarkup(createElement(Composer, { id, cwd: '/w', busy: false, takeRefill: (text: string) => ({ text }) }));
   return seen.props.find((p) => p.id === 'chat-input')!.onFocus as () => void;
 };
 
@@ -50,7 +50,7 @@ describe('Composer warm', () => {
     expect(() => focus()).not.toThrow();
     api.post.mockRejectedValueOnce(new Error('boom'));
     await expect(warmChat('s2')).resolves.toBeUndefined();
-    expect(renderToStaticMarkup(createElement(Composer, { id: 's2', cwd: '/w', busy: false, takeRefill: (i: string) => i }))).not.toContain('boom');
+    expect(renderToStaticMarkup(createElement(Composer, { id: 's2', cwd: '/w', busy: false, takeRefill: (text: string) => ({ text }) }))).not.toContain('boom');
   });
 });
 

@@ -17,7 +17,7 @@ const sendsTo = (deliver: string[], known: Delivery[]): string =>
 
 export function jobFacts(j: CronJob, deliveries: Delivery[], onMissed: (catchUp: boolean) => void): Array<[string, ReactNode]> {
   return [
-    ['Repeats', scheduleWords(j.schedule)],
+    ['Repeats', scheduleWords(j.schedule, j.nextAt)],
     ['Last ran', j.last ? `${whenWords(j.last.at, Date.now())}, ${lastWords(j)}` : lastWords(j)],
     ['Next run', j.ended ? 'ended' : j.paused ? 'paused' : whenWords(j.nextAt, Date.now())],
     ['Send results to', sendsTo(j.deliver ?? [], deliveries)],

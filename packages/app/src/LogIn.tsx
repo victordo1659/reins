@@ -19,6 +19,8 @@ export function LoginView({ url, code, msg, onStart, onCode, onFinish }: { url: 
           <a href={url} target="_blank" rel="noreferrer">Open the login page</a>
           <input aria-label="Login code" placeholder="Paste the code the page shows. If the page does not load, paste the address from the address bar." value={code} onChange={(e) => onCode(e.target.value)} />
           <button disabled={!code.trim()} onClick={onFinish}>Finish login</button>
+          {/* it did not work: mend the code, or start again (a login that took too long says to) */}
+          {msg && <button onClick={onStart}>Log in</button>}
         </>
       )}
       {msg && <span role="status">{msg}</span>}
@@ -34,7 +36,7 @@ export function LogIn({ id, onDone }: { id: string; onDone?: () => void }) {
   const run = (what: () => Promise<void>) => what().catch((e) => setMsg((e as Error).message));
   return (
     <LoginView url={url} code={code} msg={msg}
-      onStart={() => void run(async () => { setMsg(''); setUrl(await startLogin(id)); })}
+      onStart={() => void run(async () => { setMsg(''); setUrl(await startLogin(id)); setCode(''); })}
       onCode={setCode}
       onFinish={() => void run(async () => {
         setMsg(await finishLogin(id, code));

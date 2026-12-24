@@ -112,11 +112,42 @@ export async function addWorktrees(repo: string, folder: string, id: string, tas
   return soFar;
 }
 
-/** Commits whatever the agent left in the worktree. Returns the changed files (empty: nothing to merge). */
+/** True while a merge is open in the folder. */
+const merging = (dir: string, d: GitDeps) => git(dir, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], d, { noSignal: true }).then(() => true, () => false);
+
+/**
+ * The files that clashed in a merge of the task's own branch and still hold conflict markers at its tip, whoever committed them. Read from the merge commits
+ * that `base` lacks, so a restart loses nothing. A marker line that a side of the merge already had is the file's own text (a doc or a test about merges).
+ */
+async function markersLeft(t: ParallelJobTask, base: string, d: GitDeps): Promise<string[]> {
+  const marks = async (rev: string, file: string): Promise<string[]> => {
+    try {
+      return lines(await git(t.dir, ['--literal-pathspecs', 'grep', '-hI', '--no-line-number', '--no-column', '--no-color', '-E', '-e', '^(<{7}|[|]{7}|={7}|>{7})([[:space:]]|$)', rev, '--', file], d)).map((l) => l.trimEnd());
+    } catch (e) {
+      if ((e as { code?: unknown }).code === 1) return []; // git's answer "none"
+      throw e;
+    }
+  };
+  const left = new Set<string>();
+  for (const m of lines(await git(t.dir, ['rev-list', '--merges', '--parents', `${base}..${t.branch}`], d))) {
+    const [sha, ...sides] = m.split(' ');
+    // Only the files that differ from every side: a clash is always one of them.
+    for (const f of (await git(t.dir, ['diff-tree', '-c', '-r', '--no-commit-id', '--name-only', '-z', sha!], d)).split('\0').filter(Boolean)) {
+      const now = await marks(t.branch, f);
+      if (!now.length) continue;
+      const own = new Set((await Promise.all(sides.map((s) => marks(s, f)))).flat());
+      if (now.some((l) => !own.has(l))) left.add(f);
+    }
+  }
+  return [...left];
+}
+
+/** Commits whatever the agent left in the worktree, and finishes a merge that is open there. Returns the changed files (empty: nothing staged). */
 export async function commitAll(task: ParallelJobTask, d: RunDeps): Promise<string[]> {
   await git(task.dir, ['add', '-A'], d);
   const files = lines(await git(task.dir, ['diff', '--cached', '--name-only'], d));
-  if (files.length) await git(task.dir, ['commit', '-q', '-m', `parallel: ${task.name}\n\nParallel-Task: ${task.name}`], d);
+  // A clash solved with the task's own text stages nothing, and the merge must still be finished.
+  if (files.length || await merging(task.dir, d)) await git(task.dir, ['commit', '-q', '-m', `parallel: ${task.name}\n\nParallel-Task: ${task.name}`], d);
   return files;
 }
 
@@ -129,18 +160,47 @@ export async function alreadyMerged(repo: string, task: ParallelJobTask, head: s
   } catch { return false; }
 }
 
-/** Merges the task branches into the main folder one at a time, in order. On the first conflict: abort, name the files, stop. A kill does not reach these git calls: it could leave index.lock or a half merge. */
-export async function mergeInOrder(repo: string, tasks: ParallelJobTask[], d: RunDeps): Promise<{ merged: string[]; conflict?: { task: string; files: string[]; why: string } }> {
+type Clash = { task: string; files: string[]; why: string };
+/** What git or a hook said. Git's advice on how to go on is dropped: the merge is undone. */
+const gitSaid = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message).split(/\r?\n/).filter((l) => l.trim() && !/^(hint:|Not committing merge)/.test(l)).join('\n').trim();
+const clashWords = (c: Clash, stuck?: string) => `${c.files.length ? `Conflict in ${c.task}: ${c.files.join(', ')}.` : `${c.task} was not merged. Git said: ${c.why.replace(/\.$/, '')}.`} ${stuck === undefined ? (c.files.length ? 'The merge was aborted.' : 'The folder is as it was.') : `The merge could not be undone, so the folder is still in the middle of it: ${stuck.replace(/\.$/, '')}. ${MERGE_WORDS}`}`;
+
+/** Undoes the merge Reins just started in `repo`. Git keeps edits that are not staged, and refuses when it cannot; it is never forced. */
+async function undoMerge(repo: string, branch: string, clashed: boolean, d: GitDeps): Promise<string | undefined> {
+  const run = (...a: string[]) => git(repo, a, d, { noSignal: true });
+  const names = async (...a: string[]) => (await run('diff', '--name-only', '--no-renames', '-z', ...a)).split('\0').filter(Boolean);
+  try {
+    if (!clashed) { // a hook ran: what is staged and is not the merge's own result came from someone else, and the abort would delete it
+      const made = lines(await run('merge-tree', '--write-tree', 'HEAD', branch))[0]!;
+      const others = await names('--cached', made);
+      const ours = new Set(await names('HEAD', made));
+      const mixed = others.filter((f) => ours.has(f));
+      if (mixed.length) return `${mixed.join(', ')} changed while the merge was going`;
+      if (others.length) await run('--literal-pathspecs', 'reset', '-q', '--', ...others);
+    }
+    await run('merge', '--abort');
+    return undefined;
+  } catch (e) { return gitSaid(e); }
+}
+
+/**
+ * Merges the task branches into the main folder one at a time, in order. On the first one that clashes or is refused (a commit hook, a file in the way): undo it, say why, stop.
+ * `stuck`: why it could not be undone. A kill does not reach these git calls: it could leave index.lock or a half merge.
+ */
+export async function mergeInOrder(repo: string, tasks: ParallelJobTask[], d: RunDeps): Promise<{ merged: string[]; conflict?: Clash; stuck?: string }> {
   const merged: string[] = [];
   for (const t of tasks) {
     if (d.signal.aborted) break;
+    const before = await merging(repo, d); // a merge of the owner's own, which a clean status does not show: never undone here
     try {
       await git(repo, ['merge', '--no-ff', '-q', '-m', `parallel: merge ${t.name}`, t.branch], d, { noSignal: true });
       merged.push(t.name);
     } catch (e) {
-      const files = lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));
-      if (files.length) await git(repo, ['merge', '--abort'], d, { noSignal: true }); // no unmerged file: no merge started, and the abort would throw
-      return { merged, conflict: { task: t.name, files, why: files.length ? '' : String((e as { stderr?: string }).stderr || (e as Error).message) } };
+      const files = before ? [] : lines(await git(repo, ['diff', '--name-only', '--diff-filter=U'], d, { noSignal: true }));
+      const stuck = !before && await merging(repo, d) ? await undoMerge(repo, t.branch, files.length > 0, d) : undefined;
+      // Git can fail after the merge commit was made (a hook that runs after it and hangs): then it did land.
+      if (stuck === undefined && await git(repo, ['merge-base', '--is-ancestor', t.branch, 'HEAD'], d, { noSignal: true }).then(() => true, () => false)) { merged.push(t.name); continue; }
+      return { merged, conflict: { task: t.name, files, why: files.length ? '' : gitSaid(e) || 'the merge commit was refused' }, ...(stuck === undefined ? {} : { stuck }) };
     }
   }
   return { merged };
@@ -243,7 +303,7 @@ export async function refreshTask(read: () => ParallelJob, t: ParallelJobTask, s
   const job = read();
   // The tip may be under check: its `before` is the last tip that was checked.
   const ref = job.checking?.before ?? job.runBranch!.branch;
-  // A clash is left in the folder as conflict markers, for the fix turn to resolve: commitAll then finishes the merge.
+  // A clash is left in the folder as conflict markers, for the fix turn to resolve: commitAll then finishes the merge, and landTask keeps it out while markers are left.
   await git(t.dir, ['merge', '--no-ff', '-q', '-m', 'parallel: merge the run branch', ref], d, { noSignal: true }).catch(() => undefined);
   await installIn(read, t, signal, d);
 }
@@ -274,12 +334,17 @@ export async function landTask(job: ParallelJob, t: ParallelJobTask, end: string
     d.save({ phase: 'failed', job: { words: MOVED_TIP_WORDS } });
     return 'stopped';
   }
+  // Treated like a failed check: the fix loop sends the task back with the clash to resolve, instead of dropping its work.
+  const sendBack = (words: string) => d.save({ job: { notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: words }, checking: undefined } });
+  const left = await markersLeft(t, before, d);
+  if (left.length) {
+    sendBack(`Conflict markers (<<<<<<<, =======, >>>>>>>) are still in: ${left.join(', ')}. The work was not merged. Resolve them keeping both sides' changes, take the marker lines out, then run the tests.`);
+    return 'kept out';
+  }
   d.save({ job: { checking: { task: t.name, before } } }); // BEFORE the merge: a kill between the two is read back from `before`
   const r = await mergeInOrder(dir, [t], d);
   if (r.conflict) {
-    // Treated like a failed check: the fix loop sends the task back with the clash to resolve, instead of dropping its work.
-    const files = r.conflict.files.join(', ') || r.conflict.why;
-    d.save({ job: { notMerged: [...job.notMerged, { name: t.name, why: 'check failed, undone' }], failures: { ...job.failures, [t.name]: `Merge conflict with the other tasks' work in: ${files}. The run branch is merged into this folder and the clashing files hold conflict markers (<<<<<<<, =======, >>>>>>>). Resolve them keeping both sides' changes, then run the tests.` }, checking: undefined } });
+    sendBack(!r.conflict.files.length ? `Git refused the merge, so the work was not merged. Git said:\n${r.conflict.why}` : `Merge conflict with the other tasks' work in: ${r.conflict.files.join(', ')}. The run branch is merged into this folder and the clashing files hold conflict markers (<<<<<<<, =======, >>>>>>>). Resolve them keeping both sides' changes, then run the tests.`);
     return 'kept out';
   }
   if (!r.merged.length) return 'stopped';
@@ -312,7 +377,9 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
   for (const t of job.tasks) {
     if (ends[t.name] !== 'run_finished') { notMerged.push({ name: t.name, why: ends[t.name] ?? 'never ran' }); continue; }
     const files = await commitAll(t, d);
-    if (files.length) ready.push(t);
+    const left = await markersLeft(t, job.head, d);
+    if (left.length) notMerged.push({ name: t.name, why: `conflict markers are still in ${left.join(', ')}` });
+    else if (files.length) ready.push(t);
     else if (await alreadyMerged(job.repo, t, job.head, d)) done.push(t.name);
     else if (await git(job.repo, ['rev-parse', t.branch], d) === job.head) notMerged.push({ name: t.name, why: 'no changes' });
     else ready.push(t); // committed by an earlier Merge, then stopped by a conflict or a kill
@@ -320,9 +387,9 @@ export async function mergeRun(job: ParallelJob, ends: Record<string, string | u
   const r = await mergeInOrder(job.repo, ready, d);
   if (d.signal.aborted) return;
   const merged = [...done, ...r.merged];
-  for (const t of ready) if (!r.merged.includes(t.name)) notMerged.push({ name: t.name, why: t.name === r.conflict?.task ? 'conflict' : 'after conflict' });
+  for (const t of ready) if (!r.merged.includes(t.name)) notMerged.push({ name: t.name, why: t.name !== r.conflict?.task ? 'after conflict' : r.conflict.files.length ? 'conflict' : 'merge refused' });
   if (r.conflict) {
-    d.save({ phase: 'failed', job: { merged, notMerged, conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });
+    d.save({ phase: 'failed', job: { merged, notMerged, conflict: r.conflict, gateResult: 'not run', words: clashWords(r.conflict, r.stuck) } });
     return;
   }
   if (!job.gate || !merged.length) { // an abandoned run costs no gate
@@ -355,7 +422,7 @@ export async function landRun(job: ParallelJob, ends: Record<string, string | un
   const moved = await git(job.repo, ['rev-parse', 'HEAD'], d) !== job.head;
   const r = await mergeInOrder(job.repo, [job.runBranch!], d);
   if (r.conflict) {
-    d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: `Conflict in ${r.conflict.task}: ${r.conflict.files.join(', ') || r.conflict.why}. The merge was aborted.` } });
+    d.save({ phase: 'failed', job: { conflict: r.conflict, gateResult: 'not run', words: clashWords(r.conflict, r.stuck) } });
     return;
   }
   if (d.signal.aborted) return;

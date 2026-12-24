@@ -3,7 +3,7 @@ import { connect, type Host } from '../cli-host.js';
 import { askLine } from '../cli-terminal.js';
 import { fileWords } from '../restore-words.js';
 import type { RestorePreview } from '../safety-types.js';
-import { filesOf, jobsOf } from './history.js';
+import { filesOf, jobsOf, type Job } from './history.js';
 
 type Reply<T> = T & { error?: string };
 
@@ -11,30 +11,47 @@ type Reply<T> = T & { error?: string };
 async function undo(c: CliCtx, host: Host): Promise<number> {
   const jobs = await jobsOf(host, c.cwd);
   const want = c.pos[0];
-  const job = want ? jobs.find((j) => j.id === want) : jobs.find((j) => !j.undone);
-  if (!job) {
+  const live = jobs.filter((j) => !j.undone);
+  const named = want ? jobs.find((j) => j.id === want) : undefined;
+  if (named?.undone) {
+    // the files before it may hold other work that was undone since: putting them back would bring that back
+    c.err(`Job ${named.id} is already undone.`);
+    return 1;
+  }
+  let found: { job: Job; p: RestorePreview } | undefined;
+  const same: Job[] = [];
+  // With no id: the newest job that has something to put back. One the person already took back by hand is passed over.
+  for (const job of want ? (named ? [named] : []) : live) {
+    const look = await host.call<Reply<RestorePreview>>('GET', `/api/sessions/${job.sessionId}/restore?point=${job.id}&to=before`);
+    if (look.status !== 200) {
+      c.err(look.json?.error ?? 'Reins could not look at the files.');
+      return 1;
+    }
+    if (look.json.busy) {
+      c.err(look.json.busy);
+      return 1;
+    }
+    if (look.json.files.length > 0) {
+      found = { job, p: look.json };
+      break;
+    }
+    same.push(job);
+    c.out(`${job.title}: nothing to put back, the files are already as they were before this job.`);
+  }
+  if (!found) {
+    if (same.length) return 0;
     c.err(want ? `No job ${want} in this folder. See reins history.` : jobs.length > 0 ? 'Every job in this folder is already undone.' : 'No jobs with changes in this folder yet.');
     return 1;
   }
+  const { job, p } = found;
   const route = `/api/sessions/${job.sessionId}/restore`;
-  const look = await host.call<Reply<RestorePreview>>('GET', `${route}?point=${job.id}&to=before`);
-  if (look.status !== 200) {
-    c.err(look.json?.error ?? 'Reins could not look at the files.');
-    return 1;
-  }
-  const p = look.json;
   c.out(`${job.title}: ${filesOf(job.files)} changed. Putting files back to how they were before this job:`);
   for (const f of p.files) c.out(`  ${f.path}  ${fileWords(f, p)}`);
-  if (p.later > 0) c.out(`This also undoes ${p.later} later job${p.later === 1 ? '' : 's'} of this chat.`);
   if (p.truncated) c.out('Only the first files are listed.');
-  if (p.busy) {
-    c.err(p.busy);
-    return 1;
-  }
-  if (p.files.length === 0) {
-    c.out('Nothing to put back: the files are already as they were then.');
-    return 0;
-  }
+  // The whole folder goes back, so the later jobs of every chat go too, not only this chat's (`p.later`).
+  const later = live.filter((j) => j !== job && !same.includes(j) && j.ended > job.at);
+  if (later.length) c.out(`This also undoes ${later.length} later job${later.length === 1 ? '' : 's'}:`);
+  for (const j of later) c.out(`  ${j.id}  ${j.title}`);
   if (c.flags.yes !== true) {
     const said = await askLine(c, 'Put these files back? [y / n]');
     if (said === null) {

@@ -301,6 +301,17 @@ describe('the stream', () => {
     expect(calls(await run()).map((c) => [c.id, c.name, c.args])).toEqual([['a', 'read', '{"p":1}'], ['b', 'ls', '{}']]);
   });
 
+  it('two calls that share an index but have different ids stay two calls', async () => {
+    a.push(raw(
+      delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'read', arguments: '{"p"' } }] }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: ':1}' } }] }),
+      delta({ tool_calls: [{ index: 0, id: 'b', function: { name: 'ls', arguments: '{"d"' } }] }),
+      delta({ tool_calls: [{ index: 0, id: 'b', function: { arguments: ':2}' } }] }),
+      data('[DONE]'),
+    ));
+    expect(calls(await run()).map((c) => [c.id, c.name, c.args])).toEqual([['a', 'read', '{"p":1}'], ['b', 'ls', '{"d":2}']]);
+  });
+
   it('a call with no id gets one', async () => {
     a.push(raw(delta({ tool_calls: [{ index: 0, function: { name: 'pwd', arguments: '{}' } }] }), data('[DONE]')));
     expect(calls(await run())[0].id).toMatch(/^call_/);
