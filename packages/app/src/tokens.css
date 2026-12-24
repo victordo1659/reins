@@ -9,6 +9,7 @@
   --fs-sm: 14px; --lh-sm: 20px;
   --fs-ui: 15px; --lh-ui: 22px;
   --fs-read: 16px; --lh-read: 26px;
+  --fs-head: 19px; --lh-head: 28px;
   --fs-title: 22px; --lh-title: 30px;
   --fs-page: 38px; --lh-page: 46px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
@@ -29,6 +30,7 @@
     --fs-sm: 17px; --lh-sm: 24px;
     --fs-ui: 18px; --lh-ui: 26px;
     --fs-read: 20px; --lh-read: 32px;
+    --fs-head: 23px; --lh-head: 34px;
     --fs-title: 28px; --lh-title: 36px;
     --fs-page: 52px; --lh-page: 60px;
     --face: 32px;
@@ -57,6 +59,8 @@
   --on-c: #121214; --plate: #f4f4f6;
   --scrim: rgba(0, 0, 0, .35); --deep: 0 28px 80px -12px rgba(0, 0, 0, .5);
   --soft: #8c9cf0; --hard: #5fbf9b; --gate: #e3ad55; --loop: #e48b5b; --verify: #d47aa6; --mem: #5aaed6; --hand: #8b8b94; --mine: #b08ee6;
+  --you: #2c2118; --you-line: #4d3822;   /* your own message: a warm step off the page */
+  --code: #e9bd8f; --code-key: #c4a5f0; --code-str: #86cfa6; --code-num: #eaa07a; --code-fn: #8fc4e8; --code-note: #92929a;
 }
 [data-theme='light'] {
   color-scheme: light;
@@ -74,4 +78,6 @@
   --on-c: #ffffff; --plate: #f4f4f6;
   --scrim: rgba(20, 20, 30, .28); --deep: 0 28px 80px -12px rgba(20, 20, 30, .3);
   --soft: #4f60d0; --hard: #1f8f6c; --gate: #b07a12; --loop: #c4602a; --verify: #b04c7f; --mem: #227fae; --hand: #6d6d76; --mine: #7a55c7;
+  --you: #fbf0e2; --you-line: #ecd3b2;
+  --code: #8a4a10; --code-key: #6f45c4; --code-str: #1b6e44; --code-num: #a34613; --code-fn: #1c678f; --code-note: #65656d;
 }

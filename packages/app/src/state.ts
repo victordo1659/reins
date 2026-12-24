@@ -129,7 +129,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
       if (typeof x.effort === 'string') { if (x.effort) n.effort = x.effort; else delete n.effort; } // '' drops a level the new provider lacks
       break;
     case 'message':
-      if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.slice(0, 60);
+      if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.length > 60 ? `${x.text.slice(0, 60).trimEnd()}…` : x.text;
       break;
     case 'question': n.open = [...s.open, x.id]; break;
     case 'answer':

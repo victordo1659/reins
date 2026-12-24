@@ -46,7 +46,7 @@ describe("a subagent's rows in the feed", () => {
     const html = renderToStaticMarkup(createElement(Feed, { f, sess: s, run, act: { answer: async () => {}, resume: () => {} }, thinking: { heads: thinkingHeads(s.rows) }, open, onToggle: () => {}, onBlock: () => {}, logRef: { current: null }, onScroll: () => {} }));
     expect(html).toContain('<div class="msg agent txt"><div class="md"><p>found it</p></div><button class="chip speaker"');
     // W63: the reasoning and the read are one closed line, which draws its rows when it opens (chat-look.browser.test.ts)
-    expect(html).toContain('<summary>Worked: 1 read, ');
+    expect(html).toMatch(/<summary><span class="tiles".*?<\/span>Worked: 1 read, /);
     expect(html).not.toContain('because');
   });
 

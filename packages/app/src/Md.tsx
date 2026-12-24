@@ -2,7 +2,7 @@ import { Fragment, memo } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { showText } from '../../core/src/display.js';
-import { CopyButton } from './copy.js';
+import { Code } from './Code.js';
 
 // No raw HTML (react-markdown drops it). A web or mail link opens in a new tab; any other has nowhere to go from here (a file of the project, a
 // part of the page), so it is drawn as its words, with the path after them when it is one.
@@ -18,9 +18,11 @@ const Link = ({ node, href = '', children, ...p }: any) => {
   const path = href.startsWith('#') ? '' : pathOf(href);
   return <>{children}{path && path !== textOf(node) && ` (${path})`}</>;
 };
+/** The word after the fence: ```js */
+const langOf = (pre: any): string | undefined => (pre?.children?.[0]?.properties?.className as string[] | undefined)?.find((c) => String(c).startsWith('language-'))?.slice(9);
 // a fenced block gets its own Copy code button, shown on hover and focus of the block (chat.css)
 const components = { a: Link,
-  pre: ({ node, ...p }: any) => <div className="codewrap"><pre {...p} /><CopyButton text={textOf(node).replace(/\n$/, '')} name="Copy code" /></div> };
+  pre: ({ node, children }: any) => <Code text={textOf(node).replace(/\n$/, '')} lang={langOf(node)}>{children}</Code> };
 
 /**
  * Cut the text at blank lines outside code fences, so a streaming reply re-renders only its last block: every finished block is the same string as

@@ -34,5 +34,5 @@ export function CopyButton({ text, name }: { text: string; name: string }) {
     });
   };
   const label = done ? 'Copied' : name;
-  return createElement('button', { type: 'button', className: 'copy-btn', 'aria-label': label, title: label, onClick: press }, createElement(Icon, { name: done ? 'tick' : 'mem' }));
+  return createElement('button', { type: 'button', className: 'copy-btn', 'aria-label': label, title: label, onClick: press }, createElement(Icon, { name: done ? 'tick' : 'copy' }));
 }

@@ -1,13 +1,19 @@
 /* The job card (rows/point.tsx) and the restore preview (RestorePreview.tsx). Colours are tokens only (app.css). */
-.pt, .rp { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line2); background: var(--side); border-radius: var(--r-card); padding: 8px 12px; color: var(--t1); }
-.pt-head { color: var(--t2); font-size: var(--fs-sm); }
+.pt, .rp { display: flex; flex-direction: column; gap: var(--s2); border: 1px solid var(--line2); background: var(--raised); border-radius: var(--r-card); padding: var(--s3) var(--s4); color: var(--t1); font-size: var(--fs-ui); line-height: var(--lh-ui); }
+.pt-head { color: var(--t3); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.pt-line b { font-weight: 600; }
+.pt-line .counts { margin-left: 2px; }
+.pt-quiet { color: var(--t3); font-size: var(--fs-sm); }
+.pt-ok { color: var(--run); } .pt-bad { color: var(--bad); }
 .pt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pt-tail { margin: 0; padding: 6px 8px; width: 100%; max-height: 14em; overflow: auto; font: var(--fs-sm)/1.5 var(--mono); color: var(--t1); background: var(--sunk); border-radius: var(--r-ctl); white-space: pre-wrap; }
 .pt-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pt-more > summary { cursor: pointer; color: var(--t3); list-style: none; padding: 0 6px; }
 .pt-more[open] { display: inline-flex; align-items: center; gap: 6px; }
-.pt button, .rp button { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 2px 10px; cursor: pointer; }
+.pt button, .rp button { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 4px var(--s3); cursor: pointer; }
 .pt button:hover, .rp button:hover { background: var(--hover); }
+.pt button.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.pt-quiet button { padding: 0 var(--s2); color: var(--t2); }
 .pt button:disabled, .rp button:disabled { opacity: .45; cursor: default; }
 .pt input { font: inherit; color: var(--t1); background: var(--sunk); border: 1px solid var(--line2); border-radius: var(--r-ctl); padding: 2px 8px; min-width: 16em; }
 .rp p { margin: 0; }

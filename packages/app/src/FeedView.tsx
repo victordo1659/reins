@@ -1,7 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
+import { Face } from './Face.js';
 import { Horse } from './Horse.js';
+import { Tiles } from './toolLook.js';
 import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { useGone } from './link.js';
@@ -39,13 +41,14 @@ function Beads({ rows, ctx, working = false, folded }: { rows: Knot['beads']; ct
     {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
 }
+const toolsOf = (rows: Knot['beads']): string[] => rows.map((r) => (r.type === 'engine' ? (r.data as { type?: string; tool?: string }) : {})).flatMap((d) => (d.type === 'tool_call' && d.tool ? [d.tool] : []));
 // Finished steps in one row, closed until the person opens it, so a long turn stays short on screen.
 function Pack({ p, ctx }: { p: Packed; ctx: BeadCtx }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="sx-bead">
       <details className="row sx-pack" open={open} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
-        <summary>{packWords(p)}</summary>
+        <summary><Tiles tools={toolsOf(p.rows)} />{packWords(p)}</summary>
         {/* closed rows are not in the page at all: a long chat has thousands. Search never lands on one: it finds messages and answers, which are not packed */}
         {open && <ol className="sx-packed">{p.rows.map((row) => <Bead row={row} ctx={ctx} key={row.seq} />)}</ol>}
       </details>
@@ -153,8 +156,8 @@ function TurnPiece({ k, ctx, choice, onToggle }: { k: Knot; ctx: BeadCtx; choice
   return (
     <li className="sx-turn" data-knot={k.key} data-state={k.state}>
       {fold
-        ? <h3 className="sx-khead sx-worked"><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<span className="sx-chev" aria-hidden="true" /></button></h3>
-        : <h3 className="sx-khead" tabIndex={-1}><span className="sx-ktitle">{t.title}{' '}</span><span className="sx-kstate">{t.state.replace(/^\s*·\s*/, '')}</span><span className="sx-krest">{t.rest}</span></h3>}
+        ? <h3 className="sx-khead sx-worked"><Face id={ctx.sess.id} /><button ref={toggle} aria-expanded={open} onClick={() => onToggle(k.key, !open)}>{workedWords(k, fold)}<Tiles tools={toolsOf(k.beads)} /><span className="sx-chev" aria-hidden="true" /></button></h3>
+        : <h3 className="sx-khead" tabIndex={-1}><Face id={ctx.sess.id} /><span className="sx-ktitle">{t.title}{' '}</span><span className="sx-kstate">{t.state.replace(/^\s*·\s*/, '')}</span><span className="sx-krest">{t.rest}</span></h3>}
       <ol className="sx-track" ref={list}><Beads rows={open ? k.beads : [...fold!.keep, ...fold!.answer]} ctx={{ ...ctx, running: k.running, start: k.start }} working={k.running} folded={k.state === 'done'} /></ol>
     </li>
   );
@@ -254,7 +257,7 @@ export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending 
   return (
     <div className="log sx-feed" ref={logRef} onScroll={onScroll} role="region" aria-label="Run log" tabIndex={0}>
       <div className="sx-nowbar"><span role="status">{now}</span></div>
-      {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <p className="hint sx-hint">{calm ?? 'Say something to start.'}</p>}
+      {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <div className="sx-empty"><Face id={sess.id} /><h2>What are we doing today?</h2><p className="hint sx-hint">{calm ?? 'Say something to start.'}</p></div>}
       <div className="sx-rein">
         {parts.map((part, i) => (
           <Part key={i} near={items.length <= WHOLE || i >= parts.length - 2} keep={items.length <= WHOLE || part.some(must)} count={part.length} logRef={logRef}>{() => part.map((p) => [foldBefore(p), draw(p, c)])}</Part>

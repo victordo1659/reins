@@ -71,13 +71,13 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     await page.locator('.statusbar [data-status="idle"]').waitFor();   // the job ends with its point and check
 
     // 1. the card: times, files, the check, and the four choices
-    expect((await card.locator('.pt-head').textContent()) ?? '').toMatch(/^Job \d\d:\d\d to \d\d:\d\d \. \S+/);
+    expect((await card.locator('.pt-head').textContent()) ?? '').toMatch(/^Job \d\d:\d\d( to \d\d:\d\d)? · \S+/);
     const lines = (await card.locator('.pt-line').allTextContents()).join('\n');
     expect(lines).toMatch(/Changed 4 files: /);
     expect(lines).toMatch(/cart\.js \+1 -1/);
     expect(lines).toMatch(/cart\.test\.js new/);
     expect(lines).toMatch(/\.gitignore /);
-    expect(lines).toMatch(/Check passed: npm test \. /);
+    expect(lines).toMatch(/Check passed: npm test · /);
     for (const name of ['Keep', 'Revise', 'Restore', 'See changes']) await card.getByRole('button', { name, exact: true }).waitFor();
     await shot('01-card');
     const rowsNow = store.readLog(id);

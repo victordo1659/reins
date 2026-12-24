@@ -23,13 +23,13 @@ const draw = (q: object) => renderToStaticMarkup(createElement(QuestionCard, { r
 const ask = { id: 'q1', kind: 'tool', prompt: '? Allow Bash: npm test  [y / n <reason>]', detail: '{"command":"npm test"}' };
 
 describe('the question card in plain words', () => {
-  it('headlines the plain line and keeps only the JSON inside a closed Details (no terminal prompt, no key hint)', () => {
+  it('headlines the plain line and keeps the command inside a closed Details (no terminal prompt, no key hint)', () => {
     const html = draw({ ...ask, plain: 'Run a command: npm test' });
-    expect(html).toContain('Run a command: npm test');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('Run a command: npm test');
     expect(html).toMatch(/<details[^>]*><summary>Details<\/summary>/);
     expect(html).not.toMatch(/<details[^>]*open/);
     const inside = html.split('<summary>Details</summary>')[1]!;
-    expect(inside).toContain('&quot;command&quot;');
+    expect(inside).toContain('<pre class="qdetail">npm test</pre>');
     expect(html).not.toContain('Allow Bash');
     expect(html).not.toContain('[y / n');
   });

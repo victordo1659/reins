@@ -137,7 +137,8 @@ describe('reduce', () => {
     expect(title(fold([created()]).sessions[S]!)).toBe('New chat');
     const long = 'x'.repeat(80);
     const withMsg = fold([created(), row('message', { text: long }), row('message', { text: 'second' })]).sessions[S]!;
-    expect(title(withMsg)).toBe('x'.repeat(60));
+    expect(title(withMsg)).toBe(`${'x'.repeat(60)}…`);
+    expect(title(fold([created(), row('message', { text: 'x'.repeat(60) })]).sessions[S]!)).toBe('x'.repeat(60));   // pair: nothing cut, no mark
     expect(title(fold([created({ title: 'named' }), row('message', { text: 'hi' })]).sessions[S]!)).toBe('named');
     expect(title(reduce({ sessions: { [S]: withMsg } }, row('settings', { title: 'renamed' }), 0).sessions[S]!)).toBe('renamed');
   });

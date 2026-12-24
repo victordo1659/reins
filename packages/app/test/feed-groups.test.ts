@@ -212,7 +212,7 @@ describe('shortWords: the feed row only', () => {
     const sess = reduceAll(initial(), [{ sessionId: 's1', seq: 1, ts: 1, type: 'session_created', data: { cwd: '/w/shop' } }], 0).sessions.s1!;
     const draw = (tool: string, input: object, plain: string) => renderToStaticMarkup(renderRow({ sessionId: 's1', seq: 9, ts: 1, type: 'engine', data: { type: 'tool_call', tool, input, plain } }, { sess, act: { answer: async () => {}, resume: () => {} } }) as never);
     const read = draw('Read', { file_path: '/w/shop/src/a.ts' }, 'Read the file /w/shop/src/a.ts');
-    expect(read).toContain('<span class="sx-plain" title="Read the file /w/shop/src/a.ts">Read src/a.ts</span>');
-    expect(draw('knowl_query', {}, 'Use the tool knowl_query: rules')).toContain('>knowl_query: rules</span>');
+    expect(read).toContain('<span class="sx-plain" title="Read the file /w/shop/src/a.ts"><span class="sx-verb">Read</span> src/a.ts</span>');
+    expect(draw('knowl_query', {}, 'Use the tool knowl_query: rules')).toContain('>Knowl query: rules</span>');
   });
 });

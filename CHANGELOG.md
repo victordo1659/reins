@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- A new look for the chat (W64): each kind of step has its own coloured icon, an edit shows its lines and its +/- counts, code is in colour under its language, answers have real headings and tables, your own messages are warm, and the chat's horse stands at each reply. A new chat opens on its horse and the playbooks it can start from.
+- A question about a long command shows the command as it was written, line by line, and a soft edge where there is more to scroll; an edit that asks shows what it changes on the card (W64).
 - Fixed (W64): a block moved on the canvas jumped back to its place a moment after the drop.
 - Fixed (W64): `cron.dayUsd` let one run too many through; a job's time limit row vanished from its list behind the skipped slots, which are one row now (`skipped x24`); Edit took a text that fits in two overlapping places as one place.
 - A huge chat opens at once (W64): only the part near the screen is in the page, and it comes and goes as you scroll. Rows you opened, a selection, the focus and an open question stay. The browser's own Ctrl+F finds only what is drawn in a chat of more than 100 pieces; Search (Ctrl+K) finds all of it.

@@ -2,12 +2,12 @@ import { useState, type ReactNode } from 'react';
 import type { EngineEvent } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import { generic, short } from '../generic.js';
-import { Icon, type IconName } from '../icons.js';
+import { Icon } from '../icons.js';
+import { Counts, editLines, EditView, inputText, Tile } from '../toolLook.js';
 import { Horse } from '../Horse.js';
 import { CopyButton } from '../copy.js';
 import { Md } from '../Md.js';
-import { STATE_OF } from '../feed.js';
-import { shortWords, splitMedia } from '../feedGroups.js';
+import { plural, shortWords, splitMedia } from '../feedGroups.js';
 import { answerWords } from '../questions.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
@@ -21,9 +21,8 @@ export const chip = (e: { channel: string }) => <div className="row"><span class
 const pretty = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 const summary = (i: any) => short(i?.command ?? i?.file_path ?? i?.path ?? i?.pattern ?? i?.description ?? i ?? '', 100);
 
-// One table: a tool's own entry first, else the entry of its working state (feed.ts STATE_OF), else the gear.
-const TOOL_ICON: Record<string, IconName> = { Grep: 'search', Glob: 'search', reading: 'mem', editing: 'pen', running: 'term', searching: 'search', fetching: 'globe', browsing: 'globe' };
-const toolIcon = (tool: string): IconName => TOOL_ICON[tool] ?? TOOL_ICON[STATE_OF[tool] ?? ''] ?? 'gear';
+/** "Run npm test": the verb quiet, the thing it is on clear. */
+const verbFirst = (words: string): ReactNode => { const at = words.indexOf(' '); return at < 0 ? words : <><span className="sx-verb">{words.slice(0, at)}</span>{words.slice(at)}</>; };
 
 // ponytail: tool timing is the gap between the call row and its result row, as logged; a result after its turn ended loses its call (state.ts:72-74).
 function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
@@ -36,15 +35,17 @@ function ToolBead({ e, row, ctx }: { e: any; row: LogRow; ctx: Ctx }) {
   const mark = ctx.asked?.get(row.seq);
   const line = typeof e.plain === 'string' ? e.plain : `${e.tool} ${summary(e.input)}`;
   // the row alone is short; the server's full words stay in the title (and on the question card)
-  const words = typeof e.plain === 'string' ? shortWords(e.tool, e.input, ctx.sess.cwd) ?? e.plain.replace(/^Use the tool /, '') : undefined;
+  const brief = typeof e.plain === 'string' ? shortWords(e.tool, e.input, ctx.sess.cwd) : undefined;
+  const words = typeof e.plain === 'string' ? brief !== undefined ? verbFirst(brief) : e.plain.replace(/^Use the tool /, '').replace(/^[a-z]+(_[a-z]+)+(?=:|$)/, (n: string) => n[0]!.toUpperCase() + n.slice(1).replaceAll('_', ' ')) : undefined;
+  const edit = editLines(e.input);
   return (
     <><details className={`row tool${call?.refused !== undefined ? ' refused' : ''}`} data-state={state} onToggle={(ev) => { if (ev.currentTarget.open) setSeen(true); }}>
-      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Icon name={toolIcon(e.tool)} />{words !== undefined ? <span className="sx-plain" title={line}>{words}</span> : <span className="arg" title={line}><b>{e.tool}</b> {summary(e.input)}</span>}
-        {mark !== undefined && <span className="sx-asked">{answerWords(mark)}</span>}<span className="sx-took">
+      <summary {...(typeof e.plain === 'string' ? { title: e.tool } : {})}><Tile tool={e.tool} />{words !== undefined ? <span className="sx-plain" title={line}>{words}</span> : <span className="arg" title={line}><b>{e.tool}</b> {summary(e.input)}</span>}
+        {edit && state === 'done' && (edit.whole ? <span className="counts">{plural(edit.add, 'line')}</span> : <Counts {...edit} />)}{mark !== undefined && <span className="sx-asked">{answerWords(mark)}</span>}<span className="sx-took">
           {state === 'blocked' ? '✗ blocked' : state === 'failed' ? <><span className="sx-tick">✗</span> failed · {secs}</> : state === 'stopped' ? <>stopped · {secs}</> : state === 'done' ? <><span className="sx-tick">✓</span> {secs}</>
             : state === 'running' ? <span className="sx-spin" role="img" aria-label="running" /> : null}
         </span></summary>
-      {seen && <>{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{pretty(e.input)}</pre></details> : <pre>{pretty(e.input)}</pre>}{done && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
+      {seen && <>{edit && <EditView edit={edit} />}{typeof e.plain === 'string' ? <details className="sx-detail"><summary>Details</summary><pre>{inputText(e.input)}</pre></details> : <pre>{inputText(e.input)}</pre>}{done && <><pre className="result">{pretty(call.result)}</pre><CopyButton text={pretty(call.result)} name="Copy output" /></>}{inside.length > 0 && <MediaList media={inside} />}
         {call?.refused !== undefined && <div className="bad">blocked: {call.refused}</div>}</>}
     </details>
     {out.length > 0 && <MediaList media={out} actions />}</>
