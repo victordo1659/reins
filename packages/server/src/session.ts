@@ -603,7 +603,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(cur.model ? { model: cur.model } : {}),
       ...(cur.effort ? { effort: cur.effort } : {}),
       // A rule's ask (`human`) is for a person: no auto-approve, fence or agent shortcut answers it.
-      onApprove: (r) => (r.human ? askTool(io, r) : r.agent !== undefined ? agentApprove(r) : askTool(toolIo(r), r)),
+      onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(r.human ? io : toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { keepConversation(); if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
         // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark (hardIn looks ids up in the list taken at open, no file read); a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
@@ -792,10 +792,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // A live background item does not skip the judge: a job that never ends (a runaway loop) would keep the goal run open with no check. The wake of
     // a job that does end starts its own turn, which is judged too; the rounds and the stall rule bound the checks.
     const rounds = readSetting(store, 'goal.rounds');
-    if (rounds > 0 && goalRound >= rounds) return undefined;
+    const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
+    if (rounds > 0 && goalRound >= rounds) {
+      goalEnded = true;   // said once: a wake after this ends quietly, a message of the user starts the rounds anew
+      return pause(`it used its ${rounds} ${rounds === 1 ? 'round' : 'rounds'}. Send a message to go on.`);
+    }
     const pack = goalPack();
     if (!pack) return undefined;
-    const pause = (why: string) => { log('note', { text: `Goal paused: ${why}` }); return undefined; };
     const calls = goalCalls;
     goalCalls = [];
     const fresh = store.readLog(id, goalSeq);
@@ -1390,6 +1393,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     mark('engine open');
     if (!s) { notSent = true; return { text: '', events: [] }; } // a Stop landed while the engine opened
     let pre: TurnResult | undefined;
+    let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     let engines = opened; // the engine the compaction ran on
     if (s.compact) {
       const rows = store.readLog(id);
@@ -1402,11 +1406,22 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           log('note', { text: `The context is still at or over ${pct}% of the window after compressing, so Reins does not compress again before this reply.` }, runId);
         } else {
           log('note', { text: `The context, ${used.toLocaleString('en-US')} tokens, is at or over ${pct}% of the ${w.toLocaleString('en-US')}-token window: compressing before the next reply.` }, runId);
-          pre = await call(compactCall, true);
+          try { pre = await call(compactCall, true); } catch (e) {
+            // A limit met while compressing: the message goes to the next fallback model with the chat as it is; that model's own overflow compresses it if it must.
+            const why = fallbackWhy(e);
+            const list = why ? readSetting(store, 'fallback.models') : [];
+            if (!why || !list.length || !moveOn(mainLine(), why, (e as { resetMs?: number }).resetMs ?? resetMsOf(e), list)) throw e;
+            const paid = (e as { paid?: Paid } | null)?.paid;
+            if (paid && run) spent = paid;
+            else if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
+            if (paid?.total !== undefined) store.putEngineTotal(s.sessionId, paid.total, paid.totals);
+          }
           engines = opened;
           // A Stop during the compaction interrupted it: do not send the reply. A now card still gets its turn.
           if (stopping || intent?.kind === 'stop' || run?.stopHeld) {
-            return handOver(s, pre, { text: '', events: [] });
+            if (pre) return handOver(s, pre, { text: '', events: [] });
+            notSent = true;
+            return { text: '', events: [] };
           }
         }
       } else if (at < 1 && w === undefined) {
@@ -1469,7 +1484,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
-    let spent: Paid | undefined;   // what failed calls of this turn paid, when a fallback model went on
     const tried: string[] = [];
     let first: unknown;
     mark('prep');
@@ -2046,7 +2060,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   // A plain turn from the input box (fromCards false) or from a card typed while idle (true; spec 1557).
   function startPlain(text: string, fromCards: boolean, by?: 'reins', media: Media[] = [], command?: string, skills: string[] = [], replaces?: number): Ack {
     reinsWrote = by === 'reins';
-    if (!by) goalEnded = false;   // the user says go on: the goal is judged again
+    if (!by) { goalEnded = false; goalRound = 0; goalPrints = []; goalFails = 0; }   // the user says go on: the goal is judged again, with its rounds and its stall count anew
     const row = {
       role: 'user', text, ...(fromCards ? { fromCards: true } : {}), ...(by ? { by } : {}), ...(media.length ? { media } : {}), ...(command ? { command } : {}),
       ...(skills.length ? { skills } : {}),
@@ -2234,7 +2248,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const key = reg ? ((): string | undefined => { try { const k = reg.askKey?.(input, { sessionId: id }); return k === undefined ? undefined : `${agent}:${k}`; } catch { return undefined; } })() : undefined;
     const quiet = reg ? ((): boolean => { try { return reg.quiet?.(input) === true; } catch { return false; } })() : false;
     const readOnly = reg ? reg.spec.readOnly === true : !!AGENT_TOOL_SPECS.find((t) => t.name === agent)?.readOnly;
-    if (!refused && !readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()) {
+    // A rule's ask (`human`) always opens the card; its yes is recorded below like any other, or the call would be refused after it.
+    if (!refused && (req.human || (!readOnly && !quiet && !(key && askedKeys.has(key)) && !hosted.has(agent) && !ownFence && !autoOn()))) {
       const cost = costWords(agent, req.input);
       const shown = reg?.preview ? await previewOf(reg, input) : undefined;
       const extra = cost + (shown?.text ? ` ${redactText(shown.text)}` : '');
@@ -2488,8 +2503,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           if (!allowed(name)) return no(name);
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
           if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
-          if (deps.memory?.writes(name)) stored++;
-          return callBackend(name, args, 'review');
+          const said = await callBackend(name, args, 'review');
+          if (deps.memory?.writes(name) && deps.memory.storedId?.(said)) stored++;   // only what memory took
+          return said;
         },
       }, callsOf(() => 'review', false));
       if (ac.signal.aborted) return;
@@ -2507,7 +2523,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (child) log('turn_ended', { text: '', by: 'review', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost || paid.cost === undefined ? { unknown: true } : {}) });
     // One failure note per chat: a chat at its limit would otherwise repeat it every review.
     if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }
-    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
+    const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown; by?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' && d.by === 'review' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });
     const parts = [...(saved.length ? [`saved ${saved.join(', ')}`] : []), ...(stored ? [`stored ${stored} memory finding${stored === 1 ? '' : 's'}`] : [])];
     const nothing = !answer || /^nothing to save\.?$/i.test(answer);
     if (!parts.length && (nothing || canSave)) return;   // W50: "nothing to save" is no note

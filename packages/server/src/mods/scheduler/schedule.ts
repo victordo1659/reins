@@ -70,20 +70,39 @@ export const wallText = (t: number): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const matches = (f: Fields, d: Date): boolean => {
-  if (!f.min.has(d.getMinutes()) || !f.hour.has(d.getHours()) || !f.mon.has(d.getMonth() + 1)) return false;
-  const dom = f.dom.has(d.getDate()), dow = f.dow.has(d.getDay());
+/** `wall`: the local clock's figures as if they were UTC, so an hour the clock jumps over can be asked about too. */
+const matches = (f: Fields, wall: number): boolean => {
+  const d = new Date(wall);
+  if (!f.min.has(d.getUTCMinutes()) || !f.hour.has(d.getUTCHours()) || !f.mon.has(d.getUTCMonth() + 1)) return false;
+  const dom = f.dom.has(d.getUTCDate()), dow = f.dow.has(d.getUTCDay());
   return !f.domStar && !f.dowStar ? dom || dow : dom && dow; // both set: either one
 };
+/** Minutes the local clock is behind UTC. */
+const behind = (t: number): number => new Date(t).getTimezoneOffset();
 
-// The first time after t. For cron a match whose wall-clock text is lastFireText is skipped
-// (the fall-back hour shows twice). ponytail: minute steps, about 525,600 at worst; step by field if a profile shows it.
+// The first time after t. A cron line with set hours, on the days the clocks change: a time the clock jumps over fires at the first minute after the jump,
+// and a time it shows twice fires the first time only (lastFireText: the slot just fired). A line for every hour just goes on, once each real hour.
+// ponytail: minute steps, about 525,600 at worst; step by field if a profile shows it.
 export function nextAfter(s: Good, t: number, lastFireText?: string): number | undefined {
   if ('once' in s) return s.once > t ? s.once : undefined;
   if ('every' in s) return t + s.every;
   const end = t + 366 * 24 * 60 * MIN;
+  const everyHour = s.cron.hour.size === 24;
+  let was = behind(Math.floor(t / MIN) * MIN);
   for (let c = (Math.floor(t / MIN) + 1) * MIN; c <= end; c += MIN) {
-    if (matches(s.cron, new Date(c)) && wallText(c) !== lastFireText) return c;
+    const off = behind(c);
+    const wall = c - off * MIN;
+    const jumped = was - off;
+    was = off;
+    if (everyHour) {
+      if (matches(s.cron, wall)) return c;
+      continue;
+    }
+    for (let k = 1; k <= jumped; k++) if (matches(s.cron, wall - k * MIN)) return c;
+    if (!matches(s.cron, wall) || wallText(c) === lastFireText) continue;
+    const back = off - behind(c - 60 * MIN);
+    if (back > 0 && behind(c - back * MIN) === off - back) continue; // the clock showed this minute already
+    return c;
   }
   return undefined;
 }

@@ -2705,7 +2705,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // ponytail: a fixed 14 days; the conversation files themselves are never deleted
     for (const n of fs.existsSync(conv) ? fs.readdirSync(conv) : []) {
       const d = path.join(conv, n);
-      try { if (n.endsWith('.out') && Date.now() - fs.statSync(d).mtimeMs > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* a folder in use stays */ }
+      try {
+        if (!n.endsWith('.out')) continue;
+        // The newest file counts, not the folder's own time: a log that still grows does not change that one.
+        const newest = Math.max(fs.statSync(d).mtimeMs, ...fs.readdirSync(d).map((f) => fs.statSync(path.join(d, f)).mtimeMs));
+        if (Date.now() - newest > 14 * 24 * 60 * 60 * 1000) fs.rmSync(d, { recursive: true, force: true });
+      } catch { /* a folder in use stays */ }
     }
     // W32: the files a scheduled job's delivery wrote, <home>/cron/output/<job>/*, go after 14 days too.
     pruneOutput(o.dir, Date.now());

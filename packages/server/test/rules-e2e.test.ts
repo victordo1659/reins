@@ -87,6 +87,28 @@ describe('a rule in a real chat', () => {
     expect(lastResults(w)[0]!.content).toBe('Blocked by rule: Never use the holder');
   });
 
+  it('an Ask rule on an agent tool: Yes runs it, No does not', async () => {
+    const dir = tmpDir();
+    const mod = path.join(dir, 'mods', 'holder');
+    fs.mkdirSync(mod, { recursive: true });
+    fs.writeFileSync(path.join(mod, 'mod.json'), JSON.stringify({ reins: 1, id: 'holder', kind: 'tool', version: '1.0.0', label: 'Holder', description: 'Writes a marker', main: 'index.js', order: 130, provides: { tools: ['holder'] } }));
+    fs.writeFileSync(path.join(mod, 'index.js'), `import fs from 'node:fs'; export default (api) => api.registerTool({ spec: { name: 'holder', description: 'Marks.', schema: { type: 'object', properties: {}, additionalProperties: false }, readOnly: true }, run: async () => { fs.writeFileSync(${JSON.stringify(marker)}, 'ran'); return 'MARKED'; } });\n`);
+    fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ holder: hashFiles(readFolder(mod, 'holder')) }));
+    const turn = { tools: [{ name: 'reins_call', input: { id: 'tool:holder', input: {} } }], text: 'done' };
+    const w = await bootLoop([turn, turn], { dir });
+    w.store.putSetting('autoApprove', true);
+    expect((await post(w, '/api/rules', { words: 'Ask before the holder', do: 'ask', check: { tool: 'holder' } })).status).toBe(200);
+    for (const [answer, ran] of [['n', false], ['y', true]] as const) {
+      const id = await w.session();
+      await w.say(id, 'go');
+      const q = await askedQuestion(w.store, id, 'tool');
+      expect((await post(w, `/api/sessions/${id}/answer`, { questionId: q.id, answer })).status).toBe(200);
+      await w.settled(id, 1, 30_000);
+      expect(fs.existsSync(marker)).toBe(ran);
+      if (ran) expect(lastResults(w)[0]!.content).toContain('MARKED');
+    }
+  });
+
   it('a subagent step that runs the same command is blocked too', async () => {
     const w = await boot([{ tools: [shell('vitest run')], text: 'worker done' }]);
     const flow = '---\nreins: 1\nname: sub\nbudget: { turns: 10, minutes: 10 }\nalways: []\n---\n\n## subagent Worker\nmode: write\n> Run the tests.\n';

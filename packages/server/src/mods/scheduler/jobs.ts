@@ -154,5 +154,10 @@ export function decide(job: Job, now: number): Decision {
   return out;
 }
 
-// The last 20 runs stay.
-export const addRun = (job: Job, row: Run): Job => ({ ...job, runs: [...job.runs, row].slice(-20) });
+export const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
+export const day = (t: number) => new Date(t).toDateString();
+// The last 20 runs stay, and with them every run still going (or a second one would start beside it) and what was paid today (cron.dayUsd adds it up).
+export const addRun = (job: Job, row: Run): Job => {
+  const all = [...job.runs, row];
+  return { ...job, runs: all.filter((r, i) => i >= all.length - 20 || (!!r.costUsd && day(r.at) === day(row.at)) || live(r)) };
+};

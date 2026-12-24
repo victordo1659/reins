@@ -562,7 +562,17 @@ export function createMemory(o: {
       const ms = writes ? WRITE_MS : ROUTE_MS;
       // The input is masked too: a key the agent saves would stay in the project's store in plain text.
       const sent = redJson(input);
-      try { return red(await within((s) => run({ cwd }, name, sent, s), ms, signal)); } catch (e) {
+      try {
+        const answer = await within((s) => run({ cwd }, name, sent, s), ms, signal);
+        // A note the agent looked up is in use, or the tidy pass would hide it as not used. Only notes already on the list: the others have no age to refresh.
+        if (!writes) {
+          try {
+            const key = await storeOf(cwd);
+            put(key, store.listUsage(key).filter((u) => answer.includes(u.id)), 'used');
+          } catch { /* the answer is there; the use is not recorded */ }
+        }
+        return red(answer);
+      } catch (e) {
         if ((e as { down?: boolean }).down) throw Object.assign(new Error(why(e, ms)), { down: true });   // the session says it in the chat
         return why(e, ms) + (writes && e instanceof Late ? ' The change may still have been saved: look for it before you send it again.' : '');
       }

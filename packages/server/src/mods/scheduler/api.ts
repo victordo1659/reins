@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { isNetworkForm } from '../../loop/paths.js';
 import { projectFolderWords, rootFolderWords } from '../../session.js';
 import type { SchedulerHost } from '../../scheduler-host.js';
-import { checkJob, problemOf, type Job } from './jobs.js';
+import { checkJob, live, problemOf, type Job } from './jobs.js';
 import { scanPrompt } from './scan.js';
 import { nextAfter, parseSchedule } from './schedule.js';
 
@@ -56,6 +56,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (by === 'agent' && old?.autoApprove === true) return bad('Not saved: that job approves everything. Only a person can change it.');
     // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
     const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
+    if (base.repeat === 0) base.repeat = 1;   // used up: an edit gives it one more run, not a refusal and not a run for ever
     if (req.body.prompt !== undefined) delete base.playbook;
     if (req.body.playbook !== undefined) delete base.prompt;
     const merged: Record<string, unknown> = { ...base, ...req.body, by };
@@ -98,7 +99,15 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (!old) return bad('There is no such job.', 404);
     if (!act) {
       if (req.method === 'PUT') return save(req, old);
-      if (req.method === 'DELETE') { book.write(jobs.filter((j) => j.id !== id)); return { status: 200, body: { ok: true } }; }
+      if (req.method === 'DELETE') {
+        book.write(jobs.filter((j) => j.id !== id));
+        // Nothing watches a run without its job (time limit, result, its own approve-all rule), so it ends here. A run that deletes its own job goes on, without that rule.
+        for (const r of old.runs) if (live(r) && r.sessionId) {
+          if (r.sessionId !== req.from) host.stop(r.sessionId);
+          host.release?.(r.sessionId);
+        }
+        return { status: 200, body: { ok: true } };
+      }
       return bad('Not found.', 404);
     }
     if (req.method !== 'POST') return bad('Not found.', 404);

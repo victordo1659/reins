@@ -218,7 +218,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
     ...(j.ended ? [] : [{ label: j.paused ? 'Resume' : 'Pause', go: () => doAct(j.id, j.paused ? 'resume' : 'pause') }]),
     { label: 'Edit', go: () => edit(j) },
     '-',
-    { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
+    { label: 'Delete…', danger: true, confirm: { words: `Delete the job "${j.name}"? A run that is going stops. Its past chats stay.`, yes: 'Delete', go: () => void run(remove(j.id)) } },
   ];
 
   const job = list?.jobs.find((j) => j.id === detail);
@@ -255,7 +255,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
       </> : job ? (
         <ScheduleJob j={job} deliveries={deliveries} onOpen={onOpen} onBack={() => go(null)} onAct={(w) => doAct(job.id, w)} onEdit={() => edit(job)}
           notes={<>{notes}{startedLine(job.id)}</>}
-          onRemove={() => { if (confirm(`Remove ${job.name}? Its past chats stay.`)) void run(remove(job.id)).then(() => go(null)); }}
+          onRemove={() => { if (confirm(`Remove ${job.name}? A run that is going stops. Its past chats stay.`)) void run(remove(job.id)).then(() => go(null)); }}
           onMissed={(c) => void setCatchUp(job.id, c).then((words) => { if (words) { setSaved(false); setNote(words); } else { setNote(''); setSaved(true); void reload(); } })} />
       ) : <>
         <PageHeader title="Schedule" line={modeLine(list?.tray ?? true, isDesktop(navigator.userAgent))} actions={<button type="button" className="primary" onClick={add}>New job</button>} />

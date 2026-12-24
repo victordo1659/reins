@@ -103,6 +103,25 @@ describe('W30 3: unload what the agent stopped using, at a clear', () => {
     expect(control.unloaded).toEqual([]);
   });
 
+  it('a skill whose text went into the summary is reported as unloaded; one loaded in the kept part is not', async () => {
+    const r = await rig('anthropic-messages');
+    rigs.push(r);
+    const unloaded: string[][] = [];
+    const s = await r.open({
+      policy: () => ({ mode: 'write', guards: [], allowShell: true }),
+      agentTools: AGENT_TOOL_SPECS.filter((t) => t.name === 'reins_load'),
+      onAgentTool: async () => SCHEMA,
+      itemOf: (tool, args) => (tool === 'reins_load' ? { id: (args as { id: string }).id, load: true, unloadable: false } : undefined),
+      onUnload: (ids) => unloaded.push(ids),
+    });
+    r.push(LOAD(0, 'skill'), { text: 'one' }, LOAD(1, 'skill'), { text: 'two' }, { text: 'the summary' });
+    await s.turn('a'.repeat(2000));
+    await s.turn('b'.repeat(2000));
+    expect(unloaded).toEqual([]);
+    await s.compact!();
+    expect(unloaded).toEqual([['skill:t0']]);
+  });
+
   it('a stale skill load inside the protected results is still whole after a clear that unloaded a stale tool load', async () => {
     const replies = [
       ...Array.from({ length: 13 }, (_, n) => READ(n)),

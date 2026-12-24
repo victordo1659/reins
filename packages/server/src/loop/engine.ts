@@ -757,6 +757,14 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       for (const m of next.slice(1)) convo.appendMsg(m, p.protocol, m.role === 'assistant' ? { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } : undefined);
     });
     history = next;
+    if (opts.onUnload) {
+      // A load whose text went into the summary is no longer loaded, unless the kept part holds it too.
+      const items = itemsOfHistory(paired);
+      const loadsIn = (msgs: Msg[]) => new Set(msgs.flatMap((m) => m.blocks.flatMap((b) => { const x = b.type === 'tool_result' ? items?.get(b.id) : undefined; return x?.load ? [x.id] : []; })));
+      const kept = loadsIn(paired.slice(cut));
+      const gone = [...loadsIn(paired.slice(0, cut))].filter((x) => !kept.has(x));
+      if (gone.length) opts.onUnload(gone);
+    }
     cached = { model: '', tokens: 0 };
     emit({ type: 'compacted', trigger, before, after });
     return { before, after };

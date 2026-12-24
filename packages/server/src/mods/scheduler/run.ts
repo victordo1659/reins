@@ -3,11 +3,9 @@ import path from 'node:path';
 import type { SchedulerHost } from '../../scheduler-host.js';
 import type { JobBook } from './api.js';
 import { deliver } from './deliver.js';
-import { addRun, decide, setTickProblem, type Job, type Run } from './jobs.js';
+import { addRun, day, decide, live, setTickProblem, type Job, type Run } from './jobs.js';
 
 const CLOSED = 'Reins closed during the run';
-const live = (r: Run | undefined): r is Run => r?.status === 'running' || r?.status === 'needs-you';
-const day = (t: number) => new Date(t).toDateString();
 
 /** The daily sweep's part: files under <home>/cron/output/<job>/ older than `days` go. */
 export function pruneOutput(dir: string, now: number, days = 14): void {
@@ -142,7 +140,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
         if (!live(run)) continue;
         const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
         // A run park cut is an item to resume, not a failure (W48).
-        if (!st || st.status === 'idle') end(job, run, st?.cut ? { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd } : { status: 'failed', why: CLOSED });
+        if (!st || st.status === 'idle') end(job, run, st?.cut ? { status: 'stopped', why: 'Reins stopped before it ended.', costUsd: st.costUsd } : { status: 'failed', why: CLOSED, costUsd: st?.costUsd });
       }
     }),
     /** Fires one job now, outside its schedule (its next time stays). The chat id, or the words why not. */

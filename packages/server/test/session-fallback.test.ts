@@ -25,12 +25,13 @@ function world() {
   const fallback = createFallback({ now: clock.now });
   const calls: string[] = [];   // `provider|text`
   const steps: Record<string, Step[]> = { 'claude-sub': [], 'chatgpt-sub': [] };
+  const compacts: Step[] = [];
   const makeEngine: MakeEngine = (o) => ({
     id: o.provider,
     probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
     open: async () => {
       const s: EngineSession = {
-        sessionId: `e-${o.provider}`, compact: async () => ({ text: '', events: [] }), interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
+        sessionId: `e-${o.provider}`, compact: async () => { const r = compacts.shift()?.(); if (r instanceof Error) throw r; return r ?? { text: '', events: [] }; }, interrupt: async () => {}, events: { async *[Symbol.asyncIterator]() {} }, close: async () => {},
         turn: async (t) => {
           calls.push(`${o.provider}|${String(t)}`);
           const r = (steps[o.provider]!.shift() ?? (() => ({ text: 'ok', events: [] })))();
@@ -51,7 +52,7 @@ function world() {
       row: () => store.getSession(sid)!,
     };
   };
-  return { chat, calls, steps, clock };
+  return { chat, calls, steps, compacts, clock, store };
 }
 
 describe('fallback in the session', () => {
@@ -80,6 +81,19 @@ describe('fallback in the session', () => {
     w.clock.t += 600_000;
     await c.send('again');
     expect(c.rows('turn_ended').filter((r) => r.text === '' && r.cost === undefined)).toHaveLength(0);
+  });
+
+  it('a limit met while compressing before the reply: the message still goes to the fallback, and its cost is kept', async () => {
+    const w = world();
+    const c = w.chat('s1');
+    await c.send('one');
+    w.store.appendLog('s1', { type: 'engine', data: { type: 'usage', used: 95_000, window: 100_000, model: 'opus' } });
+    w.compacts.push(() => Object.assign(limit(), { paid: { cost: 0.03 } }));
+    await c.send('two');
+    expect(w.compacts).toHaveLength(0);
+    expect(w.calls).toEqual(['claude-sub|one', 'chatgpt-sub|two']);
+    expect(c.rows('turn_failed')).toHaveLength(0);
+    expect(c.rows('turn_ended').filter((r) => r.cost === 0.03)).toHaveLength(1);
   });
 
   it('the primary fails again after going back: the cooldown is longer and the chat falls again', async () => {

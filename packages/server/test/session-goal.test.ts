@@ -134,6 +134,16 @@ describe('the goal loop with the real judge', () => {
     expect(w.calls).toHaveLength(2);
   });
 
+  it('rounds used up: one note says so, and a message of the user starts them anew', async () => {
+    const w = setup([J('continue', 'x'), J('done')]);
+    w.store.putSetting('goal.rounds', 1);
+    w.s.setGoal('ship it', false);
+    await w.send();
+    expect(w.notes().filter((n) => n.startsWith('Goal paused: it used its 1 round.'))).toHaveLength(1);
+    await w.send();
+    expect(w.rows('goal_check').map((r) => r.verdict)).toEqual(['continue', 'done']);
+  });
+
   it('a judge answer that is not JSON counts as continue twice, and pauses the third time (spec D5)', async () => {
     const w = setup(['hmm', 'hmm', 'hmm']);
     w.s.setGoal('ship it', false);

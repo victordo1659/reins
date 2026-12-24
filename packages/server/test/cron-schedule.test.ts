@@ -104,4 +104,23 @@ describe('daylight saving', () => {
       console.log(n);`);
     expect(out.trim()).toBe('1');
   });
+
+  /** Every fire from noon to noon, as UTC times, each one told the slot before it. */
+  const fires = (cron: string, from: string, to: string): string[] => JSON.parse(run('America/New_York', `
+      const sc = s.parseSchedule(${JSON.stringify(cron)}, 0), out = [];
+      let t = new Date(${JSON.stringify(from)}).getTime(), last;
+      const end = new Date(${JSON.stringify(to)}).getTime();
+      for (;;) { const f = s.nextAfter(sc, t, last); if (f === undefined || f > end) break; out.push(new Date(f).toISOString().slice(0, 16)); last = s.wallText(f); t = f; }
+      console.log(JSON.stringify(out));`)) as string[];
+  it.skipIf(!zoneMoves)('a time inside the hour that is jumped over fires right after the jump', () => {
+    expect(fires('30 2 * * 0', '2026-03-07T12:00', '2026-03-15T12:00')).toEqual(['2026-03-08T07:00', '2026-03-15T06:30']);
+    expect(fires('0 9 * * *', '2026-03-07T12:00', '2026-03-09T12:00')).toEqual(['2026-03-08T13:00', '2026-03-09T13:00']);
+  });
+  it.skipIf(!zoneMoves)('two times inside the hour shown twice fire once each', () => {
+    expect(fires('0,30 1 * * *', '2026-10-31T12:00', '2026-11-01T12:00')).toEqual(['2026-11-01T05:00', '2026-11-01T05:30']);
+  });
+  it.skipIf(!zoneMoves)('an hourly line goes on once each real hour', () => {
+    expect(fires('0 * * * *', '2026-11-01T00:30', '2026-11-01T03:30')).toEqual(['2026-11-01T05:00', '2026-11-01T06:00', '2026-11-01T07:00', '2026-11-01T08:00']);
+    expect(fires('0 * * * *', '2026-03-08T00:30', '2026-03-08T04:30')).toEqual(['2026-03-08T06:00', '2026-03-08T07:00', '2026-03-08T08:00']);
+  });
 });

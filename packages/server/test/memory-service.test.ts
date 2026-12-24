@@ -72,6 +72,16 @@ describe('turns', () => {
     expect(v.words).toBe('No memory mod is installed.');
   });
 
+  it('a note the agent looked up counts as used, so the tidy pass does not hide it; one it did not see stays as it was', async () => {
+    const { mem, fake } = make();
+    store.touchUsage('fake-store', [{ id: 'n_1', title: 'One' }, { id: 'n_2', title: 'Two' }], 1000, 'seen');
+    fake.toolAnswer = '[{"id":"n_1","title":"One"}]';
+    expect(await mem.callTool(cwd, 'fake_read', {}, new AbortController().signal)).toContain('n_1');
+    const used = (id: string) => store.listUsage('fake-store').find((u) => u.id === id)?.lastUsed;
+    expect(used('n_1')).toBeGreaterThan(1000);
+    expect(used('n_2')).toBeUndefined();
+  });
+
   it('3: a factory with a gap is words, never a throw', () => {
     const r = openBackend({ id: 'x', factory: () => ({ id: 'x' }) as any }, host());
     expect(r).toEqual({ words: 'The memory mod x is broken: label is missing.' });

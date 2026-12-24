@@ -123,6 +123,8 @@ describe('the context-too-long 400 (spec 4.9)', () => {
     'Input is too long for requested model.',
     'Request has too many tokens',
     'Your input exceeds the context window of this model',
+    'request (9000 tokens) exceeds the available context size (8192 tokens)',
+    'input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000',
   ])('is class context: %s', (body) => {
     expect(as400(body)).toBe('context');
     expect(isContextTooLong(body)).toBe(true);
