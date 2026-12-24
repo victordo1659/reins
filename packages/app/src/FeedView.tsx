@@ -7,7 +7,7 @@ import { Tiles } from './toolLook.js';
 import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { useGone } from './link.js';
-import { holdsRow, packPieces, packRows, packWords, turnParts, workedWords, type Item, type Packed } from './feedGroups.js';
+import { cutParts, holdsRow, packPieces, packRows, packWords, turnParts, workedWords, type Item, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
 import { renderRow, type Actions, type Ctx } from './rows.js';
@@ -246,8 +246,8 @@ export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending 
     const key = `cut:${fold.from}`;
     return <FoldLine key={key} fold={fold} open={open[key] === true} onToggle={() => stable.onToggle(key, open[key] !== true)}>{() => <PastRows sess={sess} rows={fold.rows} draw={past} />}</FoldLine>;
   };
-  const items = useMemo(() => packPieces(f.pieces, { calls: sess.calls, heads: thinking.heads, asked: f.asked, now: thinking.now }), [f, sess.calls, thinking]);
-  const parts = useMemo(() => Array.from({ length: Math.ceil(items.length / PART) }, (_, i) => items.slice(i * PART, (i + 1) * PART)), [items]);
+  const parts = useMemo(() => cutParts(f.pieces, PART).map((part) => packPieces(part, { calls: sess.calls, heads: thinking.heads, asked: f.asked, now: thinking.now })), [f, sess.calls, thinking]);
+  const whole = parts.reduce((n, part) => n + part.length, 0) <= WHOLE;
   const waits = useMemo(() => sess.rows.filter((r) => r.type === 'question' && sess.open.includes(String((r.data as { id?: unknown }).id))).map((r) => r.seq), [sess.rows, sess.open]);
   const must = (p: Item): boolean => waits.some((seq) => holdsRow(p, seq))
     || (show?.seq !== undefined && (holdsRow(p, show.seq) || (p.type === 'note' && folds.some((x) => x.to === p.row.seq && x.from <= show.seq! && show.seq! <= x.to))))
@@ -260,7 +260,7 @@ export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending 
       {f.pieces.length === 0 && sentAt === undefined && pending.length === 0 && <div className="sx-empty"><Face id={sess.id} /><h2>What are we doing today?</h2><p className="hint sx-hint">{calm ?? 'Say something to start.'}</p></div>}
       <div className="sx-rein">
         {parts.map((part, i) => (
-          <Part key={i} near={items.length <= WHOLE || i >= parts.length - 2} keep={items.length <= WHOLE || part.some(must)} count={part.length} logRef={logRef}>{() => part.map((p) => [foldBefore(p), draw(p, c)])}</Part>
+          <Part key={i} near={whole || i >= parts.length - 2} keep={whole || part.some(must)} count={part.length} logRef={logRef}>{() => part.map((p) => [foldBefore(p), draw(p, c)])}</Part>
         ))}
         {(pending.length > 0 || f.pending || sentAt !== undefined) && <ol className="sx-part">
         {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}

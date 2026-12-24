@@ -194,7 +194,9 @@ button.chip, a.chip { height: auto; }
 .sx-feed pre { max-height: 240px; overflow: auto; }
 .sx-feed .md pre { max-height: none; }   /* the answer's own code stands whole */
 /* a box that scrolls shows a soft edge where there is more: nothing you are asked to allow ends out of sight without a sign */
-.sx-feed :is(.qdetail, .qcard > .diff) { --edge: color-mix(in srgb, var(--t1) 26%, transparent); max-height: calc(46vh / var(--zoom)); background: linear-gradient(var(--sunk) 30%, transparent) top/100% 32px no-repeat local, linear-gradient(transparent, var(--sunk) 70%) bottom/100% 32px no-repeat local, linear-gradient(var(--edge), transparent) top/100% 12px no-repeat scroll, linear-gradient(transparent, var(--edge)) bottom/100% 12px no-repeat scroll, var(--sunk); }
+.sx-feed :is(.qdetail, .qcard > .diff) { max-height: calc(46vh / var(--zoom)); }
+.qcard .dl { white-space: pre-wrap; overflow-wrap: anywhere; }   /* nothing to allow stands off to the right */
+:is(.sx-feed, .sx-livelog) :is(.qdetail, .qcard > .diff) { --edge: color-mix(in srgb, var(--t1) 26%, transparent); background: linear-gradient(var(--sunk) 30%, transparent) top/100% 32px no-repeat local, linear-gradient(transparent, var(--sunk) 70%) bottom/100% 32px no-repeat local, linear-gradient(var(--edge), transparent) top/100% 12px no-repeat scroll, linear-gradient(transparent, var(--edge)) bottom/100% 12px no-repeat scroll, var(--sunk); }
 .sx-feed details > summary { cursor: pointer; overflow-wrap: anywhere; }
 .sx-feed details.output > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sx-took { flex: none; margin-left: auto; padding-left: var(--s2); font: 400 var(--fs-meta)/var(--lh-meta) var(--font); color: var(--t3); white-space: nowrap; }

@@ -6,7 +6,7 @@ import type { LogRow } from '@reins/server/store.js';
 import { initial, mergeOutput, reduceAll } from '../src/state.js';
 import { runView } from '../src/runState.js';
 import { feed, isOpen, type Piece } from '../src/feed.js';
-import { holdsRow, packPieces, packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
+import { cutParts, holdsRow, packPieces, packRows, packWords, shortWords, turnParts, workedWords, type Packed } from '../src/feedGroups.js';
 import { renderRow } from '../src/rows.js';
 
 let seq = 0;
@@ -24,6 +24,18 @@ const build = (rows: LogRow[]) => {
   return { s, f, k };
 };
 const name = (r: LogRow) => { const d = r.data as { type?: string; id?: string; text?: string }; return r.type === 'engine' ? `${d.type}${d.id ? `:${d.id}` : d.text ? `:${d.text}` : ''}` : r.type; };
+
+describe('cutParts (W64)', () => {
+  it('a new piece never moves an older one; loose rows stay together, up to ten parts', () => {
+    const of = (types: string) => [...types].map((t) => ({ type: t === 'b' ? 'bead' : 'note' })) as never;
+    const cut = (types: string) => cutParts(of(types), 3).map((p) => p.length);
+    expect(cut('nnnnnnn')).toEqual([3, 3, 1]);
+    expect(cut('nnbbbbbnn')).toEqual([7, 2]);
+    expect(cut('b'.repeat(65))).toEqual([30, 30, 5]);
+    const all = 'nbbbbnnbnnnnbbbn';
+    for (let i = 1; i < all.length; i++) expect(cut(all).slice(0, cut(all.slice(0, i)).length - 1)).toEqual(cut(all.slice(0, i)).slice(0, -1));
+  });
+});
 
 describe('packPieces: loose rows pack too (W64)', () => {
   it("a helper's steps after the reply become one line between its words; messages and turns stay as they are", () => {

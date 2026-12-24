@@ -992,7 +992,7 @@
       ],
       "packages/app/src/FeedView.tsx": [
         "const items = packRows(rows, { calls: ctx.sess.calls, heads: ctx.thinking?.heads, asked: ctx.asked, now: ctx.thinking?.now, all: !folded });",
-        "const items = useMemo(() => packPieces(f.pieces, { calls: sess.calls, heads: thinking.heads, asked: f.asked, now: thinking.now }), [f, sess.calls, thinking]);"
+        "const parts = useMemo(() => cutParts(f.pieces, PART).map((part) => packPieces(part, { calls: sess.calls, heads: thinking.heads, asked: f.asked, now: thinking.now })), [f, sess.calls, thinking]);"
       ],
       "packages/app/src/panelEdit.ts": [
         "key: BudgetKey, raw: string, now: { turns: number; minutes: number }, drafts: { turns: string; minutes: string },"

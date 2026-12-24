@@ -18,7 +18,8 @@ describe('hitCmds', () => {
       ['h:b:3', 'In chats', 'otters are fine', 'Chat B · AI'],
     ]);
     // a chat nobody named goes by its first words; markdown signs are left out (W64)
-    expect(hitCmds([hit({ title: '', snippet: '...**Style:** `format` | adds commas |' })], openAt, () => 'fix the tips')[0]).toMatchObject({ label: '...Style: format adds commas ', hint: 'fix the tips · you' });
+    expect(hitCmds([hit({ title: '', snippet: '...**Style:** `format` | adds commas |' })], openAt, () => 'fix the tips')[0]).toMatchObject({ label: '...Style: format | adds commas |', hint: 'fix the tips · you' });
+    expect(hitCmds([hit({ snippet: 'a | b || c src/**/*.ts | x | |---|:--| y' })], openAt)[0]!.label).toBe('a | b || c src/**/*.ts | x | y');
     cmds[1]!.run();
     expect(openAt).toHaveBeenCalledWith('b', 3);
   });

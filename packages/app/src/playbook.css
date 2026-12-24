@@ -209,7 +209,7 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
 .sx-livelog.ask { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--need) 35%, transparent); font: var(--fs-sm) var(--font); color: var(--t1); }
 .sx-livelog .qcard { padding: 0; border: 0; background: none; box-shadow: none; }
 .sx-livelog .qprompt { font-size: var(--fs-sm); }
-.sx-livelog .qdetail { max-height: 96px; overflow: auto; }
+.sx-livelog .qdetail { max-height: 200px; overflow: auto; }
 .sx-livelog .qcard .btns { margin-top: 8px; }
 @media (prefers-reduced-motion: no-preference) {
   .sx-cue-active, .sx-cue-waiting { animation: sx-glow 2.4s var(--ease) infinite; }

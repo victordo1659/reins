@@ -51,7 +51,8 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   const ref = useRef<HTMLElement>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (answered === undefined && closed === undefined) ref.current?.scrollIntoView({ block: 'nearest' }); }, []);
+  const loaded = sess.replaySeq !== undefined;   // while a chat loads, an old question stands open until the piece with its answer comes: it must not pull the page to it
+  useEffect(() => { if (loaded && answered === undefined && closed === undefined) ref.current?.scrollIntoView({ block: 'nearest' }); }, [loaded]);
 
   const who = q.title ? `${q.title} · ` : '';
   if (answered !== undefined) return <div className="row q-done">{who}{q.kind === 'tool' && /^[yn]( |$)/.test(answered) ? answerWords(answered) : <>{q.kind} · answered: <code>{answered}</code></>}{q.review && <details><summary>Rules &amp; checks</summary><Review text={q.review} /></details>}</div>;

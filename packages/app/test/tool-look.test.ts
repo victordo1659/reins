@@ -11,7 +11,7 @@ const ask = (over: object) => renderToStaticMarkup(createElement(QuestionCard, {
 
 describe('what a tool is asked to do reads as it was written', () => {
   it('a command keeps its lines, and a hidden character shows', () => {
-    expect(inputText({ command: 'a\n  b\u202E', description: 'x' })).toBe('a\n  b<U+202E>');
+    expect(inputText({ command: 'a\n  b\u202E', description: 'x' })).toBe('a\n  b<U+202E>\n\n{\n  "description": "x"\n}');   // on some tools it is an input that runs: never left out
     expect(inputText({ command: 'a', timeout: 5 })).toBe('a\n\n{\n  "timeout": 5\n}');
     expect(inputText({ name: 'ship', text: '# Ship\n- run' })).toBe('{\n  "name": "ship"\n}\n\ntext:\n# Ship\n- run');
     expect(inputText({})).toBe('{}');
@@ -37,6 +37,10 @@ describe('editLines', () => {
     expect(editLines({ old_string: 'a', new_string: 'a\na' })).toMatchObject({ add: 1, del: 0 });
     expect(editLines({ old_string: 'a', new_string: '' })).toMatchObject({ add: 0, del: 1 });
     expect(editLines({ command: 'ls' })).toBeUndefined();
+    const said = (i: object) => editLines(i)!.lines.filter((l) => l.cls === 'hunk').map((l) => l.text);
+    expect(said({ old_string: 'a', new_string: 'b' })).toEqual([]);
+    expect(said({ old_string: 'a', new_string: 'b', replace_all: true })).toEqual(['Every match in the file is replaced:']);
+    expect(said({ old_string: 'a\n', new_string: 'a' })).toEqual(['The line break at the end is removed.']);
   });
 });
 

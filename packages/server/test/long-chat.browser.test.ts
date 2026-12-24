@@ -93,6 +93,37 @@ describe.skipIf(skip)('a long chat (W64)', () => {
     await page.context().close();
   }, T);
 
+  it('a question answered long ago does not pull the page to it while the chat still loads', async () => {
+    const chat = (await request(w!.srv, 'POST', '/api/sessions', { body: { cwd: w!.cwd } })).json.id as string;
+    for (let n = 0; n < TURNS; n++) {
+      if (n === 150) w!.store.appendLog(chat, { type: 'question', data: { id: 'q-old', kind: 'gate', prompt: 'Is this old?' } });
+      if (n === 200) w!.store.appendLog(chat, { type: 'answer', data: { questionId: 'q-old', answer: 'y' } });
+      w!.store.appendLog(chat, { type: 'message', data: { role: 'user', text: `Old question ${n} here` } });
+      w!.store.appendLog(chat, { type: 'turn_ended', data: { cost: 0.01 } });
+    }
+    const page = await (await browser!.newContext({ viewport: { width: 1100, height: 760 } })).newPage();
+    await skipWelcome(page);
+    page.setDefaultTimeout(W);
+    // the piece with the answer, and all after it, comes 700 ms later: what a history of many MB does by itself
+    await page.addInitScript(`{
+      const Real = EventSource; let late = false;
+      const hold = (f) => (e) => (late ? setTimeout(() => f(e), 700) : f(e));
+      window.EventSource = class extends Real {
+        set onmessage(f) { super.onmessage = (e) => { late ||= e.data.includes('"type":"answer"') && e.data.includes('q-old'); hold(f)(e); }; }
+        addEventListener(k, f) { super.addEventListener(k, hold(f)); }
+      };
+    }`);
+    await page.goto(w!.srv.url);
+    await page.getByRole('navigation', { name: 'Views' }).waitFor();
+    await page.evaluate(`location.hash = 's=${chat}&v=sessions'`);
+    await page.reload();
+    await log(page).getByText('Old question 199 here').waitFor();
+    await page.waitForTimeout(1500);
+    await expect.poll(() => gap(page), { timeout: 5000 }).toBeLessThanOrEqual(2);
+    expect(await log(page).getByText(`Old question ${TURNS - 1} here`).count()).toBe(1);
+    await page.context().close();
+  }, T);
+
   it('an open question far up stays in the page', async () => {
     const page = await open(asked);
     expect(await log(page).getByText('Is this fine?').count()).toBe(1);

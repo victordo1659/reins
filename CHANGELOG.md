@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W64): a very long chat sometimes opened in the middle: an old question looked open until its answer had loaded and pulled the page to it.
+- A question about an edit says when every match in the file is replaced, and when only the line break at the end changes (W64).
 - Fixed (W64): New chat opened on an empty Playbook page when another chat of the project was left on its Playbook. A chat opens on its chat now.
 - A question that saves a text (a playbook, a skill) shows the text as it was written, line by line (W64).
 - Search (Ctrl+K) names the chat of each line it finds, marks the word, and leaves markdown signs out. A file opened in Files is in colour (W64).

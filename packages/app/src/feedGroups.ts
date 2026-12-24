@@ -112,6 +112,16 @@ export function packPieces(pieces: Piece[], o: Omit<Parameters<typeof packRows>[
   flush();
   return out;
 }
+/** The feed in parts of about `size` pieces. A cut depends only on what stands before it, so a new row never moves an older one to another part;
+ *  a run of loose rows stays whole (it packs into one row), up to ten parts' worth. */
+export function cutParts(pieces: Piece[], size: number): Piece[][] {
+  const out: Piece[][] = [];
+  pieces.forEach((p, i) => {
+    const last = out.at(-1), loose = p.type === 'bead' && pieces[i - 1]?.type === 'bead';
+    if (!last || last.length >= (loose ? size * 10 : size)) out.push([p]); else last.push(p);
+  });
+  return out;
+}
 /** Does this piece hold row `seq`? */
 export const holdsRow = (p: Item, seq: number): boolean => {
   const has = (rows: LogRow[]) => rows.some((r) => r.seq === seq);
