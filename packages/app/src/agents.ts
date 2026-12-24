@@ -134,15 +134,17 @@ export function summary(st: State, now: number): { need: number; running: number
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const t = { need: 0, running: 0, doneToday: 0, spentToday: 0 };
   for (const s of Object.values(st.sessions)) {
+    let done = false;   // it finished a reply or a playbook today: a chat counts once
     t.need += s.open.length;
     if (s.status === 'running') t.running++;
     for (const r of s.rows) {
       if (r.ts < midnight) continue;
-      if (r.type === 'run_finished') t.doneToday++;
-      else if (r.type === 'turn_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
+      if (r.type === 'run_finished' || (r.type === 'turn_ended' && !r.runId && data(r).by === undefined && data(r).stopped !== true)) done = true;
+      if (r.type === 'turn_ended' && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
       else if ((r.type === 'bg_ended' || r.type === 'media_spent') && typeof data(r).cost === 'number') t.spentToday += data(r).cost;
       else if (r.type === 'auto_spent'&& typeof data(r).usd === 'number') t.spentToday += data(r).usd;
     }
+    if (done) t.doneToday++;
   }
   return t;
 }

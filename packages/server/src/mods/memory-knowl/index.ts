@@ -539,7 +539,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
       return { ...(s ? view(s) : bare('stopped')), store: r.key, ...(creates ? { creates } : {}) };
     },
     toolText(server, name) {
-      if (server !== 'knowl') return undefined;
+      if (server && server !== 'knowl') return undefined;   // '': any server, only the tool's name is known
       return wordsFile()[name] ?? described.get(name);
     },
     async stopUnused(openCwds) {

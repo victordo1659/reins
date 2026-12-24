@@ -29,7 +29,7 @@ import { agentRows, stateOf, summary, type AgentFilter } from './agents.js';
 import { SIDE_TOGGLE, Sidebar, useNarrow, type Side } from './Sidebar.js';
 import { InboxPage } from './InboxPage.js';
 import { ModsPage } from './ModsPage.js';
-import { Page, PageHeader, type PageTabs } from './parts.js';
+import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
 import { FilesSide } from './FilesSide.js';
 import { StatusBar } from './StatusBar.js';
 import { CommandBox } from './CommandBox.js';
@@ -749,8 +749,8 @@ export function App() {
   const agentTabs: PageTabs = { label: 'Agents and running', items: [{ id: 'agents', label: 'All agents' }, { id: 'running', label: 'Running now' }], value: side, onPick: (id) => goSide(id as Side) };
   const parallelStart = <Pop icon="plus" label="Run in parallel" title="Split one job into tasks and run them at the same time" text="Run in parallel" role="dialog">{(close) => <ParallelStart cwd={'cwd' in agentFilter ? agentFilter.cwd : cwd} inPop={close} onStarted={() => void refreshParallel()} onError={say} />}</Pop>;
   // only Playbooks and Files keep a list inside the frame
-  const list = settings || front ? null : side === 'files' ? <FilesSide sess={sess} onOpen={setFile} /> : side === 'playbooks' ? (
-    <aside className="inlist" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div>{!sess && <PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} />}</aside>
+  const list = settings || front ? null : side === 'files' ? <FilesSide sess={sess} onOpen={setFile} /> : side === 'playbooks' && sess ? (
+    <aside className="inlist" aria-label="Playbooks" ref={setSlot}><div className="sidehead"><b>Playbooks</b></div></aside>
   ) : null;
 
   return (
@@ -834,8 +834,10 @@ export function App() {
               </>
             );
           }} />,
+      ) : side === 'playbooks' ? (
+        <Page label="Playbooks"><PageHeader title="Playbooks" line="Jobs with steps and checks that the AI follows, saved in a project." /><PickFolder recent={recentList} lead="Pick a folder to see its playbooks." onPick={(c) => void pickFolder(c, false, () => { setSide('playbooks'); setTab('blocks'); })} onOpen={() => void newSession()} /></Page>
       ) : withCard(
-        <main className="chat empty"><p className="hint">Select a chat.</p></main>,
+        <main className="chat empty"><Empty words="Pick a chat on the left, or start a new one." /></main>,
       )}
       </div>
       <StatusBar onScreen={chatShown && !covered}parked={parked.parked} onPark={askPark} sess={side === 'agents' && !settings ? undefined : sess} {...(side === 'agents' && !settings ? { totals: summary(st, Date.now()) } : {})} problems={setProbSlot} providers={providers} reconnecting={reconnecting} {...(canNotify ? { bell: { on: notifyOn, toggle: () => void toggleNotify() } } : {})} {...(offer ? { offer: { on: () => { setOffer(false); void toggleNotify(); }, no: () => { localStorage.setItem(NOTIFY_KEY, '0'); setOffer(false); } } } : {})} />

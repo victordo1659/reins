@@ -73,10 +73,11 @@ describe('What Reins learned', () => {
     const t = draw();
     const out = words(t);
     expect(flat(t).some((e) => e.type === PageSection && e.props.title === 'What Reins learned')).toBe(true);
-    for (const w of ['Why: you said "no man, pnpm"', '(undo on the Memory page)']) expect(out).toContain(w);
+    expect(out).toContain('Why: you said "no man, pnpm"');
+    expect(out).not.toContain('(undo on the Memory page)');   // this is that page
     const first = words(flat(t).find((e) => e.type === 'li') as never);
     expect(first).toContain('Jan 02 09:30');
-    expect(first).toContain('a rule in About you: "Use pnpm."');
+    expect(first).toContain('A rule in About you: "Use pnpm."');
     expect(out).not.toContain('Memory changes made elsewhere are in the sections above.');
     expect(buttons(t, 'Undo')).toHaveLength(1);
     expect(get).toHaveBeenCalledWith('/api/learned?limit=50');

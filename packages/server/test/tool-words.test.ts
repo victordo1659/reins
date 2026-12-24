@@ -32,6 +32,15 @@ describe('toolWords sources', () => {
   });
 });
 
+describe('a tool called through the loader (W64)', () => {
+  it('reads as the tool itself', () => {
+    const src = sources({ loopWords: (t) => ({ reins_call: 'Use {id}.', browser: 'Browser {action} {url}' } as Record<string, string>)[t] });
+    expect(toolWords(src, 'p', 'reins_call', { id: 'tool:browser', input: { action: 'open', url: 'http://a.b' } }).text).toBe('Browser open http://a.b');
+    expect(toolWords(src, 'p', 'reins_call', { id: 'tool:browser', input: { action: 'snapshot' } }).text).toBe('Browser snapshot');
+    expect(toolWords(src, 'p', 'reins_call', { id: 'skill:x' }).text).toBe('Use skill:x.');
+  });
+});
+
 describe('fillWords and firstSentence', () => {
   it('fills holes, empties a missing field, returns a bad template as is', () => {
     expect(fillWords('Run a command: {command}', { command: 'npm test' })).toBe('Run a command: npm test');

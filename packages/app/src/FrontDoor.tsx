@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HEAD, REIN } from './Horse.js';
 import { LogIn } from './LogIn.js';
 import { Card, ListRow, Page, PageHeader, PageSection } from './parts.js';
+import { Mark } from './toolLook.js';
 import { folderName } from './state.js';
 import './front-door.css';
 
@@ -42,7 +43,7 @@ export function PickFolder({ recent, lead, onPick, onOpen }: { recent: Recent[];
   return recent.length === 0 ? (
     <><p className="hint">No folders yet.</p><button className="primary" onClick={onOpen}>Open a project folder</button></>
   ) : (
-    <><p className="hint">{lead}</p><ul>{recent.map((r) => <li key={r.cwd}><button className="fd-recent" onClick={() => onPick(r.cwd)}><b>{r.name}</b><span>{r.words}</span></button></li>)}</ul></>
+    <><p className="hint">{lead}</p><Card list>{recent.map((r) => <ListRow key={r.cwd} label={r.name} line={r.words} lead={<Mark name="folder" tone="edit" />} onOpen={() => onPick(r.cwd)} />)}</Card></>
   );
 }
 

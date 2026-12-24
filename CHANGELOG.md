@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Playbooks with no chat open is a page of its own; the folder lists there and on Memory are real rows. Settings has an icon per section (W64).
+- A tool of a mod says its own words in the chat and on a question ("Browser open ...", "Scheduled job: create ...", "Search this project's memory") instead of "Use the tool ..." (W64).
+- Fixed (W64): "Done today" on Agents counted only playbook runs, so a day of plain chats showed 0.
 - Fixed (W64): after a sudden stop, Agents (the page Reins opens on) and Inbox did not show what was cut. The card with Resume stands there too now.
 - When Reins starts again by itself after a death, `server.log` has the exit code of that death (W64).
 - A new look for the chat (W64): each kind of step has its own coloured icon, an edit shows its lines and its +/- counts, code is in colour under its language, answers have real headings and tables, your own messages are warm, and the chat's horse stands at each reply. A new chat opens on its horse and the playbooks it can start from.

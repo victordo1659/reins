@@ -18,7 +18,7 @@
 .tool summary { display: flex; align-items: center; gap: var(--s2); height: var(--ctl-sm); padding: 0 var(--s2) 0 0; cursor: pointer; border-radius: var(--r-ctl); overflow: hidden; }
 .tool summary:hover { background: var(--hover); }
 .tile { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-key); color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, var(--main)); --tone: var(--hand); }
-.tile[data-tone='read'] { --tone: var(--mem); } .tile[data-tone='find'] { --tone: var(--mine); } .tile[data-tone='edit'] { --tone: var(--gate); } .tile[data-tone='shell'] { --tone: var(--hard); } .tile[data-tone='web'] { --tone: var(--soft); }
+.tile[data-tone='read'] { --tone: var(--mem); } .tile[data-tone='find'] { --tone: var(--mine); } .tile[data-tone='edit'] { --tone: var(--gate); } .tile[data-tone='shell'] { --tone: var(--hard); } .tile[data-tone='web'] { --tone: var(--soft); } .tile[data-tone='ask'] { --tone: var(--bad); }
 .tile .ico { width: 15px; height: 15px; stroke-width: 2; zoom: 1; }
 .tiles { display: inline-flex; gap: 4px; vertical-align: middle; }
 .sx-verb { color: var(--t3); }
@@ -165,7 +165,9 @@ button.chip, a.chip { height: auto; }
 .sx-feed .msg.agent { color: var(--t1); }   /* the answer: the only full-contrast text in a turn */
 /* the reasoning: quieter, with a bar down its left */
 .sx-feed .row.think { color: var(--t2); border-left: 2px solid var(--line2); padding-left: var(--s2); }
-.sx-feed .row.think > summary::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--s2); border-radius: 50%; background: var(--t3); vertical-align: middle; }
+.sx-feed .row.think > summary { display: flex; align-items: center; gap: var(--s2); list-style: none; }
+.sx-feed .row.think > summary::after { content: ''; width: 0; height: 0; border: 4px solid transparent; border-left: 5px solid var(--t3); border-right-width: 0; }
+.sx-feed .row.think[open] > summary::after { transform: rotate(90deg); }
 /* Reins's own notes: small, quiet, upright */
 .sx-feed .row.sx-reins { font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--t3); font-style: normal; font-family: var(--font); }
 .sx-knots > .sx-bead:last-child .receipt { margin-top: 4px; }

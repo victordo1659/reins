@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useModsData } from '../ModStore.js';
 import { Card, Empty, ListRow, Page, PageHeader, PageSection } from '../parts.js';
 import { findSections, SECTIONS, type SettingsSection } from './index.js';
+import { Mark } from '../toolLook.js';
 import './settings.css';
 
 // Usage is a page of its own, so this component is gone while it shows: kept here to put the focus back on its row
@@ -29,7 +30,7 @@ export function Settings({ open, onOpen, onUsage, folders }: { open: string; onO
       {hits.length === 0 && <Empty words="No setting matches." />}
       {[...new Set(hits.map((s) => s.group))].map((g) => (
         <PageSection key={g} title={g}>
-          <Card list>{hits.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} label={s.label} line={s.line} onOpen={() => openRow(s.id)} />)}</Card>
+          <Card list>{hits.filter((s) => s.group === g).map((s) => <ListRow key={s.id} id={s.id} lead={<Mark name={s.mark[0]} tone={s.mark[1]} />} label={s.label} line={s.line} onOpen={() => openRow(s.id)} />)}</Card>
         </PageSection>
       ))}
     </Page>

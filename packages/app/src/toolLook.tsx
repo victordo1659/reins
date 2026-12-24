@@ -9,7 +9,9 @@ const LOOK: Record<string, [IconName, string]> = {
 };
 const lookOf = (tool: string): [IconName, string] => LOOK[tool] ?? LOOK[STATE_OF[tool] ?? ''] ?? ['gear', 'gear'];
 
-export const Tile = ({ tool }: { tool: string }) => { const [name, tone] = lookOf(tool); return <span className="tile" data-tone={tone} aria-hidden="true"><Icon name={name} /></span>; };
+/** A small coloured icon: `tone` is one of chat.css's. */
+export const Mark = ({ name, tone }: { name: IconName; tone: string }) => <span className="tile" data-tone={tone} aria-hidden="true"><Icon name={name} /></span>;
+export const Tile = ({ tool }: { tool: string }) => { const [name, tone] = lookOf(tool); return <Mark name={name} tone={tone} />; };
 
 /** What kinds of work a folded row holds: one small coloured icon per kind, each once. */
 export function Tiles({ tools }: { tools: string[] }) {
