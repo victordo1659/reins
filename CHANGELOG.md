@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W64): a block moved on the canvas jumped back to its place a moment after the drop.
+- Fixed (W64): `cron.dayUsd` let one run too many through; a job's time limit row vanished from its list behind the skipped slots, which are one row now (`skipped x24`); Edit took a text that fits in two overlapping places as one place.
 - A huge chat opens at once (W64): only the part near the screen is in the page, and it comes and goes as you scroll. Rows you opened, a selection, the focus and an open question stay. The browser's own Ctrl+F finds only what is drawn in a chat of more than 100 pieces; Search (Ctrl+K) finds all of it.
 - The steps of a helper that works on after the reply fold into one line, like the agent's own (W64).
 - "Go to the end" shows when you are more than a screen away from it (W64).

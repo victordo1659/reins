@@ -70,7 +70,7 @@ export function scheduleWords(text: string, at?: number): string {
 }
 
 /** A run's state in words: "needs you", "missed x3". */
-export const statusWords = (r: Run): string => (r.status === 'missed' ? `missed x${r.count ?? 1}` : r.status.replace('-', ' '));
+export const statusWords = (r: Run): string => (r.status === 'missed' ? `missed x${r.count ?? 1}` : r.status === 'skipped' && r.count ? `skipped x${r.count}` : r.status.replace('-', ' '));
 export const toneOf = (s: Run['status'] | undefined): 'need' | 'bad' | 'run' | undefined =>
   s === 'failed' ? 'bad' : s === 'stopped' || s === 'needs-you' || s === 'missed' ? 'need' : s === 'running' ? 'run' : undefined;
 

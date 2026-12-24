@@ -120,7 +120,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const camRef = useRef(cam);
   const [panning, setPanning] = useState(false);
   const [menu, setMenu] = useState<{ t: MenuTarget; id: string; at: Pt; opener: HTMLElement }>();
-  const [drag, setDrag] = useState<{ w: Workflow; at: ReadonlyMap<string, Pt> }>({ w, at: NONE }); // where the user dragged nodes; it holds until the model changes
+  const [drag, setDrag] = useState<{ shape: string; at: ReadonlyMap<string, Pt> }>({ shape: '', at: NONE }); // where the user dragged nodes; it holds until the nodes or their own places change
   const [pop, setPop] = useState<Pop>();
   const [band, setBand] = useState<{ a: Pt; b: Pt }>();   // the rubber band of a port drag, in world coordinates
   const pressed = useRef<Pt>({ x: 0, y: 0 });             // where the last press landed: a port's drag starts there
@@ -132,7 +132,8 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   const user = () => onUserCam?.();   // only where the user moves the camera; never in fit / zoom / commit (fit runs on mount)
 
   const g = useMemo(() => graphOf(w, lay.loose), [w, lay.loose]);
-  const moved = drag.w === w ? drag.at : NONE;
+  const shape = useMemo(() => g.nodes.map((n) => `${n.key}@${n.x},${n.y}`).join(' '), [g]);   // not the model object: the same text read again is a new one
+  const moved = drag.shape === shape ? drag.at : NONE;
   const at = (n: GNode): Pt => ({ x: n.x + (moved.get(n.key)?.x ?? 0), y: n.y + (moved.get(n.key)?.y ?? 0) });
   const rects = new Map(g.nodes.map((n): [string, Rect] => [n.key, { ...at(n), w: NODE_W, h: NODE_H }]));
   const steps = useMemo(() => new Map<string, Step>([...flatSteps(w.steps).map((s): [string, Step] => [s.id, s]), ...(lay.loose ?? []).map((l): [string, Step] => [`l:${l.key}`, l.step])]), [w, lay.loose]);
@@ -417,12 +418,12 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const nd = e.button === 0 ? t.closest<HTMLElement>(NODE) : null;
     let go: (m: globalThis.PointerEvent) => void, up = () => {};
     if (nd) {
-      // a node follows the pointer; its place holds until the model changes
+      // a node follows the pointer; its place holds until the layout changes
       const id = idOf(nd), k = keyOf(id), n = g.nodes.find((x) => x.key === id)!, base = new Map(moved), z = camRef.current.zoom;
       if (k && !sel.has(k)) onSel(new Set([k]), id.startsWith('l:') ? undefined : id);
       go = (m) => {
         const p = pointer(m), dx = p.x - from.x, dy = p.y - from.y;
-        if (Math.hypot(dx, dy) >= DRAG_PX) setDrag({ w, at: new Map(base).set(n.key, { x: (moved.get(n.key)?.x ?? 0) + dx / z, y: (moved.get(n.key)?.y ?? 0) + dy / z }) });
+        if (Math.hypot(dx, dy) >= DRAG_PX) setDrag({ shape, at: new Map(base).set(n.key, { x: (moved.get(n.key)?.x ?? 0) + dx / z, y: (moved.get(n.key)?.y ?? 0) + dy / z }) });
       };
       return track(go, up, () => {});
     }

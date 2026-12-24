@@ -194,6 +194,7 @@ describe.skipIf(skip)('W57 T2 look and size', () => {
 
     const was = await box(blk('implement'));
     await drag(page, mid(was), { x: mid(was).x + 90, y: mid(was).y + 30 });
+    await page.waitForTimeout(500);   // the picked block is read again: it stays where it was dropped (W64)
     near((await box(blk('implement'))).x, was.x + 90, 'block x');
     near((await box(blk('implement'))).y, was.y + 30, 'block y');
 
