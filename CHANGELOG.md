@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W64): after a sudden stop, Agents (the page Reins opens on) and Inbox did not show what was cut. The card with Resume stands there too now.
+- When Reins starts again by itself after a death, `server.log` has the exit code of that death (W64).
 - A new look for the chat (W64): each kind of step has its own coloured icon, an edit shows its lines and its +/- counts, code is in colour under its language, answers have real headings and tables, your own messages are warm, and the chat's horse stands at each reply. A new chat opens on its horse and the playbooks it can start from.
 - A question about a long command shows the command as it was written, line by line, and a soft edge where there is more to scroll; an edit that asks shows what it changes on the card (W64).
 - Fixed (W64): a block moved on the canvas jumped back to its place a moment after the drop.

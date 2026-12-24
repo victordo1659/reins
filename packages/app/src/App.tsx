@@ -783,7 +783,7 @@ export function App() {
           suggest={(t) => get<{ folders: string[] }>(`/api/folders?path=${encodeURIComponent(t)}`).then((r) => r.folders)}
           onSettings={() => openSettings('providers')}
           onUse={async (id) => { await put('/api/providers/default', { id }); setDefaultProvider((await get<{ defaultProvider?: string }>('/api/state')).defaultProvider ?? ''); }} />
-      ) : side === 'agents' ? (
+      ) : side === 'agents' ? withCard(
         <Agents st={st} rows={board} runs={parallel} filter={agentFilter} onFilter={setAgentFilter} tabs={agentTabs} start={parallelStart} panel={panel} onPanel={setPanel} onChat={select} onError={say} changes={changed} onChanges={setChanged} onChatChanges={(id) => { if (select(id)) setChanged(changesPick(st.sessions[id]?.rows ?? [])); }}
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
@@ -791,7 +791,7 @@ export function App() {
         <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
       ) : side === 'running' ? (
         <RunningPage tabs={agentTabs} start={parallelStart} onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
-      ) : side === 'inbox' ? (
+      ) : side === 'inbox' ? withCard(
         <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} />
       ) : side === 'mods' ? (
         <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
