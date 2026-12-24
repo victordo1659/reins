@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W64): New chat opened on an empty Playbook page when another chat of the project was left on its Playbook. A chat opens on its chat now.
+- A question that saves a text (a playbook, a skill) shows the text as it was written, line by line (W64).
 - Search (Ctrl+K) names the chat of each line it finds, marks the word, and leaves markdown signs out. A file opened in Files is in colour (W64).
 - Fixed (W64): Playbook in a chat's title bar opened a page that said "Pick a playbook" with no list to pick from. The list stands on that page now.
 - Playbooks with no chat open is a page of its own; the folder lists there and on Memory are real rows. Settings has an icon per section (W64).

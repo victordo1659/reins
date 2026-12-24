@@ -75,6 +75,16 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
     await page.getByRole('button', { name: 'Playbook', exact: true }).click();
     await page.getByRole('tab', { name: 'Code', exact: true }).waitFor();
     expect(await page.getByRole('tablist').count()).toBe(1);
+    // opened from a chat, the page has the list to pick from (W64)
+    await page.locator('.editor').getByRole('button', { name: 'New playbook' }).waitFor();
+    // left there, the folder's chats still open on the chat: only the address says which view is open (W64)
+    await page.evaluate("location.hash = location.hash.replace('&t=blocks', '')");
+    await page.locator('#chat-input').waitFor();
+    await page.reload();
+    await page.locator('#chat-input').waitFor();
+    await page.waitForTimeout(700);   // the folder's saved layout has come in by now
+    expect(await page.locator('#chat-input').count()).toBe(1);
+    await page.getByRole('button', { name: 'Playbook', exact: true }).click();
     await page.getByRole('button', { name: 'Back to chat', exact: true }).click();
     await page.locator('#chat-input').waitFor();
     // Files is in the chat's title bar

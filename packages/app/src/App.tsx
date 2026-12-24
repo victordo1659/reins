@@ -288,16 +288,13 @@ export function App() {
     saver.current = { cwd, s };
     const known = editorRef.current[cwd];
     if (known) return s.ready(known);
-    const at = view.current;
     let off = false;
     void loadEditorState(cwd, (n) => say(`${n} loose block${n === 1 ? '' : 's'} could not be read and ${n === 1 ? 'was' : 'were'} dropped.`)).then((state) => {
       if (off) return;
-      const same = view.current.selected === at.selected && view.current.tab === at.tab;
-      const merged = same ? state : { ...state, tab: view.current.tab };
-      if (same && state.tab) setTab(state.tab);
-      editorRef.current = { ...editorRef.current, [cwd]: merged };
+      // the page's address keeps the open view over a reload; a chat picked or made always opens on its chat, wherever another chat of the folder was left
+      editorRef.current = { ...editorRef.current, [cwd]: state };
       setEditor(editorRef.current);
-      s.ready(merged);
+      s.ready(state);
       if (pendingOpen.current?.cwd === cwd) { const file = pendingOpen.current.path; pendingOpen.current = undefined; onState(cwd, { workflow: file, tab: 'text' }); setTab('text'); }
     });
     return () => { off = true; };

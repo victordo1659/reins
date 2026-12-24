@@ -13,6 +13,8 @@ describe('what a tool is asked to do reads as it was written', () => {
   it('a command keeps its lines, and a hidden character shows', () => {
     expect(inputText({ command: 'a\n  b\u202E', description: 'x' })).toBe('a\n  b<U+202E>');
     expect(inputText({ command: 'a', timeout: 5 })).toBe('a\n\n{\n  "timeout": 5\n}');
+    expect(inputText({ name: 'ship', text: '# Ship\n- run' })).toBe('{\n  "name": "ship"\n}\n\ntext:\n# Ship\n- run');
+    expect(inputText({})).toBe('{}');
     expect(inputText({ path: 'a' })).toBe('{\n  "path": "a"\n}');
   });
   it('a long command stands once, whole, in open Details', () => {
