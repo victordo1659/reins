@@ -49,6 +49,7 @@ describe('the server under the window', () => {
 
 describe('start at login', () => {
   it('off stays off when it was on before the first desktop start', () => expect(run('loginOffStays')).toEqual({ saved: false, item: false }));
+  it('is not turned on by a first start that nobody asked for', () => expect(run('loginNotAsked')).toEqual({ saved: false, item: false }));
   it('off holds after Quit, and after leaving the window', () => {
     expect(run('loginOffThenQuit')).toEqual({ item: false });
     expect(run('loginOffThenBlur')).toEqual({ item: false });

@@ -51,15 +51,6 @@ export async function unparkAfterSleep(url, since, fetchFn, { tries = 5, waitMs 
   return false;
 }
 
-// Save start.atLogin once, from the old tray choice. True when the server took it.
-export async function seedLogin(url, value, fetchFn) {
-  try {
-    const u = new globalThis.URL(url);
-    const r = await fetchFn(`${u.origin}/api/restore/settings`, { method: 'PUT', headers: { authorization: `Bearer ${tokenOf(u)}`, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'start.atLogin', value }), signal: globalThis.AbortSignal.timeout(5000) });
-    return r.ok === true;
-  } catch { return false; }
-}
-
 // Ask the server to remove the plain server's login item, since the desktop has its own. Quiet on any failure, including a 404 from a server without the route.
 export async function dropPlainLogin(url, fetchFn) {
   try {

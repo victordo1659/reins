@@ -67,6 +67,14 @@ describe('reins cron', () => {
     });
   }, T);
 
+  it('--deliver reaches the server, each one given', async () => {
+    await served(async ({ home, cwd }) => {
+      const add = reins(['cron', 'add', 'every 1h', 'x', '--deliver', 'discord:1', '--deliver=discord:2'], { home, cwd });
+      expect(await add.done, add.said.err).toBe(0);
+      expect(readJobs(path.join(home, '.reins')).jobs[0]).toMatchObject({ prompt: 'x', deliver: ['discord:1', 'discord:2'] });
+    });
+  }, T);
+
   it('pause, resume, run and remove take the id; remove empties the list', async () => {
     await served(async ({ home, cwd }) => {
       await reins(['cron', 'add', 'every 1d', 'x'], { home, cwd }).done;

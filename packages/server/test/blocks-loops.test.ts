@@ -70,6 +70,12 @@ describe('a loop keeps its own condition', () => {
     expect(r.run.status).toBe('done');
   });
 
+  it('`agent says done` counts in the pass it is said, also after a command that passed', async () => {
+    const r = await play(head() + '## repeat\nid: loop\nuntil: agent says done\nmax: 1\n\n### run `npm test`\n\n### phase fix\n> fix\n', { turns: ['REINS: done'], exits: { 'npm test': 0 } });
+    expect(r.turns()).toEqual(['fix']);
+    expect(r.run.status).toBe('done');
+  });
+
   it('another command than the one in the body is asked at the end of a pass whose command failed', async () => {
     const r = await play(head() + '## repeat\nid: loop\nuntil: `npm run lint` passes\nmax: 3\n\n### run `npm test`\n\n### phase fix\n> fix\n', { exits: { 'npm test': 1, 'npm run lint': 0 } });
     expect(r.commands).toEqual(['npm test', 'npm run lint']);

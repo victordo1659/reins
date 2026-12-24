@@ -842,11 +842,17 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       return finish(words, undefined, true);
     };
 
+    /** Stopped before the first reply: the message stays in the history, so the file gets it too. Without it a reopened chat has no file, or has forgotten the message. */
+    const keepUser = () => {
+      if (!userSaved) save(() => { userSaved = true; convo.appendMsg(userMsg, p.protocol); });
+    };
+
     let closingAsked = false;
     try {
       for (;;) {
         if (signal.aborted) {
           stubUnanswered(signal);
+          keepUser();
           return finish('');
         }
         // Before the call, not after it: a call that would start with no room is not sent.
@@ -896,6 +902,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         });
         if (reply === 'cancelled') {
           stubUnanswered(signal);
+          keepUser();
           return finish('');
         }
         if ('stop' in reply) return stopForBudget(reply.stop);

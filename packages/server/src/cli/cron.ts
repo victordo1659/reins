@@ -18,11 +18,13 @@ export const command: CliCommand = {
     '  reins cron list                  (the scheduled jobs, with the next time and the last status)',
     '  reins cron add "<schedule>" "<prompt>"   (a job: "30m", "every 2h", "0 9 * * 1-5" or a time like 2026-12-25T09:00)',
     '    --name <text>  --folder <path>  --model <id>  --engine <id>  --effort <level>  --cap <usd>  --playbook <id> (instead of the prompt)',
+    '    --deliver <id>[:<target>]   (one more place for the answer; may repeat)',
     '  reins cron pause|resume|remove|run <id>',
     `  ${KEEP}`,
   ],
   order: 45,
   values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook'],
+  lists: ['deliver'],
   async run(c) {
     const [sub, ...rest] = c.pos;
     if (sub !== 'list' && sub !== 'add' && !ACTS.includes(sub ?? '')) {
@@ -48,7 +50,7 @@ export const command: CliCommand = {
       }
       const folder = c.flags.folder;
       if (folder !== undefined && (typeof folder !== 'string' || !folder.trim())) { c.err('--folder needs a path.'); return 1; }
-      Object.assign(body, named, { schedule, cwd: path.resolve(c.cwd, typeof folder === 'string' ? folder : '.'), ...(playbook ? { playbook } : { prompt }), ...(cap === undefined ? {} : { capUsd: cap }) });
+      Object.assign(body, named, { schedule, cwd: path.resolve(c.cwd, typeof folder === 'string' ? folder : '.'), ...(playbook ? { playbook } : { prompt }), ...(cap === undefined ? {} : { capUsd: cap }), ...(c.lists?.deliver?.length ? { deliver: c.lists.deliver } : {}) });
       body.name ??= (prompt || playbook!).replace(/\s+/g, ' ').slice(0, 40).trim();
       method = 'POST';
     } else if (sub !== 'list') {

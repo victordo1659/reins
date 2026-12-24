@@ -7,7 +7,7 @@ import type { Media } from './media.js';
 import { NODES, opOf, type ExecCtx, type ModInfo, type OpType, type SwitchOutcome, type TrackResult, type TrackSpec, type VmCtx } from './nodes/index.js';
 import { policyOf, skillNames } from './nodes/turn.js';
 import { CARDS } from './cards/index.js';
-import { condAtoms, evalCond, evalCondSync, printCond, type EvalCtx } from './cond.js';
+import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx } from './cond.js';
 import { CONDS } from './conds/index.js';
 import { usdText } from './format/print.js';
 import { USD_UNKNOWN } from './display.js';
@@ -1124,7 +1124,8 @@ export class Run {
         // At the end of a loop (the instruction before its exit): what the body answered in this pass is not asked again.
         const known = t.answered?.get(at + 1);
         t.answered?.delete(at + 1);
-        if (known?.no) return false;
+        // A turn after that "no" may have changed it (`agent says done`). Asked again only where that is free: no command, no model.
+        if (known?.no && !condAtoms(c).every((a) => judgeOf(a) === 'agent' || judgeOf(a) === 'deterministic')) return false;
         const yes = await this.judgeCond(c, false, t, known?.failed);
         if (!yes && exit !== undefined) pass(exit).no = true;
         return yes;

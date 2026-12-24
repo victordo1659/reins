@@ -1,5 +1,4 @@
 // node run.mjs <folder with main.mjs, a fake electron and a fake server> <scenario>: prints one line of JSON. No Electron, no window.
-import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -11,7 +10,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await sleep(25); return !!f(); };
 const start = async (o = {}) => { Object.assign(state, o); await load('main.mjs'); if (['own', 'attached'].includes(state.mode)) await until(() => seen.trays.length); };
 const menu = (label) => seen.trays[0].menu.find((m) => m.label === label).click();
-const marker = path.join(process.env.REINS_HOME, 'electron-userData', 'login-seeded');
 
 const SCENARIOS = {
   async wake() {
@@ -68,9 +66,12 @@ const SCENARIOS = {
     await until(() => !seen.windows[0].visible);
     return { saved: state.settings['start.atLogin'], item: seen.login.at(-1) };
   },
+  // A first start: the tray is on by default, and nobody asked for a start at login.
+  async loginNotAsked() {
+    await start();
+    return { saved: state.settings['start.atLogin'], item: seen.login.at(-1) };
+  },
   async loginOffThenQuit() {
-    fs.mkdirSync(path.dirname(marker), { recursive: true });
-    fs.writeFileSync(marker, '1');
     await start({ settings: { 'desktop.tray': true, 'start.atLogin': true } });
     state.settings['start.atLogin'] = false;
     menu('Quit');
@@ -78,8 +79,6 @@ const SCENARIOS = {
     return { item: seen.login.at(-1) };
   },
   async loginOffThenBlur() {
-    fs.mkdirSync(path.dirname(marker), { recursive: true });
-    fs.writeFileSync(marker, '1');
     await start({ settings: { 'desktop.tray': true, 'start.atLogin': true } });
     state.settings['start.atLogin'] = false;
     seen.windows[0].emit('blur');
