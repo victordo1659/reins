@@ -816,7 +816,7 @@ const TODO_STATUS = ['pending', 'in_progress', 'completed'];
 const todoWrite: Tool = {
   name: 'TodoWrite',
   class: 'read',
-  description: 'Keeps your task list for a job of three or more steps. Send the whole list each time; it replaces the old one and comes back. One item in_progress at a time; mark it completed only when it is done and checked.',
+  description: 'Task list for a job of three or more steps; the user watches it. Send the whole list each time. One item in_progress; mark each completed once checked, in the same reply as the next work, the last before you finish.',
   words: 'Update the task list',
   schema: {
     type: 'object',

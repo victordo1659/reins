@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.
+- Mods opens as its groups, and each opens on a press; What Reins learned on Memory starts folded. Long lists (Mods, Agents, Inbox and every other page of rows) draw 30 rows and more as you scroll (W65).
+- Fixed (W65): while the chats loaded, Agents asked for each folder's git branch again and again, and every other page waited behind it. It asks once, stops when you leave, and reads the branch without starting git.
+- Settings > Roles says that no role is set only when that is so (W65).
 - Fixed (W64): a very long chat sometimes opened in the middle: an old question looked open until its answer had loaded and pulled the page to it.
 - A question about an edit says when every match in the file is replaced, and when only the line break at the end changes (W64).
 - Fixed (W64): New chat opened on an empty Playbook page when another chat of the project was left on its Playbook. A chat opens on its chat now.

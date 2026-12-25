@@ -22,6 +22,7 @@ import type { Actions } from './rows.js';
 import { Icon } from './icons.js';
 import { RunLine, stopSession } from './RunLine.js';
 import { RunStrip } from './RunStrip.js';
+import { TaskList } from './TaskList.js';
 import { EDIT_MESSAGE, say } from './appEvents.js';
 import { didNotStart, thinkingHeads, thinkingNow } from './runState.js';
 import { runOf } from './agents.js';
@@ -404,7 +405,8 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}
           {untouched && pending.length === 0 && start?.({ pick: (t) => { setTemplate(t); setFocusAsk((n) => n + 1); } })}
-          <RunStrip sess={sess} run={run} runs={runs}onPlaybook={() => onTab(lastView.current)} />
+          <TaskList items={sess.tasks?.items ?? []} busy={busy} />
+          <RunStrip sess={sess} run={run} runs={runs} onPlaybook={() => onTab(lastView.current)} />
           <Composer key={sess.id} id={sess.id} focused={focused} cwd={sess.cwd} busy={busy} locked={sess.missing !== undefined} takeRefill={takeRefill} runLine={run.live || run.open.length > 0} {...(goalOf(sess) ? { goal: goalOf(sess)! } : {})}
             {...(template ? { template } : {})} onTemplate={setTemplate} focusAsk={focusAsk}
             editBar={(seq, cancel) => <EditBar sess={sess} runs={runs} seq={seq} onCancel={cancel} onRestore={(point) => setRestoring({ point, to: 'before' })} />}

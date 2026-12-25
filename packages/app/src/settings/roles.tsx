@@ -12,7 +12,7 @@ export type RoleInfo = { id: string; label: string; for: string };
 export type RoleEntry = { provider: string; model: string; effort?: string };
 export type RoleMap = Record<string, RoleEntry>;
 
-export const NOT_SET = "Not set: everything uses the chat's model, as today.";
+export const NOT_SET = "No role is set: everything uses the chat's model.";
 
 /** The map with one role set, or cleared when `entry` is undefined. */
 export function withRole(map: RoleMap, id: string, entry: RoleEntry | undefined): RoleMap {
@@ -110,7 +110,7 @@ export function RolesBody({ mods }: SectionProps) {
   const [saved, mark] = useSaved();
   return (
     <Section title="Roles" line="Name a model for each kind of work. Helpers, parallel tasks, playbook steps and the goal judge use them." saved={saved}>
-      <p className="hint">{NOT_SET}</p>
+      {d.roles.length > 0 && Object.keys(d.map).length === 0 && <p className="hint">{NOT_SET}</p>}
       {d.problem && <p className="ferr" role="alert">{d.problem}</p>}
       {!mods.loaded ? <p className="hint">Loading...</p> : <RolesView roles={d.roles} map={d.map} providers={d.providers} onChange={(id, e) => void d.save(id, e).then((ok) => { if (ok) mark(); })} />}
     </Section>

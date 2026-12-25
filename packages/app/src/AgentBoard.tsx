@@ -10,7 +10,7 @@ import { agentCounts, filterRows, summary, whereOf, type AgentFilter, type Agent
 import type { ParallelView } from './parallel.js';
 import { useGone } from './link.js';
 import { quickFor } from './questions.js';
-import { Empty, Page, PageHeader, type PageTabs } from './parts.js';
+import { Empty, Grow, Page, PageHeader, type PageTabs } from './parts.js';
 import { Dropdown } from './Dropdown.js';
 import { folderName, openQuestions, type State } from './state.js';
 import { brief, spentWords } from './unknown.js';
@@ -152,7 +152,7 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
         {groupPanel}
         {shown.length === 0 && <Empty words={rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'} />}
         <div className="agents">
-          {shown.map((r) => {
+          <Grow>{shown.map((r) => {
             const head = r.runGroup !== group && r.runGroup !== undefined ? runs.find((p) => p.id === r.runGroup)?.title : undefined;
             group = r.runGroup;
             return (
@@ -164,7 +164,7 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
                   onStop={() => { setBusy(r.key); (r.bg ? stopBackground(r.bg) : sendCard(r.sessionId, 'stop')).catch((e: Error) => onError(e.message)).finally(() => setBusy(undefined)); }} />
               </div>
             );
-          })}
+          })}</Grow>
         </div>
         </div>
         {menu.node}

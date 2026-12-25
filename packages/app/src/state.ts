@@ -2,6 +2,7 @@ import type { Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { SessionStatus } from '@reins/server/session.js';
 
+import { doneOf, tasksOf, type Tasks } from './tasks.js';
 export interface Call { failed?: true; stopped?: true; result?: unknown; media?: Media[]; show?: true; refused?: string; ms?: number }
 /** One `cards_unsent` row. `old`: it was written before the page opened. */
 export interface Unsent { seq: number; text: string; media: Media[]; old?: true }
@@ -23,6 +24,8 @@ export interface Sess {
   refill?: string; refillFrom?: Unsent[];
   /** Unsent before the page opened: it becomes the refill when the replay is done and nothing was sent after it. */
   unsent?: Unsent[];
+  /** The AI's own task list (tasks.ts). */
+  tasks?: Tasks;
   /** Background items alive now (W33 D7), by id, from `bg_started` until `bg_ended`. */
   bg?: Record<string, { name: string; command?: string; startedAt: number; helpers?: true }>;
   /** The person archived it (Close in More): it sits under Archived in Chats until a message or Unarchive. From /api/state. */
@@ -129,6 +132,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
       if (typeof x.effort === 'string') { if (x.effort) n.effort = x.effort; else delete n.effort; } // '' drops a level the new provider lacks
       break;
     case 'message':
+      if (s.tasks && doneOf(s.tasks.items) === s.tasks.items.length) delete n.tasks;   // all done and the person goes on: a new job
       if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.length > 60 ? `${x.text.slice(0, 60).trimEnd()}…` : x.text;
       break;
     case 'question': n.open = [...s.open, x.id]; break;
@@ -143,7 +147,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
     case 'turn_ended':
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
-      if (x.by === undefined) { n.queue = []; delete n.refusal; }   // a review's or learn pass's cost row is not this turn's end
+      if (x.by === undefined) { n.queue = []; delete n.refusal; if (s.tasks?.used) n.tasks = { ...s.tasks, used: false }; else delete n.tasks; }   // a review's or learn pass's cost row is not this turn's end
       break;
     case 'bg_started':
       if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts, ...(x.kind === 'helpers' ? { helpers: true as const } : {}) } };
@@ -170,6 +174,7 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
       break;
     }
     case 'engine':
+      if (x.type === 'tool_call') n.tasks = tasksOf(x) ?? s.tasks;
       if (x.type === 'tool_call') n.queue = [...s.queue, { seq: row.seq, tool: x.tool, ts: row.ts, ...(typeof x.id === 'string' ? { id: x.id } : {}) }];
       // The loop logs a refusal without an id, right before the result of the same call, which has one. Older logs have no ids: the oldest open call.
       else if (x.type === 'refusal' && x.id === undefined && s.queue.some((c) => c.id !== undefined)) n.refusal = x.reason;

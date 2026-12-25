@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { openSetting, skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome, unfold } from './browser-start.js';
 import { keyEnvNames, makeEngineFrom, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -57,7 +57,7 @@ describe.skipIf(skip)('Protocols and other mods (phase C, S5)', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
-    await skipWelcome(page);
+    await skipWelcome(page); await unfold(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

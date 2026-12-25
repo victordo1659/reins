@@ -342,11 +342,12 @@ export function App() {
   useEffect(() => { if (!busy) return; const t = setInterval(() => void refreshParallel(), 3000); return () => clearInterval(t); }, [busy]);
   // The branch of each folder on the board: one call per folder, four at a time, again when a session's status changes. A parallel task names its own.
   const [folderBranch, setFolderBranch] = useState<Record<string, string>>({});
-  const branchKey = side === 'agents' ? `${Object.values(st.sessions).map((s) => `${s.id}:${s.status}`).join()}|${[...groupedIds(parallel)].join()}` : '';
+  const branchKey = side === 'agents' && st.replayed ? `${Object.values(st.sessions).map((s) => `${s.id}:${s.status}`).join()}|${[...groupedIds(parallel)].join()}` : '';
   useEffect(() => {
     if (!branchKey) return;
     let on = true;
     void inPool(branchJobs(st, parallel).map(({ cwd, id }) => async () => {
+      if (!on) return;   // a newer round runs, or the page was left: every request here holds up the ones behind it
       const b = await readBranch(id);
       if (on) setFolderBranch((m) => (m[cwd] === (b ?? '') ? m : { ...m, [cwd]: b ?? '' }));
     }), 4);

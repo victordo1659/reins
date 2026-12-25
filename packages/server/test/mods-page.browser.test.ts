@@ -14,7 +14,7 @@ import { openStore, type Store } from '../src/store.js';
 import type { Mods } from '../src/mods/types.js';
 import { startFakeProvider } from './fake-provider.js';
 import { PROBE } from './http-helpers.js';
-import { openSetting, skipWelcome } from './browser-start.js';
+import { openSetting, skipWelcome, unfold } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/catalog/', import.meta.url));
@@ -72,7 +72,7 @@ describe.skipIf(skip)('the Mods page', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } })).newPage();
-    await skipWelcome(page);
+    await skipWelcome(page); await unfold(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

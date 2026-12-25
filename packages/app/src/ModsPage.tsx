@@ -6,7 +6,7 @@ import { cx } from './generic.js';
 import { ImportPanel } from './ImportSummary.js';
 import { McpForm } from './McpFormView.js';
 import { AddResults, Detail, glyphsOf, modUrl, sayErr, useAdd, useModsData } from './ModStore.js';
-import { Card, Empty, ListRow, Page, PageHeader, PageSection } from './parts.js';
+import { Card, Empty, GROW, ListRow, openSection, Page, PageHeader, PageSection } from './parts.js';
 import { GlyphContext, ModIcon, type KindRow } from './Providers.js';
 import type { ModsData } from './settings/index.js';
 import { ExportMine } from './ShareWorkflow.js';
@@ -49,10 +49,12 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
   const from = useRef<string | null>(null);
   const open = picked?.id ?? null;
   useEffect(() => {
+    const home = open !== null && installedSections(all, mods.kinds, undefined).find((g) => g.cards.some((c) => c.id === open));
+    if (home) openSection(home.label);   // Back finds its row, after a reload too
     if (open !== null) { from.current = open; document.querySelector<HTMLElement>('.page .pback button')?.focus(); return; }
     if (from.current !== null) document.querySelector<HTMLElement>(`.page li[data-id="${CSS.escape(from.current)}"] .ropen`)?.focus();
     from.current = null;
-  }, [open]);
+  }, [open, mods.loaded]);
 
   const pool = all.filter((c) => inTab(c, tab));
   const nav = kindNav(pool, mods.kinds);
@@ -119,7 +121,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
         {picked ? (
           <Card>{confirmOff(picked, pickedSwitch)}<Detail key={picked.id} titled switched={!!pickedSwitch} card={picked} all={all} mods={mods} busy={busy} add={(id) => void add(id)} reload={reload} customize={setCustomizing} /></Card>
         ) : adding ? (
-          <Card><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup(''); void reload(); }} onCancel={() => setAdding(false)} /></Card>
+          <Card><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup(MCP_KIND); void reload(); }} onCancel={() => setAdding(false)} /></Card>
         ) : (
           <>
             <div className="mfilter">
@@ -128,7 +130,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
             </div>
             {!mods.loaded ? <Card><p className="hint">Loading</p></Card>
               : sections.length === 0 ? <Empty words={pool.length > 0 ? 'No mod matches.' : tab === 'installed' ? 'Nothing is installed.' : 'Everything is installed.'} />
-              : sections.map((g) => <PageSection key={g.id} title={g.label} count={g.cards.length}><Card list label={`${g.label} list`}>{g.cards.map(row)}</Card></PageSection>)}
+              : sections.map((g) => <PageSection key={g.id} title={g.label} count={g.cards.length} fold={pool.length > GROW && text === '' && !now}><Card list label={`${g.label} list`}>{g.cards.map(row)}</Card></PageSection>)}
           </>
         )}
       </Page>
