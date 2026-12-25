@@ -37,7 +37,10 @@ describe('branchOf (W65): read from the HEAD file, the same answer as git', () =
     expect(await branchOf(wt, none)).toBe('feat/a-b');
     git(wt, 'checkout', '-q', '--detach');
     expect(await branchOf(wt, process.env)).toBeUndefined();
-    expect(await branchOf(path.join(d, 'gone', 'deep'), none)).toBe('main');   // the nearest folder that is there
+    expect(await branchOf(path.join(d, 'gone', 'deep'), process.env)).toBeUndefined();
+    const bare = path.join(d, 'x', 'bare.git');
+    git(d, 'init', '-q', '--bare', '-b', 'own', bare);
+    expect(await branchOf(bare, process.env)).toBe('own');   // not the repo around it
     expect(await branchOf(tmpDir(), none)).toBeUndefined();
   }, T);
 });

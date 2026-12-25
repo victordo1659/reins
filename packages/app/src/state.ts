@@ -132,7 +132,8 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
       if (typeof x.effort === 'string') { if (x.effort) n.effort = x.effort; else delete n.effort; } // '' drops a level the new provider lacks
       break;
     case 'message':
-      if (s.tasks && doneOf(s.tasks.items) === s.tasks.items.length) delete n.tasks;   // all done and the person goes on: a new job
+      // all done and the person goes on: a new job. An earlier message written anew: the turns that made the list are gone.
+      if (s.tasks && (x.replaces !== undefined || (x.by === undefined && doneOf(s.tasks.items) === s.tasks.items.length))) delete n.tasks;
       if (n.firstMessage === undefined && typeof x.text === 'string') n.firstMessage = x.text.length > 60 ? `${x.text.slice(0, 60).trimEnd()}…` : x.text;
       break;
     case 'question': n.open = [...s.open, x.id]; break;
@@ -147,7 +148,8 @@ function apply(s: Sess, row: LogRow, loadedAt: number, own: Set<object>): Sess {
     case 'turn_ended':
       if (typeof x.cost === 'number') n.cost = s.cost + x.cost;
       if (x.unknown === true || typeof x.cost !== 'number') n.costUnknown = true;
-      if (x.by === undefined) { n.queue = []; delete n.refusal; if (s.tasks?.used) n.tasks = { ...s.tasks, used: false }; else delete n.tasks; }   // a review's or learn pass's cost row is not this turn's end
+      if (x.by === undefined && x.stopped !== true && x.compact !== true) { if (s.tasks?.used) n.tasks = { ...s.tasks, used: false }; else delete n.tasks; }   // a stopped or a compressing turn had no chance to touch the list
+      if (x.by === undefined) { n.queue = []; delete n.refusal; }   // a review's or learn pass's cost row is not this turn's end
       break;
     case 'bg_started':
       if (typeof x.bg === 'string') n.bg = { ...s.bg, [x.bg]: { name: String(x.name ?? x.bg), ...(typeof x.command === 'string' ? { command: x.command } : {}), startedAt: row.ts, ...(x.kind === 'helpers' ? { helpers: true as const } : {}) } };

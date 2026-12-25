@@ -152,7 +152,7 @@ export function Agents({ st, rows, runs, filter, onFilter, tabs, start, panel, o
         {groupPanel}
         {shown.length === 0 && <Empty words={rows.length ? 'Nothing here.' : 'No agents yet. New chat, or Ctrl+O'} />}
         <div className="agents">
-          <Grow>{shown.map((r) => {
+          <Grow upTo={shown.findIndex((r) => r.key === panel)}>{shown.map((r) => {
             const head = r.runGroup !== group && r.runGroup !== undefined ? runs.find((p) => p.id === r.runGroup)?.title : undefined;
             group = r.runGroup;
             return (

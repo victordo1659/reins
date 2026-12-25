@@ -18,11 +18,11 @@ const MCP_KIND = 'mcp-server';
 interface Props { detail: string | null; onDetail: (id: string | null) => void; onChanged?: () => void }
 
 export function ModsPage(props: Props) {
-  const { problem, ...mods } = useModsData();
-  return <ModsView mods={mods} problem={problem} {...props} />;
+  const { problem, fresh, ...mods } = useModsData();
+  return <ModsView mods={mods} problem={problem} fresh={fresh} {...props} />;
 }
 
-export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props & { mods: ModsData; problem?: string }) {
+export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged }: Props & { mods: ModsData; problem?: string; fresh?: boolean }) {
   const [tab, setTab] = useState<Tab>('installed');
   const [group, setGroup] = useState('');
   const [text, setText] = useState('');
@@ -44,7 +44,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
   const all = cardsOf(mods.rows, mods.chooser);
   const picked = detail === null ? undefined : all.find((c) => c.id === detail);
   // The mod in the address is gone (removed, or never there): the list.
-  useEffect(() => { if (detail !== null && mods.loaded && !picked) onDetail(null); }, [detail, mods.loaded, picked, onDetail]);
+  useEffect(() => { if (detail !== null && fresh && !picked) onDetail(null); }, [detail, fresh, picked, onDetail]);
   // The focus goes to Back when a detail opens, and returns to its row when it closes.
   const from = useRef<string | null>(null);
   const open = picked?.id ?? null;
@@ -130,7 +130,7 @@ export function ModsView({ mods, problem, detail, onDetail, onChanged }: Props &
             </div>
             {!mods.loaded ? <Card><p className="hint">Loading</p></Card>
               : sections.length === 0 ? <Empty words={pool.length > 0 ? 'No mod matches.' : tab === 'installed' ? 'Nothing is installed.' : 'Everything is installed.'} />
-              : sections.map((g) => <PageSection key={g.id} title={g.label} count={g.cards.length} fold={pool.length > GROW && text === '' && !now}><Card list label={`${g.label} list`}>{g.cards.map(row)}</Card></PageSection>)}
+              : sections.map((g) => <PageSection key={g.id} title={g.label} count={g.cards.length} fold={pool.length > GROW && text === '' && !now}><Card list label={`${g.label} list`} upTo={g.cards.findIndex((c) => c.id === from.current)}>{g.cards.map(row)}</Card></PageSection>)}
           </>
         )}
       </Page>

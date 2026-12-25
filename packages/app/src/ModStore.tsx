@@ -15,9 +15,10 @@ export const modUrl = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
 /** The last answer: a page that opens again shows it at once, and reads it anew behind. */
 let last: Omit<ModsData, 'reload'> = { rows: [], kinds: [], chooser: [], secretsPath: '', served: {}, defaultProvider: '', loaded: false };
 /** What `GET /api/mods` and `/api/state` say, read again after every change. `problem` is the words when a read failed. */
-export function useModsData(): ModsData & { problem: string } {
+export function useModsData(): ModsData & { problem: string; fresh: boolean } {
   const [data, setData] = useState(last);
   const [problem, setProblem] = useState('');
+  const [fresh, setFresh] = useState(false);   // read since this page opened, not the kept answer
   const reload = async () => {
     try {
       const [r, s] = await Promise.all([
@@ -35,9 +36,10 @@ export function useModsData(): ModsData & { problem: string } {
       setProblem(sayErr(e));
       setData((d) => ({ ...d, loaded: true }));
     }
+    setFresh(true);
   };
   useEffect(() => { void reload(); }, []);
-  return { ...data, reload, problem };
+  return { ...data, reload, problem, fresh };
 }
 
 /** Add one mod, then read the lists again. `results` are the server's answers, `failed` the words when the request itself failed. */

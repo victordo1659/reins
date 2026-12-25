@@ -70,10 +70,14 @@ export async function newFileOf(cwd: string, env: NodeJS.ProcessEnv, file: strin
 /** The checked-out branch, none when detached, not a repo, or gone. Read from git's own HEAD file: starting git takes about 0.2 s on Windows, and the Agents page asks for every folder. */
 export async function branchOf(cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   try {
-    for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    for (let dir = await fs.realpath(cwd); ; dir = path.dirname(dir)) {   // throws when the folder is gone
       const dot = path.join(dir, '.git');
       const st = await fs.stat(dot).catch(() => undefined);
-      if (!st) { if (dir === path.dirname(dir)) return undefined; continue; }
+      if (!st) {
+        if (await fs.stat(path.join(dir, 'HEAD')).catch(() => undefined)) break;   // inside a bare repo or a .git folder
+        if (dir === path.dirname(dir)) return undefined;
+        continue;
+      }
       // a worktree or a submodule: `.git` is a file that names the folder
       const at = st.isDirectory() ? dot : path.resolve(dir, /^gitdir: (.+)$/m.exec(await fs.readFile(dot, 'utf8'))![1]!.trim());
       const head = (await fs.readFile(path.join(at, 'HEAD'), 'utf8')).trim();

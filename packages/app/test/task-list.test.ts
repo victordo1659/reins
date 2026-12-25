@@ -28,6 +28,12 @@ describe('the task list of a chat', () => {
     expect(after(write(HALF), end, say, write(HALF), end)).toEqual(['read', 'fix', 'ship']);
     expect(after(write(HALF), ['turn_ended', { cost: 0, by: 'review' }], ['turn_ended', { cost: 0, by: 'review' }])).toEqual(['read', 'fix', 'ship']);
   });
+  it('a stopped turn and a compress had no chance to touch it; a message written anew takes it along', () => {
+    expect(after(write(HALF), end, say, ['turn_ended', { cost: 0, stopped: true }], say)).toEqual(['read', 'fix', 'ship']);
+    expect(after(write(HALF), end, ['turn_ended', { cost: 0, compact: true }], say)).toEqual(['read', 'fix', 'ship']);
+    expect(after(write(HALF), end, ['message', { role: 'user', text: 'again', replaces: 1 }])).toBeUndefined();
+    expect(after(write(ALL), end, ['message', { role: 'user', text: 'a helper is done', by: 'reins' }])).toEqual(['read']);
+  });
   it('a finished one stays to be seen, and goes with the next message', () => {
     expect(after(write(ALL), end)).toEqual(['read']);
     expect(after(write(ALL), end, say)).toBeUndefined();

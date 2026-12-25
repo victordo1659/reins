@@ -44,6 +44,20 @@ describe.skipIf(skip)('long pages and the task list (W65)', () => {
     await page.context().close();
   }, T);
 
+  it('Back from a job past the first 30 finds its row, with the focus on it', async () => {
+    for (let i = 1; i <= 45; i++) expect((await request(w!.srv, 'POST', '/api/cron', { body: { name: `Job ${i}`, schedule: 'every 24h', prompt: 'look', cwd: w!.cwd } })).status).toBeLessThan(300);
+    const page = await open('v=schedule');
+    const main = page.getByRole('main', { name: 'Schedule' }), rows = main.locator('li.lrow .ropen');
+    await rows.first().waitFor();
+    expect(await rows.count()).toBe(30);
+    for (let i = 0; i < 30 && (await rows.count()) < 45; i++) { await page.locator('main.page').evaluate((el: any) => { el.scrollTop = el.scrollHeight; }); await page.waitForTimeout(100); }
+    const name = await rows.nth(40).innerText();
+    await rows.nth(40).click();
+    await main.locator('.pback button').click();
+    await expect.poll(() => page.evaluate('document.activeElement.textContent'), { timeout: W }).toBe(name);
+    await page.context().close();
+  }, T);
+
   it('Mods opens as its groups; a press draws one, a search shows the matches at once, and the group is still open later', async () => {
     const page = await open('v=mods');
     const main = page.getByRole('main', { name: 'Mods' }), rows = main.locator('li.lrow'), heads = main.locator('.pfold');

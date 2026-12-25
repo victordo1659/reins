@@ -53,11 +53,11 @@ export function PageHeader({ title, line, back, actions, tabs }: {
   );
 }
 
-/** A long list draws this many rows, and as many again each time the person comes near its end. */
+/** A long list draws this many rows, and as many again each time the person comes near its end. `upTo` is the index of a row that must be there: the one the person comes back to. */
 export const GROW = 30;
-export function Grow({ children, tag: Tag = 'div' }: { children: ReactNode; tag?: 'li' | 'div' }) {
+export function Grow({ children, tag: Tag = 'div', upTo = -1 }: { children: ReactNode; tag?: 'li' | 'div'; upTo?: number }) {
   const all = Children.toArray(children), end = useRef<HTMLElement>(null);
-  const [n, setN] = useState(GROW);
+  const [grown, setN] = useState(() => Math.max(GROW, upTo + 1)), n = Math.max(grown, upTo + 1);
   const more = all.length > n;
   useEffect(() => {
     if (!more) return;
@@ -99,8 +99,8 @@ export function PageSection({ title, count, actions, fold, children }: { title: 
 }
 
 /** One rounded card. With `list` its children are ListRows with a line between them. */
-export function Card({ label, list, children }: { label?: string; list?: boolean; children: ReactNode }) {
-  if (list) return <ul className="card list" aria-label={label}><Grow tag="li">{children}</Grow></ul>;
+export function Card({ label, list, upTo, children }: { label?: string; list?: boolean; upTo?: number; children: ReactNode }) {
+  if (list) return <ul className="card list" aria-label={label}><Grow tag="li" {...(upTo !== undefined ? { upTo } : {})}>{children}</Grow></ul>;
   return <div className="card" {...(label ? { role: 'group', 'aria-label': label } : {})}>{children}</div>;
 }
 
