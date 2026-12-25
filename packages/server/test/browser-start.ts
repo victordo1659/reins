@@ -84,3 +84,6 @@ export async function toBoard(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: 'Views' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await board.or(door).first().waitFor();
 }
+
+/** Opens every folded section as it appears (the Mods page folds its groups): for a test that is about the rows. */
+export const unfold = (page: Page) => page.addInitScript(`new MutationObserver(() => { for (const b of document.querySelectorAll('.pfold[aria-expanded="false"]')) b.click(); }).observe(document, { childList: true, subtree: true });`);

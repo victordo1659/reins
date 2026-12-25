@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator, type Page } from 'playwright';
-import { openChat, openSetting, skipWelcome } from './browser-start.js';
+import { openChat, openSetting, skipWelcome, unfold as unfoldMods } from './browser-start.js';
 import { keyEnvNames, startMods } from '../src/engines.js';
 import { Redactor } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -60,7 +60,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
       try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* left for the OS */ }
     });
     const page: Page = await (await browser.newContext({ viewport: { width: 900, height: 760 } })).newPage();
-    await skipWelcome(page);
+    await skipWelcome(page); await unfoldMods(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

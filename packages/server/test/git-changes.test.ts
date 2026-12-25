@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { changesOf, parseNumstat, parseOthers } from '../src/git-changes.js';
+import { branchOf, changesOf, parseNumstat, parseOthers } from '../src/git-changes.js';
 import { Redactor } from '../src/secrets.js';
 import { bootLoop, cleanup, tmpDir } from './http-helpers.js';
 
@@ -26,6 +26,24 @@ function repo(): string {
   return d;
 }
 const byPath = (files: Array<{ path: string }>) => [...files].sort((a, b) => a.path.localeCompare(b.path));
+
+describe('branchOf (W65): read from the HEAD file, the same answer as git', () => {
+  it('a folder, one below it, a branch with a slash, a worktree, detached, no repo, gone', async () => {
+    const d = repo(), sub = path.join(d, 'x', 'y'), wt = path.join(tmpDir(), 'wt');
+    fs.mkdirSync(sub, { recursive: true });
+    const none = { PATH: '' };   // git cannot start: what comes back was read, not asked
+    expect([await branchOf(d, none), await branchOf(sub, none)]).toEqual(['main', 'main']);
+    git(d, 'worktree', 'add', '-q', '-b', 'feat/a-b', wt);
+    expect(await branchOf(wt, none)).toBe('feat/a-b');
+    git(wt, 'checkout', '-q', '--detach');
+    expect(await branchOf(wt, process.env)).toBeUndefined();
+    expect(await branchOf(path.join(d, 'gone', 'deep'), process.env)).toBeUndefined();
+    const bare = path.join(d, 'x', 'bare.git');
+    git(d, 'init', '-q', '--bare', '-b', 'own', bare);
+    expect(await branchOf(bare, process.env)).toBe('own');   // not the repo around it
+    expect(await branchOf(tmpDir(), none)).toBeUndefined();
+  }, T);
+});
 
 describe('parsers', () => {
   it('numstat: a space in a path, a binary row, a cut last record', () => {

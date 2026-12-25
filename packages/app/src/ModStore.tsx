@@ -12,35 +12,34 @@ import './modstore.css';
 export const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 export const modUrl = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
 
+/** The last answer: a page that opens again shows it at once, and reads it anew behind. */
+let last: Omit<ModsData, 'reload'> = { rows: [], kinds: [], chooser: [], secretsPath: '', served: {}, defaultProvider: '', loaded: false };
 /** What `GET /api/mods` and `/api/state` say, read again after every change. `problem` is the words when a read failed. */
-export function useModsData(): ModsData & { problem: string } {
-  const [rows, setRows] = useState<KindRow[]>([]);
-  const [kinds, setKinds] = useState<ModsData['kinds']>([]);
-  const [chooser, setChooser] = useState<ModsData['chooser']>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [secretsPath, setSecretsPath] = useState('');
-  // Whether each provider is ready, in the server's words: the same answer the front door and the pickers show.
-  const [served, setServed] = useState<Record<string, Served>>({});
-  const [defaultProvider, setDefault] = useState('');
+export function useModsData(): ModsData & { problem: string; fresh: boolean } {
+  const [data, setData] = useState(last);
   const [problem, setProblem] = useState('');
+  const [fresh, setFresh] = useState(false);   // read since this page opened, not the kept answer
   const reload = async () => {
     try {
-      const r = await get<{ mods: KindRow[]; kinds?: ModsData['kinds']; secretsPath?: string; chooser?: ModsData['chooser'] }>('/api/mods');
-      setRows(r.mods);
-      setKinds(r.kinds ?? []);
-      setChooser(r.chooser ?? []);
-      setSecretsPath(r.secretsPath ?? '');
+      const [r, s] = await Promise.all([
+        get<{ mods: KindRow[]; kinds?: ModsData['kinds']; secretsPath?: string; chooser?: ModsData['chooser'] }>('/api/mods'),
+        get<{ defaultProvider?: string; providers?: Array<{ id: string; ready: boolean; words: string }> }>('/api/state'),
+      ]);
+      last = {
+        rows: r.mods, kinds: r.kinds ?? [], chooser: r.chooser ?? [], secretsPath: r.secretsPath ?? '', loaded: true,
+        // Whether each provider is ready, in the server's words: the same answer the front door and the pickers show.
+        served: Object.fromEntries((s.providers ?? []).map((p) => [p.id, { ready: p.ready, words: p.words }])), defaultProvider: s.defaultProvider ?? '',
+      };
+      setData(last);
       setProblem('');
-      const s = await get<{ defaultProvider?: string; providers?: Array<{ id: string; ready: boolean; words: string }> }>('/api/state');
-      setServed(Object.fromEntries((s.providers ?? []).map((p) => [p.id, { ready: p.ready, words: p.words }])));
-      setDefault(s.defaultProvider ?? '');
     } catch (e) {
       setProblem(sayErr(e));
+      setData((d) => ({ ...d, loaded: true }));
     }
-    setLoaded(true);
+    setFresh(true);
   };
   useEffect(() => { void reload(); }, []);
-  return { rows, kinds, chooser, secretsPath, served, defaultProvider, loaded, reload, problem };
+  return { ...data, reload, problem, fresh };
 }
 
 /** Add one mod, then read the lists again. `results` are the server's answers, `failed` the words when the request itself failed. */

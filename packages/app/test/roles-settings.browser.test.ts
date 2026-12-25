@@ -34,7 +34,7 @@ describe('Settings > Roles', () => {
     expect(out).toContain('Build');
     expect(out).toContain('aria-label="Plan provider"');
     expect(out).not.toContain('Plan model'); // not set: no model picker
-    expect(NOT_SET).toBe("Not set: everything uses the chat's model, as today.");
+    expect(NOT_SET).toBe("No role is set: everything uses the chat's model.");
   });
 
   it('a set role shows its model and effort pickers', () => {

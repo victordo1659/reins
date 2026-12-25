@@ -8,6 +8,7 @@ const asked: string[] = [];
 let answer: (path: string) => Promise<unknown> = async () => ({});
 vi.mock('../src/api.js', () => ({ get: (path: string) => { asked.push(path); return answer(path); } }));
 
+import { Grow } from '../src/parts.js';
 import { makeLoader, UsageView, type UsageState } from '../src/UsagePage.js';
 
 beforeEach(() => { asked.length = 0; });
@@ -32,6 +33,7 @@ function all(node: ReactNode): El[] {
   if (Array.isArray(node)) return node.flatMap(all);
   if (!isValidElement(node)) return [];
   const el = node as El;
+  if (el.type === Grow) return all(el.props.children);   // it has hooks, and nothing here is long
   if (typeof el.type === 'function') return all((el.type as (p: unknown) => ReactNode)(el.props));
   return [el, ...all(el.props.children)];
 }

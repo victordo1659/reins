@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, unfold } from './browser-start.js';
 import { keyEnvNames, startMods } from '../src/engines.js';
 import { Redactor, setKey } from '../src/secrets.js';
 import { startServer, type Server } from '../src/server.js';
@@ -51,7 +51,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
 
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-    await skipWelcome(page);
+    await skipWelcome(page); await unfold(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));

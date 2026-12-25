@@ -1670,7 +1670,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const unknown = res.unknownCost === true || helpersUnknown;
       helpersCost = 0; helpersUnknown = false;
       stopped = stopping || intent?.kind === 'stop';
-      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}), ...(stopped ? { stopped: true } : {}) });
+      log('turn_ended', { text: res.text, cost, ...(unknown && cost !== undefined ? { unknown: true } : {}), ...(stopped ? { stopped: true } : {}), ...(compact ? { compact: true } : {}) });
       void hookRun('Stop', {}, bgHooks.signal)?.catch(() => {});   // not awaited, and it cannot block (the owner's O1); a failure is a note row
     }
     turnOk = true;

@@ -19,6 +19,12 @@
 
 .psec { display: flex; flex-direction: column; gap: var(--s2); }
 .psechead { display: flex; align-items: center; gap: var(--s2); min-height: var(--ctl-sm); }
+.pfold { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: calc(var(--ctl) + var(--s2)); padding: var(--s2) var(--s4); border: 1px solid var(--line); border-radius: var(--r-card); background: var(--raised); font: inherit; text-align: left; }
+.pfold:hover { background: var(--hover); }
+.pfold .ico { flex: none; width: 16px; height: 16px; color: var(--t3); transition: transform var(--fast); }
+.pfold[aria-expanded='true'] .ico { transform: rotate(90deg); }
+.pfold .pcount { margin-left: auto; }
+.grow-end { height: 1px; list-style: none; }
 .pcount { color: var(--t2); font-size: var(--fs-sm); }
 .psechead .pactions { margin-left: auto; }
 

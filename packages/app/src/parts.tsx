@@ -1,7 +1,7 @@
 // The parts every page is made of (W53). No page makes its own title, card or row.
 import { HEAD, REIN } from './Horse.js';
 import './face.css';
-import { Children, useId, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Children, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Icon } from './icons.js';
 
 /** The page inside the frame: one centred column that scrolls. `wide` is for lists (Schedule, Agents, Inbox, Mods). */
@@ -53,8 +53,39 @@ export function PageHeader({ title, line, back, actions, tabs }: {
   );
 }
 
-/** A section: name on the left, count or small actions on the right. */
-export function PageSection({ title, count, actions, children }: { title: string; count?: number; actions?: ReactNode; children: ReactNode }) {
+/** A long list draws this many rows, and as many again each time the person comes near its end. `upTo` is the index of a row that must be there: the one the person comes back to. */
+export const GROW = 30;
+export function Grow({ children, tag: Tag = 'div', upTo = -1 }: { children: ReactNode; tag?: 'li' | 'div'; upTo?: number }) {
+  const all = Children.toArray(children), end = useRef<HTMLElement>(null);
+  const [grown, setN] = useState(() => Math.max(GROW, upTo + 1)), n = Math.max(grown, upTo + 1);
+  const more = all.length > n;
+  useEffect(() => {
+    if (!more) return;
+    // observed again after each step, so a tall window goes on until it is full
+    const o = new IntersectionObserver((seen) => { if (seen.some((e) => e.isIntersecting)) setN((k) => k + GROW); }, { root: end.current!.closest('.page'), rootMargin: '800px' });
+    o.observe(end.current!);
+    return () => o.disconnect();
+  }, [more, n]);
+  return <>{all.slice(0, n)}{more && <Tag ref={end as never} className="grow-end" aria-hidden="true" />}</>;
+}
+
+const opened = new Map<string, boolean>();   // the folded sections the person opened, while the window lives
+/** Opens a folded section before it is drawn: something in it is where the person is. */
+export const openSection = (title: string) => { opened.set(title, true); };
+function Fold({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  const [open, setOpen] = useState(() => opened.get(title) ?? false);
+  return (
+    <section className="psec" aria-label={title}>
+      <h2><button type="button" className="pfold" aria-expanded={open} onClick={() => { opened.set(title, !open); setOpen(!open); }}>
+        <Icon name="chev" />{title}{count !== undefined && <span className="pcount">{count}</span>}
+      </button></h2>
+      {open && children}
+    </section>
+  );
+}
+/** A section: name on the left, count or small actions on the right. With `fold` it starts as its head alone, and nothing in it is drawn until it is opened. */
+export function PageSection({ title, count, actions, fold, children }: { title: string; count?: number; actions?: ReactNode; fold?: boolean; children: ReactNode }) {
+  if (fold) return <Fold title={title} {...(count !== undefined ? { count } : {})}>{children}</Fold>;
   return (
     <section className="psec" aria-label={title}>
       <div className="psechead">
@@ -68,8 +99,8 @@ export function PageSection({ title, count, actions, children }: { title: string
 }
 
 /** One rounded card. With `list` its children are ListRows with a line between them. */
-export function Card({ label, list, children }: { label?: string; list?: boolean; children: ReactNode }) {
-  if (list) return <ul className="card list" aria-label={label}>{Children.toArray(children)}</ul>;
+export function Card({ label, list, upTo, children }: { label?: string; list?: boolean; upTo?: number; children: ReactNode }) {
+  if (list) return <ul className="card list" aria-label={label}><Grow tag="li" {...(upTo !== undefined ? { upTo } : {})}>{children}</Grow></ul>;
   return <div className="card" {...(label ? { role: 'group', 'aria-label': label } : {})}>{children}</div>;
 }
 

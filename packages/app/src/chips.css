@@ -22,6 +22,25 @@ section.strip li:has(.strip-more) { flex: none; min-width: 0; }
 .pop.strip-log { position: absolute; bottom: 100%; left: 0; right: 0; width: auto; margin-bottom: var(--s1); z-index: 6; }
 .strip-log pre { margin: 0 0 var(--s2); max-height: calc(40vh / var(--zoom)); overflow: auto; white-space: pre-wrap; word-break: break-word; font: 400 var(--fs-meta)/var(--lh-meta) var(--mono); color: var(--t2); }
 
+/* The AI's task list (TaskList.tsx): one line with its bar, above the text box; open, the whole list. */
+section.tasks { border: 1px solid var(--line2); border-radius: var(--r-ctl); background: var(--raised); overflow: hidden; }
+.tasks-head { display: flex; align-items: center; gap: var(--s3); width: 100%; height: var(--ctl); padding: 0 var(--s3); border: 0; border-radius: 0; background: none; text-align: left; font-size: var(--fs-sm); }
+.tasks-head b { flex: none; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+.tasks-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
+.tasks-head .ico { flex: none; width: 16px; height: 16px; color: var(--t3); transform: rotate(180deg); }
+.tasks-head[aria-expanded='true'] .ico { transform: none; }
+.tasks-bar { display: block; height: 2px; background: var(--line); }
+.tasks-bar > span { display: block; height: 100%; background: var(--run); transition: width var(--fast); }
+.tasks[data-done] .tasks-head b { color: var(--run); }
+.tasks ol { display: grid; gap: var(--s1); margin: 0; padding: var(--s3); list-style: none; max-height: calc(34vh / var(--zoom)); overflow: auto; }
+.tasks li { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--t2); overflow-wrap: anywhere; }
+.tasks li[data-at='in_progress'] { color: var(--t1); font-weight: 500; }
+.tasks li[data-at='completed'] { color: var(--t3); }
+.tasks-mark { flex: none; display: grid; place-items: center; width: 16px; height: var(--lh-sm); color: var(--run); }
+.tasks-mark .ico { width: 16px; height: 16px; }
+.tasks-mark:empty::before { content: ''; width: 8px; height: 8px; border: 1.5px solid var(--t3); border-radius: 50%; }
+.tasks li[data-at='in_progress'] .tasks-mark::before { border-color: var(--run); background: var(--run); }
+
 /* Attachments (W25): the chips in the composer. Colours from tokens only. */
 .mchip { display: inline-flex; align-items: center; gap: 4px; }
 .mthumb { height: 40px; max-width: 80px; border-radius: var(--r-key); object-fit: cover; }

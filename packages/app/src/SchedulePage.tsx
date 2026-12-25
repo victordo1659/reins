@@ -265,7 +265,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
         ) : !list ? (!note && <Card><p className="hint">Loading</p></Card>)
           : list.jobs.length === 0 ? <Empty words="No scheduled jobs yet." />
           : (
-            <Card list label="Jobs">
+            <Card list label="Jobs" upTo={list.jobs.findIndex((j) => j.id === was.current)}>
               {list.jobs.map((j) => (
                 <ListRow key={j.id} id={j.id} label={j.name} onOpen={() => go(j.id)} onMenu={(e) => menu.open(e, items(j))} tone={toneOf(j.last?.status)} end={lastWords(j)}
                   line={<>{scheduleWords(j.schedule, j.nextAt)}, {j.ended ? 'ended' : j.paused ? 'paused' : /^Once, (?!at )/.test(scheduleWords(j.schedule, j.nextAt)) ? 'not run yet' : `next ${whenWords(j.nextAt, Date.now())}`}{j.autoApprove !== undefined && <>, <span>{approvalWords(j)}</span></>}</>}

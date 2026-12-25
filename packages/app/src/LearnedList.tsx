@@ -20,7 +20,7 @@ export function LearnedList() {
     await load();
   };
   return (
-    <PageSection title="What Reins learned">
+    <PageSection title="What Reins learned" {...(rows?.length ? { count: rows.length, fold: true } : {})}>
       {problem && <p role="alert" className="bad">{problem}</p>}
       {rows?.length === 0 && <Empty words="Nothing yet. When you correct Reins, what it learns shows here." />}
       {rows && rows.length > 0 && (

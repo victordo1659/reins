@@ -322,7 +322,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
         {rows && items.length === 0 && <p className="hint">{filtered ? 'No notes match.' : 'Nothing remembered here yet.'}</p>}
         <div ref={listRef} onKeyDown={onList}>
           {items.length > 0 && (
-            <Card list label="Notes">
+            <Card list label="Notes" upTo={items.findIndex((it) => it.id === lastOpen.current)}>
               {items.map((it) => (
                 <ListRow key={it.id} id={it.id} label={it.title} onOpen={() => openNote(it.id)} line={
                   <>

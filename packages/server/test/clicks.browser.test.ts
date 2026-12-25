@@ -74,8 +74,10 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the click counts 
       await click(page.getByRole('option', { name: /The old chat/ }).first());
       await page.getByRole('region', { name: 'Run log' }).getByText('hello').waitFor();
     });
-    await job('turn a mod off', 2, async (click) => {
+    // 3 since W65: the groups of Mods start folded (the owner's wish)
+    await job('turn a mod off', 3, async (click) => {
       await click(views.getByRole('button', { name: 'Mods', exact: true }));
+      await click(page.getByRole('main', { name: 'Mods' }).getByRole('button', { name: /^Providers/ }));
       const sw = page.locator('li.lrow[data-id="chatgpt-sub"]').getByRole('switch');
       await click(sw);
       await expect.poll(() => sw.isChecked()).toBe(false);

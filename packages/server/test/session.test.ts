@@ -1474,7 +1474,7 @@ describe('compress (B)', () => {
     expect(x.log().slice(from).filter((r) => r.type !== 'status').map((r) => [r.type, r.data])).toEqual([
       ['message', { role: 'user', text: '/compress' }],
       ['engine', { type: 'compacted', trigger: 'manual', before: 1000, after: 100 }],
-      ['turn_ended', { text: '', cost: 0.01 }],
+      ['turn_ended', { text: '', cost: 0.01, compact: true }],
     ]);
     expect(x.t.compacts).toBe(1);
     expect(x.t.turns).toEqual(['one']);

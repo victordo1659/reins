@@ -1,5 +1,7 @@
 // Read-only git for the Changes view. No shell, the child env the caller gives, and no program a repo's own config names.
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 export interface FileChange { path: string; add: number | null; del: number | null; untracked?: true }
 export interface Changes { base: string; files: FileChange[]; truncated?: true }
@@ -65,8 +67,26 @@ export async function newFileOf(cwd: string, env: NodeJS.ProcessEnv, file: strin
   return { diff: r.out, ...(r.cut ? { truncated: true as const } : {}) };
 }
 
-/** The checked-out branch, none when detached, not a repo, or gone. */
+/** The checked-out branch, none when detached, not a repo, or gone. Read from git's own HEAD file: starting git takes about 0.2 s on Windows, and the Agents page asks for every folder. */
 export async function branchOf(cwd: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  try {
+    for (let dir = await fs.realpath(cwd); ; dir = path.dirname(dir)) {   // throws when the folder is gone
+      const dot = path.join(dir, '.git');
+      const st = await fs.stat(dot).catch(() => undefined);
+      if (!st) {
+        if (await fs.stat(path.join(dir, 'HEAD')).catch(() => undefined)) break;   // inside a bare repo or a .git folder
+        if (dir === path.dirname(dir)) return undefined;
+        continue;
+      }
+      // a worktree or a submodule: `.git` is a file that names the folder
+      const at = st.isDirectory() ? dot : path.resolve(dir, /^gitdir: (.+)$/m.exec(await fs.readFile(dot, 'utf8'))![1]!.trim());
+      const head = (await fs.readFile(path.join(at, 'HEAD'), 'utf8')).trim();
+      if (/^[0-9a-f]{40,64}$/.test(head)) return undefined;
+      const name = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
+      if (name && name !== '.invalid') return name;   // `.invalid`: a newer store that keeps the name elsewhere
+      break;
+    }
+  } catch { /* anything unusual: git knows */ }
   const r = await run(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'], env, 4096);
   return r.ok && r.out.trim() ? r.out.trim() : undefined;
 }
