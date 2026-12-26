@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, changeSetting, get, put } from '../api.js';
 import { Dropdown, type DropOption } from '../Dropdown.js';
 import type { Provider } from '../Chat.js';
+import { openMarketplace } from '../ModStore.js';
 import { FormView, Row } from '../Providers.js';
 import { emptyForm, manifestToForm, type ProviderForm } from '../providerForm.js';
 import { AGENTS_LINE, apiProtocols, isProvider, keysLine, nextDefault } from '../providersStatus.js';
@@ -14,7 +15,7 @@ export function ProvidersBody({ mods }: SectionProps) {
   return (
     <Section title="Providers" line="The AI services your chats can use." more={<FallbackSettings />}
       details={<>{mods.secretsPath && <p className="hint">{keysLine(mods.secretsPath)}</p>}<p className="hint">{AGENTS_LINE}</p></>}>
-      <p className="hint">Keys you type are saved on this computer, not encrypted. More providers: Settings &gt; Mods.</p>
+      <p className="hint">Keys you type are saved on this computer, not encrypted. More providers: <button type="button" className="inlink" onClick={openMarketplace}>Mods</button>.</p>
       <div className="pactions">
         <button onClick={() => setForm({ initial: emptyForm(protocols[0]?.id ?? ''), editing: false })}>Add custom endpoint</button>
       </div>

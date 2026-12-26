@@ -246,7 +246,7 @@ describe('gateway with a scripted socket', () => {
     expect(socks).toHaveLength(2);
   });
 
-  it('backs off 1, 2, 4 ... capped at 60 s, and stops after 10 failures in a row', () => {
+  it('backs off 1, 2, 4 ... capped at 60 s, and after 10 failures in a row tries every 5 minutes until it connects', () => {
     const { socks, clk, states } = rig();
     for (let i = 0; i < 9; i++) {
       socks[i].emit('close', { code: 1006 });
@@ -255,9 +255,31 @@ describe('gateway with a scripted socket', () => {
     }
     expect(clk.delays).toEqual([1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
     socks[9].emit('close', { code: 1006 });
-    clk.tick(1_000_000);
+    expect(states.at(-1)).toEqual(['connecting', 'Discord cannot be reached. Trying again every 5 minutes.']);
+    clk.tick(299_999);
     expect(socks).toHaveLength(10);
-    expect(states.at(-1)).toEqual(['stopped', 'Discord could not be reached 10 times. Restart Reins to try again.']);
+    clk.tick(1);
+    expect(socks).toHaveLength(11);
+    for (let i = 10; i < 40; i++) { socks[i].emit('close', { code: 1006 }); clk.tick(300_000); }
+    expect(socks).toHaveLength(41);
+    expect(states.some(([s]) => s === 'stopped')).toBe(false);
+    socks[40].msg({ op: 10, d: { heartbeat_interval: 1000 } });
+    socks[40].msg(readyMsg());
+    expect(states.at(-1)![0]).toBe('ready');
+    clk.delays.length = 0;
+    socks[40].emit('close', { code: 1006 });
+    expect(clk.delays).toEqual([1000]); // connected again: the quick tries come first once more
+  });
+
+  it('op 7 again and again slows to the 5 minute tries too, with one socket at a time', async () => {
+    const { socks, clk } = rig();
+    for (let i = 0; i < 9; i++) socks[i].msg({ op: 7 });
+    expect(socks).toHaveLength(10);
+    socks[9].msg({ op: 7 });
+    await sleep(10); // the closed socket's own close event
+    expect(clk.delays).toEqual([300_000]);
+    clk.tick(300_000);
+    expect(socks).toHaveLength(11);
   });
 
   it('READY resets the backoff', () => {
@@ -299,6 +321,6 @@ describe('gateway with a scripted socket', () => {
     });
     for (let i = 0; i < 12; i++) clk.tick(60_000);
     expect(states.join('|')).not.toContain(TOKEN);
-    expect(states.at(-1)).toContain('10 times');
+    expect(states.join('|')).toContain('every 5 minutes');
   });
 });

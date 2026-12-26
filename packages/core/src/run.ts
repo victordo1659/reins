@@ -404,6 +404,33 @@ function modPause(mod: ModInfo, p: unknown, length: number, cut: (text: string) 
  */
 export const trackSpendKey = (track: string, step: string) => `\u0001${JSON.stringify([track, step])}`;
 
+// A status line starts with `REINS:`, in any case, with spaces or markdown marks around its parts.
+const STATUS_LINE = /^([\s>#*_`~+-]*)REINS[\s*_`~]*:[\s*_`~]*(done|pass|fail|blocked)[a-z]*[\s*_`~]*:?(.*)$/i;
+// A fail or a block named anywhere else: it counts only when the reply has no status line at all.
+const NAMED_STATUS = /(?<![a-z0-9])REINS[ \t*_`~]*:[ \t*_`~]*(fail|blocked)[a-z]*[ \t*_`~]*:?(.*)/gi;
+
+/**
+ * A reply's own status: its LAST status line. The last line of the reply may hold its status after a finished sentence
+ * (`Tests are missing. REINS: fail: ...`). With no status line, the last `REINS: fail` or `REINS: blocked` anywhere in the text counts, since no status
+ * would read as a pass.
+ */
+export function reinsStatus(text: string): { word: 'done' | 'pass' | 'fail' | 'blocked'; reason: string } | undefined {
+  const lines = text.trimEnd().split(/\r?\n/);
+  for (let k = lines.length - 1; k >= 0; k--) {
+    const line = k === lines.length - 1 ? lines[k]!.replace(/^.*[.!?]\s+(?=\**REINS\b)/i, '') : lines[k]!;
+    const m = STATUS_LINE.exec(line);
+    if (!m) continue;
+    let reason = m[3]!.trim();
+    // Marks that wrapped the whole line (`**REINS: blocked: x**`) are not part of the reason.
+    const marks = m[1]!.trim();
+    if (marks && reason.endsWith(marks)) reason = reason.slice(0, -marks.length);
+    reason = reason.replace(/^[*_]+\s+/, '').trim();
+    return { word: m[2]!.toLowerCase() as 'done' | 'pass' | 'fail' | 'blocked', reason };
+  }
+  const named = [...text.matchAll(NAMED_STATUS)].pop();
+  return named && { word: named[1]!.toLowerCase() as 'fail' | 'blocked', reason: named[2]!.replace(/^[\s*_`~]+|[\s*_`~]+$/g, '') };
+}
+
 const CARRY_ON = '[Reins · the run was resumed] Carry on with your task from where you stopped. If you had already finished, give your result again.\n\n' +
   'When you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n';
 
@@ -1223,8 +1250,8 @@ export class Run {
       if (!this.usdOver(slice, t)) this.pauseForStop(t, `the subagent's reply was an error${result.text ? ` (${result.text})` : ''}; Resume runs it on`, id);
       return false;
     }
-    const blocked = /REINS: blocked:\s*(.*)/.exec(result.text);
-    if (blocked) { this.pauseTrack(t, { type: 'agent-blocked', reason: blocked[1] || 'blocked' }); return false; }
+    const status = reinsStatus(result.text);
+    if (status?.word === 'blocked') { this.pauseTrack(t, { type: 'agent-blocked', reason: status.reason || 'blocked' }); return false; }
     const text = result.text.split(/\r?\n/).filter((l) => !/^\s*REINS:\s*/.test(l)).join('\n').trim();
     // A finished reply over its own slice (the cap rounds, or a provider with no cap) is kept: said, not paused (the step is done).
     if (usd !== undefined && this.spentAt(id) > usd + (this.usdExtra[id] ?? 0) + 1e-9) {
@@ -2170,12 +2197,9 @@ export class Run {
         if ((this.status as RunStatus) === 'stopped') return this.status;
 
         // Check if agent said blocked
-        if (result.text.includes('REINS: blocked:')) {
-          const match = result.text.match(/REINS: blocked:\s*(.*)/);
-          this.pauseTrack(t, {
-            type: 'agent-blocked',
-            reason: match ? match[1] : 'blocked',
-          });
+        const status = reinsStatus(result.text);
+        if (status?.word === 'blocked') {
+          this.pauseTrack(t, { type: 'agent-blocked', reason: status.reason || 'blocked' });
           return this.status;
         }
 

@@ -5,7 +5,7 @@ import { Dropdown } from './Dropdown.js';
 import { cx } from './generic.js';
 import { ImportPanel } from './ImportSummary.js';
 import { McpForm } from './McpFormView.js';
-import { AddResults, Detail, glyphsOf, modUrl, sayErr, useAdd, useModsData } from './ModStore.js';
+import { AddResults, Detail, DISCARD, glyphsOf, modUrl, sayErr, useAdd, useModsData, useUnsaved } from './ModStore.js';
 import { Card, Empty, GROW, ListRow, openSection, Page, PageHeader, PageSection } from './parts.js';
 import { GlyphContext, ModIcon, type KindRow } from './Providers.js';
 import type { ModsData } from './settings/index.js';
@@ -15,14 +15,14 @@ import { cardsOf, grouped, inTab, installedSections, kindNav, matches, pillOf, s
 /** The kind the Add MCP server form makes; the button shows when the server lists it. */
 const MCP_KIND = 'mcp-server';
 
-interface Props { detail: string | null; onDetail: (id: string | null) => void; onChanged?: () => void }
+interface Props { detail: string | null; onDetail: (id: string | null) => void; onChanged?: () => void; onDirty?: (dirty: boolean) => void }
 
 export function ModsPage(props: Props) {
   const { problem, fresh, ...mods } = useModsData();
   return <ModsView mods={mods} problem={problem} fresh={fresh} {...props} />;
 }
 
-export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged }: Props & { mods: ModsData; problem?: string; fresh?: boolean }) {
+export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged, onDirty }: Props & { mods: ModsData; problem?: string; fresh?: boolean }) {
   const [tab, setTab] = useState<Tab>('installed');
   const [group, setGroup] = useState('');
   const [text, setText] = useState('');
@@ -77,6 +77,28 @@ export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged }: 
   );
   const pickedSwitch = picked && switchOf(picked, mods.rows, mods.defaultProvider);
 
+  // Add MCP server and Import are never open together. The form keeps its own fields, so what was typed is read from its boxes.
+  const [typed, setTyped] = useState(false);
+  const [pasted, setPasted] = useState(false);   // text put in Import's box
+  const [edited, setEdited] = useState(false);   // the copy in Customize's box was changed
+  const formTyped = adding && !picked && typed;
+  // one report for the page: two would write over each other
+  useUnsaved(formTyped || (importing && pasted) || (customizing !== undefined && edited), onDirty);
+  const drop = () => !formTyped || window.confirm(DISCARD);
+  const closeImport = () => { setImporting(false); setPasted(false); };
+  const closeCopy = () => { setCustomizing(undefined); setEdited(false); };
+  const importBox = useRef<HTMLDivElement>(null);
+  const openAdd = () => {
+    if (adding) return;
+    const pasted = [...(importBox.current?.querySelectorAll('textarea') ?? [])].some((t) => t.value.trim() !== '' && t.value !== customizing);
+    if (pasted && !window.confirm(DISCARD)) return;
+    closeImport(); closeCopy(); setTyped(false); setAdding(true);
+  };
+  const openImport = () => {
+    if (adding && !drop()) return;
+    setAdding(false); setImporting(true);
+  };
+
   const row = (c: ModCard<KindRow>) => {
     const pill = pillOf(c, mods.served[c.id]);
     // A state word only when something is wrong, or when the mod runs something and says how it is.
@@ -102,12 +124,12 @@ export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged }: 
           <PageHeader
             title="Mods" line="Everything Reins runs on, and what you added."
             actions={<>
-              {mods.kinds.some((k) => k.id === MCP_KIND) && <button type="button" className="primary" onClick={() => setAdding(true)}>Add MCP server</button>}
-              <button type="button" onClick={() => setImporting(true)}>Import</button>
+              {mods.kinds.some((k) => k.id === MCP_KIND) && <button type="button" className="primary" onClick={openAdd}>Add MCP server</button>}
+              <button type="button" onClick={openImport}>Import</button>
               <ExportMine ids={mods.rows.filter((r) => !r.bundled).map((r) => r.id)} />
             </>}
             tabs={{
-              label: 'Show', value: tab, onPick: (t) => { setTab(t as Tab); setGroup(''); setAdding(false); },
+              label: 'Show', value: tab, onPick: (t) => { if (!drop()) return; setTab(t as Tab); setGroup(''); setAdding(false); },
               items: (['installed', 'browse'] as const).map((t) => ({ id: t, label: t === 'installed' ? 'Installed' : 'Browse', count: all.filter((c) => inTab(c, t)).length })),
             }}
           />
@@ -116,12 +138,26 @@ export function ModsView({ mods, problem, fresh, detail, onDetail, onChanged }: 
         {failed && <p className="ferr" role="alert">{failed}</p>}
         {said && <p className="pmsg" role="status">{said}</p>}
         <AddResults results={results} />
-        {importing && <ImportPanel onCancel={() => setImporting(false)} onDone={(m) => { setImporting(false); done(m); }} />}
-        {customizing !== undefined && <ImportPanel initial={customizing} onCancel={() => setCustomizing(undefined)} onDone={(m) => { setCustomizing(undefined); done(m); }} />}
+        <div ref={importBox} style={{ display: 'contents' }}>
+          {importing && (
+            <div style={{ display: 'contents' }} onInput={(e) => { const t = e.target; if (t instanceof HTMLTextAreaElement) setPasted(t.value.trim() !== ''); }}>
+              <ImportPanel onCancel={() => { if (!pasted || window.confirm(DISCARD)) closeImport(); }} onDone={(m) => { closeImport(); done(m); }} />
+            </div>
+          )}
+          {customizing !== undefined && (
+            <div style={{ display: 'contents' }} onInput={(e) => { const t = e.target; if (t instanceof HTMLTextAreaElement) setEdited(t.value.trim() !== '' && t.value !== customizing); }}>
+              <ImportPanel initial={customizing} onCancel={() => { if (!edited || window.confirm(DISCARD)) closeCopy(); }} onDone={(m) => { closeCopy(); done(m); }} />
+            </div>
+          )}
+        </div>
         {picked ? (
           <Card>{confirmOff(picked, pickedSwitch)}<Detail key={picked.id} titled switched={!!pickedSwitch} card={picked} all={all} mods={mods} busy={busy} add={(id) => void add(id)} reload={reload} customize={setCustomizing} /></Card>
         ) : adding ? (
-          <Card><McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup(MCP_KIND); void reload(); }} onCancel={() => setAdding(false)} /></Card>
+          <Card>
+            <div style={{ display: 'contents' }} onInput={(e) => setTyped([...e.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type="radio"]), textarea')].some((i) => i.value !== ''))}>
+              <McpForm onDone={() => { setAdding(false); setTab('installed'); setGroup(MCP_KIND); void reload(); }} onCancel={() => { if (drop()) setAdding(false); }} />
+            </div>
+          </Card>
         ) : (
           <>
             <div className="mfilter">

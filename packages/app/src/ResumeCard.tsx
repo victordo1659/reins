@@ -40,7 +40,7 @@ export function ResumeCard({ view, name, busy, onResume, onDismiss, onDismissAll
             <li key={i.key} className="rc-item">
               <span className="rc-name">{i.title || name?.(i.sessionId) || 'Untitled chat'}</span>
               <span className="rc-muted">{WHAT[i.what]?.(i) ?? i.what}</span>
-              <span className="rc-muted">{busy?.(i.sessionId) ? 'Working again' : HOW[i.how] ?? i.how}</span>
+              <span className="rc-muted">{busy?.(i.sessionId) ? (view.parked ? 'Wrapping up' : 'Working again') : HOW[i.how] ?? i.how}</span>
               <span className="rc-acts">
                 {!busy?.(i.sessionId) && <button onClick={() => onResume(i.key)}>Resume</button>}
                 <button onClick={() => onDismiss(i.key)}>Dismiss</button>

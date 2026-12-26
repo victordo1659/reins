@@ -1,4 +1,4 @@
-import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr } from '@reins/core';
+import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, reinsStatus, relPath, turnInstr } from '@reins/core';
 import type { Readable } from 'node:stream';
 import type { Hook } from '../hooks.js';
 import type { ModelRequest, WireEvent } from '../loop/types.js';
@@ -27,6 +27,11 @@ export interface EngineHost {
   onLive(e: EngineEvent): void;
   /** W55: one model call the engine counted, told right after it, before the turn ends. A throw is ignored. None: nothing is told. */
   onCall?: (c: UsageCall) => void;
+  /**
+   * W66: the reply's text while the model writes it, in pieces, already redacted (`redactStream`). No text: what was shown is over (its whole text came
+   * through `onLive`, or the call failed). Never saved. None: nothing is told.
+   */
+  onText?: (piece?: string) => void;
   /** The injected env (cli.ts `io.env`), never `process.env` directly (spec S2). */
   env: NodeJS.ProcessEnv;
   /**
@@ -117,6 +122,8 @@ export interface MemoryHost {
   helperEnv(): NodeJS.ProcessEnv;
   /** The Reins home (`<REINS_HOME>/.reins`). */
   home: string;
+  /** The folder of the chats without a project. No git there, and it has a store of its own all the same. */
+  plainFolder?: string;
   killTree(pid: number | undefined, env?: NodeJS.ProcessEnv): void;
   /** Runs a Node script with this process's runtime (`proc.ts` `spawnNode`). */
   spawnNode(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): import('node:child_process').ChildProcessWithoutNullStreams;
@@ -280,6 +287,8 @@ export interface ToolRunCtx {
   background?: BgChat;
   /** Stops the chat's running turn, as its Stop button does. */
   stopChat(): void;
+  /** W66: makes this chat an item to resume later. The turn goes on until the agent ends it. None where the host cannot park. */
+  parkChat?(): void;
   /** The seq of the newest user message of this chat that Reins did not write itself (`by: 'reins'`); 0 when none. */
   lastUserSeq(): number;
   /** Runs `fn` when the chat closes or the server stops (free tabs, holds, processes). */
@@ -483,7 +492,7 @@ export interface ModApi {
   /** Channel mods: the factory the server calls once. Kept under the mod's id. */
   registerChannel(f: ChannelFactory): () => void;
   /** Exactly these three, frozen. It grows only by a reviewed edit; never `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. */
-  core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; relPath: typeof relPath; turnInstr: typeof turnInstr };
+  core: { checkMode: typeof checkMode; checkSkills: typeof checkSkills; driftFound: typeof driftFound; globMatcher: typeof globMatcher; isValidGlob: typeof isValidGlob; parseCond: typeof parseCond; policyOf: typeof policyOf; printCond: typeof printCond; reinsStatus: typeof reinsStatus; relPath: typeof relPath; turnInstr: typeof turnInstr };
 }
 
 /** What a mod says it brings. The api refuses anything not listed here. Each list is names. */

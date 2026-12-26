@@ -10,6 +10,7 @@ import { mark as trace } from '../trace.js';
 import { Readable } from 'node:stream';
 import { checkTool, silenceWatch, USD_UNKNOWN, type WatchRow, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
+import { stopsReins } from '../proc.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { keepWatch } from '../keep.js';
@@ -33,6 +34,8 @@ import { MAX_CALL_MS, MAX_REPLY } from './wire-util.js';
 export { pairUp };
 
 const REPLY_TOO_LONG = 'The reply was longer than Reins accepts and was cut off.';
+/** W66: the shortest time between two pieces of a reply shown while it is written. */
+const LIVE_TEXT_MS = 80;
 const REPLY_TOO_SLOW = 'The reply took longer than Reins waits and was cut off.';
 const NO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
 const DENIED = 'Denied by the user in Reins.';
@@ -354,7 +357,29 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
    * A reply over the byte cap, or a call over the time cap (which a stream of comments does not extend: only the stall timer is re-armed by bytes),
    * ends as a `cutOff` reply: the notice stands for it, never the partial text.
    */
-  async function callOnce(req: ModelRequest, outer: AbortSignal, seen: { started: boolean; bytes: number }): Promise<Reply | 'stalled' | 'cancelled'> {
+  async function callOnce(req: ModelRequest, outer: AbortSignal, seen: { started: boolean; bytes: number }, live = false): Promise<Reply | 'stalled' | 'cancelled'> {
+    // W66: what the person sees while the model writes. Without the host's stream redactor nothing is shown early: a key may come in two pieces.
+    const safe = live && h.onText ? h.redactStream?.() : undefined;
+    let unsaid = '';
+    let saidAt = 0;
+    let later: ReturnType<typeof setTimeout> | undefined;
+    // In steps, not per token: the redactor looks at the key files on every push. What waits goes out by a timer, not with the next event:
+    // a model that goes on to write a long tool call sends none until the call is whole, and the text stood cut in the middle of a word.
+    const say = (flush: boolean) => {
+      if (!safe || unsaid === '') return;
+      const wait = LIVE_TEXT_MS - (Date.now() - saidAt);
+      if (!flush && wait > 0) {
+        later ??= setTimeout(() => { later = undefined; try { say(true); } catch { /* the whole text still comes */ } }, wait);
+        return;
+      }
+      clearTimeout(later);
+      later = undefined;
+      saidAt = Date.now();
+      const piece = safe.push(unsaid);
+      unsaid = '';
+      if (piece !== '') tellText(piece);
+    };
+    let whole = false;
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener('abort', stop, { once: true });
@@ -395,6 +420,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         else if (ev.type === 'tool_call') count(ev.args);
         if (cut) break;
         const last = blocks.at(-1);
+        if (ev.type === 'text') unsaid += ev.text;
+        say(ev.type !== 'text');
         if (ev.type === 'text') {
           if (last?.type === 'text') last.text += ev.text;
           else blocks.push({ type: 'text', text: ev.text });
@@ -417,6 +444,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (cut) return notice();
       if (stalled) return 'stalled';
       if (!done || !usage) throw new Error('the reply ended before it was complete');
+      whole = true;
       return { blocks, usage, ...(done.stop !== undefined && OUTPUT_LIMIT.has(done.stop) ? { limited: true as const } : {}), ...(unknownUsage ? { unknownUsage } : {}), ...(done.extra ? { extra: done.extra } : {}), ...(extraUsd ? { extraUsd } : {}), ...(done.sources ? { sources: done.sources } : {}) };
     } catch (e) {
       if (outer.aborted) return 'cancelled';
@@ -428,8 +456,11 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       clearTimeout(clock);
       sw?.end();
       outer.removeEventListener('abort', stop);
+      clearTimeout(later);
+      if (safe && !whole) tellText();   // a Stop, a stall or a drop: nothing of this try is kept, so nothing of it stays on screen
     }
   }
+  const tellText = (piece?: string) => { try { h.onText?.(piece); } catch { /* the host's own problem */ } };
 
   /**
    * A finished call is paid for and counted, whatever happens next. Returns what it cost; undefined when that is not known, and the total is then
@@ -527,7 +558,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     first: ModelRequest,
     signal: AbortSignal,
     beforeSend: () => string | undefined,
-    how: { repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},
+    how: { live?: boolean; repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},
   ): Promise<Reply | 'cancelled' | { stop: string }> {
     let req = first;
     let tries = 0;
@@ -550,7 +581,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       try {
         // Inside the retry, so every try (after a flatten or a compaction too) is built from the history as it is now. The history keeps refs.
         wired = await forWire(req.messages, accepts, { read: (sha) => readMedia(h.home, sha, signal), red, redAll, cache: b64, noted: forced ? new Set([...refused, ...forced]) : refused });
-        out = await callOnce({ ...req, messages: wired.msgs }, signal, seen);
+        out = await callOnce({ ...req, messages: wired.msgs }, signal, seen, how.live);
       } catch (e) {
         if (seen.started) loseSpend();
         const cls = classify(e);
@@ -648,6 +679,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       const args = entry.input as Record<string, unknown>;
       const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default, ...(opts.keep ? { keep: opts.keep } : {}), warned });
       if (refused) return plain(refused, true);
+      // Before any question: a command that would end this server leaves a chat with no result and no trace, with auto-approve on.
+      const self = tool.class === 'shell' ? stopsReins(String(args.command)) : undefined;
+      if (self) return plain(self, true);
       let target: Target | undefined;
       let inside = true;
       if (tool.path) {
@@ -659,7 +693,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       }
       if (tool.class !== 'read') {
         // The path as the model wrote it, then the real path the tool would open: a guard holds for both.
-        const why = checkTool(ctx.policy(), tool.name, args, ctx.cwd) ?? (target ? checkTool(ctx.policy(), tool.name, { ...args, file_path: target.abs }, target.root) : null);
+        // The shell's words are read from the folder it runs in (`workdir`, which checkTool reads): as written, then the real folder.
+        const real = target ? { ...args, file_path: target.abs, ...(tool.class === 'shell' && args.workdir !== undefined ? { workdir: target.abs } : {}) } : undefined;
+        const why = checkTool(ctx.policy(), tool.name, args, ctx.cwd) ?? (real ? checkTool(ctx.policy(), tool.name, real, target!.root) : null);
         if (why) return plain(why, true);
       }
       if (!tool.run) return plain(`Blocked by Reins: ${tool.name} cannot run.`, true);
@@ -773,18 +809,28 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   /** The chat's size after a call; a reply with no usage has none. */
   const sizeOf = (usage: Usage, unknown: boolean) => (unknown ? undefined : usage.input + usage.cacheRead + usage.cacheWrite + usage.output);
 
+  /**
+   * W66: messages whose call failed before any reply. They stay on the person's screen, so the next message tells the model of them, unless it is the
+   * same text again. Text only and cut short: a message the provider always refuses (too long, a bad image) must not spoil the next ones.
+   * ponytail: in memory, so a restart forgets them; write them to the file if that is missed.
+   */
+  let unanswered: string[] = [];
+
   async function runTurn(text: string, media: Media[], ac: AbortController): Promise<TurnResult> {
     const signal = ac.signal;
+    const lost = unanswered.filter((t) => !text.includes(t));
+    const forget = () => { history = history.slice(0, mark); unanswered = [...lost, ...(text.trim() ? [text] : [])].slice(-3); };
     const max = h.settings?.maxCallsPerTurn ?? SETTINGS.maxCallsPerTurn.default;
     // Where this turn began in the history; a compaction in the turn makes the index mean nothing, and then nothing is cut back (Infinity).
     let mark = history.length;
     turnEvents = [];
     // Written to the file with the first reply, not before: a turn that got no reply at all leaves no trace there either.
     // No empty text part next to media (some providers refuse one); the refs ride in the message, never their bytes.
-    const userMsg: Msg = { role: 'user', blocks: [...(text === '' && media.length ? [] : [{ type: 'text' as const, text }]), ...media.map((m): Block => ({ type: 'media', media: m }))] };
+    const userMsg: Msg = { role: 'user', blocks: [...lost.map((t): Block => ({ type: 'text', text: `[Reins] The user sent this earlier and got no reply, because the call failed:\n${noLoneSurrogate(t.slice(0, 2000))}` })), ...(text === '' && media.length ? [] : [{ type: 'text' as const, text }]), ...media.map((m): Block => ({ type: 'media', media: m }))] };
     let userSaved = false;
     let shrunk = false;
     history.push(userMsg);
+    unanswered = [];   // they are in this message now; `forget` puts them back
     let calls = 0;
     let finished = 0;
     let lastUsage: Usage | undefined;
@@ -846,7 +892,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     /** The turn ends here because no call may be sent: answered tool calls stay, a turn with no reply at all leaves no trace (its text is sent again). */
     const stopForBudget = (words: string): TurnResult => {
       stubUnanswered();
-      if (finished === 0) history = history.slice(0, mark);
+      if (finished === 0) forget();
       return finish(words, undefined, true);
     };
 
@@ -894,6 +940,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           tellSizes(sizeLines(parts, req));
         }
         const reply = await callWithRetry(req, signal, usdStop, {
+          live: true,
           repair: true,
           // A "too long" answer compacts once in the whole turn, however many calls the turn makes; a second one is the final error.
           again: async () => {
@@ -966,6 +1013,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         // The person must see that the text ends in the middle. The note is not in the history: the model did not write it.
         const said = reply.limited && !asked.length ? `${wrote}${wrote === '' ? '' : '\n\n'}${REPLY_CUT}` : wrote;
         if (said !== '') emit({ type: 'text', text: said });
+        tellText();   // after the row, so the text never blinks away
         if (!asked.length) {
           // The model is done: the host may add its closing notes (the big-job playbook note) and give it one more round, once per turn.
           let closing: string[] = [];
@@ -1265,8 +1313,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       }
     } catch (e) {
       stubUnanswered(signal);
-      // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it.
-      if (finished === 0) history = history.slice(0, mark);
+      // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it, or told with the next message.
+      if (finished === 0) forget();
       // `partial`: a call of this turn finished, so the host goes on from the history instead of sending the text again (spec D2).
       if (e instanceof Error) Object.assign(e, { partial: finished > 0 });
       // A host that moves to a fallback model retires this engine, and what the turn's finished calls cost goes with it: the error carries it (and the baseline moves, so it is counted once).

@@ -213,7 +213,7 @@ describe('the session around the files', () => {
     expect(x.calls.apply).toEqual([]);
   });
 
-  it('a subagent gets no memory block and no tool, and a backend host config with tools off', async () => {
+  it('a subagent gets no memory block and no reins_memory, and the backend\'s own tools with no question (W66)', async () => {
     const x = sess({ script: [{}, {}, {}] });
     fs.writeFileSync(path.join(x.cwd, 'w.reins.md'), SUB);
     expect(x.s.runFile(path.join(x.cwd, 'w.reins.md'))).toEqual({ ok: true });
@@ -223,13 +223,17 @@ describe('the session around the files', () => {
     // the subagent's engine is made and opened first, the playbook's own chat engine second
     const sub = x.t.opens[0]!;
     expect(sub.memory).toBeUndefined();
-    expect(sub.onAgentTool).toBeUndefined();
+    expect(sub.agentTools).toBeUndefined();
     expect(x.t.opens[1]!.memory).toBe('## Memory\nstub');
     expect(x.made).toHaveLength(2);
-    for (const m of x.made) await m.hostConfig!('reins');
-    expect(x.calls.hostOverrides).toHaveLength(2);
-    expect(x.calls.hostOverrides).toContainEqual({ tools: 'off' });   // the subagent's
-    expect(x.calls.hostOverrides).toContainEqual(undefined);          // the chat's keeps the backend's own setting
+    for (const m of x.made) expect((await m.hostConfig!('reins'))?.tools?.map((t) => t.name)).toEqual(['fake_store']);
+    expect(x.calls.hostOverrides).toEqual([undefined, undefined]);   // both keep the backend's own setting
+    const asked = x.question();
+    expect(await x.made[0]!.onApprove(KEPT)).toEqual({ behavior: 'allow' });
+    expect(x.question()).toBe(asked);
+    expect(await sub.onAgentTool!('fake_store', { text: 'x' })).not.toMatch(/not approved/i);
+    expect(await sub.onAgentTool!('reins_memory', { ops: [] })).toMatch(/approve/i);
+    expect(x.calls.apply).toEqual([]);
     await x.s.close();
   });
 

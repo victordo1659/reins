@@ -103,7 +103,7 @@ describe.skipIf(skip)('front door (W5 6.1)', () => {
     // 5. Settings > Providers points to the Mods page (no chooser of its own); what that page lists is in mods-page.browser.test.ts
     await openSetting(page, 'Providers');
     const main = page.getByRole('main', { name: 'Settings' });
-    await main.getByText('More providers: Settings > Mods.', { exact: false }).waitFor();
+    await main.getByText('More providers: Mods.', { exact: false }).waitFor();
     expect(await main.getByText('Add a provider', { exact: false }).count()).toBe(0);
     await page.screenshot({ path: path.join(SHOTS, 'front-door-04-add-provider.png') });
 

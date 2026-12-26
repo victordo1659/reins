@@ -253,7 +253,12 @@ describe.skipIf(skip)('the Mods page', () => {
     await panel.getByRole('alert').filter({ hasText: /a file name must not hold/ }).waitFor();
     expect(await panel.getByRole('button', { name: 'Import', exact: true }).isDisabled()).toBe(true);
     expect(fs.existsSync(path.join(w.dir, 'mods', 'evil'))).toBe(false);
+    // W66: Cancel asks before it throws the pasted text away
+    const asked: string[] = [];
+    page.once('dialog', (d) => { asked.push(d.message()); void d.accept(); });
     await panel.getByRole('button', { name: 'Cancel' }).click();
+    await panel.waitFor({ state: 'detached' });
+    expect(asked).toEqual(['Discard unsaved changes?']);
 
     // 6. text with markup characters is shown as text, from a picked file
     const label = '<b>bold</b> & <i>x</i>';

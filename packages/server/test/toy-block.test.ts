@@ -254,12 +254,12 @@ describe('the api registers only what `provides` lists, and a refusal leaves not
     expect(NODES.has('beep')).toBe(true);
   });
 
-  it('the api and api.core are frozen, and core holds exactly checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath and turnInstr', async () => {
+  it('the api and api.core are frozen, and core holds exactly checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, reinsStatus, relPath and turnInstr', async () => {
     h.writeMod('bad', blockManifest(), { 'index.js': code('globalThis.__core = api.core; globalThis.__shape = { api: Object.keys(api).sort(), core: Object.keys(api.core).sort(), frozen: [Object.isFrozen(api), Object.isFrozen(api.core)] };') });
     await load();
     expect(g.__shape).toEqual({
       api: ['core', 'env', 'home', 'registerBlock','registerCard', 'registerChannel', 'registerCondition', 'registerDelivery', 'registerHook', 'registerMemory', 'registerProtocol', 'registerRoute', 'registerRunner','registerScheduler', 'registerTool'],
-      core: ['checkMode', 'checkSkills', 'driftFound', 'globMatcher', 'isValidGlob', 'parseCond', 'policyOf', 'printCond', 'relPath', 'turnInstr'],
+      core: ['checkMode', 'checkSkills', 'driftFound', 'globMatcher', 'isValidGlob', 'parseCond', 'policyOf', 'printCond', 'reinsStatus', 'relPath', 'turnInstr'],
       frozen: [true, true],
     });
     expect(g.__core.checkMode).toBe(checkMode);

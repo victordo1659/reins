@@ -70,26 +70,36 @@ export const wallText = (t: number): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+const dayMatches = (f: Fields, d: Date): boolean => {
+  if (!f.mon.has(d.getUTCMonth() + 1)) return false;
+  const dom = f.dom.has(d.getUTCDate()), dow = f.dow.has(d.getUTCDay());
+  return !f.domStar && !f.dowStar ? dom || dow : dom && dow; // both set: either one
+};
 /** `wall`: the local clock's figures as if they were UTC, so an hour the clock jumps over can be asked about too. */
 const matches = (f: Fields, wall: number): boolean => {
   const d = new Date(wall);
-  if (!f.min.has(d.getUTCMinutes()) || !f.hour.has(d.getUTCHours()) || !f.mon.has(d.getUTCMonth() + 1)) return false;
-  const dom = f.dom.has(d.getUTCDate()), dow = f.dow.has(d.getUTCDay());
-  return !f.domStar && !f.dowStar ? dom || dow : dom && dow; // both set: either one
+  return f.min.has(d.getUTCMinutes()) && f.hour.has(d.getUTCHours()) && dayMatches(f, d);
 };
 /** Minutes the local clock is behind UTC. */
 const behind = (t: number): number => new Date(t).getTimezoneOffset();
 
 // The first time after t. A cron line with set hours, on the days the clocks change: a time the clock jumps over fires at the first minute after the jump,
 // and a time it shows twice fires the first time only (lastFireText: the slot just fired). A line for every hour just goes on, once each real hour.
-// ponytail: minute steps, about 525,600 at worst; step by field if a profile shows it.
+// ponytail: minute steps on days that can match, other days go by whole; step by field if a profile shows it.
 export function nextAfter(s: Good, t: number, lastFireText?: string): number | undefined {
   if ('once' in s) return s.once > t ? s.once : undefined;
   if ('every' in s) return t + s.every;
-  const end = t + 366 * 24 * 60 * MIN;
+  const DAY = 24 * 60 * MIN;
+  const end = t + 9 * 366 * DAY; // 29 February can be 8 years off (2096 to 2104)
   const everyHour = s.cron.hour.size === 24;
   let was = behind(Math.floor(t / MIN) * MIN);
   for (let c = (Math.floor(t / MIN) + 1) * MIN; c <= end; c += MIN) {
+    // The local date is within a day of the UTC one: with no day that can match near the next 24 hours, go over them at once.
+    if (![-1, 0, 1, 2].some((n) => dayMatches(s.cron, new Date(c + n * DAY)))) {
+      c += DAY - MIN;
+      was = behind(c);
+      continue;
+    }
     const off = behind(c);
     const wall = c - off * MIN;
     const jumped = was - off;
@@ -107,7 +117,7 @@ export function nextAfter(s: Good, t: number, lastFireText?: string): number | u
   return undefined;
 }
 
-// The gap between the next two times; Infinity when there is no second one in a year.
+// The gap between the next two times; Infinity when there is no second one.
 export function periodOf(s: Good, t: number): number {
   if ('once' in s) return Infinity;
   if ('every' in s) return s.every;

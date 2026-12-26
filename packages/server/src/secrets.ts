@@ -522,8 +522,9 @@ export function redactCut(r: Pick<Redactor, 'redact' | 'safeLength'>, text: stri
  * text that is safe to write now; only the end of the pending text that could be the start of a known secret is held back, so ordinary
  * output is not delayed. `end` writes what is left, except an end that is the start of a known key, however short
  * (a half key that never completed): that is replaced by HELD_MARKER. What is held never exceeds MAX_HOLDBACK characters (see `push`).
- * Used for command output: the loop's shell tool (`host.redactStream`) and workflow commands. The API agent loop's text, thinking and tool inputs do
- * not use it: it joins a reply's deltas into whole messages first and redacts each whole message (the host's `redactAll`).
+ * Used for command output: the loop's shell tool (`host.redactStream`) and workflow commands. The API agent loop uses
+ * it for the text shown while a reply is written (W66). What it saves (text, thinking, tool inputs) is joined into whole messages first and redacted
+ * whole (the host's `redactAll`).
  */
 export class StreamRedactor {
   private pending = '';

@@ -282,6 +282,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     let root = up(start, configured);
     if (!root && git && main !== git) root = up(main!, configured);
     if (!root && main && env.KNOWL_DISABLE_SERVE_AUTO_INIT !== '1' && !has(path.join(main, '.knowl', 'skill-trust.json'))) root = main;
+    // Its own store, looked at last so it wins: the walk up from it ends at the person's own ~/.knowl, which is no project.
+    if (host.plainFolder && fold(start) === fold(real(host.plainFolder))) root = start;
     let r: Found = { words: NEED_GIT };
     if (root) {
       const home = real(env.KNOWL_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), '.knowl'));
@@ -442,6 +444,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   function open(r: { root: string; key: string }, failures: number[]): Slot {
     const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], stopping: false, used: Date.now(), failures, retryAt: 0 };
     pool.set(r.key, s);
+    // Knowl starts a store by itself only in a git repository; an empty config is all it needs elsewhere (its `init` would write AGENTS.md and more there).
+    if (s.scaffold && !has(path.join(r.root, '.git'))) {
+      try {
+        fs.mkdirSync(path.join(r.root, '.knowl'), { recursive: true });
+        fs.writeFileSync(path.join(r.root, '.knowl', 'config.json'), '{}\n', { flag: 'wx' });
+      } catch { /* the first call says that there is no store */ }
+    }
     s.starting = handshake(s);
     const live = [...pool.values()].filter((o) => o.state === 'starting' || o.state === 'ready');
     while (live.length > limits.maxProjects) {

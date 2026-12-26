@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { questionRefusal } from '../questions/index.js';
-import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, relPath, turnInstr } from '@reins/core';
+import { ABSENT_KINDS, NODES, RETIRED_KINDS, checkMode, checkSkills, copyViewProblem, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, register as registerNode, registerCard, registerCondition, reinsStatus, relPath, turnInstr } from '@reins/core';
 import type { NodeType } from '@reins/core';
 import { upgradeManifest } from './aliases.js';
 import { cap, HOLDERS, kindIds, kindOf, kindsInOrder, runsOf, show } from './kinds.js';
@@ -580,7 +580,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       return registry.register('hook-impl', `${id}:${h.event}:${hookN++}`, Object.freeze({ mod: id, label: typeof raw.label === 'string' ? raw.label : id, order: Number.isFinite(order) ? order : 100, event: h.event, factory: h.check }));
     }),
     ...doors,
-    core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, relPath, turnInstr }),
+    core: Object.freeze({ checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, reinsStatus, relPath, turnInstr }),
   });
   return { api, close: () => { open = false; } };
 }

@@ -105,6 +105,7 @@ const WRITE_MS = 30_000;   // an agent's save
 const FIRST_MS = 100;   // W49 F1: the first message of a chat never waits on a memory that is still starting; the standing tier goes with the next message (`late`)
 const MAX_ITEMS = 25;
 const MAX_TEXT = 8_000;
+const LIST_TEXT = 100;
 const TOO_LONG = 'This note is too long to edit here: the page shows only its first 8,000 characters. Ask the agent to change it.';
 // The text an edit's undo puts back: the most an edit of a note may hold (PUT takes 20,000).
 const MAX_BEFORE = 20_000;
@@ -192,8 +193,8 @@ export function openBackend(found: ReturnType<typeof activeMemory>, host: Memory
   return { backend: b as MemoryBackend };
 }
 
-export function memoryHost(o: { home: string; helperEnv: () => NodeJS.ProcessEnv }): MemoryHost {
-  return { helperEnv: o.helperEnv, home: o.home, killTree, spawnNode };
+export function memoryHost(o: { home: string; helperEnv: () => NodeJS.ProcessEnv; plainFolder?: string }): MemoryHost {
+  return { helperEnv: o.helperEnv, home: o.home, ...(o.plainFolder ? { plainFolder: o.plainFolder } : {}), killTree, spawnNode };
 }
 
 /** Runs `call` with its own signal that ends at the deadline or when `outer` aborts; rejects at once then, even if the backend ignores its signal (P5). */
@@ -640,8 +641,13 @@ export function createMemory(o: {
       const r = await route(cwd, (b) => b.list({ cwd }, { ...q, limit: limit + 1 }));
       if ('error' in r) return r;
       // Hidden notes come after the others: what does not fit is taken from the end of the longer group, so neither pushes the other out.
-      const shown = r.value.filter((x) => !x.hidden).map(capItem);
-      const hidden = r.value.filter((x) => x.hidden).map(capItem);
+      // Only the start of each text: the page lists titles and reads a note whole when it opens. Whole texts filled the reply after about 11 notes.
+      const brief = (x: MemoryItem): MemoryItem => {
+        const c = capItem(x);   // redacted whole, then cut
+        return c.text.length > LIST_TEXT ? { ...c, text: c.text.slice(0, LIST_TEXT), cut: true } : c;
+      };
+      const shown = r.value.filter((x) => !x.hidden).map(brief);
+      const hidden = r.value.filter((x) => x.hidden).map(brief);
       // A backend may give no more than MAX_ITEMS however many are asked for: a full group can have more behind it.
       let more = shown.length >= MAX_ITEMS || hidden.length >= MAX_ITEMS;
       while (shown.length + hidden.length > limit || (shown.length + hidden.length > 0 && JSON.stringify([...shown, ...hidden]).length > MAX_REPLY)) {

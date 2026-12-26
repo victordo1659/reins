@@ -48,6 +48,16 @@ describe('the trace', () => {
     expect(fs.readFileSync(file(dir), 'utf8') + log(dir)).not.toContain('sk-secret');
   });
 
+  it('an error from a mod names the mod (W66)', () => {
+    const { dir, proc } = trace();
+    fs.mkdirSync(path.join(dir, 'mod-cache', 'abc123'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mod-cache', 'abc123', 'mod.json'), '{"id":"my-mod"}');
+    const e = new Error('late');
+    e.stack = `Error: late\n    at Timeout._onTimeout (${pathToFileURL(path.join(dir, 'mod-cache', 'abc123', 'index.js')).href}:3:9)`;
+    proc.emit('uncaughtExceptionMonitor', e);
+    expect(readStop(dir)!.words).toBe('an error in the mod "my-mod": late');
+  });
+
   it('the first reason wins: an exit after it changes nothing', () => {
     const { dir, proc, t } = trace();
     t.end('the console window was closed', false);
