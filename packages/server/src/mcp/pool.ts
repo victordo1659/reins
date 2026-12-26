@@ -271,7 +271,7 @@ export function createMcpPool(deps: PoolDeps) {
     }
   }
 
-  function begin(cwd: string, server: McpServer, now: boolean): Slot {
+  function begin(cwd: string, server: McpServer, awake: boolean): Slot {
     const missing = keysOf(server).filter((k) => !k.value).map((k) => k.v);
     const s: Slot = { server, cwd, fp: fingerprint(server), state: 'starting', ac: new AbortController(), stopping: false, offered: [], notOffered: [], tokens: 0 };
     slots.set(keyOf(cwd, server.id), s);
@@ -282,7 +282,7 @@ export function createMcpPool(deps: PoolDeps) {
     }
     readCache(s);
     // ponytail: a tool the server gained since its last run is not found until something wakes it; start one with an old list now and then if that bites
-    if (!now && !server.url && s.cached?.length) { s.state = 'asleep'; return s; }
+    if (!awake && !server.url && s.cached?.length) { s.state = 'asleep'; return s; }
     try {
       if (server.url) {
         // The filled headers live in this call only: never on `server`, the slot, a row or the cache.
