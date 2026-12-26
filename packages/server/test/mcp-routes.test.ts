@@ -72,7 +72,7 @@ async function statusIs(w: World, id: string, text: string) {
 const nodeLine = `"${process.execPath}" "${FIXTURE}"`;
 
 describe('POST /api/mods/mcp', () => {
-  it('adds a server, records trust; a key line with no key says "Needs a key", one with its key says "Starts with a chat"', async () => {
+  it('adds a server, records trust; a key line with no key says "Needs a key", one with its key says "Starts when needed"', async () => {
     const w = await boot();
     const r = await w.call('POST', '/api/mods/mcp', { id: 'fake', label: 'Fake', command: nodeLine, keys: [{ env: 'MCP_FAKE_KEY' }] });
     expect(r.status).toBe(200);
@@ -83,7 +83,7 @@ describe('POST /api/mods/mcp', () => {
     expect(again.status).toBe(200);
     expect(readSecrets(w.dir).get('keyed:MCP_FAKE_KEY')).toBe('fake-key-0123456789abcdef');
     expect(fs.readFileSync(path.join(w.dir, 'mods', 'keyed', 'mod.json'), 'utf8')).not.toContain('fake-key-0123456789abcdef');
-    expect(await rowOf(w, 'keyed')).toMatchObject({ trust: 'trusted', status: { text: 'Starts with a chat', tone: 'ok' } });
+    expect(await rowOf(w, 'keyed')).toMatchObject({ trust: 'trusted', status: { text: 'Starts when needed', tone: 'ok' } });
   });
 
   it('a server whose manifest is refused (an id with _) says it will not start, and names why', async () => {

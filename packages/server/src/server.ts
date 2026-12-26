@@ -577,7 +577,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: `${s.ran ? 'Stopped' : 'Failed to start'}: ${s.words}`, tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
-    return { text: 'Starts with a chat', tone: 'ok' };
+    return { text: 'Starts when needed', tone: 'ok' };
   }
   const syncMcp = () => mcpPool.sync(mcpServers());
   void syncMcp();

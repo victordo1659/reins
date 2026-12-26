@@ -73,12 +73,36 @@ async function warm(over: Partial<McpServer> = {}): Promise<void> {
 }
 
 describe('the MCP tool-list cache', () => {
-  it('1 a second pool on the same cacheDir lists the tools of the last run while the server hangs; a call still waits', async () => {
+  it('0 a server with a cached list sleeps: opening chats in two folders starts nothing, and a call starts it in its own folder only', async () => {
+    await warm();
+    const other = path.join(dir, 'other');
+    fs.mkdirSync(other);
+    const p = pool();
+    await p.sync([server()]);
+    for (const f of [folder, other]) {
+      p.open(f);
+      expect(p.tools(f)).toMatchObject({ tools: [], starting: [], notes: [] });
+      expect(p.tools(f).cached?.map((t) => t.name)).toEqual(['mcp__fake__echo']);
+    }
+    expect(p.status('fake').state).toBe('waiting');
+    expect(p.describe('mcp__fake__echo')).toContain('Echo');
+    // A call with no load before it (a pinned tool) wakes it and gets through to the server.
+    const ac = new AbortController();
+    const call = p.call(folder, 'mcp__fake__echo', {}, ac.signal).catch((e: Error) => e.message);
+    await until(() => p.tools(folder).tools.length === 1);
+    ac.abort(new Error('test over'));
+    expect(await call).not.toContain('not available');
+    expect(p.status('fake').state).toBe('running');
+    expect(p.tools(other)).toMatchObject({ tools: [], starting: [] });
+  });
+
+  it('1 a second pool on the same cacheDir lists the tools of the last run while the server hangs; a call does not wait for a start that hangs', async () => {
     await warm();
     fs.writeFileSync(mode, 'hang');
     const p = pool();
     await p.sync([server()]);
     p.open(folder);
+    await p.one(folder, 'fake', AbortSignal.abort());   // wakes it, waits for nothing
     const r = p.tools(folder);
     expect(r.tools).toEqual([]);
     expect(r.starting).toEqual(['Fake']);

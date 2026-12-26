@@ -100,7 +100,7 @@ describe('reins mods', () => {
       const keys = readSecrets(path.join(s.home, '.reins'));
       expect(keys.get('fake:KEY_ONE')).toBe('sk-one-aaaaaaaaaaaa');
       expect(keys.get('fake:KEY_TWO')).toBe('sk-two-bbbbbbbbbbbb');
-      expect((await s.run('mods', 'fake')).out).toMatch(/^fake\s+mcp-server\s.*installed.*Starts with a chat/m);
+      expect((await s.run('mods', 'fake')).out).toMatch(/^fake\s+mcp-server\s.*installed.*Starts when needed/m);
       const gone = await s.run({}, 'mods', 'add-mcp', 'other', 'node', 'x.mjs', '--key-from', 'NOT_SET_ANYWHERE');
       expect(gone.code).toBe(1);
       expect(gone.err).toContain('NOT_SET_ANYWHERE');
