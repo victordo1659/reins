@@ -1,6 +1,7 @@
 // The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_skill, reins_memory). The calls live in `session.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
+import { stringify } from 'yaml';
 import { parseWorkflow, type AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
@@ -90,7 +91,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_skill',
     words: 'Save to the skill {name} ({action}).',
-    description: 'Save know-how as a skill for later chats. create: a new skill (text is the SKILL.md body). patch: fix a skill (old_text is a unique part, text replaces it). file: add a file under references/, templates/, scripts/ or assets/. playbook: a large job as a skill Reins can run (text is the steps, files the scripts). Save only what lasts. Patch a skill that was wrong. No secrets.',
+    description: 'Save know-how as a skill for later chats. create: a new skill (text is the SKILL.md body). patch: fix a skill (old_text is a unique part, text replaces it). file: add a file under references/, templates/, scripts/ or assets/. playbook: a large job as a skill Reins can run (text is a numbered list, a block per item; files the scripts). Save only what lasts. Patch a skill that was wrong. No secrets.',
     schema: closed({
       action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },
       name: { type: 'string', description: 'Skill name, lower case with dashes.' },
@@ -356,12 +357,47 @@ export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read 
 /** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
 /**
  * The file the agent's save writes. Agents write skills as plain Markdown, not the playbook syntax (the W15 benchmark: three tries, three refusals),
- * so plain text becomes a one-phase playbook whose prompt is that text; a whole playbook file (it starts with front matter) is used as it is.
+ * so Reins makes the blocks from a numbered list: each item is a phase, the text above the list goes to every step (`always`), and a last item
+ * "Repeat from step N until ..." puts the steps from N on in a repeat block. Text with no such list is one phase.
+ * A whole playbook file (it starts with front matter) is used as it is.
  */
 export function playbookFile(name: string, text: string): string {
   if (/^---\r?\n/.test(text)) return text;
-  const prompt = text.trim().split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
-  return `---\nreins: 1\nname: ${name}\nalways: []\n---\n\n## phase do\n${prompt}\n`;
+  const quote = (s: string) => s.trim().split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
+  const head = (always: string[]) => `---\n${stringify({ reins: 1, name, always }, { lineWidth: 0 })}---\n\n`;
+  const { intro, steps } = numbered(text);
+  if (steps.length < 2) return `${head([])}## phase do\n${quote(text)}\n`;
+  const always = intro.map((l) => l.replace(/^\s*(?:[-*]\s+|#+\s+)?/, '').trim()).filter((l) => l && !l.endsWith(':'));
+  const from = Number(/^repeat\b.*?\bstep (\d+)/i.exec(steps.at(-1)!.title)?.[1] ?? 0);
+  const loops = from >= 1 && from < steps.length;
+  const blocks = steps.map((s, i) => {
+    const last = loops && i === steps.length - 1;
+    const title = last ? 'go again or stop' : s.title.split(/[.:](?:\s|$)/)[0]!.trim().slice(0, 60) || `step ${i + 1}`;
+    const ask = last ? '\n>\n> Do not start the next round yourself, Reins does. If it is not time to stop, end your reply with the line REINS: again in place of REINS: done. REINS: done ends the whole playbook.' : '';
+    return `${loops && i >= from - 1 ? '###' : '##'} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}\n`;
+  });
+  // `agent says done`, not `llm says`: that one asks the person at every round (drive.ts askJudge).
+  // ponytail: a repeat block must have a max; 99 rounds, then the run pauses and the person can allow more.
+  if (loops) blocks.splice(from - 1, 0, '## repeat\nid: rounds\nuntil: agent says done\nmax: 99\n');
+  return head(always) + blocks.join('\n');
+}
+
+/** The numbered steps at the left edge of a plain text ("1. Pick", "## 1. Pick", "**Step 1:** Pick"), outside code fences, and the lines above them. A list of another style inside a step stays in the step. */
+function numbered(text: string): { intro: string[]; steps: Array<{ title: string; text: string }> } {
+  const intro: string[] = [];
+  const steps: Array<{ title: string; text: string }> = [];
+  let style: string | undefined;
+  let fence = false;
+  for (const l of text.trim().split(/\r?\n/)) {
+    if (/^\s*```/.test(l)) fence = !fence;
+    const m = fence ? null : /^((?:#{1,6}\s+)?(?:\*\*)?(?:step\s+)?)(\d+)[.):](?=[\s*])(.+)$/i.exec(l);
+    if (m && Number(m[2]) === steps.length + 1 && (style === undefined || style === m[1])) {
+      style = m[1]!;
+      steps.push({ title: m[3]!.replace(/[*_`#]/g, '').trim(), text: l });
+    } else if (steps.length) steps.at(-1)!.text += `\n${l}`;
+    else intro.push(l);
+  }
+  return { intro, steps };
 }
 
 export function saveCheck(name: string, text: string, redactor: { has(s: string): boolean }): { refused?: string } {

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W67): a playbook the AI saved was one block with the whole job in it. Each numbered step is a block now, the rules above the list go to every step, and "Repeat from step N until ..." is a loop. A playbook saved before stays as it was.
+- The AI says when a job suits a playbook, saves one after the first round, and offers a run when many items are left (W67).
 - The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.
 - Mods opens as its groups, and each opens on a press; What Reins learned on Memory starts folded. Long lists (Mods, Agents, Inbox and every other page of rows) draw 30 rows and more as you scroll (W65).
 - Fixed (W65): while the chats loaded, Agents asked for each folder's git branch again and again, and every other page waited behind it. It asks once, stops when you leave, and reads the branch without starting git.

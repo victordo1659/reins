@@ -4,6 +4,7 @@ import {
   HELPERS_LIMITS, PARALLEL_LIMITS, NEEDS_CHECK_WORDS, capWords, countWords, noFilesWords, overlapWords, unknownPlaybookWords,
   roleSpecs, type Playbook,
 } from '../src/agent-tools.js';
+import { parseWorkflow } from '@reins/core';
 import { SOURCES } from '../src/finder.js';
 import { specFromLines, specFromTasks } from '../src/parallel-plain.js';
 import { globWords } from '../src/job-files.js';
@@ -211,11 +212,27 @@ describe('saveCheck', () => {
     expect((bad as { refused: string }).refused.startsWith('Not saved: ')).toBe(true);
     expect(saveCheck('ok', good, redactor)).toEqual({});
   });
-  it('playbookFile wraps plain Markdown into a one-phase playbook that loads, and keeps a whole file as it is', () => {
-    const text = 'Add a REST endpoint with a test and a changelog line.\n\n1. Add the route in src/app.js.\n2. Add a test, run npm test.';
+  const steps = (file: string) => {
+    expect(saveCheck('x', file, { has: () => false })).toEqual({});
+    return parseWorkflow(file).workflow!;
+  };
+  it('playbookFile makes a block of each numbered step, and a loop of a last "Repeat from step N"', () => {
+    const w = steps(playbookFile('factory', 'Queue: jobs/QUEUE.md.\n\nRules for every step:\n- Never post: "ask" first.\n\n1. Setup. Read the queue.\n2. Pick. role: easy. Take a row.\n   1. nested stays\n```\n3. in a fence stays\n```\n3. Pick. The same title again.\n4. Repeat from step 2 until the queue is empty.'));
+    expect(w.always).toEqual(['Queue: jobs/QUEUE.md.', 'Never post: "ask" first.']);
+    expect(w.steps.map((s) => [s.kind, s.title ?? ''])).toEqual([['phase', 'Setup'], ['repeat', '']]);
+    expect(w.steps[1]!.cond).toEqual({ t: 'done' });
+    expect(w.steps[1]!.kids!.map((s) => s.title)).toEqual(['Pick', 'Pick', 'go again or stop']);
+    expect(w.steps[1]!.kids![0]!.prompt).toContain('nested stays\n```\n3. in a fence stays');
+    expect(w.steps[1]!.kids![2]!.prompt).toContain('until the queue is empty');
+  });
+  it('playbookFile reads numbered headings and "Step 1:", with a list of their own inside', () => {
+    expect(steps(playbookFile('x', '## 1. Plan\n1. a\n2. b\n\n## 2. Build\nGo.')).steps.map((s) => s.title)).toEqual(['Plan', 'Build']);
+    expect(steps(playbookFile('x', '**Step 1:** Plan it\n\n**Step 2:** Build it')).steps.map((s) => s.title)).toEqual(['Plan it', 'Build it']);
+  });
+  it('playbookFile makes one phase of text with no numbered list, and keeps a whole file as it is', () => {
+    const text = 'Add a REST endpoint.\n\nRun npm test.';
     const file = playbookFile('add-endpoint', text);
-    expect(file.startsWith('---\nreins: 1\nname: add-endpoint\n')).toBe(true);
-    expect(file).toContain('> Add a REST endpoint with a test and a changelog line.\n>\n> 1. Add the route in src/app.js.');
+    expect(file).toBe('---\nreins: 1\nname: add-endpoint\nalways: []\n---\n\n## phase do\n> Add a REST endpoint.\n>\n> Run npm test.\n');
     expect(saveCheck('add-endpoint', file, { has: () => false })).toEqual({});
     expect(saveCheck('add-endpoint', text, { has: () => false }).refused).toBeDefined();   // the plain text alone is not a playbook
     const whole = '---\nreins: 1\nname: x\nalways: []\n---\n\n## phase go\n> do it\n';

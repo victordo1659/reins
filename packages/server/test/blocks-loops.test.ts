@@ -1,6 +1,7 @@
 // How a playbook's loops, checks and turn budget end, run through the real default pack with a scripted model and scripted commands.
 import { describe, expect, it } from 'vitest';
 import { FakeEngine, Run, parseWorkflow, validate, type RunSnapshot, type ScriptedTurn } from '@reins/core';
+import { playbookFile } from '../src/agent-tools.js';
 import { usePack } from './pack-helper.js';
 
 usePack();
@@ -73,6 +74,14 @@ describe('a loop keeps its own condition', () => {
   it('`agent says done` counts in the pass it is said, also after a command that passed', async () => {
     const r = await play(head() + '## repeat\nid: loop\nuntil: agent says done\nmax: 1\n\n### run `npm test`\n\n### phase fix\n> fix\n', { turns: ['REINS: done'], exits: { 'npm test': 0 } });
     expect(r.turns()).toEqual(['fix']);
+    expect(r.run.status).toBe('done');
+  });
+
+  it('a playbook saved from a numbered list goes round until its last step says done, and asks nobody', async () => {
+    const text = playbookFile('factory', 'Rules.\n\n1. Setup. Go.\n2. Pick. Take one.\n3. Build. Make it.\n4. Repeat from step 2 until the queue is empty.');
+    const d = 'REINS: done';
+    const r = await play(text, { turns: [d, d, d, 'One left.\nREINS: again', d, d, d], judge: async () => { throw new Error('asked a person'); } });
+    expect(r.turns()).toEqual(['step-1', 'step-2', 'step-3', 'step-4', 'step-2', 'step-3', 'step-4']);
     expect(r.run.status).toBe('done');
   });
 
