@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "park-chat",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Park this chat",
+  "description": "Park this chat when the user says to stop here and go on later: the agent tool reins_park",
+  "main": "index.js",
+  "order": 127,
+  "provides": { "tools": ["reins_park"] },
+  "triggers": { "reins_park": ["park", "resume later", "continue later", "stop for now", "pick this up", "pause for today"] }
+}

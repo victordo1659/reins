@@ -333,10 +333,15 @@ const write: Tool = {
         const before = had.buf.toString('utf8');
         // Read showed the letters it could not decode as U+FFFD: written back, they are gone for good.
         if (content.includes('\ufffd') && !Buffer.from(before, 'utf8').equals(had.buf)) return fail(`${shown} is not UTF-8 text, and the content has the \ufffd that stands for its letters, so writing it would lose them. Nothing was changed. Convert the file to UTF-8 first, or change it with a command that knows its encoding.`);
+        // Read does not show a byte order mark, and Windows PowerShell 5.1 reads a script without one as ANSI: the file keeps it.
+        if (before.startsWith('\ufeff') && !content.startsWith('\ufeff')) {
+          content = `\ufeff${content}`;
+          note = ' (its byte order mark was kept)';
+        }
         // Read does not show Windows line ends, so a file that has only those keeps them.
         if (!content.includes('\r\n') && /\r\n/.test(before) && !/(^|[^\r])\n/.test(before)) {
           content = toCrlf(content);
-          if (content.includes('\n')) note = ' (its Windows line ends were kept)';
+          if (content.includes('\n')) note += ' (its Windows line ends were kept)';
         }
       }
       fs.mkdirSync(path.dirname(t.abs), { recursive: true });
@@ -507,7 +512,9 @@ const edit: Tool = {
       if (n === 0 && !all) {
         const hit = looseMatch(text, old, now);
         if (hit) {
-          const next = text.slice(0, hit.start) + hit.text + text.slice(hit.upto);
+          let next = text.slice(0, hit.start) + hit.text + text.slice(hit.upto);
+          // A match of the first line takes its byte order mark with it (a trim drops it): it goes back.
+          if (text.startsWith('\ufeff') && !next.startsWith('\ufeff')) next = `\ufeff${next}`;
           if (Buffer.byteLength(next) > MAX_FILE) return fail(`The result would be over ${MAX_FILE / 1024 / 1024} MB, too big to edit. Change less at once.`);
           if (ctx.holdsSecret?.(next)) return fail(KEY_IN_FILE_WORDS);
           replaceFile(t.abs, next);
@@ -582,6 +589,9 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
 }
 
 const TOO_MANY = 'search stopped: too many entries';
+/** The rules mod marks a search's input with the files a Block rule closes (mods/rules): their names and text stay out of the answer. */
+const closedIn = (input: Record<string, unknown>) => (input as { [k: symbol]: unknown })[Symbol.for('reins.closed')] as ((abs: string) => boolean) | undefined;
+const leftOut = (n: number) => (n ? [`[left out ${n} file${n === 1 ? '' : 's'} that a rule blocks]`] : []);
 
 /** What a search shows its results relative to: the cwd, or the approved path outside the project (its folder, for a single file). */
 const shownRoot = (t: Target, state: WalkState) => (t.scope === undefined ? t.root : state.single ? path.dirname(t.abs) : t.abs);
@@ -608,9 +618,12 @@ const glob: Tool = {
     const state: WalkState = {};
     const now = ctx.now ?? Date.now;
     const deadline = now() + CALL_MS;
+    const closed = closedIn(input);
+    let hidden = 0;
     // Every match is kept (the walk's entry and time limits bound it), so the cut at MAX_PATHS drops the oldest, not the last by name.
     for await (const [abs, below] of results(ctx, t, state, deadline)) {
       if (!match(below)) continue;
+      if (closed?.(abs)) { hidden++; continue; }
       const mtime = (() => {
         try {
           return fs.lstatSync(abs).mtimeMs;
@@ -624,7 +637,7 @@ const glob: Tool = {
     all.sort((a, b) => b.mtime - a.mtime || (a.shown < b.shown ? -1 : 1));
     const cut = all.length > MAX_PATHS;
     const found = all.slice(0, MAX_PATHS).map((f) => f.shown);
-    const notes = [...(cut ? [`[results cut at ${MAX_PATHS} paths, newest first]`] : []), ...(state.stopped === 'entries' ? [TOO_MANY] : []), ...(state.stopped === 'deadline' ? [DEADLINE_WORDS('Glob')] : [])];
+    const notes = [...(cut ? [`[results cut at ${MAX_PATHS} paths, newest first]`] : []), ...leftOut(hidden), ...(state.stopped === 'entries' ? [TOO_MANY] : []), ...(state.stopped === 'deadline' ? [DEADLINE_WORDS('Glob')] : [])];
     // A search that was stopped did not look everywhere: it never says that nothing was found.
     return ok([found.length ? found.join('\n') : state.stopped ? '' : 'No files found.', ...notes].filter((s) => s !== '').join('\n'));
   },
@@ -691,8 +704,11 @@ const grep: Tool = {
     let slow: string | undefined;
     // The Reins home is looked at once per call, and only when a file has more than one name.
     const homed = homeGuard(ctx.home);
+    const closed = closedIn(input);
+    let hidden = 0;
     scan: for await (const [abs, below] of results(ctx, t, state, deadline)) {
       if (only && !only(below)) continue;
+      if (closed?.(abs)) { hidden++; continue; }
       if (now() > deadline) {
         timeStop = true;
         break;
@@ -796,6 +812,7 @@ const grep: Tool = {
       ...(bigFiles ? [`[skipped ${bigFiles} file${bigFiles === 1 ? '' : 's'} over ${MAX_GREP_FILE / 1024 / 1024} MB]`] : []),
       ...(budgetStop ? [`search stopped: scanned ${MAX_GREP_BYTES / 1024 / 1024} MB`] : []),
       ...(longLines ? [`[lines over ${MAX_LINE} characters were not searched]`] : []),
+      ...leftOut(hidden),
       ...(state.stopped === 'entries' ? [TOO_MANY] : []),
       ...(late ? [DEADLINE_WORDS('Grep')] : []),
       ...(slow !== undefined ? [`Grep stopped: the pattern is too slow on ${slow}`] : []),

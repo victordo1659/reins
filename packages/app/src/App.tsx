@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
@@ -120,6 +121,8 @@ export function App() {
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
+  // a new number draws a page's form anew: a yes to "Discard unsaved changes?" on the page's own side button empties it
+  const [pageKey, setPageKey] = useState(0);
   const [door, setDoor] = useState(() => readView(location.hash).start); // the front door asked for (v=start); it also shows by itself while no chat is open
   const [changed, setChanged] = useState<string | null>(() => readView(location.hash).c); // the Changes view the address names (a point id, 'folder' or a board row key)
   const [file, setFile] = useState<string | null>(() => readView(location.hash).f); // the file the address names (f=<path>), shown in the focused pane in place of its chat
@@ -396,6 +399,9 @@ export function App() {
     return '';
   });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
+  // A page (Schedule, Mods, Memory) tells its unsaved text to `dirty` as the playbook editor does; leaving it loses the text even for the chat already chosen.
+  const onPage = side !== 'sessions' && side !== 'playbooks' && side !== 'files';
+  const pageDirty = (d: boolean) => { dirty.current = d; };
   // Shows chat `id` in its pane (the focused one, or the one that already holds it), once the caller has asked leave().
   const show = (id: string) => {
     setSettings(null);
@@ -411,7 +417,7 @@ export function App() {
   };
   showRef.current = show;
   const select = (id: string): boolean => {
-    if (id !== selected && !leave()) return false;
+    if ((id !== selected || onPage) && !leave()) return false;
     show(id);
     return true;
   };
@@ -419,6 +425,16 @@ export function App() {
   const focusPane = (p: string): boolean => {
     const a = layoutRef.current.panes[p]?.active;
     return !!a && (p === layoutRef.current.focus || select(a));
+  };
+  // The mouse over a pane focuses it and its text box. Not when that would close something (a file, the changes, the Files panel, a playbook),
+  // take the keyboard from a menu, a dialog, a question card or another field, or drop a text selection. An archived chat being read has no tab, so
+  // a switch of panes would put it away.
+  const hoverPane = (p: string, el: HTMLElement) => {
+    const a = document.activeElement;
+    if (a?.matches('input, select, textarea:not([aria-label="Message"]), [contenteditable]') || a?.closest('.qcard') || document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]') || getSelection()?.isCollapsed === false) return;
+    // drawn at once: a click right after (a tab's close button) must see the new focus, or the late one opens the closed tab again
+    if (p !== layoutRef.current.focus && (dirty.current || side !== 'sessions' || tab !== 'chat' || changed || file || (selected && st.sessions[selected]?.archived) || !flushSync(() => focusPane(p)))) return;
+    el.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true });
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
   const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
@@ -503,10 +519,12 @@ export function App() {
   const start = (cwd: string, inline = false) => open({ cwd }, inline);
   const startPlain = () => void open({ plain: true });
   const open = async (where: { cwd: string } | { plain: true }, inline = false): Promise<string | undefined> => {
+    // asked before the chat is made: a refusal must not leave an empty chat in the list. '' = not started, with nothing to say.
+    if (!leave()) return '';
     try {
       const v = await post<SessionView>('/api/sessions', { ...where, sameAsLast: true });
       commit(loadSessions(stRef.current, [v]));
-      select(v.id);
+      show(v.id);
       return undefined;
     } catch (e) {
       if (!inline) say((e as Error).message);
@@ -719,7 +737,7 @@ export function App() {
   };
 
   const openSettings = (id?: string) => { if (leave()) setSettings(id ?? 'all'); };
-  const goSide = (s: Side) => { if (s !== 'sessions' && s !== 'playbooks' && s !== 'files') { if (!leave()) return; dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (onPage || (s !== 'sessions' && s !== 'playbooks' && s !== 'files')) { if (!leave()) return; if (dirty.current && s === side) setPageKey((k) => k + 1); dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   goRef.current = goSide;
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); };
@@ -786,23 +804,23 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'schedule' ? (
-        <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
+        <SchedulePage key={pageKey} onDirty={pageDirty} folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
       ) : side === 'running' ? (
         <RunningPage tabs={agentTabs} start={parallelStart} onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'inbox' ? withCard(
         <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} />
       ) : side === 'mods' ? (
-        <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
+        <ModsPage key={pageKey} onDirty={pageDirty} detail={detail} onDetail={setDetail} onChanged={marketChanged} />
       ) : side === 'usage' ? (
         <UsagePage chats={st.sessions} onOpen={select} onBack={() => openSettings()} />
       ) : side === 'memory' ? (
         openSessions.length === 0
           ? <Page label="Memory"><PageHeader title="Memory" /><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></Page>
-          : <MemoryPage detail={detail} onDetail={setDetail} sessions={openSessions}onSettings={() => openSettings('memory')} onOpen={select} />
+          : <MemoryPage key={pageKey} onDirty={pageDirty} detail={detail} onDetail={setDetail} sessions={openSessions}onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? withCard(
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
-          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} onOne={setOnePane} dragRef={dragRef}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onHover={hoverPane} onDrop={dropLayout} onOne={setOnePane} dragRef={dragRef}
           render={(p, n, drag) => {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;

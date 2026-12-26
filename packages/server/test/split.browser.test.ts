@@ -275,7 +275,7 @@ describe.skipIf(skip)('panes (W45 T4)', () => {
     const streams0 = streams;
     await page.reload();
     await expect.poll(async () => panes.count()).toBe(4);
-    expect(streams - streams0).toBe(1);
+    await expect.poll(() => streams - streams0).toBe(1);   // the panes come from storage and may be drawn before the stream is asked for
     const w1 = await widths();
     expect(Math.abs(w1[0]! - w0[0]!)).toBeLessThanOrEqual(2);
     expect(Math.abs(w1[1]! - w0[1]!)).toBeLessThanOrEqual(2);

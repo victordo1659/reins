@@ -82,6 +82,19 @@ describe('interrupt (4.10)', () => {
     expect(sent.match(/only once/g)).toHaveLength(1);
   });
 
+  it.each(WIRES)('a new message after one that got no reply tells the model of the lost one, once, on %s (W66)', async (wireId) => {
+    const r = await make(wireId);
+    const boom = Array.from({ length: 4 }, () => ({ status: 500, body: 'boom' }));
+    r.push(...boom, ...boom, { text: 'ok' }, { text: 'ok2' });
+    const s = await r.open();
+    await expect(s.turn('lost words')).rejects.toThrow('server error');
+    await expect(s.turn('more lost')).rejects.toThrow('server error');
+    await s.turn('something new');
+    await s.turn('and on');
+    const sent = JSON.stringify(r.fake.requests.at(-1)!.body.messages);
+    for (const t of ['lost words', 'more lost', 'something new', 'and on']) expect(sent.split(t)).toHaveLength(2);
+  });
+
   it('pairUp puts the stubs of unanswered calls before the user text that follows them', () => {
     const history: Msg[] = [
       { role: 'user', blocks: [{ type: 'text', text: 'q' }] },

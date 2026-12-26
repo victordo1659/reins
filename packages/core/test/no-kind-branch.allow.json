@@ -254,6 +254,8 @@
       ],
       "packages/core/src/run.ts": [
         "export type RunStatus = 'running' | 'paused' | 'done' | 'stopped';",
+        "export function reinsStatus(text: string): { word: 'done' | 'pass' | 'fail' | 'blocked'; reason: string } | undefined {",
+        "return { word: m[2]!.toLowerCase() as 'done' | 'pass' | 'fail' | 'blocked', reason };",
         "done?: true;",
         "this.status = 'done';",
         "this.status = 'done';"
@@ -481,9 +483,9 @@
         "label: string; line?: ReactNode; lead?: ReactNode; end?: ReactNode; actions?: ReactNode;"
       ],
       "packages/server/src/last-run.ts": [
-        "export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; end?: { at: number; why: string; asked: boolean } }",
+        "export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; rssMb?: number; freeMb?: number; totalMb?: number; end?: { at: number; why: string; asked: boolean } }",
         "end: (why: string, asked: boolean) => finish(why, asked, false),",
-        "Object.assign(run, heap(), { alive: now(), end: { at: now(), why: words, asked } });"
+        "Object.assign(run, memory(), { alive: now(), end: { at: now(), why: words, asked } });"
       ]
     }
   },
@@ -1633,7 +1635,7 @@
       ],
       "packages/server/src/mods/park/park.ts": [
         "if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });",
-        "run: (c) => guarded(c, [c.sessionId], () => host.resumeRun(c.sessionId, c.runId!)),"
+        "run: (c) => host.resumeRun(c.sessionId, c.runId!),"
       ],
       "packages/server/src/cli/park.ts": [
         "run: (i) => `playbook run ${i.runId ?? ''}`.trim(),"
@@ -1809,7 +1811,7 @@
         "const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...review, ...(p.review || (p.type === 'stop' && !p.stepId) ? { human: true as const } : {}) });"
       ],
       "packages/server/src/loop/engine.ts": [
-        "how: { repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},",
+        "how: { live?: boolean; repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},",
         "): Promise<Reply | 'cancelled' | { stop: string }> {",
         "async function compactNow(signal: AbortSignal, trigger: 'manual' | 'overflow'): Promise<{ before: number; after: number } | 'none' | 'cancelled' | { stop: string }> {",
         "if (reply === 'cancelled' || 'stop' in reply) return reply;",

@@ -1,4 +1,4 @@
-// W48 final review non-blocking 5 and 6: what a Resume does to parked and to auto-approve, with a fake host.
+// W48 final review non-blocking 5: what a Resume does to parked, with a fake host.
 import { describe, it, expect, afterEach } from 'vitest';
 import { createPark, type ParkHost } from '../src/mods/park/park.js';
 import type { Cut } from '../src/park/cuts.js';
@@ -16,13 +16,11 @@ function hostOf(resume: Ack = OK) {
     dir: tmpDir(), now: () => 1000, pollMs: 5,
     sessions: () => ['a', 'b'].map((id) => ({ id, title: id, cwd: '/', status: 'idle', asks: [] })),
     rows: () => [],
-    row: () => {}, stopCard: () => {}, stopBackground: () => {}, scheduled: () => false, parallelOf: () => undefined,
-    parallelChats: () => ['a', 'b'],
+    row: () => {}, stopCard: () => {}, stopBackground: () => {}, askWrapUp: () => {}, dropWrapUp: () => false, scheduled: () => false, parallelOf: () => undefined,
     scheduler: { stop: () => {}, start: () => {} },
     message: () => resume,
     resumeRun: (id) => { calls.push(`resumeRun ${id}`); return resume; },
     resumeParallel: (pid) => { calls.push(`resumeParallel ${pid}`); return resume; },
-    autoOff: (id) => { calls.push(`autoOff ${id}`); }, autoBack: (id) => { calls.push(`autoBack ${id}`); },
     missed: () => [], redact: (s) => s, changed: () => {}, settled: () => {},
   };
   return { h, calls };
@@ -44,6 +42,66 @@ describe('park dismiss all', () => {
   });
 });
 
+describe('a manual park lets the agent wrap up (W66)', () => {
+  /** One chat `a` in a turn. `told`: the agent has read the park words. */
+  function busyChat(told: boolean) {
+    const s = { status: 'running', stops: 0, settled: [] as string[], log: [{ type: 'status', seq: 1, sessionId: 'a', data: {} }] as Array<Record<string, unknown>> };
+    const h = {
+      ...hostOf().h, wrapMs: 60,
+      sessions: () => [{ id: 'a', title: 'a', cwd: '/', status: s.status, asks: [] }],
+      rows: () => s.log, dropWrapUp: () => !told,
+      stopCard: () => { s.stops++; s.status = 'idle'; },
+      settled: (id: string) => { s.settled.push(id); },
+    } as unknown as ParkHost;
+    const end = (type: string, data = {}) => { s.log.push({ type, seq: s.log.length + 1, sessionId: 'a', data }); s.status = 'idle'; };
+    return { s, end, park: createPark(h) };
+  }
+
+  it('a Resume pressed too early fails, and the time limit still holds', async () => {
+    const { s, park } = busyChat(true);
+    const { done } = park.park();
+    expect(park.act(park.view().items[0]!.key, 'resume').ok).toBe(false);
+    expect(park.parked()).toBe(true);
+    await done;
+    expect(s.stops).toBe(1);
+  });
+
+  it('Unpark before the agent was told: the turn goes on, with no item left', async () => {
+    const { s, park } = busyChat(false);
+    const { done } = park.park();
+    park.unpark();
+    await done;
+    expect(park.view().items).toEqual([]);
+    expect(s).toMatchObject({ stops: 0, settled: ['a'] });
+  });
+
+  it('Unpark after it was told: the item stays, for the agent ends its turn', async () => {
+    const { s, park } = busyChat(true);
+    const { done } = park.park();
+    park.unpark();
+    await done;
+    expect(park.view().items).toEqual([expect.objectContaining({ wrapped: true })]);
+    expect(s.stops).toBe(0);
+  });
+
+  it.each([['turn_ended', {}, true], ['turn_ended', { stopped: true }, undefined], ['turn_failed', { error: 'x' }, undefined]])('%s %j: wrapped is %s', async (type, data, wrapped) => {
+    const { end, park } = busyChat(true);
+    const { done } = park.park();
+    end(type, data);
+    await done;
+    expect(park.view().items[0]!.wrapped).toBe(wrapped);
+  });
+
+  it('a second park in the same busy stretch is a new item', () => {
+    const { park } = busyChat(true);
+    park.parkChat('a');
+    park.wentOn('a');
+    expect(park.view().items).toEqual([]);
+    park.parkChat('a');
+    expect(park.view().items).toHaveLength(1);
+  });
+});
+
 describe('park act', () => {
   it('NB5: a Resume that fails leaves Reins parked and the item open', () => {
     const { h } = hostOf(BUSY);
@@ -57,37 +115,12 @@ describe('park act', () => {
     expect(park.view().items.map((i) => i.key)).toEqual([RUN.key]);
   });
 
-  it('NB6: after a sudden stop, a run Resume runs with auto-approve off, and it comes back when the chat is idle', () => {
+  it('a Resume after a sudden stop resumes the run, or the whole parallel run', () => {
     const { h, calls } = hostOf();
     const park = createPark(h);
-    park.boot(true, [RUN]);
+    park.boot(true, [RUN, PAR]);
     expect(park.act(RUN.key, 'resume').ok).toBe(true);
-    expect(calls).toEqual(['autoOff a', 'resumeRun a']);
-    park.idle('a');
-    expect(calls.at(-1)).toBe('autoBack a');
-  });
-
-  it('NB6: after a sudden stop, a parallel Resume turns auto-approve off in every task chat first', () => {
-    const { h, calls } = hostOf();
-    const park = createPark(h);
-    park.boot(true, [PAR]);
     expect(park.act(PAR.key, 'resume').ok).toBe(true);
-    expect(calls).toEqual(['autoOff a', 'autoOff b', 'resumeParallel p1']);
-  });
-
-  it('NB6: a failed sudden Resume gives auto-approve back at once', () => {
-    const { h, calls } = hostOf(BUSY);
-    const park = createPark(h);
-    park.boot(true, [RUN]);
-    park.act(RUN.key, 'resume');
-    expect(calls).toEqual(['autoOff a', 'resumeRun a', 'autoBack a']);
-  });
-
-  it('a run Resume after a plain park leaves auto-approve as it is (the run paused at a step)', () => {
-    const { h, calls } = hostOf();
-    const park = createPark(h);
-    park.boot(false, [RUN]);
-    park.act(RUN.key, 'resume');
-    expect(calls).toEqual(['resumeRun a']);
+    expect(calls).toEqual(['resumeRun a', 'resumeParallel p1']);
   });
 });

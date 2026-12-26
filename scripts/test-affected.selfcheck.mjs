@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fingerprint, makeCtx, parseResults, testFiles } from './test-affected.mjs';
+import { fingerprint, hasRoom, makeCtx, parseResults, testFiles } from './test-affected.mjs';
+
+const pc = { cores: 12, freeCores: 6, totalGb: 16, freeGb: 6 };
+assert.equal(hasRoom(pc), true, 'a machine at rest has room for a second batch');
+assert.equal(hasRoom({ ...pc, freeGb: 2.5 }), false, 'little free RAM: no second batch');
+assert.equal(hasRoom({ ...pc, freeCores: 1 }), false, 'a busy CPU: no second batch');
 
 const root = mkdtempSync(join(tmpdir(), 'ta-'));
 const put = (p, s) => { mkdirSync(join(root, p, '..'), { recursive: true }); writeFileSync(join(root, p), s); };

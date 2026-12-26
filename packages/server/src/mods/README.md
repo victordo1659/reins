@@ -233,7 +233,7 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
 - `registerBlock(node)`: one argument, a `NodeType` (see `packages/core/src/nodes/README.md`). The block's view is the manifest's `view`. Code cannot give a view.
 - `registerCondition(c)`: a `CondType`.
 - `registerCard(c)`: a `CardType`.
-- `core`: exactly ten functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
+- `core`: exactly eleven functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
 
   | Function | What it does | Safety |
   |---|---|---|
@@ -246,9 +246,10 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
   | `driftFound(events)` | True when any drift signal fires in a run's events (the `drift` condition's test). | Pure; reads the array, never writes it. |
   | `globMatcher(glob)` | A function that tests a project-relative path against a playbook glob (picomatch's defaults). | Pure. A pattern it cannot read may throw, so check with `isValidGlob` first. |
   | `isValidGlob(glob)` | True when the text is a glob Reins accepts. | Pure. |
+  | `reinsStatus(text)` | The last `REINS: done / pass / fail / blocked` status of a reply as `{ word, reason }`, or undefined when it has none. | Pure. |
   | `relPath(path, cwd)` | A tool path with `\` turned into `/`, `.` and `..` resolved, and made relative to `cwd` when it lies inside it. | Pure; touches no file. |
 
-  The last four exist so that a condition or a card can do its work without importing a package: a mod may not import `@reins/core` or the glob package itself. The default pack uses them (`cond-touches` uses `globMatcher` and `relPath`, `cond-drift` uses `driftFound`, `card-guard` uses `isValidGlob`).
+  The last five exist so that a block, a condition or a card can do its work without importing a package: a mod may not import `@reins/core` or the glob package itself. The default pack uses them (`cond-touches` uses `globMatcher` and `relPath`, `cond-drift` uses `driftFound`, `card-guard` uses `isValidGlob`).
 - `env` and `registerProtocol`, as for a protocol mod.
 
 When `activate` returns or throws, the registrars refuse with "the api can only be used while the mod activates." `core` stays callable, because a block calls `turnInstr` when it runs.

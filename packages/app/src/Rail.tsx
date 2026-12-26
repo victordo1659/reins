@@ -16,14 +16,24 @@ const ago = (ts: number) => {
 /** A chat a scheduled job made (its title starts `Scheduled: `): the Chats list folds these into one closed group per folder. */
 export const isScheduled = (s: Sess): boolean => title(s).startsWith('Scheduled: ');
 
-function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) => void; onDone: () => void }) {
+function RenameForm({ s, onRename, onDone }: { s: Sess; onRename: (t: string) => void; onDone: (byKey: boolean) => void }) {
   const [draft, setDraft] = useState(title(s));
+  const [first] = useState(draft);
+  // Enter and a click away save, Escape drops. Once: taking the box off the page can blur it again.
+  const ended = useRef(false);
+  const end = (how: 'enter' | 'away' | 'escape') => {
+    if (ended.current) return;
+    ended.current = true;
+    const name = draft.trim();
+    if (name && (how === 'enter' || (how === 'away' && name !== first))) onRename(name);
+    onDone(how !== 'away');
+  };
   const box = useRef<HTMLInputElement>(null);
   // a box in a closed fold (Scheduled, Archived) cannot be seen or take the focus: the fold opens first
   useLayoutEffect(() => { const fold = box.current?.closest('details'); if (fold && !fold.open) { fold.open = true; box.current!.focus(); } }, []);
   return (
-    <form className="rename" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(draft.trim()); onDone(); }}>
-      <input ref={box} aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={onDone} onKeyDown={(e) => e.key === 'Escape' && onDone()} />
+    <form className="rename" onSubmit={(e) => { e.preventDefault(); end('enter'); }}>
+      <input ref={box} aria-label="Chat title" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => end('away')} onKeyDown={(e) => e.key === 'Escape' && end('escape')} />
     </form>
   );
 }
@@ -39,11 +49,14 @@ function Item({ s, selected, badge, renaming, onSelect, onRename, onRenaming, on
     const el = row.current;
     return () => { if (el && document.activeElement === el) lost.current = s.id; };
   }, []);
+  // a rename ended by Enter or Escape gives the keyboard back to the row
+  const refocus = useRef(false);
+  useLayoutEffect(() => { if (!renaming && refocus.current) { refocus.current = false; row.current?.focus({ preventScroll: true }); } }, [renaming]);
   const gone = useGone() && (s.status === 'running' || s.status === 'waiting');   // no server: nobody knows what it does
   const [tone, state] = gone ? ['', 'No answer'] : s.status === 'waiting' ? ['need', 'Needs you'] : s.status === 'running' ? ['run', 'Working'] : ['', ago(s.lastTs)];
   return (
     <li className={s.status === 'closed' || s.missing ? 'dim' : ''} title={s.missing} onContextMenu={onMenu}>
-      {renaming ? <RenameForm s={s} onRename={onRename} onDone={() => onRenaming(false)} /> : (
+      {renaming ? <RenameForm s={s} onRename={onRename} onDone={(byKey) => { refocus.current = byKey; onRenaming(false); }} /> : (
         <button ref={row} className="item" aria-current={selected ? 'true' : undefined} onClick={onSelect} onPointerDown={(e) => { if (e.button === 0 && !s.archived) onDrag?.(s.id, e.nativeEvent); }} onDoubleClick={() => onRenaming(true)}>
           <Face id={s.id} dot={gone ? 'dot idle' : `dot ${s.status}`} label={gone ? 'no answer' : s.status} />
           <span className="ititle">{title(s)}</span>
@@ -70,6 +83,8 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
   const grouped = groupedIds(parallel);
   if (renaming !== null) grouped.delete(renaming);   // a run's task chat is not in this list; its title box has to be
   const { pinned, groups, archived } = railGroups(state, grouped);
+  // the chats without a project have a fixed place, first: by last use they moved around, and at the end of a long list nobody finds them
+  groups.sort((a, b) => Number(b.cwd === plain) - Number(a.cwd === plain));
   // a scheduled chat that waits for you is not tucked into the closed fold
   const folded = (s: Sess) => isScheduled(s) && s.status !== 'waiting';
   const [folds, setFolds] = useState(readFolds);
@@ -91,6 +106,7 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
       {menu.node}
       <div className="railhead">
         <div className="sidehead"><button className="newchat" aria-label="New chat" title="New chat (Ctrl+O)" onClick={onNew}><Icon name="plus" /><span>New chat</span></button><button className="ibtn" aria-label="Recent folders" aria-haspopup="menu" title="Recent folders" onClick={(e) => menu.open(e, [...recent.map((r) => ({ label: r.name, hint: r.words, go: () => onPlus(r.cwd) })), ...(recent.length ? ['-' as const] : []), ...(onPlain ? [{ label: 'Chat without a project', go: onPlain }] : []), { label: 'Choose another folder', hint: 'Ctrl+O', go: onNew }, ...(onStartPage ? [{ label: 'Start page', go: onStartPage }] : [])])}><Icon name="down" /></button></div>
+        {onPlain && <div className="sidehead"><button className="newchat" title="Start a chat now, without a project folder" onClick={onPlain}><Icon name="chat" /><span>Quick chat</span></button></div>}
         {onSearch && <button className="search" onClick={onSearch}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>}
       </div>
       {pathBox}
@@ -109,9 +125,6 @@ export function Rail({ state, selected, onSelect, onNew, onPlus, onSearch, onRen
           </section>
         );
       })}
-      {onPlain && plain && !groups.some((g) => g.cwd === plain) && (
-        <section className="group"><header title="Chats that need no project folder"><span className="gname">Chats</span><button className="plus" aria-label="New chat without a project" onClick={onPlain}>+</button></header></section>
-      )}
       {archived.length > 0 && <section className="group"><details className="sched"><summary>Archived ({archived.length})</summary><ul>{archived.map(item)}</ul></details></section>}
     </nav>
   );

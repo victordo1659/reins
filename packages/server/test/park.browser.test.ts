@@ -75,6 +75,10 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     await expect.poll(() => page.locator('.park-note').count()).toBe(2);
     const card = page.getByRole('region', { name: 'Resume work' });
     await card.waitFor();
+    // W66: the agent has a minute to wrap up, with no Resume yet. This one never answers, so the person stops it.
+    await card.getByText('Wrapping up', { exact: true }).waitFor();
+    expect(await card.getByRole('button', { name: 'Resume' }).count()).toBe(0);
+    await api('POST', `/api/sessions/${ids[0]}/card`, { text: '', kind: 'stop' });
     await expect.poll(() => card.getByRole('button', { name: 'Resume' }).count()).toBe(1);
     await expect.poll(() => card.textContent()).toContain('Alpha chat');
     // the page Reins opens on has it too (W64), and the panes come back as they were

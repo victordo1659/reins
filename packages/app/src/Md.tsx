@@ -1,12 +1,13 @@
 import { Fragment, memo } from 'react';
-import Markdown, { defaultUrlTransform } from 'react-markdown';
+import Markdown, { defaultUrlTransform, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { showText } from '../../core/src/display.js';
 import { Code } from './Code.js';
 
 // No raw HTML (react-markdown drops it). A web or mail link opens in a new tab; any other has nowhere to go from here (a file of the project, a
 // part of the page), so it is drawn as its words, with the path after them when it is one.
-const plugins = [remarkGfm];
+// one `~` is a plain sign ("2~3 days", a short Windows path); only `~~two~~` strikes out
+const plugins: Options['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]];
 const textOf = (n: any): string => (n?.type === 'text' ? n.value : (n?.children ?? []).map(textOf).join(''));
 const WEB = /^(https?|mailto):/i;
 /** A web link, a path or a file: address as it is; any other scheme (javascript:) is dropped. "C:" is a drive, not a scheme. */

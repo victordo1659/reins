@@ -6,6 +6,7 @@ import type { FolderAnswer, MemoryFolder } from '@reins/server/safety-types.js';
 import { get, post, put } from './api.js';
 import { Dropdown } from './Dropdown.js';
 import { LearnedList } from './LearnedList.js';
+import { useUnsaved } from './ModStore.js';
 import { Card, ListRow, Page, PageHeader } from './parts.js';
 import './memory-page.css';
 
@@ -57,8 +58,8 @@ const POLLS = 30;
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** "What Reins remembers" (spec 6.1). Every kind, status and store word comes from the served data; none is written here. */
-export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
-  sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void;
+export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail, onDirty }: {
+  sessions: Array<{ id: string; cwd: string }>; onSettings: () => void; onOpen: (sessionId: string) => void; onDirty?: (dirty: boolean) => void;
   /** The open note, held in the address (d=), so a reload and Back keep it. */
   detail: string | null; onDetail: (id: string | null) => void;
 }) {
@@ -100,8 +101,9 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
     if (el) el.focus();
     if (el || (to === 'row' && listRef.current)) back.current = undefined;   // a row that left the list is not waited for
   });
+  const drop = useUnsaved(!!edit && item?.id === sel && !!item && (edit.title !== item.title || edit.text !== item.text || edit.kind !== item.kind), onDirty);
   const openNote = (id: string) => { back.current = 'note'; onDetail(id); };
-  const closeNote = () => { back.current = 'row'; lastOpen.current = sel; onDetail(null); };
+  const closeNote = () => { if (!drop()) return; back.current = 'row'; lastOpen.current = sel; onDetail(null); };
 
   const was = useRef(cwd);
   useEffect(() => {
@@ -283,7 +285,7 @@ export function MemoryPage({ sessions, onSettings, onOpen, detail, onDetail }: {
                   </label>
                   <div className="memp-row">
                     <button type="submit">Save</button>
-                    <button type="button" onClick={() => { back.current = 'edit'; setEdit(undefined); setWords(''); }}>Cancel</button>
+                    <button type="button" onClick={() => { if (!drop()) return; back.current = 'edit'; setEdit(undefined); setWords(''); }}>Cancel</button>
                   </div>
                 </form>
               ) : <p className="memp-text">{shown.text}{shown.cut && ' (cut short)'}</p>}

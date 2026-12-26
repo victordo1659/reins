@@ -18,9 +18,9 @@ function hostOf(): ParkHost & { closed: boolean } {
     closed: false, dir: tmpDir(), now: () => 1000, pollMs: 5,
     sessions: () => { if (h.closed) throw new Error('statement has been finalized'); return [{ id: 's', title: 't', cwd: '/', status: 'running', asks: [] }]; },
     rows: () => { if (h.closed) throw new Error('statement has been finalized'); return rows; },
-    row: () => {}, stopCard: () => {}, stopBackground: () => {}, scheduled: () => false, parallelOf: () => undefined, parallelChats: () => [],
+    row: () => {}, stopCard: () => {}, stopBackground: () => {}, askWrapUp: () => {}, dropWrapUp: () => false, scheduled: () => false, parallelOf: () => undefined,
     scheduler: { stop: () => {}, start: () => {} }, message: () => ok, resumeRun: () => ok, resumeParallel: () => ok,
-    autoOff: () => {}, autoBack: () => {}, missed: () => [], redact: (s: string) => s, changed: () => {}, settled: () => {},
+    missed: () => [], redact: (s: string) => s, changed: () => {}, settled: () => {},
   };
   return h;
 }

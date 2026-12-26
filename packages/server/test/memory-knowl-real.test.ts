@@ -220,6 +220,17 @@ describe.skipIf(!bundledEntry)('the Knowl backend over the bundled Knowl', () =>
     await b.stopAll();
   });
 
+  it('6b the folder of the chats without a project has a store of its own, with no git and no other file (W66)', { timeout: 120_000 }, async () => {
+    const plain = world.plain('Chats');
+    const b = knowlBackend({ ...memoryHost({ home: path.join(world.root, 'reins-home'), helperEnv: () => world.env, plainFolder: plain }) });
+    backends.push(b);
+    const h = await b.start({ cwd: plain }, quiet);
+    expect(h.state, h.words).toBe('ready');
+    expect(await b.callTool!({ cwd: plain }, 'knowl_store', { category: 'fact', title: 'Quick marker', content: 'The quick marker is blue.' }, quiet)).toMatch(/^Successfully stored/);
+    expect(await b.callTool!({ cwd: plain }, 'knowl_query', { query: 'quick marker' }, quiet)).toContain('The quick marker is blue.');
+    expect(fs.readdirSync(plain)).toEqual(['.knowl']);
+  });
+
   it('7 stopAll resolves only after the child has exited; a written note is recalled by its title', { timeout: 120_000 }, async () => {
     const b = make();
     const scope = { cwd: world.repo('write-repo') };

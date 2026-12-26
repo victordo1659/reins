@@ -151,12 +151,15 @@ const withLine = (out: string, line: string) => `${out}${out === '' || out.endsW
  * also when a silenced cmdlet comes after (`robocopy a b; Remove-Item t -ea 0` with `t` missing gives robocopy's code).
  * The script never calls `exit` after the command: PowerShell 5.1 holds tables of plain objects back for a moment and `exit` threw them away
  * (and the error text after them). `SetShouldExit` sets the code and the script ends the normal way.
+ * A command that holds a `throw` gets a wide console: the error text was wrapped at 119 characters, which cut a saved key in two, and the redactor
+ * missed it. Only then, because a wide console pads tables to its width. Never a `try` around `& $sb`: in one, any small error ends the command.
+ * ponytail: the error of a cmdlet (a missing file with a very long name) is still wrapped, and a key in it can be cut.
  */
 export const BOOTSTRAP =
   '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Text.UTF8Encoding]::new($false);' +
   '$r=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false));' +
   "$s=$r.ReadToEnd();try{$sb=[scriptblock]::Create($s+[char]10+';$global:ReinsOk=$?;$global:ReinsEap=$ErrorActionPreference')}catch{$sb=[scriptblock]::Create($s)};if(!$sb){exit 1};" +
-  "$Error.Clear();$global:LASTEXITCODE=0;& $sb;$c=$LASTEXITCODE;$x=0;$e=$Error[0];if($ReinsOk -or ($c -eq -1 -and $s -match 'select.* -f')){}elseif($c){$x=$c}" +
+  "$Error.Clear();$global:LASTEXITCODE=0;if($sb.Ast.Find({$args[0] -is [Management.Automation.Language.ThrowStatementAst]},$true)){try{$u=$host.UI.RawUI;$b=$u.BufferSize;$b.Width=4000;$u.BufferSize=$b}catch{}};& $sb;$c=$LASTEXITCODE;$x=0;$e=$Error[0];if($ReinsOk -or ($c -eq -1 -and $s -match 'select.* -f')){}elseif($c){$x=$c}" +
   "elseif($ReinsOk -eq $false -and $e -and $ReinsEap -notmatch 'SilentlyContinue|Ignore' -and $e.FullyQualifiedErrorId -notlike 'NativeCommandError*' -and $e.InvocationInfo.Line -notmatch 'SilentlyContinue|-ea 0'){$x=1};" +
   'if($x){$host.SetShouldExit($x)}';
 

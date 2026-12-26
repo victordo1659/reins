@@ -9,7 +9,7 @@ export interface RuleCheck { tool?: string; command?: string; path?: string }
 export interface Rule { id: string; words: string; on: boolean; do: 'block' | 'ask'; folder?: string; check?: RuleCheck }
 export interface RuleHelpers {
   relPath: (p: string, cwd: string) => string;
-  globMatcher: (glob: string) => (rel: string) => boolean;
+  globMatcher: (glob: string, o?: { dot?: boolean }) => (rel: string) => boolean;
   isValidGlob: (glob: string) => boolean;
   /** True when the text holds a known key. */
   has?: (text: string) => boolean;
@@ -93,9 +93,16 @@ const HARD = ['a'.repeat(40) + '!', ' '.repeat(40) + 'x', 'ab'.repeat(25) + '!',
 
 const lower = (rel: string) => (process.platform === 'win32' ? rel.toLowerCase() : rel);
 const real = (p: string): string => {
-  try { return fs.realpathSync(p); } catch { /* not there yet: try its folder */ }
-  try { return path.join(fs.realpathSync(path.dirname(p)), path.basename(p)); } catch { return p; }
+  // A path that is not there yet: the nearest folder that is, however far up, then the rest as written.
+  const below: string[] = [];
+  for (let at = p; ; at = path.dirname(at)) {
+    try { return path.join(fs.realpathSync(at), ...below); } catch { /* not there: try its folder */ }
+    if (path.dirname(at) === at) return p;
+    below.unshift(path.basename(at));
+  }
 };
+/** A rule's path pattern. It takes dot files too: a rule that closes a folder closes all of it. */
+const pathMatcher = (glob: string, h: RuleHelpers) => h.globMatcher(process.platform === 'win32' ? glob.toLowerCase() : glob, { dot: true });
 
 /** A path as the glob sees it, as written and as the tool opens it (links followed): resolved from the folder, relative when inside, forward slashes, no case on win32. */
 function relsOf(p: string, cwd: string, h: RuleHelpers): string[] {
@@ -131,8 +138,7 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
       if (c.tool) hit = t(`^(?:${c.tool})$`, call.tool);
       if (hit && c.command) hit = cmd !== undefined && t(c.command, cmd);
       if (hit && c.path) {
-        const g = process.platform === 'win32' ? c.path.toLowerCase() : c.path;
-        const match = h.globMatcher(g);
+        const match = pathMatcher(c.path, h);
         hit = typeof p === 'string' && relsOf(p, call.cwd, h).some((rel) => match(rel));
       }
     } catch (e) {
@@ -145,6 +151,20 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
     ask ??= r.words;
   }
   return ask === undefined ? undefined : { ask };
+}
+
+/**
+ * For a search that `checkRules` let through: says which of the files it meets a Block path rule closes, so their names and text stay out of the answer.
+ * Undefined: no such rule. The files are real paths (a search follows no link).
+ */
+export function closedFiles(rules: Rule[], call: { tool: string; cwd: string }, h: RuleHelpers): ((abs: string) => boolean) | undefined {
+  const test = tester();
+  const match = rules
+    .filter((r) => r.on && r.do === 'block' && r.check?.path && !r.check.command && inScope(r, call.cwd) && (!r.check.tool || test(`^(?:${r.check.tool})$`, call.tool, RETRY_MS)))
+    .map((r) => pathMatcher(r.check!.path!, h));
+  if (!match.length) return undefined;
+  const roots = [...new Set([path.resolve(call.cwd), real(path.resolve(call.cwd))])];
+  return (abs) => roots.some((root) => { const rel = lower(slash(h.relPath(abs, root))); return match.some((m) => m(rel)); });
 }
 
 /** Why a rule cannot be saved, or a warning that goes with a save. */

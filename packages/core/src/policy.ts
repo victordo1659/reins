@@ -18,8 +18,11 @@ export function relPath(p: string, cwd: string): string {
   return inside ? norm.slice(root.length) : norm.replace(/^\.\//, '');
 }
 
-/** A matcher for a workflow glob, with picomatch's defaults: what the `touches` condition tests a tool's path with. A mod gets it through `api.core`, never the package. */
-export const globMatcher = (glob: string): ((rel: string) => boolean) => picomatch(glob);
+/**
+ * A matcher for a workflow glob, with picomatch's defaults: what the `touches` condition tests a tool's path with. A mod gets it through `api.core`, never the package.
+ * `dot`: `*` and `**` take dot files too (the owner's path rules: a rule that closes a folder closes all of it).
+ */
+export const globMatcher = (glob: string, o?: { dot?: boolean }): ((rel: string) => boolean) => picomatch(glob, o);
 export { isValidGlob } from './util.js';
 
 function guardHit(policy: Policy, path: string, cwd: string): string | undefined {
@@ -87,6 +90,15 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
   // ponytail: a shell command is refused when any word in it names a guarded path, reads
   // included. Conservative on purpose; it misses paths built at runtime (variables, globs).
   const words = String(input?.command ?? '').split(/[\s"'`;|&<>()]+/).filter(Boolean);
+  // The command runs in its `workdir`, so a relative word names a file there. It may also `cd` away first, so each word is judged both as seen
+  // from the project folder and from `workdir`, and either hit refuses.
+  const dir = typeof input?.workdir === 'string' && input.workdir ? input.workdir.replace(/\\/g, '/') : undefined;
+  const at = (w: string) => (dir === undefined || /^([\\/~]|[a-z]:)/i.test(w) ? w : `${dir}/${w.replace(/\\/g, '/')}`);
+  if (dir !== undefined) {
+    if (policy.inside && outside(dir, cwd)) return `Blocked by Reins: this command runs in ${input.workdir}, outside this task's folder, which a parallel run guards.`;
+    const g = guardHit(policy, dir, cwd);
+    if (g) return `Blocked by Reins: this command runs in ${relPath(dir, cwd)}, which is guarded (${g}).`;
+  }
   if (policy.inside) {
     // Text with spaces inside quotes (a commit message, CSS) is one word, not a list of paths; it counts as a path only when the whole text is one.
     // ponytail: not for a command that runs a string (`-c`, `-Command`, eval, iex), where the text is code; its words are checked one by one as before.
@@ -94,12 +106,14 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
     const texts: string[] = [];
     const bare = runs ? String(input?.command ?? '') : String(input?.command ?? '').replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => { const s = (a ?? b) as string; if (!/\s/.test(s)) return m; texts.push(s); return ' '; });
     const checked = runs ? words : [...bare.split(/[\s"'`;|&<>()]+/).filter(Boolean), ...texts];
-    const hit = checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && outside(w, cwd));
+    const hit = checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && (outside(w, cwd) || outside(at(w), cwd)));
     if (hit) return `Blocked by Reins: this command names ${hit}, outside this task's folder, which a parallel run guards.`;
   }
   for (const w of words) {
-    const g = guardHit(policy, w, cwd);
-    if (g) return `Blocked by Reins: this command touches ${relPath(w, cwd)}, which is guarded (${g}).`;
+    for (const seen of [at(w), w]) {   // `workdir` first: it names the file the command most likely means
+      const g = guardHit(policy, seen, cwd);
+      if (g) return `Blocked by Reins: this command touches ${relPath(seen, cwd)}, which is guarded (${g}).`;
+    }
   }
   return null;
 }

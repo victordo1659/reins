@@ -12,6 +12,8 @@ export interface Cut {
   parallelId?: string;
   bg?: { command: string; cwd: string; name: string };
   calls?: string[];
+  /** W66: the agent knew and ended its own turn, so nothing was cut: its last message says where it was. */
+  wrapped?: true;
   /** Set once the owner clicked Resume or Dismiss: a later merge keeps it. */
   state?: 'resumed' | 'dismissed';
   /** How and when this item was cut (an item kept from an older park keeps its own). */
@@ -40,6 +42,12 @@ export const cutKey = {
  * a run made without a job has no `job`, and a `job` there would make it look like a job run.
  */
 export const parallelRound = (items: Cut[], pid: string) => items.filter((c) => c.what === 'parallel' && c.parallelId === pid && c.state).length;
+
+/** W66: a chat goes on with a queued message without a new status row, so a second park there has the key of an item that is done: it gets a round too. */
+export function turnKey(items: Cut[], key: string): string {
+  const same = items.filter((c) => c.key === key || c.key.startsWith(`${key}#`));
+  return same.find((c) => !c.state)?.key ?? (same.length ? `${key}#${same.length}` : key);
+}
 
 /** Recover cannot see park.json: its parallel cuts are keyed again with the round the park state gives. */
 export const rekeyParallel = (items: Cut[], add: Cut[]): Cut[] =>

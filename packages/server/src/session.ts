@@ -92,6 +92,8 @@ export type MakeEngine = (o: {
   background?: BgChat;
   /** W55: each call the engine counted (`EngineHost.onCall`). */
   onCall?: NonNullable<EngineHost['onCall']>;
+  /** W66: the reply's text while it is written (`EngineHost.onText`): the main engine only. */
+  onText?: NonNullable<EngineHost['onText']>;
 }) => Engine;
 /** What a background review's engine is given instead of a subagent's usual setup: only these tools, answered by `call`, and its own allow list. */
 interface ReviewKit {
@@ -114,6 +116,8 @@ export interface SessionDeps {
   store: Store; makeEngine: MakeEngine; dir: string; onRow?: (row: LogRow) => void; describeModel?: DescribeModel; describeEffort?: DescribeEffort;
   /** W55: every model call of every engine this chat opens, with what it was for. None: nothing is counted. */
   onCall?: (c: ChatCall) => void;
+  /** W66: a piece of the reply this chat is writing; no piece: it is over. Never saved. */
+  onText?: (chat: string, piece?: string) => void;
   /** What workflow commands run with: `shellEnvFrom(...)`, worked out when each command starts; no key and no REINS_* var. None = this process's (tests). */
   env?: () => NodeJS.ProcessEnv;
   /** How long /close and a server stop wait for the work after the stop (default: a little over what the run itself gives a command and a copy's op). Tests only. */
@@ -172,6 +176,10 @@ export interface SessionDeps {
   dropWakes?(id: string, items: string[]): void;
   /** W48: while Reins is parked no new work starts; the words of the refusal. None: never parked. */
   parked?(): string | undefined;
+  /** W66: the agent parks its own chat (`ToolRunCtx.parkChat`). */
+  parkChat?(id: string): void;
+  /** W66: this chat, or all of Reins, is parked: a turn that ends now starts nothing more by itself. */
+  toResume?(id: string): boolean;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
   toolWords?: (provider: string, tool: string, input: unknown) => { text: string; more: number };
   /** W12: whether `provider`'s model (none: its default) has a price Reins can hold a limit with. None: not priced, so the chat limit is held between replies only. */
@@ -493,9 +501,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** A scheduled job's own rule for this chat (W44): read once from the newest row that has one, then kept here. A person's message ends it (`null`). It is never the global setting. */
   let chatAuto: boolean | undefined = (store.readLog(id).filter((r) => r.type === 'settings' && 'chatAuto' in (r.data as object)).at(-1)?.data as { chatAuto?: boolean | null } | undefined)?.chatAuto ?? undefined;
   /** What auto-approve is for tools, shell, switch and resume: the chat's own rule, else the one setting for all of Reins (W32). */
-  /** W48 (review B5): a resumed turn asks for every tool until it ends, whatever the rule; kept in memory, never a row. */
-  let askAll = false;
-  const autoOn = () => !askAll && (chatAuto ?? readSetting(store, 'autoApprove'));
+  const autoOn = () => chatAuto ?? readSetting(store, 'autoApprove');
   /** Trust questions (a playbook's commands, a provider's address) follow only the global setting: a yes there is saved beyond this chat. */
   const globalAuto = () => readSetting(store, 'autoApprove');
   const fenceOn = () => deps.parallel?.approve?.(id) === 'fence' || ownFence;
@@ -613,6 +619,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.memory ? { hostConfig: hostTools } : {}),
       ...hookMembers(),
       ...callsOf(ownWho, true, true),
+      ...(deps.onText ? { onText: (piece?: string) => deps.onText!(id, piece) } : {}),
     }));
   };
   // The backend tools the loop gets through `hostConfig` (`tools`): the host answers them through `onAgentTool`, with `memory.callTool`.
@@ -786,7 +793,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   };
   /** The engine's done point: the judge reads the reply and the turn goes on with its words, or ends (undefined). Never in a playbook run. */
   const onDone = async (reply: string, signal: AbortSignal): Promise<string | undefined> => {
-    if (run || goalEnded) return undefined;
+    if (run || goalEnded || deps.toResume?.(id)) return undefined;
     const goal = goalOf();
     if (!goal) return undefined;
     // A live background item does not skip the judge: a job that never ends (a runaway loop) would keep the goal run open with no check. The wake of
@@ -1232,12 +1239,15 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (stopping) throw new Error('The session was stopped before the subagent started.');
     const title = `Subagent ${o.title} (\`${shownStep(o.step)}\`)`;
     let started: string | undefined; // the agent this step announced below; an edit reads it, never the log
+    // W66: a helper or a step looks things up in the project's memory and saves there, as the chat does. Not in a parallel task: its chat may not either.
+    const memTools = new Set<string>();
+    const withMem = !kit && !!deps.memory && !deps.parallel?.fenced(id);
     const e = deps.makeEngine({
       provider,
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
       // A track's own requests are asked like the main run's.
       // Every question of this session belongs to its step (a track's key): it closes when this session's turn ends, not when another line's does.
-      onApprove: (x) => (x.human ? askTool(io, x, o.asks ?? title, undefined, o.step) : kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
+      onApprove: (x) => (x.human ? askTool(io, x, o.asks ?? title, undefined, o.step) : x.agent !== undefined && memTools.has(x.agent) ? Promise.resolve({ behavior: 'allow' as const }) : kit ? kit.approve(x) : o.asks ? askTool(toolIo(x), x, o.asks, undefined, o.step) : subagentApprove(title, x, o.step)),
       // usage, cost, compacted and hook measure or note the parent's context, so they stay out; the rest is kept under the step
       onLive: (ev) => {
         if (KEPT.has(ev.type)) { const plain = plainOf(provider, ev); log('engine', { ...ev, step: o.step, ...plain }, runId); }
@@ -1249,8 +1259,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         const first = await hookMembers().preTool?.(...a);
         return typeof first === 'string' ? first : (await kit.preTool(...a)) ?? first;
       } } : hookMembers()),
-      // A subagent keeps the backend's capture hook only: no tools of the backend, no words about them (a review with memory on gets the memory tools).
-      ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: (host: string) => deps.memory!.hostConfig(host, cwd, { tools: 'off' }) } : {}),
+      ...(kit?.hostConfig ? { hostConfig: kit.hostConfig } : deps.memory ? { hostConfig: async (host: string) => {
+        const cfg = await deps.memory!.hostConfig(host, cwd, withMem ? undefined : { tools: 'off' });
+        if (withMem) for (const t of cfg?.tools ?? []) memTools.add(t.name);
+        return cfg;
+      } } : {}),
       ...calls,
     });
     const { step: _s, title: _t, asks: _a, reasoning: _r, model: _m, role: _ro, kind: _k, ...rest } = o;
@@ -1259,7 +1272,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
       ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
-      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : {}),
+      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     let memFirst = true;
@@ -1723,6 +1736,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     after = undefined;
     if (!go) return;
     if (!turnOk || stopping || stopAsked) { log('note', { text: `The playbook "${afterName}" did not start, because the reply ${stopping || stopAsked ? 'was stopped' : 'failed'}.` }); return; }
+    if (deps.toResume?.(id)) { log('note', { text: `The playbook "${afterName}" did not start, because the chat was parked.` }); return; }
     // A run's steps are not behind the tool gate: the restore point is done before the first one starts.
     await pointTake?.();
     jobDirty = true;
@@ -2325,7 +2339,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** The members of a tool's ctx that need the session (`mods/types.ts` `ToolRunCtx`). */
-  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'charge' | 'capCheck' | 'background' | 'stopChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
+  const toolHooks = (signal: AbortSignal): Pick<ToolRunCtx, 'outDir' | 'ask' | 'charge' | 'capCheck' | 'background' | 'stopChat' | 'parkChat' | 'lastUserSeq' | 'onClose' | 'hold' | 'env'> => ({
     outDir: outDirOf(),
     ask: (o) => askQuiet(o, signal),
     // Like a helper's cost: part of the open turn's spend. undefined: the price is not known.
@@ -2333,6 +2347,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     capCheck: quietCapCheck,
     ...(deps.background ? { background: deps.background.forChat(id) } : {}),
     stopChat: () => { card('', 'stop', undefined, 'tool'); },
+    ...(deps.parkChat ? { parkChat: () => deps.parkChat!(id) } : {}),
     lastUserSeq: () => store.readLog(id).reduce((n, r) => (r.type === 'message' && (r.data as { role?: unknown; by?: unknown } | null)?.role === 'user' && (r.data as { by?: unknown }).by !== 'reins' ? r.seq : n), 0),
     onClose: (fn) => { closers.push(fn); },
     hold: (name, words, stop) => {
@@ -3344,8 +3359,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     idle: () => worker,
     /** `reins ask`: no review for this chat (`--no-review`). */
     reviewOff: () => { reviewOff = true; },
-    /** W48: on, every tool asks (a resumed turn); off, the chat's rule again. */
-    askAll: (on: boolean) => { askAll = on; },
     reviewHold: () => { reviewHold = true; },
     /** True while a review runs (one is started first when due). */
     reviewNow: reviewSoon,

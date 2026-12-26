@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- A reply shows while the AI writes it, not only when it is whole (W66). A key in it is hidden before it reaches the page, and a reply that is stopped or lost leaves nothing behind.
+- Quick chat, under New chat, starts a chat at once with no project folder to pick. These chats have a fixed place at the top of the chat list, under the pinned ones (W66).
+- A reply that is being written appears letter by letter, at the same speed. It is off when the system asks for less motion, and it stops by itself in a reply that draws slowly (W66).
+- With more than one chat on screen, the others are a bit dim, and the one under the mouse gets the focus and its text box. A chat dropped on another pane's tabs joins them (W66).
+- Park tells a working agent first and gives it up to a minute to wrap up. Tell the agent to park, or to go on later, and it parks its own chat with a Resume button (W66).
+- Fixed (W66): a resumed chat asked for every tool although auto-approve was on. A command that only names or lists `reins mods` asks nobody now.
+- Helpers can search and save in the project's memory, and chats without a project have a memory of their own (W66).
+- Forms with typed text ask before they drop it, and a new chat name is kept when you click away (W66).
+- Fixed (W66): leaving a page while its pictures loaded could end the whole server. A command that would end Reins itself is refused.
+- Fixed (W66): Clean after a parallel run could empty a folder that a link in a task's copy points to, such as `node_modules`.
+- Fixed (W66): a failed check written in another form counted as passed; Restore could delete a file it had not been able to read; path rules missed dotfiles and new files below a link; a guard could be passed with the shell's `workdir`.
+- Fixed (W66): a message that failed before any reply was missing from the next request. The AI is told of it now.
+- Fixed (W66): Discord gave up after some minutes offline; a one-time job skipped by the day limit was lost; a schedule for 29 February found no next time.
+- Fixed (W66): long notes pushed others off the Memory page's list, so it could show 11 where it has room for 25.
+- Fixed (W66): in the installed desktop app every memory search failed when vector search was on, because the app was packed without the part that runs it.
 - The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.
 - Mods opens as its groups, and each opens on a press; What Reins learned on Memory starts folded. Long lists (Mods, Agents, Inbox and every other page of rows) draw 30 rows and more as you scroll (W65).
 - Fixed (W65): while the chats loaded, Agents asked for each folder's git branch again and again, and every other page waited behind it. It asks once, stops when you leave, and reads the branch without starting git.

@@ -13,6 +13,7 @@ import { spentWords } from './unknown.js';
 import { plural } from './feedGroups.js';
 import { Card, Empty, ListRow, Page, PageHeader } from './parts.js';
 import { ScheduleJob } from './ScheduleJob.js';
+import { DISCARD, useUnsaved } from './ModStore.js';
 import './schedule-page.css';
 
 /** `gone`: the server says the run's chat was deleted. */
@@ -119,8 +120,10 @@ export function optionFields(editing: boolean, f: { provider: string; model: str
 }
 
 /** The form. `error` is the server's words for the last save; the page clears it on the next try. */
-export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, deliveryError, autoApprove = false, onFolder, onSave, onCancel }: {
+export function ScheduleForm({ job, folders, providers, deliveries, workflows, error, deliveryError, autoApprove = false, onFolder, onSave, onCancel, onDirty }: {
   job?: CronJob; onCancel?: () => void; deliveryError?: string; autoApprove?: boolean;
+  /** Whether anything was typed or picked that is not saved. */
+  onDirty?: (dirty: boolean) => void;
   folders: string[]; providers: Provider[]; deliveries: Delivery[]; workflows: Array<{ path: string; name: string }>; error: string;
   onFolder: (cwd: string) => void; onSave: (b: FormBody) => void;
 }) {
@@ -134,6 +137,9 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
   const [cap, setCap] = useState(job?.capUsd !== undefined ? String(job.capUsd) : '');
   const [approve, setApprove] = useState(approveOf(job));
   const [deliver, setDeliver] = useState<string[] | undefined>(job?.deliver);
+  const typed = JSON.stringify([name, schedule, prompt, playbook, cwd, model, effort, cap, approve, deliver ?? []]);
+  const [atStart] = useState(typed);
+  useUnsaved(typed !== atStart, onDirty);
   const cut = model.indexOf(':');
   const provider = cut > 0 ? model.slice(0, cut) : '';
   const efforts = providers.find((p) => p.id === provider)?.efforts ?? [];
@@ -180,8 +186,8 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
 let known: CronList | undefined;
 
 /** The Schedule page: the list of jobs, one job, or the form. */
-export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
-  folders: string[]; providers: Provider[]; onOpen: (sessionId: string) => void;
+export function SchedulePage({ folders, providers, onOpen, detail, onDetail, onDirty }: {
+  folders: string[]; providers: Provider[]; onOpen: (sessionId: string) => void; onDirty?: (dirty: boolean) => void;
   /** The open job (`d` of the address), `new` for the empty form. */
   detail: string | null; onDetail: (id: string | null) => void;
 }) {
@@ -223,6 +229,13 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
 
   const job = list?.jobs.find((j) => j.id === detail);
   const form = detail === 'new' || (!!job && editing === detail);
+  const typed = useRef(false);
+  const report = (dirty: boolean) => { typed.current = dirty; onDirty?.(dirty); };
+  // the form's Back and Cancel: what was typed goes only after a yes
+  const closeForm = () => {
+    if (typed.current && !window.confirm(DISCARD)) return;
+    if (job) { setError(''); setEditing(null); } else go(null);
+  };
   // The keyboard follows: Back returns to the job's row (the button or the browser's), an opened job starts at its Back.
   const was = useRef<string | null>(null);
   useEffect(() => {
@@ -247,10 +260,10 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail }: {
     <Page label="Schedule" wide>
       {menu.node}
       {form ? <>
-        <PageHeader title={job ? `Edit ${job.name}` : 'New job'} back={{ label: 'Schedule', onBack: () => (job ? (setError(''), setEditing(null)) : go(null)) }} />
+        <PageHeader title={job ? `Edit ${job.name}` : 'New job'} back={{ label: 'Schedule', onBack: closeForm }} />
         {notes}
         <ScheduleForm key={detail} job={job} folders={folders} providers={providers} deliveries={deliveries} workflows={workflows} error={error} deliveryError={deliveryError} autoApprove={list?.autoApprove} onFolder={folder}
-          onCancel={() => (job ? (setError(''), setEditing(null)) : go(null))}
+          onCancel={closeForm} onDirty={report}
           onSave={(b) => { setError(''); setSaved(false); void (job ? updateJob(job.id, b) : createJob(b)).then((words) => { if (words) { setError(words); return; } if (job) setEditing(null); else go(null); setSaved(true); void reload(); }); }} />
       </> : job ? (
         <ScheduleJob j={job} deliveries={deliveries} onOpen={onOpen} onBack={() => go(null)} onAct={(w) => doAct(job.id, w)} onEdit={() => edit(job)}

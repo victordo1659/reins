@@ -514,8 +514,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
   const children = shellEnvFrom(mods, o.env ?? process.env, (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t));
   const openCwds = () => [...sessions.values()].filter((s) => s.status() !== 'closed').map((s) => s.info().cwd);
+  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
+  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
   const memory = o.memory === undefined ? undefined : createMemory({
-    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
+    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children, plainFolder }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
   const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds, roleView: (role) => {
@@ -735,6 +737,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const holds = createHolds();
   // W55: every model call goes in the usage table; the ones the open turn will pay for are the live figure too.
   const calls = createLiveCalls((t) => (o.redactor ? o.redactor.redact(t) : t));
+  // W66: the reply each chat is writing now, whole, so a page that connects in the middle gets its start too. Its row takes its place.
+  const said = new Map<string, string>();
+  const saidSubs = new Set<(chat: string, text?: string) => void>();
+  const saying = (chat: string, piece?: string) => {
+    if (piece !== undefined) said.set(chat, (said.get(chat) ?? '') + piece);
+    else if (!said.delete(chat)) return;
+    for (const f of saidSubs) f(chat, piece);
+  };
   const counted = (c: ChatCall) => {
     const { used: _u, window: _w, joins: _j, ...row } = c;
     o.store.addCalls([{ ...row, sure: true }]);
@@ -772,7 +782,9 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const wakeWords = (list: BgItem[]) => redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } }));
   /** W56: what ended while this chat is in a turn, taken off the wake queue and handed to that turn after its tool round. */
+  const wrapAsks = new Set<string>();   // W66: the chats whose agent is still to be told that Reins is parking
   const endedWork = (id: string): string[] => {
+    if (wrapAsks.delete(id) && park.parked()) return ['[Reins] The user pressed Park. Background work was stopped. Start nothing new: end your turn now with a short message that says what is done, what is half done, and the exact next step. You go on from it when the user presses Resume. The turn is cut if you take longer than a minute.'];
     const list = pendingWakes.get(id);
     if (!list?.length || closingNow || park.parked() || park.cut(id)) return [];
     pendingWakes.delete(id);
@@ -808,7 +820,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (left.length) pendingWakes.set(id, left);
     else pendingWakes.delete(id);
   };
-  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { wrapAsks.delete(id); flushWakes(id); flushCaps(id); }, parkChat: (id) => park.parkChat(id), toResume: (id) => park.parked() || park.cut(id), parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { if (row.type === 'message' && (row.data as { role?: string; by?: string }).role === 'user' && (row.data as { by?: string }).by !== 'reins') park.wentOn(row.sessionId); for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), onText: saying, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -827,10 +839,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     row: chatRow,
     stopCard: (id) => { sessions.get(id)?.parkStop(park.stopText); },
     stopBackground: (why) => background.stopAll(why),
+    askWrapUp: (id) => { wrapAsks.add(id); },
+    dropWrapUp: (id) => wrapAsks.delete(id),
     // A scheduled run still going (the chat of an old run that the owner talks in now is a plain chat).
     scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id && (r.status === 'running' || r.status === 'needs-you'))),
     parallelOf: (id) => o.store.listParallel().find((r) => OPEN_PHASES(r.phase) && r.tasks.some((t) => t.sessionId === id))?.id,
-    parallelChats: (pid) => o.store.listParallel().find((r) => r.id === pid)?.tasks.map((t) => t.sessionId) ?? [],
     scheduler: {
       stop: () => scheduler?.stop(),
       // Unpark: the scheduler goes on, and the wakes that waited are sent.
@@ -853,8 +866,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const results = (r.body as { results: Array<{ result: string }> }).results;
       return results.some((x) => x.result === 'resumed') ? { ok: true } : { ok: false, status: 409, error: 'Nothing in this parallel run could resume. Open it to merge or check it again.' };
     },
-    autoOff: (id) => sessions.get(id)?.askAll(true),
-    autoBack: (id) => sessions.get(id)?.askAll(false),
     // Review B12: the runs since this boot that fired late (past their grace) or were missed.
     missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),
     redact,
@@ -1105,9 +1116,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       usable: (p) => (statusOf(p) === 'needs-key' ? 'it has no login' : undefined), cooling: sharedFallback.cooling,
     }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
   };
-
-  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
-  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
 
   function create(b: Body): Reply {
     if (park.parked()) return fail(409, PARKED_WORDS);
@@ -2405,6 +2413,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       res.on('close', on);
     });
     let offCalls = () => {};
+    // W66: a named event too. A piece of a reply to add; no text: drop what is shown.
+    const words = (chat: string, text?: string) => { if (!only || only.has(chat)) res.write(`event: said\ndata: ${JSON.stringify({ chat, text })}\n\n`); };
     const replay = async () => {
       for (const id of waiting) {
         // Read step by step until nothing is new (W63: reading a long chat in one go froze the server for over a second). Rows may come while this
@@ -2422,6 +2432,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
       calls.all().forEach(figure);
       offCalls = calls.subscribe(figure);
+      said.forEach((text, chat) => words(chat, text));
+      saidSubs.add(words);
     };
     replay().catch((e: unknown) => { console.error('[reins] the chats could not be sent to the app:', e); res.destroy(); });   // the app connects again
     // W48: the park state changed; the page reads GET /api/park again.
@@ -2435,7 +2447,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); watchers--; });
+    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); saidSubs.delete(words); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -2449,7 +2461,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!ref) return send(res, fail(404, 'Not found.'));
     const ctl = new AbortController();
     res.on('close', () => ctl.abort());
-    const body = await readMedia(o.dir, sha, ctl.signal);
+    let body: Buffer;
+    try { body = await readMedia(o.dir, sha, ctl.signal); } catch (e) {
+      if (ctl.signal.aborted) return;   // the page left (a reload): nobody waits for the bytes
+      throw e;
+    }
     res.writeHead(200, {
       'content-type': ref.mime, 'content-length': body.length, 'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=31536000, immutable',
@@ -2478,7 +2494,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // Media: raw bytes in and out, so neither goes through dispatch (a 1 MB JSON parse) or send (hide() would change the bytes).
       if (req.method === 'POST' && url.pathname === '/api/media') return send(res, ok(await putMedia(o.dir, req, decodeURIComponent(String(req.headers['x-name'] ?? 'file')), redact)));
       const mm = req.method === 'GET' ? /^\/api\/media\/([^/]+)$/.exec(url.pathname) : null;
-      if (mm) return serveMedia(res, mm[1]!);
+      if (mm) return await serveMedia(res, mm[1]!);   // awaited, so its error is caught below: lost, it ended the whole server
       send(res, await dispatch(req, res, url));
     } catch (e) {
       // A fixed message: the text of an error can carry paths. The reason goes to server.log.

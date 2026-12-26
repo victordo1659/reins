@@ -22,6 +22,12 @@ function split(words: string[], named: string[], lead: number) {
   return { rest, got };
 }
 const hit = (m: Card, text: string) => [m.id, m.label, m.description ?? ''].some((s) => s.toLowerCase().includes(text.toLowerCase()));
+/** Words a person may try that are not commands, each with what to do instead. Else they would only be search words. */
+const NOT_A_COMMAND = new Map([
+  ['enable', 'To turn a mod on, use reins mods add <id>.'],
+  ['disable', 'To turn a mod off, use reins mods remove <id> (it turns a built-in mod off, and deletes a mod from your mods folder).'],
+  ['trust', 'Trust a mod in the app, where its code is shown first.'],
+]);
 
 export const command: CliCommand = {
   name: 'mods',
@@ -37,6 +43,9 @@ export const command: CliCommand = {
   raw: ['add-mcp', 'add-hook'],
   async run(c) {
     const [word, ...rest] = c.pos;
+    const own = () => { c.err(['usage:', ...command.usage].join('\n')); return 1; };
+    const instead = NOT_A_COMMAND.get(word ?? '');
+    if (instead) { c.err(`reins mods has no "${word}". ${instead}`); return own(); }
     if (word === 'add-mcp' || word === 'add-hook') {
       // c.pos and c.flags would eat a `--x` that belongs to the command line, so read the words from argv
       const mcp = word === 'add-mcp';
@@ -88,8 +97,11 @@ export const command: CliCommand = {
       const r = await host.call<{ mods: Card[]; chooser: Card[] }>('GET', '/api/mods');
       if (r.status !== 200) { c.err(`Reins answered ${r.status}.`); return 1; }
       const text = (word === 'search' ? rest : c.pos).join(' '); // `reins mods search x` and `reins mods x` are the same
-      for (const m of [...r.json.mods, ...r.json.chooser]) if (!text || hit(m, text)) c.out(lineOf(m));
-      return 0;
+      const found = [...r.json.mods, ...r.json.chooser].filter((m) => !text || hit(m, text));
+      for (const m of found) c.out(lineOf(m));
+      if (found.length || !text) return 0;
+      c.err(`No mod matches "${text}".`);
+      return word === 'search' ? 0 : own(); // a bare word may have been meant as a command
     } finally {
       await host.release();
     }

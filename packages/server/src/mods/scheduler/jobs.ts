@@ -122,6 +122,12 @@ export interface Decision {
 
 const MAX_COUNTED = 1000;
 
+/** A one-time job held back by the day limit: its due time stays, with a skipped row for it. It is late by Reins' choice, so it is never `missed`. */
+export const waiting = (job: Job): boolean => {
+  const last = job.runs.at(-1);
+  return !job.ended && last?.status === 'skipped' && last.at >= job.nextAt;
+};
+
 // What one tick does with one job (spec D3): grace, catch-up, at most one run, a missed row.
 export function decide(job: Job, now: number): Decision {
   const keep = { fire: false, nextAt: job.nextAt, ended: false };
@@ -131,7 +137,7 @@ export function decide(job: Job, now: number): Decision {
   const one = 'once' in s;
   const late = now - job.nextAt;
   const inGrace = late <= graceOf(job, now);
-  const fire = inGrace || (job.catchUp ?? true);
+  const fire = inGrace || waiting(job) || (job.catchUp ?? true);
   const slot = wallText(job.nextAt);
   // A catch-up (a whole period late) must not be followed seconds later by the old rhythm: every-jobs count from the fire, cron lines skip a slot within half a period.
   const catchUp = fire && !one && late >= periodOf(s, now);

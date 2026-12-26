@@ -20,7 +20,8 @@ export function Settings({ open, onOpen, onUsage, folders }: { open: string; onO
   }, [cur]);
   if (cur) return <SectionPage cur={cur} onOpen={onOpen} folders={folders} />;
   const hits = findSections(text);
-  const openRow = (id: string) => { if (id === 'usage') { leftForUsage = true; onUsage(); } else onOpen(id); };
+  // as a section does: the focus goes to Back of the Usage page, once it is drawn
+  const openRow = (id: string) => { if (id === 'usage') { leftForUsage = true; onUsage(); setTimeout(() => document.querySelector<HTMLElement>('.page .pback button')?.focus()); } else onOpen(id); };
   return (
     <Page label="Settings">
       <PageHeader title="Settings" line="How Reins works for you." />

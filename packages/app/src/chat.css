@@ -249,6 +249,8 @@ button.chip, a.chip { height: auto; }
 .sx-empty h2 { font-size: var(--fs-page); line-height: var(--lh-page); font-weight: 600; letter-spacing: -.02em; }
 .sx-empty .hint { font-size: var(--fs-read); line-height: var(--lh-read); }
 .sx-bead:empty { display: none; }
+/* the newest letters of a reply that is being written, not shown yet (reveal.ts) */
+::highlight(unsaid) { color: transparent; }
 @media (prefers-reduced-motion: no-preference) {
   .sx-new { animation: sx-bead-in var(--fast) var(--ease); }
   .sx-knot[data-running='true'] > .sx-knotrow > .sx-seg::after { content: ''; position: absolute; inset: 0 0 auto; height: 24px; background: var(--run); animation: sx-flow 1.6s linear infinite; }

@@ -53,7 +53,7 @@ describe('nextAfter', () => {
     expect(nextAfter(ok('0 0 * * 7'), at(2026, 12, 7))).toBe(at(2026, 12, 13));
   });
   it('finds the next leap day', () => {
-    expect(nextAfter(ok('0 0 29 2 *', at(2025, 3, 1)), at(2025, 3, 1))).toBeUndefined(); // 2028 is past the one-year search
+    expect(nextAfter(ok('0 0 29 2 *', at(2025, 3, 1)), at(2025, 3, 1))).toBe(at(2028, 2, 29)); // three years on (W66)
     expect(nextAfter(ok('0 0 29 2 *', at(2027, 12, 1)), at(2027, 12, 1))).toBe(at(2028, 2, 29));
   });
   it('steps a repeat and ends a one-shot', () => {

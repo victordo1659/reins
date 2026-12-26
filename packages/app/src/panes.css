@@ -7,6 +7,9 @@
 /* the focus mark: a line on top of the focused pane's strip, once there is more than one pane */
 .panes.many > .pane > .ctabs { box-shadow: inset 0 2px 0 transparent; }
 .panes.many > .pane.on > .ctabs { box-shadow: inset 0 2px 0 var(--focus); }
+/* the panes one does not work in are a bit dim; the one under the mouse never is, nor one with a question waiting */
+.panes.many > .pane { transition: opacity var(--fast) var(--ease); }
+.panes.many > .pane:not(.on, :hover, :has(.qcard)) { opacity: .8; }
 
 /* a small window: the focused pane fills the area, the others and the bars are hidden (still mounted) */
 .panes.one > .pane:not(.on), .panes.one > .grip { display: none; }

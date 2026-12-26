@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Runs only the test files whose inputs changed since they last passed, committed or not.
-//   node scripts/test-affected.mjs [--all] [--dry] [--batch N] [--jobs N] [-- <extra vitest args>]
-// --jobs N runs N batches (N vitest processes) at the same time; the default is 1. ponytail: batches run in directory order, so the heavy files can land in one batch; longest-first needs recorded durations.
+//   node scripts/test-affected.mjs [--all] [--dry] [--only <regex>] [--batch N] [--jobs N] [-- <extra vitest args>]
+// While you build: --only with the files near the change. A new worktree has no record of passes, and a change in a file most tests load (engine.ts) makes most of the suite "affected".
+// Without --jobs it paces itself: low priority, at most half the cores, and a second batch only while CPU and RAM are free.
+// --jobs N runs N batches (N vitest processes) at the same time, whatever the load. ponytail: batches run in directory order, so the heavy files can land in one batch; longest-first needs recorded durations.
 // A test file's fingerprint is its own bytes plus every file it imports (relative paths, '@reins/core', '@reins/server/*')
 // plus the config and lock files. A file passes when none of its tests failed and at least one ran; its fingerprint is then
 // stored in node_modules/.cache, so the next run skips it until something it depends on changes. A failed or crashed file
@@ -15,6 +17,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -102,6 +105,20 @@ export function fingerprint(root, test, ctx) {
   return sha(parts.join('\n'));
 }
 
+const GB = 2 ** 30;
+/** Room for one more batch: the free CPU and RAM that Reins' own job queue keeps (the defaults of jobs.cpuFree and jobs.ramFree), plus about 1.5 GB for the batch. */
+export function hasRoom({ cores, freeCores, totalGb, freeGb }) {
+  const keep = (total, max) => Math.min(max, Math.max(1, total * 0.1));
+  return freeCores >= keep(cores, 4) && freeGb >= keep(totalGb, 8) + 1.5;
+}
+async function machineHasRoom() {
+  const read = () => os.cpus().reduce((s, { times: t }) => ({ idle: s.idle + t.idle, all: s.all + t.user + t.nice + t.sys + t.idle + t.irq }), { idle: 0, all: 0 });
+  const a = read();
+  await new Promise((ok) => setTimeout(ok, 1000));
+  const b = read(), cores = os.cpus().length;
+  return hasRoom({ cores, freeCores: b.all > a.all ? ((b.idle - a.idle) / (b.all - a.all)) * cores : cores, totalGb: os.totalmem() / GB, freeGb: os.freemem() / GB });
+}
+
 let batchNo = 0;
 async function runBatch(root, files, extra, tmp, quiet) {
   const out = join(tmp, `run-${process.pid}-${batchNo++}.json`);
@@ -145,7 +162,12 @@ async function main() {
   const bi = flags.indexOf('--batch');
   const size = bi >= 0 ? Math.max(1, Number(flags[bi + 1]) || 6) : 6;
   const ji = flags.indexOf('--jobs');
-  const jobs = ji >= 0 ? Math.max(1, Number(flags[ji + 1]) || 1) : 1;
+  // No --jobs: at most half the cores, and a second batch starts only while the machine has room (below). --jobs N: N at once, whatever the load.
+  const auto = ji < 0;
+  const half = Math.max(1, Math.floor(os.cpus().length / 2)), workers = Math.min(3, half);
+  const jobs = auto ? Math.max(1, Math.floor(half / workers)) : Math.max(1, Number(flags[ji + 1]) || 1);
+  if (auto && !extra.some((a) => /^--(max|min)Workers/.test(a))) extra.push(`--maxWorkers=${workers}`, '--minWorkers=1');
+  try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed here: the normal priority */ } // the test processes inherit it, so the person's own apps go first
 
   const tmp = join(root, 'node_modules/.cache');
   const stateFile = join(tmp, 'reins-test-green.json');
@@ -155,8 +177,12 @@ async function main() {
   const { run: tests, live } = testFiles(root);
   const ctx = makeCtx(root);
   const fp = new Map(tests.map((t) => [rel(root, t), fingerprint(root, t, ctx)]));
-  const todo = tests.filter((t) => all || state[rel(root, t)] !== fp.get(rel(root, t)));
-  console.log(`test-affected: ${tests.length} test files, ${tests.length - todo.length} up to date, ${todo.length} to run${live.length ? ` (${live.length} live tests are never run here)` : ''}`);
+  const oi = flags.indexOf('--only');
+  if (oi >= 0 && !flags[oi + 1]) { console.log('test-affected: --only needs a pattern'); return 1; }
+  const only = oi >= 0 ? new RegExp(flags[oi + 1]) : undefined;
+  const due = tests.filter((t) => all || state[rel(root, t)] !== fp.get(rel(root, t)));
+  const todo = only ? due.filter((t) => only.test(rel(root, t))) : due;
+  console.log(`test-affected: ${tests.length} test files, ${tests.length - due.length} up to date, ${todo.length} to run${only ? `, ${due.length - todo.length} due but left out by --only` : ''}${live.length ? ` (${live.length} live tests are never run here)` : ''}`);
   if (dry || !todo.length) { if (dry) for (const t of todo) console.log(`  ${rel(root, t)}`); return 0; }
 
   // A browser test drives the BUILT app: against an old build it would pass and be stored for the new source.
@@ -188,8 +214,11 @@ async function main() {
   for (let i = 0; i < todo.length; i += size) batches.push(todo.slice(i, i + size));
   let next = 0, done = 0;
   const quiet = jobs > 1; // parallel output would interleave: a quiet batch prints one line, and its full output only when it did not pass
-  const worker = async () => {
+  const worker = async (_, i) => {
     while (next < batches.length) {
+      // the first worker always goes on, so a busy machine slows the run and never stops it
+      if (auto && i > 0 && !(await machineHasRoom())) { await new Promise((ok) => setTimeout(ok, 5000)); continue; }
+      if (next >= batches.length) break;
       const files = batches[next++];
       const res = await runBatch(root, files, extra, tmp, quiet);
       done++;

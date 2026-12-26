@@ -1,5 +1,5 @@
 // The `verify` block of the default pack: a turn that compares the work against an earlier step and answers `REINS: pass` or `REINS: fail: ...`.
-// It needs nothing from `api.core`. The `VERIFY` instruction and the `verify_result` event are its own (merged into core's `Instrs` and `RunEvents` here).
+// It reads the answer with `api.core.reinsStatus`, as the run does for a phase. The `VERIFY` instruction and the `verify_result` event are its own (merged into core's `Instrs` and `RunEvents` here).
 import type { Instr, NodeType, OpType, Step } from '@reins/core';
 import type { ModApi } from '../types.js';
 
@@ -9,7 +9,7 @@ declare module '@reins/core' {
   interface RunEvents { verify_result: unknown }
 }
 
-const VERIFY: OpType<Extract<Instr, { op: 'VERIFY' }>> = {
+const verifyOp = (reinsStatus: ModApi['core']['reinsStatus']): OpType<Extract<Instr, { op: 'VERIFY' }>> => ({
   async exec(i, vm) {
     const session = await vm.ensureSession();
     const againstOutput = vm.outputs.get(i.against);
@@ -31,14 +31,14 @@ const VERIFY: OpType<Extract<Instr, { op: 'VERIFY' }>> = {
     const result = await vm.turn(session, i.step, (handed) => vm.turnText(verifyStep, handed, i.top ?? 0));
     if (!result) return;
 
-    // Blocked is no answer: it pauses, as for a phase. Only the last REINS line counts, since a check may quote another step's.
-    const blocked = /^REINS: blocked:\s*(.*)/.exec(result.text.slice(Math.max(0, result.text.lastIndexOf('REINS:'))));
-    if (blocked) {
-      vm.pause({ type: 'agent-blocked', reason: blocked[1] || 'blocked' });
+    // Blocked is no answer: it pauses, as for a phase. Only the last status line counts, since a check may quote another step's.
+    const status = reinsStatus(result.text);
+    if (status?.word === 'blocked') {
+      vm.pause({ type: 'agent-blocked', reason: status.reason || 'blocked' });
       return;
     }
 
-    const isFail = result.text.includes('REINS: fail');
+    const isFail = status?.word === 'fail';
     vm.log('verify_result', { pass: !isFail });
 
     if (isFail && i.onFailJump !== undefined) {
@@ -52,9 +52,9 @@ const VERIFY: OpType<Extract<Instr, { op: 'VERIFY' }>> = {
     vm.next();
   },
   next: (i, at) => [at + 1, i.onFailJump],
-};
+});
 
-export default function activate(api: Pick<ModApi, 'registerBlock'>): void {
+export default function activate(api: Pick<ModApi, 'registerBlock' | 'core'>): void {
   const verify: NodeType = {
     kind: 'verify',
     fails: true,
@@ -86,7 +86,7 @@ export default function activate(api: Pick<ModApi, 'registerBlock'>): void {
       const v = ctx.push<Extract<Instr, { op: 'VERIFY' }>>({ op: 'VERIFY', step: step.id, against: step.attrs.against || '', linkMax: onFail?.max });
       if (onFail) ctx.linkLater(v, onFail.to);
     },
-    ops: { VERIFY },
+    ops: { VERIFY: verifyOp(api.core.reinsStatus) },
     count: { verify_result: (d) => (d?.pass ? 'verifyResults.passed' : 'verifyResults.failed') },
     print: { verify_result: (d) => (d.pass ? '✓ verify: pass' : '✗ verify: fail') },
   };

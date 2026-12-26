@@ -3,11 +3,13 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { ModApi, RouteHost, RouteReply } from '../types.js';
-import { checkRules, MAX_RULES, promptBlock, readRules, suggestCheck, validate, writeRules, type Rule, type RuleHelpers, type Verdict } from './rules.js';
+import { checkRules, closedFiles, MAX_RULES, promptBlock, readRules, suggestCheck, validate, writeRules, type Rule, type RuleHelpers, type Verdict } from './rules.js';
 
 // Fixed, not in rules.json and not switchable: a command that changes the mods, or reaches the rules or mods routes, needs a person (even with
-// auto-approve on), or the agent could remove this mod and every rule with it.
-const GUARD = /\breins(\.cmd|\.exe)?\s+mods\b|\/api\/(rules|mods)/i;
+// auto-approve on), or the agent could remove this mod and every rule with it. The next word asks when it changes something (add, remove, migrate),
+// is a flag, or holds a mark the shell works on (a quote inside it, a backtick, ^, \, $, %, <, >), and so does `xargs` that hands the words over.
+// A list, a search, or a text that only names the command asks nobody (W66).
+const GUARD = /\breins(\.cmd|\.exe)?\s+mods\s+(["']?(add|remove|migrate)\b|["']?[-({@]|\S*?([`^\\$%<>]|["'](?=[\w-])))|\bxargs\b[^|;&\n]*\breins(\.cmd|\.exe)?\s+mods\b|\/api\/(rules|mods)/i;
 const GUARD_WORDS = 'Rule: this command changes Reins mods, so a person must say yes.';
 
 const bad = (error: string, status = 400): RouteReply => ({ status, body: { error } });
@@ -27,6 +29,10 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
       const input = (o.input && typeof o.input === 'object' ? o.input : {}) as Record<string, unknown>;
       const v = checkRules(rules, { tool: o.tool ?? '', input, cwd: o.cwd }, helpers());
       if (v && 'block' in v) return { block: host.redact(v.block) };
+      // A search from a parent folder names no closed file, so the check above passes it. The input object is the one the tool runs with:
+      // the search tools read this mark and leave those files out. A symbol, so no model input can carry or forge it.
+      const closed = closedFiles(rules, { tool: o.tool ?? '', cwd: o.cwd }, helpers());
+      if (o.input === input) Object.defineProperty(input, Symbol.for('reins.closed'), { value: closed, configurable: true });
       if (typeof input.command === 'string' && GUARD.test(input.command)) return { ask: GUARD_WORDS };
       return v && 'ask' in v ? { ask: host.redact(`Rule: ${v.ask}`) } : undefined;
     },
