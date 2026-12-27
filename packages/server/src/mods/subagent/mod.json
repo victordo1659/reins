@@ -9,7 +9,7 @@
   "order": 120,
   "pack": "default",
   "tracks": true,
-  "provides": { "steps": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills", "rules"] },
+  "provides": { "steps": ["subagent"], "attrs": ["model", "role", "why", "reasoning", "usd", "mode", "skills", "rules", "blind"] },
   "view": {
     "kind": "subagent",
     "node": { "family": "phase", "variant": "Another model" },

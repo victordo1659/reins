@@ -2048,7 +2048,8 @@
     "usd",
     "mode",
     "skills",
-    "rules"
+    "rules",
+    "blind"
    ],
    "sendsTurn": true
   }

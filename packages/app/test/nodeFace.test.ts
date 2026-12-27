@@ -8,7 +8,7 @@ import { KINDS, setKinds, viewOf } from '../src/canvasKinds.js';
 import { Icon, glyphOf } from '../src/icons.js';
 import { graphOf, type GNode } from '../src/graph.js';
 import { ENDED, StatusCtx } from '../src/StepChips.js';
-import { NodeFace } from '../src/NodeFace.js';
+import { DiscCtx, NodeFace, RoleModelCtx } from '../src/NodeFace.js';
 import { served } from './app-pack.js';
 
 const read = (name: string): Workflow => {
@@ -131,6 +131,19 @@ describe('the face', () => {
     const plain = find(gUp, (n) => n.role === 'step' && !viewOf(n.kind!).node?.disc);
     expect(draw(upload, plain)).not.toContain('cv-diamond');
     expect(draw(upload, gUp.nodes[0]!)).toContain('cv-disc');
+  });
+});
+
+describe('the model of a step', () => {
+  it('is its own, else its role\'s, else the chat\'s', () => {
+    const w = parseWorkflow('---\nreins: 1\nname: t\nalways: []\n---\n\n## subagent Build\nid: a\nrole: build\n> x\n\n## subagent Judge\nid: b\nrole: review\n> x\n\n## subagent Own\nid: c\nmodel: m-9\nrole: build\n> x\n').workflow!;
+    const sub = (id: string) => {
+      const face = createElement(NodeFace, { n: find(graphOf(w), (n) => n.key === id), step: flatSteps(w.steps).find((s) => s.id === id), sel: false });
+      return renderToStaticMarkup(createElement(DiscCtx.Provider, { value: 'Chat model' }, createElement(RoleModelCtx.Provider, { value: (r: string) => (r === 'build' ? 'Build model' : undefined) }, face)));
+    };
+    expect(sub('a')).toContain('Build model');
+    expect(sub('b')).toContain('Chat model');
+    expect(sub('c')).toContain('m-9');
   });
 });
 

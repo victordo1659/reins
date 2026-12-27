@@ -117,6 +117,20 @@ describe('a loop keeps its own condition', () => {
     expect(r.run.status).toBe('done');
   });
 
+  it('a saved step with a role runs in a subagent on that role, its fixer too; the pick, the OK and the loop stay in the chat', async () => {
+    const text = playbookFile('shorts', '1. Pick. role: orchestrator. Take one.\n2. Build. role: build. Load skill:kit-a and make it. check: `node ok.mjs`.\n3. Judge. role: review. by: judge. Look.\n4. Wait for the user\'s OK. role: review. Show it.\n5. Repeat from step 1 until the queue is empty.');
+    const kids = parseWorkflow(text).workflow!.steps[0]!.kids!;
+    expect(kids.map((s) => s.kind)).toEqual(['phase', 'repeat', 'repeat', 'phase', 'gate', 'phase']);
+    expect(kids[1]!.kids![0]).toMatchObject({ kind: 'subagent', attrs: { role: 'build' } });
+    expect(text).toContain('role: build\nskills: kit-a\n');
+    expect(kids[2]!.kids!.map((s) => [s.kind, s.id, s.attrs.role])).toEqual([['subagent', 'step-3', 'review'], ['subagent', 'fix-3', 'build']]);
+    const d = 'REINS: done';
+    // pick | build (check fails), build | judge no, fix | judge yes, fix says done | show
+    const r = await play(text, { turns: [d, 'made', 'made', 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d], exits: { 'node ok.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-3', 'fix-3', 'step-3', 'fix-3']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-4' });
+  });
+
   it('a judge that never passes the work stops the run for the person', async () => {
     const text = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
     const again = 'Fixed.\nREINS: again';

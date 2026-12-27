@@ -359,15 +359,25 @@ export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read 
 const JUDGE = '>\n> You did not make this work. Judge only what you open and see yourself, not what anyone says about it. Change nothing. For each point write PASS or FAIL with what you see. If you could not open something, that point is FAIL. End with one line: VERDICT: PASS only when every point passes, else VERDICT: FAIL.';
 const JUDGED = '> Read the verdict of the judge above. On VERDICT: PASS change nothing and end your reply with REINS: done. Else fix every point that failed, then end your reply with the line REINS: again in place of REINS: done: a new judge looks at it. Never overrule the judge.';
 
+const WORKER = '>\n> You are a subagent: you see nothing of the chat, and the next steps see only your answer and the files. End with a short report: what you made, the paths, what is left. Commands here have no background: start one that takes over 10 minutes as its own process with its output in a log file, then wait for it with commands of under 10 minutes. Do not end while it runs.';
+const roleOf = (text: string) => /\brole: ([a-z0-9-]{1,30})\b/.exec(text)?.[1];
+/** Who does a step: a role other than the chat's own (orchestrator) means a subagent, since a role picks a model only there. */
+const workerOf = (text: string): string | undefined => /\bby: (judge|subagent)\b/.exec(text)?.[1] ?? ((roleOf(text) ?? 'orchestrator') !== 'orchestrator' ? 'role' : undefined);
+/** The role and the skills of a subagent step. A subagent cannot load a skill, so the ones its text names are sent with it. */
+const workerAttrs = (text: string): string => {
+  const role = roleOf(text), skills = [...new Set([...text.matchAll(/\bskill:([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]!))];
+  return `${role ? `role: ${role}\n` : ''}${skills.length ? `skills: ${skills.join(', ')}\n` : ''}`;
+};
+
 /** What a step of a saved playbook can be besides a plain step. Said when the agent loads a block, and when it saves a playbook of plain steps only. */
 export const STEP_KINDS = [
   'Steps in the numbered list of a playbook can be more than a plain step. Write it inside the step:',
-  '- `by: judge`: a fresh subagent that did not make the work checks it and cannot edit; you fix what it refuses, then a new judge looks, 3 rounds at most. For looks, writing, a review. Name in the step the files to open, the example to compare with and the points to judge: the judge sees nothing else of the chat.',
-  '- `by: subagent`: a fresh subagent does the step and hands back its answer. For research or a part that needs a clean view.',
+  '- `by: judge`: a fresh subagent that did not make the work checks it and cannot edit; the role of the step before fixes what it refuses, then a new judge looks, 3 rounds at most. Add `role: review` for that role\'s model. For looks, writing, a review. Name in the step the files to open, the example to compare with and the points to judge: the judge sees nothing else of the chat.',
+  '- `role: build` (or plan, review, easy): a fresh subagent does the step on the model the user set for that role, and hands back a short report. Use it for all heavy work, so it does not fill the chat. It sees only its step and the rules above the list: name the files to read and write, and write skill:<name> for a skill it needs.',
+  '- no role, or `role: orchestrator`: the step runs in the chat, on the chat\'s model. For picking the next item, talking to the user, and starting and waiting for a job of hours.',
   '- check: `command`: Reins runs the command after the step and sends the step again while it fails, 3 times at most. For all a script can measure. The command runs as written, so no <name> in it.',
   '- a step that starts "Wait for the user\'s OK": the run stops until the user approves. Put it before the slow or costly step.',
   '- a last step "Repeat from step N until ...": a loop.',
-  '- `role: review` (or another role) in a `by:` step picks that role\'s model.',
   'For branches at the same time (fork), a condition (if) or a model switch (model), change playbook.reins.md of the saved playbook by hand.',
 ].join('\n');
 
@@ -377,14 +387,16 @@ export function blocksNote(file: string): string {
   const plain = [...file.matchAll(/^#{2,6} phase\b/gm)].length;
   if (plain + kinds.length < 3) return '';
   const count = [...new Set(kinds)].map((k) => `${kinds.filter((x) => x === k).length} ${k}`);
-  return `\nBlocks: ${[`${plain} phase`, ...count].join(', ')}.${/^#{2,6} (?:subagent|run)\b/m.test(file) ? '' : `\nNothing in it checks the work but the one who made it. If a step can be judged or measured, patch SKILL.md now.\n${STEP_KINDS}`}`;
+  const inChat = [...file.matchAll(/^#{2,6} phase (.+)$/gm)].map((m) => m[1]!);
+  const where = inChat.length ? `\nThese steps run in the chat, on its model, and fill its context: ${inChat.join('; ')}. Give the ones with heavy work a \`role:\`.` : '';
+  return `\nBlocks: ${[`${plain} phase`, ...count].join(', ')}.${where}${/^#{2,6} (?:subagent|run)\b/m.test(file) ? '' : `\nNothing in it checks the work but the one who made it. If a step can be judged or measured, patch SKILL.md now.\n${STEP_KINDS}`}`;
 }
 
 /**
  * The file the agent's save writes. Agents write skills as plain Markdown, not the playbook syntax (the W15 benchmark: three tries, three refusals),
  * so Reins makes the blocks from a numbered list: each item is a phase, the text above the list goes to every step (`always`), and a last item
  * "Repeat from step N until ..." puts the steps from N on in a repeat block. A step that starts "Wait for the user's OK" gets a gate after it;
- * `by: judge`, `by: subagent` and check: `command` make a judged loop, a subagent and a checked loop (STEP_KINDS). Text with no such list is one phase.
+ * a `role:`, `by: judge` and check: `command` make a subagent, a judged loop and a checked loop (STEP_KINDS). Text with no such list is one phase.
  * A whole playbook file (it starts with front matter) is used as it is.
  */
 export function playbookFile(name: string, text: string): string {
@@ -403,14 +415,21 @@ export function playbookFile(name: string, text: string): string {
     const h = loops && i >= from - 1 ? '###' : '##';
     // The step shows the work; the gate after it stops the run for the person (auto-approve never answers a gate).
     const gate = !last && /^(?:wait for|get|ask for)\b.*\b(?:ok|approval|yes)\b/i.test(title) ? `\n${h} gate\nid: ok-${i + 1}\nuntil: you approve\n` : '';
-    const by = last ? undefined : /\bby: (judge|subagent)\b/.exec(s.text)?.[1];
+    // A step that shows something to the person stays in the chat, whatever its role.
+    const by = last || gate ? undefined : workerOf(s.text);
     const cmd = last || by === 'judge' ? undefined : /\bcheck: `([^`\n]+)`/.exec(s.text)?.[1]?.trim();
-    const role = /\brole: ([a-z0-9-]{1,30})\b/.exec(s.text)?.[1];
+    const checked = cmd ? `\n>\n> Reins runs \`${cmd}\` after this step and sends the step again while it fails. If you get this step again, run it, read what fails and fix that.` : '';
     const work = (at: string) => (by
-      ? `${at} subagent ${title}\nid: step-${i + 1}\n${role ? `role: ${role}\n` : ''}${by === 'judge' ? 'mode: read-only\n' : ''}${quote(s.text)}${by === 'judge' ? `\n${JUDGE}` : ''}\n`
-      : `${at} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}${cmd ? `\n>\n> Reins runs \`${cmd}\` after this step and sends the step again while it fails. If you get this step again, run it, read what fails and fix that.` : ''}\n`);
+      ? `${at} subagent ${title}\nid: step-${i + 1}\n${workerAttrs(s.text)}${by === 'judge' ? 'mode: read-only\nblind: yes\n' : ''}${quote(s.text)}${by === 'judge' ? `\n${JUDGE}` : `${checked}\n${WORKER}`}\n`
+      : `${at} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}${checked}\n`);
+    // Who fixes what a judge refused: the worker of the step before, as a new subagent that gets that step's text; else the chat.
+    const before = i > 0 ? steps[i - 1]!.text : '';
+    const maker = by === 'judge' && !['judge', undefined].includes(workerOf(before)) ? before : undefined;
+    const fixer = maker
+      ? `subagent Fix what the judge refused\nid: fix-${i + 1}\n${workerAttrs(maker)}${JUDGED}\n>\n> The work was made by this step. Do not do it all again, only what the judge refused:\n>\n${quote(maker)}\n${WORKER}\n>\n> The last line of the report is REINS: done or REINS: again, as said above.`
+      : `phase Fix what the judge refused\nid: fix-${i + 1}\n${JUDGED}`;
     const loop = (until: string, body: string) => `${h} repeat\nid: loop-${i + 1}\nuntil: ${until}\nmax: 3\n\n${body}`;
-    if (by === 'judge') return `${loop('agent says done', `${work(`${h}#`)}\n${h}# phase Fix what the judge refused\nid: fix-${i + 1}\n${JUDGED}\n`)}${gate}`;
+    if (by === 'judge') return `${loop('agent says done', `${work(`${h}#`)}\n${h}# ${fixer}\n`)}${gate}`;
     if (cmd) return `${loop(`\`${cmd}\` passes`, `${work(`${h}#`)}\n${h}# run \`${cmd}\`\nid: check-${i + 1}\n`)}${gate}`;
     return work(h) + gate;
   });

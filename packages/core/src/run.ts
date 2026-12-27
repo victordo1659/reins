@@ -1238,7 +1238,7 @@ export class Run {
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
           ...(skills.length > 0 ? { skills } : {}),
-          extras: [...t.handback] }), { rec, slice }, noteMedia);   // copied, not taken: the parent's next TURN still gets every result
+          extras: step.attrs.blind ? [] : [...t.handback] }), { rec, slice }, noteMedia);   // copied, not taken: the parent's next TURN still gets every result; a blind step (a judge) is told of none
     } catch (e) {
       if (this.alive(t) && (t === this.main || !this.closing) && !this.usdOver(slice, t))this.pauseForStop(t, `the subagent stopped before it answered (${why(e)}); Resume runs it on`, id);
       return false;

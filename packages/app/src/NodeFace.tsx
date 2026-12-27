@@ -14,6 +14,8 @@ import './chips.css';
 
 // The model on Start's disc. The canvas provides it; without a provider the disc is an empty anchor for the wires.
 export const DiscCtx = createContext<string | undefined>(undefined);
+/** The name of the model a role runs on now (Settings > Roles); undefined when the role has none, so the chat's model does it. */
+export const RoleModelCtx = createContext<(role: string) => string | undefined>(() => undefined);
 
 const PORT_WORDS: Record<PortName, string> = { in: 'Comes in', out: 'Goes on', yes: 'Yes', no: 'No', fail: 'If it fails' };
 const NO_ZONE = {};
@@ -36,6 +38,10 @@ export const portActs = (onPort: ((port: PortName, how: PortHow) => void) | unde
 export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel: boolean; onPort?: (port: PortName, how: 'plus' | 'drag' | 'key') => void }) {
   const { status, show, ended, live } = useContext(StatusCtx);
   const model = useContext(DiscCtx);
+  const roleModel = useContext(RoleModelCtx);
+  // the model this step really runs on, in the server's order: its own, its role's, the chat's
+  const attrs = (step?.attrs ?? {}) as Record<string, string | undefined>;
+  const runsOn = attrs.model ?? (attrs.role ? roleModel(attrs.role) ?? model : undefined);
   const start = n.role === 'start';
   const view = viewOf(n.kind ?? '');
   const home = viewOf(n.family);
@@ -47,7 +53,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
   const lit = info?.state === 'active' || info?.state === 'waiting';
   const asking = lit && live?.asking === n.key;
   const sub = [
-    known ? view.node?.variant : start ? undefined : view.line.find((t) => typeof t === 'string'),
+    known ? runsOn ?? view.node?.variant : start ? undefined : view.line.find((t) => typeof t === 'string'),
     n.tries === undefined ? undefined : `up to ${n.tries} tries`,
   ].filter(Boolean).join(' · ');
   const state = end ? ENDED[end.phase] : info?.state && STATE_WORDS[info.state];

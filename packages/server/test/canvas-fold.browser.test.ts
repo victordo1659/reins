@@ -22,8 +22,9 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')) && !process.env.CI)
   it('shows every node at a readable size, and folds again when the window changes', async () => {
     const folder = tmpDir(), dir = path.join(folder, '.reins', 'workflows');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'long.reins.md'), playbookFile('long', STEPS.map((s, i) => `${i + 1}. ${s}. Do it.`).join('\n')));
+    fs.writeFileSync(path.join(dir, 'long.reins.md'), playbookFile('long', STEPS.map((s, i) => `${i + 1}. ${s}. ${s === 'Voice' ? 'role: build. ' : ''}Do it.`).join('\n')));
     store = openStore(':memory:');
+    store.putSetting('roles.map', { build: { provider: 'claude-sub', model: 'claude-sonnet-5-6' } });
     srv = await startServer({
       store, dir: tmpDir(), appDir: APP, catalogDir: path.join(tmpDir(), 'no-catalog'),
       probe: async () => PROBE,
@@ -56,6 +57,7 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')) && !process.env.CI)
       expect(seen.out, `${name}: ${JSON.stringify(seen)}`).toBe(0);
       expect(seen.zoom, `${name}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(45);
     };
+    await page.locator('.blk[data-id="step-3"] .cv-sub', { hasText: /Sonnet 5\.6/ }).waitFor();   // the block names the model of its role
     await check('narrow');
     await page.setViewportSize({ width: 1900, height: 990 });
     await check('wide');
