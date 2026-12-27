@@ -6,6 +6,7 @@ import { Icon } from '../icons.js';
 import { Counts, editLines, EditView, inputText, Tile } from '../toolLook.js';
 import { Horse } from '../Horse.js';
 import { CopyButton } from '../copy.js';
+import { LinkCards } from '../Links.js';
 import { Md } from '../Md.js';
 import { plural, shortWords, splitMedia } from '../feedGroups.js';
 import { answerWords } from '../questions.js';
@@ -85,7 +86,7 @@ function Reasoning({ e, live }: { e: { tokens?: number; text: string }; live: bo
 }
 
 export const engineEvents = new Map<EngineEvent['type'], Render>([
-  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <><Speaker id={ctx.sess.id} text={e.text} /><CopyButton text={e.text} name="Copy reply" /></>}</div>],
+  ['text', (e, _row, ctx) => <div className="msg agent txt"><Md text={e.text} />{typeof e.text === 'string' && e.text.trim() && <><LinkCards text={e.text} /><Speaker id={ctx.sess.id} text={e.text} /><CopyButton text={e.text} name="Copy reply" /></>}</div>],
   ['tool_call', (e, row, ctx) => <ToolBead e={e} row={row} ctx={ctx} />],
   ['refusal', (e) => <div className="row bad">{typeof e.reason === 'string' && e.reason.startsWith('Blocked by') ? e.reason : `refused: ${e.reason}`}</div>],
   ['card_delivered', (e) => chip(e)],

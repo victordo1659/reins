@@ -33,8 +33,9 @@ const WEB = /^(https?|mailto):/i;
 const urlOf = (url: string, key: string) => ((key === 'href' || key === 'src') && /^(file:|[a-z]:)/i.test(url) ? url : defaultUrlTransform(url));
 /** The path as it was written: markdown gives it percent-encoded. */
 const pathOf = (url: string) => { try { return showText(decodeURI(url)); } catch { return showText(url); } };
+const InLink = createContext(false);
 const Link = ({ node, href = '', children, ...p }: any) => {
-  if (WEB.test(href)) return <a {...p} href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  if (WEB.test(href)) return <a {...p} href={href} target="_blank" rel="noreferrer noopener"><InLink.Provider value>{children}</InLink.Provider></a>;
   const path = href.startsWith('#') ? '' : pathOf(href);
   return <>{children}{path && path !== textOf(node) && ` (${path})`}</>;
 };
@@ -48,8 +49,14 @@ const Img = ({ src = '', alt = '', title }: any) => {
 };
 /** The word after the fence: ```js */
 const langOf = (pre: any): string | undefined => (pre?.children?.[0]?.properties?.className as string[] | undefined)?.find((c) => String(c).startsWith('language-'))?.slice(9);
+/** `https://...` in code marks is still an address to open. */
+const Span = ({ node, children, ...p }: any) => {
+  const t = textOf(node), linked = useContext(InLink);
+  const code = <code {...p}>{children}</code>;
+  return !linked && /^https?:\/\/\S+$/i.test(t) ? <a href={t} target="_blank" rel="noreferrer noopener">{code}</a> : code;
+};
 // a fenced block gets its own Copy code button, shown on hover and focus of the block (chat.css)
-const components = { a: Link, img: Img,
+const components = { a: Link, img: Img, code: Span,
   pre: ({ node, children }: any) => <Code text={textOf(node).replace(/\n$/, '')} lang={langOf(node)}>{children}</Code> };
 
 /**

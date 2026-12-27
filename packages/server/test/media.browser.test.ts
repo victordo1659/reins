@@ -194,6 +194,28 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     await page.getByText('a price of $5 to $10.').waitFor();
     if (process.env.MATH_SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: process.env.MATH_SHOT }); }
 
+    // 6. links (W67): clickable in both messages, the person's with its card at once, the AI's after a press. LINK_SHOT reads the real page.
+    await idle();
+    const video = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    if (!process.env.LINK_SHOT) await page.route('**/api/link/preview*', (r) => r.fulfill({ json: { title: 'A song', site: 'YouTube' } }));
+    fake.push({ text: `Here: ${video}, or [the horse page](https://en.wikipedia.org/wiki/Horse).` });
+    await box.fill(`yo check ${video}`);
+    await box.press('Enter');
+    const said = page.locator('.msg.user', { hasText: 'yo check' });
+    expect(await said.locator('.txt a').getAttribute('href')).toBe(video);
+    await said.locator('.lcard', { hasText: 'YouTube' }).waitFor();
+    const reply = page.locator('.msg.agent', { hasText: 'the horse page' });
+    expect(await reply.locator('.md a').count()).toBe(2);
+    expect(await reply.locator('.lcard').count()).toBe(0);
+    await reply.getByRole('button', { name: 'Show preview of youtube.com' }).click();
+    await reply.locator('.lcard').waitFor();
+    if (process.env.LINK_SHOT) {
+      await reply.getByRole('button', { name: 'Show preview of en.wikipedia.org' }).click();
+      await reply.locator('.lcard img').nth(1).waitFor();
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: process.env.LINK_SHOT });
+    }
+
     expect([...new Set(errors)].slice(0, 5)).toEqual([]);
   }, T);
 });

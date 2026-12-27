@@ -87,6 +87,9 @@ export function forgetBlobUrl(path: string): void {
 }
 /** Where a stored attachment is read. */
 export const mediaPath = (sha: string) => `/api/media/${sha}`;
+export interface LinkPreview { title?: string; site?: string; description?: string; image?: Media }
+/** The title and picture of a web page; `{}` when it has none or cannot be read. */
+export const linkPreview = (url: string) => get<LinkPreview>(`/api/link/preview?url=${encodeURIComponent(url)}`);
 /** A picture, video or sound in the chat's folder, by the path a reply names. */
 export const fileMedia = (session: string, path: string) => get<Media>(`/api/files/media?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);
 /** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */
