@@ -1275,7 +1275,8 @@
       ],
       "packages/server/src/skill-save.ts": [
         "playbook: ['name', 'description', 'text', 'files'],",
-        "if (action === 'playbook') {"
+        "if (action === 'playbook') {",
+        "return { saved: `Saved the skill ${name} (${action}). It is in ${target}.${action === 'playbook' ? blocksNote(playbookFile(name, text)) : ''}`, name, action };"
       ],
       "packages/server/src/skill-undo.ts": [
         "const whole = row.action === 'create' || row.action === 'playbook';"

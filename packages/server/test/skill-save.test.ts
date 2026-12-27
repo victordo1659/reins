@@ -214,6 +214,16 @@ describe('patch', () => {
     expect(read('two', 'playbook.reins.md')).not.toContain('Take the newest.');
   });
 
+  it('a playbook of plain steps only is told what else a step can be; one with a judge is not', () => {
+    const save = (name: string, text: string) => (run({ action: 'playbook', name, description: 'Make a thing.', text }) as { saved: string }).saved;
+    const plain = save('plain', '1. Pick. Take one.\n2. Build. Make it.\n3. Look. See if it is good.');
+    expect(plain).toContain('Blocks: 3 phase.');
+    expect(plain).toContain('`by: judge`');
+    const judged = save('judged', '1. Pick. Take one.\n2. Build. Make it.\n3. Look. by: judge. See if it is good.');
+    expect(judged).toContain('Blocks: 3 phase, 1 repeat, 1 subagent.');
+    expect(judged).not.toContain('`by: judge`');
+  });
+
   it('refuses when the target changes between the check and the rename', () => {
     seed('r');
     const target = path.join(dir('r'), 'SKILL.md');

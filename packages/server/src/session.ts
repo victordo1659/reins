@@ -31,6 +31,7 @@ import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
 } from './agent-tools.js';
+  STEP_KINDS,
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, SOURCES, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
@@ -2795,6 +2796,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** The MCP tool item a name stands for (live, from the cache, or of a starting server). The `--yes` deny and the implied load read it. */
   const mcpItem = (name: string): Item | undefined => {
     if (offered.has(name) || hosted.has(name)) return undefined;
+      blockHelp: STEP_KINDS,
     const r = resolve(findCtx(), name);
     return 'item' in r && r.item.server !== undefined && callOf(r.item, {})?.name === name ? r.item : undefined;
   };

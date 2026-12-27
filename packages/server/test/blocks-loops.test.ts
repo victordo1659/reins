@@ -100,6 +100,31 @@ describe('a loop keeps its own condition', () => {
     expect(r.run.status).toBe('done');
   });
 
+  it('a saved step "by: judge" is judged by a fresh read-only subagent until it passes; "check:" sends its step again while the command fails', async () => {
+    const text = playbookFile('shorts', 'Rules.\n\n1. Build. Make the set.\n2. Judge the look. role: review. by: judge. Open a.jpg beside b.jpg.\n3. Voice. Record it. check: `node len.mjs`.\n4. Research. by: subagent. Read the docs.\n5. Repeat from step 1 until the queue is empty.');
+    const w = parseWorkflow(text).workflow!;
+    const kids = w.steps[0]!.kids!;
+    expect(kids.map((s) => s.kind)).toEqual(['phase', 'repeat', 'repeat', 'subagent', 'phase']);
+    expect(kids[1]!.kids!.map((s) => [s.kind, s.id])).toEqual([['subagent', 'step-2'], ['phase', 'fix-2']]);
+    expect(kids[1]!.kids![0]!.attrs).toMatchObject({ role: 'review', mode: 'read-only' });
+    expect(kids[3]!.attrs.mode).toBeUndefined();
+    const d = 'REINS: done';
+    // build | judge no, fix | judge yes, done | voice (fails), voice (passes) | research | stop
+    const r = await play(text, { turns: [d, 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d, d, 'found', d], exits: { 'node len.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    expect(r.passes('loop-2')).toBe(1);
+    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-4']);
+    expect(r.commands).toEqual(['node len.mjs', 'node len.mjs']);
+    expect(r.run.status).toBe('done');
+  });
+
+  it('a judge that never passes the work stops the run for the person', async () => {
+    const text = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
+    const again = 'Fixed.\nREINS: again';
+    const r = await play(text, { turns: ['REINS: done', 'VERDICT: FAIL', again, 'VERDICT: FAIL', again, 'VERDICT: FAIL', again] });
+    expect(r.run.pauseReason).toMatchObject({ type: 'budget-used', stepId: 'loop-2' });
+    expect(r.turns()).not.toContain('step-3');
+  });
+
   it('another command than the one in the body is asked at the end of a pass whose command failed', async () => {
     const r = await play(head() + '## repeat\nid: loop\nuntil: `npm run lint` passes\nmax: 3\n\n### run `npm test`\n\n### phase fix\n> fix\n', { exits: { 'npm test': 1, 'npm run lint': 0 } });
     expect(r.commands).toEqual(['npm test', 'npm run lint']);

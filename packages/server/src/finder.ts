@@ -30,6 +30,8 @@ export interface FindCtx {
   /** What the chat has left for a playbook's budget and whether a test command exists; none means no cap and a check is there. */
   check?: { chatLeft?: number; hasCheck: boolean };
   blocks(): Array<{ id: string; label: string; description: string }>;
+  /** How a saved playbook gets blocks other than a plain step: added to a loaded block. */
+  blockHelp?: string;
   /** The loadable Reins tools this chat may use. */
   specs(): Array<AgentToolSpec & { triggers?: string[] }>;
   mcp: { tools(): Seeing; one(serverId: string, signal: AbortSignal): Promise<Seen> };
@@ -213,7 +215,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     list: (ctx) => ctx.blocks().map((b) => ({ name: b.id, line: first(b.description) || b.label, words: `${b.id} ${b.label} ${b.description}` })),
     async load(ctx, item) {
       const b = ctx.blocks().find((x) => x.id === item.name)!;
-      return `${b.label}: ${collapse(b.description)}`;
+      return `${b.label}: ${collapse(b.description)}${ctx.blockHelp ? `\n\n${ctx.blockHelp}` : ''}`;
     },
   },
 ];

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { filesCheck, notSavedWords, playbookFile, saveCheck, stepsIn } from './agent-tools.js';
+import { blocksNote, filesCheck, notSavedWords, playbookFile, saveCheck, stepsIn } from './agent-tools.js';
 import { AGENTS_MAX } from './loop/system.js';
 import { isUnder } from './loop/paths.js';
 import { DEVICE_NAME } from './run-cli.js';
@@ -180,7 +180,7 @@ function make(action: string, name: string, description: string, text: string, f
     fs.mkdirSync(path.dirname(note), { recursive: true });
     fs.writeFileSync(note, JSON.stringify(Object.fromEntries([['SKILL.md', md], ...out].map(([rel, t]) => [rel, shaOf(t!)]))));
   } catch { /* the save is done; Undo then takes only what it can tell is from Reins */ }
-  return { saved: `Saved the skill ${name} (${action}). It is in ${target}.`, name, action };
+  return { saved: `Saved the skill ${name} (${action}). It is in ${target}.${action === 'playbook' ? blocksNote(playbookFile(name, text)) : ''}`, name, action };
 }
 
 /** The real folder of a home skill Reins may write in, or the words that refuse. */
