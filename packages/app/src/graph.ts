@@ -55,9 +55,6 @@ const RANK: GWireKind[] = ['next', 'yes', 'no', 'fail', 'exit', 'join'];
 
 // Where a step's run goes on: its target, how the wire is drawn and what it says.
 type Succ = { to: string; kind: GWireKind; max?: number; label?: string; link?: GWire['link'] };
-type Mode = 'mid' | 'head' | 'tail';
-// A loop: `inner` = inside another loop; `leaves` = some step in it leaves the loop; `first` = the first such step that is not in a loop of its own.
-interface Info { inner: boolean; leaves: boolean; first?: string }
 
 const bare = (s: Succ | undefined): Succ | undefined => {
   if (!s) return s;
@@ -79,36 +76,23 @@ export function graphOf(w: Workflow, loose: Loose[] = []): Graph {
   const index = (list: Step[]) => list.forEach((s, i) => { where.set(s.id, { list, i }); index(s.kids ?? []); index(s.else ?? []); });
   index(w.steps);
 
-  // A command inside a loop leaves it when it passes (the loop's compile hands the loop to every such step, nested ones too, and the OUTERMOST loop writes last).
-  const loops = new Map<string, Info>(), leaver = new Map<string, string>();
-  const open: string[] = [];
-  const scan = (list: Step[], crossed: boolean) => {
+  // A command inside a loop leaves the NEAREST loop when it passes (`inLoop` of the run block: the first loop told keeps it); a loop around that one judges at its own end.
+  const first = new Map<string, string>(), leaver = new Map<string, string>();   // loop -> its first command that leaves it; command -> the loop it leaves
+  const scan = (list: Step[], loop?: string) => {
     for (const s of list) {
       const v = viewOf(s.kind);
-      if (v.node?.leavesLoop && !v.group && !v.manyNext && !v.stops && open.length) {
-        const owner = open[0]!;
-        leaver.set(s.id, owner);
-        for (const id of open) loops.get(id)!.leaves = true;
-        const info = loops.get(owner)!;
-        if (!crossed && info.first === undefined) info.first = s.id;
+      if (loop !== undefined && v.node?.leavesLoop && !v.group && !v.manyNext && !v.stops) {
+        leaver.set(s.id, loop);
+        if (!first.has(loop)) first.set(loop, s.id);
       }
-      if (v.group === 'kids') {
-        loops.set(s.id, { inner: open.length > 0, leaves: false });
-        open.push(s.id);
-        scan(s.kids ?? [], crossed || open.length > 1);
-        open.pop();
-      } else if (v.group) { scan(s.kids ?? [], crossed); scan(s.else ?? [], crossed); }
+      const into = v.group === 'kids' ? s.id : loop;
+      if (v.group) { scan(s.kids ?? [], into); scan(s.else ?? [], into); }
     }
   };
-  scan(w.steps, false);
-  // mid: the Check sits right after the first command that leaves; head: the loop only goes back (its commands leave); tail: the Check is after the body.
-  const modeOf = (id: string): Mode => {
-    const i = loops.get(id)!;
-    return i.inner ? (i.leaves ? 'head' : 'tail') : i.first !== undefined ? 'mid' : i.leaves ? 'head' : 'tail';
-  };
-  const exits = new Map<string, Succ | undefined>();   // outermost loop -> where it goes on
+  scan(w.steps);
+  const exits = new Map<string, Succ | undefined>();   // loop -> where it goes on
 
-  const entry = (s: Step): string => (viewOf(s.kind).group === 'kids' && modeOf(s.id) !== 'head' && s.kids?.length ? entry(s.kids[0]!) : s.id);
+  const entry = (s: Step): string => (viewOf(s.kind).group === 'kids' && s.kids?.length ? entry(s.kids[0]!) : s.id);
 
   const wire = (from: string, port: PortName, to: string, kind: GWireKind, extra: Partial<GWire> = {}) => {
     const key = `${from}/${port}/${to}`;
@@ -169,17 +153,11 @@ export function graphOf(w: Workflow, loose: Loose[] = []): Graph {
       if (!heads.length) via(s.id, 'out', S, 'next');
       else if (S) for (const { l } of heads) { const last = lastOf(l.to); needsOut.add(last); wire(last, 'out', S.to, 'join'); }
     } else if (v.group === 'kids') {
-      const mode = modeOf(s.id), back: Succ | undefined = kids.length ? { to: entry(kids[0]!), kind: 'back', ...(tries ? { max: tries } : {}), ...(words.back ? { label: words.back } : {}) } : undefined;
-      if (!loops.get(s.id)!.inner) exits.set(s.id, S);
-      if (mode === 'head') {
-        add(s, 'step', ['in', 'out'], stacked, tries ? { tries } : {});
-        if (back) wire(s.id, 'out', back.to, 'next');
-        walk(kids, back, stacked);
-      } else if (mode === 'mid') {
-        add(s, 'check', ['in', 'yes', 'no'], stacked, tries ? { tries } : {});
-        walk(kids, back, stacked);
-      } else {
-        add(s, 'check', ['in', 'yes', 'no'], stacked, tries ? { tries } : {});
+      const back: Succ | undefined = kids.length ? { to: entry(kids[0]!), kind: 'back', ...(tries ? { max: tries } : {}), ...(words.back ? { label: words.back } : {}) } : undefined;
+      exits.set(s.id, S);
+      add(s, 'check', ['in', 'yes', 'no'], stacked, tries ? { tries } : {});
+      if (first.has(s.id)) walk(kids, back, stacked);   // the Check sits right after the first command that leaves
+      else {   // the Check is after the body
         walk(kids, { to: s.id, kind: 'next' }, stacked);
         via(s.id, 'yes', S, 'yes', words.yes);
         if (back) wire(s.id, 'no', back.to, 'back', { ...(back.max !== undefined ? { max: back.max } : {}), ...(back.label ? { label: back.label } : {}) });
@@ -196,8 +174,8 @@ export function graphOf(w: Workflow, loose: Loose[] = []): Graph {
       if (s.cond && COND_VIEWS[s.cond.t]?.gateOnly === true) wire(s.id, 'yes', s.id, 'back', { fixed: true, label: REVISE });
     } else {
       add(s, 'step', v.fails ? ['in', 'out', 'fail'] : ['in', 'out'], stacked);
-      const lv = leaver.get(s.id), L = lv ? loops.get(lv) : undefined;
-      if (lv && L && modeOf(lv) === 'mid' && L.first === s.id) {
+      const lv = leaver.get(s.id);
+      if (lv && first.get(lv) === s.id) {
         // the Check right after the command: yes leaves the loop, no goes on through the body
         const lw = viewOf(where.get(lv)!.list[where.get(lv)!.i]!.kind).node?.ports ?? {};
         wire(s.id, 'out', lv, 'next');
