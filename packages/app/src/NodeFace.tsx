@@ -51,6 +51,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
   const info = show ? status[n.key] : undefined;
   const end = show && ended?.id === n.key ? ended : undefined;
   const lit = info?.state === 'active' || info?.state === 'waiting';
+  const ahead = show && !start && !end && !lit && (!info?.state || !!info.ahead);   // a run is shown and has not reached this step (in this round)
   const asking = lit && live?.asking === n.key;
   const sub = [
     known ? runsOn ?? view.node?.variant : start ? undefined : view.line.find((t) => typeof t === 'string'),
@@ -80,6 +81,7 @@ export function NodeFace({ n, step, sel, onPort }: { n: GNode; step?: Step; sel:
         data-colour={start ? undefined : view.colour}
         data-state={info?.state}
         data-ended={end?.phase}
+        data-ahead={ahead || undefined}
         data-never={n.never || undefined}
         data-loose={n.role === 'loose' || undefined}
         data-stops={view.stops || undefined}

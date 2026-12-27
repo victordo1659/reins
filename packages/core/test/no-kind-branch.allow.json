@@ -66,7 +66,7 @@
     "reason": "`attempts` as a count field of a step's status and the status rule key. Not the attempts condition.",
     "files": {
       "packages/app/src/stepStatus.ts": [
-        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
+        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string; /** The run went back to a step before this one: its state is of the round before. */ ahead?: true }"
       ],
       "packages/core/src/nodes/fields.ts": [
         "attempts?: string; cursor?: true; gate?: true; opens?: true;"
@@ -499,7 +499,7 @@
         "install?: string; gate?: string; gateRetry?: string; reports?: string;"
       ],
       "packages/app/src/stepStatus.ts": [
-        "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean }"
+        "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean; path?: string[] }"
       ],
       "packages/core/src/nodes/fields.ts": [
         "attempts?: string; cursor?: true; gate?: true; opens?: true;",
@@ -615,7 +615,7 @@
         "const size = live?.used === undefined ? usage : { model: live.model, used: live.used, ...(live.window !== undefined ? { window: live.window } : {}), stale: true };"
       ],
       "packages/app/src/stepStatus.ts": [
-        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
+        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string; /** The run went back to a step before this one: its state is of the round before. */ ahead?: true }"
       ],
       "packages/app/src/usage.ts": [
         "export interface Usage { model: string; used: number; window?: number; stale: boolean; compressed?: true; unknown?: true } // unknown: the reply gave no figure, `used` means nothing; compressed: `used` is the provider's figure after a compaction, a lower bound",

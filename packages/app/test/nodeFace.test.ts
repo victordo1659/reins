@@ -116,6 +116,16 @@ describe('the face', () => {
     expect(rest).not.toContain('data-ended');
     expect(rest).not.toContain('aria-current');
   });
+  it('a step is dim until the run reaches it, and with no run nothing is', () => {
+    const k = first.key, other = { other: { state: 'active', refusals: 0, cost: 0 } };
+    const dim = (state: string | undefined, more = {}) => draw(upload, first, false, { status: { ...other, ...(state ? { [k]: { state, refusals: 0, cost: 0, ...more } } : {}) } }).includes('data-ahead');
+    expect(dim(undefined)).toBe(true);
+    for (const s of ['active', 'waiting', 'done', 'failed']) expect(dim(s), s).toBe(false);
+    expect(dim('done', { ahead: true })).toBe(true);   // the next round has not reached it yet
+    expect(draw(upload, first)).not.toContain('data-ahead');
+    expect(draw(upload, gUp.nodes[0]!, false, { status: other })).not.toContain('data-ahead');   // Start
+    expect(draw(upload, first, false, { status: { [k]: { refusals: 0, cost: 0 } }, ended: { id: k, phase: 'stopped' } })).not.toContain('data-ahead');
+  });
   it('is marked selected only when sel is set', () => {
     expect(draw(upload, first, true)).toContain('sx-sel');
     expect(draw(upload, first, false)).not.toContain('sx-sel');
