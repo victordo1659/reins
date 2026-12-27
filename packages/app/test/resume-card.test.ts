@@ -39,7 +39,7 @@ describe('the Resume card', () => {
     expect(h).toContain('aria-label="Resume work"');
     expect(h).toContain('class="resume-card"');
     const t = text(h);
-    expect(t).toContain(`Reins was parked at ${time(AT)}`);
+    expect(t).toContain(`Parked at ${time(AT)}`);
     expect(t).toContain('Chat a');
     expect(t).toContain('A playbook run');
     expect(t).toContain('Parked');

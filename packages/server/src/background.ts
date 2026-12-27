@@ -218,7 +218,8 @@ export function createBackground(o: BackgroundOptions) {
     restore(older: BgItem[]) { old = older.map((i) => ({ ...i })); },
     past: (): BgItem[] => old.map((i) => ({ ...i })),
     stop: (id: string, by: 'agent' | 'person' | 'close') => stop(id, by),
-    stopAll(why: string) { for (const id of items.keys()) stop(id, 'close', why); },
+    /** `only`: the items of this chat. */
+    stopAll(why: string, only?: string) { for (const id of items.keys()) stop(id, 'close', why, only); },
     /** Items running now. */
     count: (sessionId?: string) => [...items.values()].filter((l) => l.item.endedAt === undefined && (sessionId === undefined || l.item.sessionId === sessionId)).length,
     /** Ends an item that has no process of its own (a helpers set). */

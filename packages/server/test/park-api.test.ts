@@ -148,7 +148,7 @@ describe('park', () => {
     expect((await parkOf(w)).items).toEqual([]);
   });
 
-  it('B3: parked, a wake or a channel-like internal message sends no request', async () => {
+  it('B3: parked, nothing sends a request by itself; a message of the person ends the park and is sent (W67)', async () => {
     const w = await bootLoop([{ text: 'one' }, { text: 'two' }]);
     const id = await w.session();
     await w.say(id, 'hi');
@@ -156,9 +156,37 @@ describe('park', () => {
     await doPark(w);
     const sent = w.fake.requests.length;
     expect((await w.post(id, 'compress')).status).toBe(409);
-    expect((await w.card(id, 'now', 'now')).status).toBe(409);
     await new Promise((r) => setTimeout(r, 300));
     expect(w.fake.requests.length).toBe(sent);
+    expect((await parkOf(w)).parked).toBe(true);
+    expect((await w.say(id, 'go on')).status).toBe(200);
+    expect((await parkOf(w)).parked).toBe(false);
+    await until(() => w.fake.requests.length > sent, 20_000);
+  });
+
+  it('W67: parking one chat leaves the other one running; a message in the parked one goes on', async () => {
+    const w = await bootLoop([]);
+    w.store.putSetting('autoApprove', true);
+    const [a, b] = [await w.session(), await w.session()];
+    w.fake.push(HANG_CALL);
+    await w.say(a, 'hang');
+    await until(() => w.fake.requests.length === 1, 20_000);
+    w.fake.push(HANG_CALL);
+    await w.say(b, 'hang too');
+    await until(() => w.fake.requests.length === 2, 20_000);
+    expect((await w.api('POST', '/api/park', { body: { only: a } })).status).toBe(200);
+    const st = await parkOf(w);
+    expect(st.parked).toBe(false);
+    expect(st.items.map((i: { sessionId: string }) => i.sessionId)).toEqual([a]);
+    await w.card(a, '', 'stop');
+    await until(() => statusOf(w, a) === 'idle', 20_000);
+    expect(statusOf(w, b)).toBe('running');
+    w.fake.push({ text: 'going on' });
+    expect((await w.say(a, 'go on')).status).toBe(200);
+    await until(() => statusOf(w, a) === 'idle' && w.fake.requests.length >= 3, 20_000);
+    expect((await parkOf(w)).items).toEqual([]);
+    expect((await w.api('POST', '/api/park', { body: { only: 'nope' } })).status).toBe(404);
+    await w.card(b, '', 'stop');
   });
 
   it('F1 B1: a wake in a cut chat waits past Unpark until that item is resumed or dismissed', async () => {

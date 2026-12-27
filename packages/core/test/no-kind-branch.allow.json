@@ -360,7 +360,7 @@
         "for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
       ],
       "packages/server/src/mods/park/park.ts": [
-        "function park(o: { auto?: boolean; open?: string[] } = {}): { state: ParkState; done: Promise<void> } {",
+        "function park(o: { auto?: boolean; open?: string[]; only?: string } = {}): { state: ParkState; done: Promise<void> } {",
         "return { state: view(), done: waits };",
         "export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }",
         "const until = async (gen: number, done: () => boolean) => { while (gen === generation && !closed && !done()) await sleep(host.pollMs ?? 50); };",
@@ -1268,7 +1268,6 @@
         "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/session.ts": [
-        "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));",
         "return items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.has(i.name));",
         "if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {",
         "const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);"
@@ -1382,7 +1381,7 @@
       "packages/server/src/session.ts": [
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
-        "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
+        "const said = callSkill(args, 'review');",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
         "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.about !== undefined ? { about: show(q.about) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
         "const said = await callBackend(name, args, 'review');",
@@ -1636,7 +1635,9 @@
       ],
       "packages/server/src/mods/park/park.ts": [
         "if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });",
-        "run: (c) => host.resumeRun(c.sessionId, c.runId!),"
+        "run: (c) => host.resumeRun(c.sessionId, c.runId!),",
+        "if (c.what === 'run') { if (busy === 'waiting') act(c.key, 'resume'); continue; }",
+        "const mine = (state?.items ?? []).filter((c) => !c.state && c.what === 'run' && c.sessionId === id);"
       ],
       "packages/server/src/cli/park.ts": [
         "run: (i) => `playbook run ${i.runId ?? ''}`.trim(),"
@@ -1858,6 +1859,7 @@
         "if (a === 'stop') return { to: 'stop' };",
         "if (stopping || intent?.kind === 'stop' || run?.stopHeld) {",
         "if (intent?.kind === 'stop') return undefined;",
+        "if (kind !== 'stop' && !by) deps.wrote?.(id);",
         "intent = { kind: 'stop' };",
         "if (kind === 'stop') stopOpening();",
         "else if (kind === 'stop') void applyStop();",

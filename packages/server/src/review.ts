@@ -15,25 +15,23 @@ const data = (r: LogRow) => (r.data && typeof r.data === 'object' ? r.data as Re
 const mine = (r: LogRow) => data(r).step === undefined;
 const engineRow = (r: LogRow, type: string) => r.type === 'engine' && mine(r) && data(r).type === type;
 
-/** The skill part is due by calls (or by the hard signal); the memory part by user turns, only when memory has tools. Rows: the chat's log since the last review. */
-export function dueOf(rows: LogRow[], o: { every: number; memoryOn: boolean; hard: boolean }): { skill: boolean; memory: boolean } | undefined {
-  const calls = rows.filter((r) => engineRow(r, 'tool_call')).length;
-  const turns = rows.filter((r) => r.type === 'message' && data(r).role === 'user' && !data(r).fromCards && !data(r).by).length;
-  const skill = calls >= o.every || o.hard;
-  const memory = o.memoryOn && turns >= REVIEW_TURNS;
-  return skill || memory ? { skill, memory } : undefined;
+/** A background save (review or learn pass) may add this many characters to a skill file, and none once the file is `SKILL_FULL` long (W67: skills only grew). */
+export const SKILL_GROW = 500;
+export const SKILL_FULL = 8000;
+export function growthRefusal(before: string, oldText: string, text: string): string | undefined {
+  const more = text.length - oldText.length;
+  if (more <= 0) return undefined;
+  if (before.length >= SKILL_FULL) return 'Not saved: this skill is long already. Replace or shorten a part of it, so that it does not grow.';
+  return more > SKILL_GROW ? `Not saved: a background fix adds at most ${SKILL_GROW} characters. Say it shorter, or replace what it makes needless.` : undefined;
 }
 
-/** Hard: in this job a skill was loaded (`isSkill` says an id is a skill or a skill-folder playbook) and an error result came after it. */
-export function hardIn(job: LogRow[], isSkill: (id: string) => boolean): boolean {
-  let loaded = false;
-  for (const r of job) {
-    if (engineRow(r, 'tool_call') && (data(r).tool === 'reins_load' || data(r).tool === 'reins_call')) {
-      const id = (data(r).input as { id?: unknown } | null)?.id;
-      if (typeof id === 'string' && isSkill(id.trim())) loaded = true;
-    } else if (loaded && engineRow(r, 'tool_result') && data(r).error === true) return true;
-  }
-  return false;
+/** The skill part is due by calls; the memory part by user turns, only when memory has tools. Rows: the chat's log since the last review. */
+export function dueOf(rows: LogRow[], o: { every: number; memoryOn: boolean }): { skill: boolean; memory: boolean } | undefined {
+  const calls = rows.filter((r) => engineRow(r, 'tool_call')).length;
+  const turns = rows.filter((r) => r.type === 'message' && data(r).role === 'user' && !data(r).fromCards && !data(r).by).length;
+  const skill = calls >= o.every;
+  const memory = o.memoryOn && turns >= REVIEW_TURNS;
+  return skill || memory ? { skill, memory } : undefined;
 }
 
 const cut = (t: unknown, n: number) => { const s = typeof t === 'string' ? t : JSON.stringify(t) ?? ''; return s.length > n ? `${s.slice(0, n)} ...` : s; };
@@ -53,7 +51,8 @@ export function transcript(rows: LogRow[], redact: (s: string) => string, max = 
 }
 
 const SKILLS = `SKILLS
-Most chats teach something; nothing saved should be the exception, not the habit. Signals: the user corrected your style, format or way of working (save it into the skill for that kind of job, not only memory); a method or fix took trial and error; a skill used in this chat was wrong, out of date or missing a step (patch it now).
+Most chats need no save: "Nothing to save" is the normal answer. Every line in a skill is read on each later job, so a line that is not needed makes the skill worse. Save only when the next job of this kind would go wrong without it, and the chat shows one of these: the user corrected the style, format or way of working; a skill used here had a wrong or missing step that caused a real failure; a fix that will be needed again was found after trial and error and seen to work. If you are unsure, save nothing.
+One save at most. Prefer to shorten or replace a line over adding one; when you add, take out what it makes needless. Reins refuses a patch that makes a skill much longer.
 A skill is how to do one kind of job well for this user: the steps in order with the commands that work, the user's wishes for the result, and the pitfalls. A pitfall is one rule plus why, said as an order, not the story of this chat. No dates, ticket numbers or quotes. The same rule twice is one rule: make the old one clearer instead of adding a copy. Fix a wrong sentence in place; never add "update: actually" under it. Do not repeat what AGENTS.md or tool descriptions already say.
 Pick the first that fits:
 1. A skill that was loaded in this chat covers it: patch that one (reins_skill, action patch).

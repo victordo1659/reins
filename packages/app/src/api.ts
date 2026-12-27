@@ -151,6 +151,8 @@ export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: num
 export const parkState = () => get<ParkView>('/api/park');
 /** `open`: the chats in the app's tabs, so each gets a note even when idle. */
 export const park = (open?: string[]) => post<ParkView>('/api/park', open ? { open } : {});
+/** W67: parks this one chat; every other chat goes on. */
+export const parkChat = (only: string) => post<ParkView>('/api/park', { only });
 export const unpark = () => post<ParkView>('/api/park/unpark');
 export const parkItem = (key: string, act: 'resume' | 'dismiss') => post<ParkView>(`/api/park/items/${encodeURIComponent(key)}`, { act });
 export const dismissAllPark = () => post<ParkView>('/api/park/dismiss-all');

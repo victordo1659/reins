@@ -26,7 +26,7 @@ function setup(o: { settings?: Record<string, unknown>; idle?: number; timeout?:
   const store = openStore(':memory:');
   const cwd = tmp();
   const home = tmp();
-  for (const [k, v] of Object.entries(o.settings ?? {})) store.putSetting(k, v);
+  for (const [k, v] of Object.entries({ reviewEvery: 10, ...o.settings })) store.putSetting(k, v);
   const chat: Array<string | (() => Promise<string>)> = [];
   /** Every call that is not the chat's: its prompt. */
   const prompts: string[] = [];

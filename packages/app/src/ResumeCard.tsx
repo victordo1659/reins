@@ -26,7 +26,7 @@ export function ResumeCard({ view, name, busy, onResume, onDismiss, onDismissAll
   const { items, missed, stopped } = view;
   if (items.length === 0 && missed.length === 0 && !stopped) return null;
   const at = view.at ?? items[0]?.at;
-  const how = (view.how ?? items[0]?.how) === 'sudden' ? 'Reins stopped suddenly' : 'Reins was parked';
+  const how = (view.how ?? items[0]?.how) === 'sudden' ? 'Reins stopped suddenly' : 'Parked';
   return (
     <section aria-label="Resume work" className="resume-card">
       <div className="rc-head">

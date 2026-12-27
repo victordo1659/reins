@@ -270,7 +270,7 @@ describe('roles: the goal judge and the review', () => {
     expect(new Set(judges)).toEqual(new Set(['claude-haiku-5-5']));
   });
   it('the review runs on the judge role; reviewModel beats it', async () => {
-    const calls = Array.from({ length: 10 }, () => ({ type: 'engine', data: { type: 'tool_call', tool: 'Read', input: {} } }));
+    const calls = Array.from({ length: 50 }, () => ({ type: 'engine', data: { type: 'tool_call', tool: 'Read', input: {} } }));
     const a = setup({ map: MAP });
     await a.message(async () => { for (const c of calls) a.store.appendLog('s1', c); });
     await a.s.reviewDone();

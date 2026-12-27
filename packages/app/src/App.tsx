@@ -361,7 +361,7 @@ export function App() {
   const parkCall = (p: Promise<ParkView>) => p.then(setPark, (e: Error) => say(e.message));
   const askPark = () => {
     if (parkedRef.current) { void parkCall(unpark()); return; }
-    if (!window.confirm('Park Reins? Running work stops at a safe point and each open chat gets a note of where it was.')) return;
+    if (!window.confirm('Park ALL chats? The running work of every chat stops at a safe point. To stop one chat only, use Park at the top of that chat.')) return;
     const open = [...new Set(order(layoutRef.current).flatMap((p) => layoutRef.current.panes[p]!.tabs))];
     void parkCall(parkNow(open));
   };

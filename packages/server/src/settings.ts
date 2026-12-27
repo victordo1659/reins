@@ -49,7 +49,7 @@ export const SETTINGS = {
   subagentApprovals: { default: 'ask' as 'ask' | 'deny', valid: (v: unknown) => v === 'ask' || v === 'deny' },
   // W31 T6: after a turn, a background agent reviews the chat for skills (every `reviewEvery` tool calls) and memory (every 10 user turns). `reviewModel`: '' is the chat's model, else `provider:model`.
   review: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  reviewEvery: { default: 10, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
+  reviewEvery: { default: 50, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 },
   reviewModel: { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 400 },
   // W52 (owner 2026-12-21): on, the 6 installed items that best fit a message go in a note before it, ranked over the list taken at open (no disk read on a message).
   'suggest.onMessage': { default: true, valid: (v: unknown) => typeof v === 'boolean' },

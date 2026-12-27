@@ -30,8 +30,8 @@ import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, denyFor, fenceAnswer, fen
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
-} from './agent-tools.js';
   STEP_KINDS,
+} from './agent-tools.js';
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, SOURCES, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
@@ -43,7 +43,7 @@ import { checkLearnSave, lessonInput, nearSkill, parseActions, parseFlags, passR
 import { collect, freeSignals, inUse, type Signal } from './learn-signals.js';
 import { failed, learned, newSkill, ruleAdded, ruleChanged, skillFix } from './learn-words.js';
 import type { CatalogModel } from './catalog.js';
-import { NO_SAVE_WORDS, REVIEW_TOOLS, classifyPrompt, dueOf, hardIn, lessonPrompt, reviewPrompt, transcript, type LearnItem } from './review.js';
+import { NO_SAVE_WORDS, REVIEW_TOOLS, classifyPrompt, dueOf, growthRefusal, lessonPrompt, reviewPrompt, transcript, type LearnItem } from './review.js';
 import { matches, runHooks, tag, type Hook, type HookAnswer, type HookCall } from './hooks.js';
 import type { Seen, createMcpPool } from './mcp/pool.js';
 import { specFromTasks } from './parallel-plain.js';
@@ -179,6 +179,8 @@ export interface SessionDeps {
   parked?(): string | undefined;
   /** W66: the agent parks its own chat (`ToolRunCtx.parkChat`). */
   parkChat?(id: string): void;
+  /** W67: the person sends this chat a message or a card, so a park by hand is over for it. */
+  wrote?(id: string): void;
   /** W66: this chat, or all of Reins, is parked: a turn that ends now starts nothing more by itself. */
   toResume?(id: string): boolean;
   /** W5 plain words of a tool (G12): `provider` is the session's engine id. None: no plain words. */
@@ -513,7 +515,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (q.kind === 'trust') return globalAuto() || deps.parallel?.approve?.(id) === 'fence' ? 'y' : undefined;
     if (q.kind === 'switch') return 'switch';
     if (q.kind !== 'resume') return undefined;
-    if (deps.parked?.()) return undefined;   // W48: park paused the run; only a click on Resume goes on
+    if (deps.parked?.() || deps.toResume?.(id)) return undefined;   // W48: park paused the run; only the person goes on
     const used = store.readLog(id).filter((r) => r.type === 'answer' && r.runId === runId && (r.data as { by?: string; answer?: string }).by === 'auto' && (r.data as { answer?: string }).answer === 'resume').length;
     return used < readSetting(store, 'autoResumes') ? 'resume' : 'stop';
   };
@@ -613,7 +615,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       onApprove: (r) => (r.agent !== undefined ? agentApprove(r) : askTool(r.human ? io : toolIo(r), r)),
       ...(deps.background ? { background: deps.background.forChat(id) } : {}),
       onLive: (e) => { const plain = plainOf(cur.engine, e); log('engine', { ...e, ...plain }, runId); goalSeen(e); if (e.type === 'tool_call' || e.type === 'text') tryOnce = false; if (e.type === 'tool_call') { keepConversation(); if (!readOnlyTool(e.tool)) jobDirty = true; deps.memory?.noteTool({ tool: e.tool, log: memLog }); }
-        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark (hardIn looks ids up in the list taken at open, no file read); a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
+        // W52: a long turn may start the review too (never the learn pass). ponytail: each tool result reads the log since the mark; a call counter if it shows in a trace. A mid-turn review may patch a skill the running turn has loaded (files, not the turn's messages).
         if (e.type === 'tool_result' && !run && !reviewHold) reviewSoon(true); },
       beforeTool: (tool, input, call) => onBeforeTool('', tool, input, call),
       watch: (w) => log('watch', w as unknown as Record<string, unknown>, runId),
@@ -2124,6 +2126,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** `command`: the text is a command mod's, not the owner's own words (W40). */
   function message(text: string, tags: Tag[] = [], by?: 'reins', skills: string[] = [], media: Media[] = [], command?: string, replaces?: number): Ack {
+    if (!by && !closingP) deps.wrote?.(id);
     return withTurn(() => {
       if (tags.length && media.length) return bad('Attachments cannot go with tags. Send them in a message of their own.');
       const picked: Skill[] = [];
@@ -2450,7 +2453,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   // W31 T6: the background review (after Hermes's background_review). When a plain turn ends and enough tool calls (`reviewEvery`) or user turns have passed since the last review,
-  // or a loaded skill met an error, a separate agent reads the chat and saves what lasts (reins_skill, memory). The chat is never held up.
+  // a separate agent reads the chat and saves what lasts (reins_skill, memory). The chat is never held up.
   // ponytail: the mark is in memory only, so a restart counts from the reopen; one review at a time per chat.
   let reviewMark = store.readLog(id).at(-1)?.seq ?? 0;
   let reviewFailNoted = false;
@@ -2458,19 +2461,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let reviewOff = false;
   let reviewHold = false;   // `reins ask`: the review starts when ask says so, not by itself, so ask can print its line and wait
   let reviewStop: (() => Promise<void>) | undefined;
-  /** An id (or bare name) of a skill, or of a playbook that is a skill folder. Looked up in the list taken at open: a tool result reads no playbook file. */
-  const skillItem = (itemId: string): boolean => {
-    const r = resolve(findCtx(), itemId, catalog);
-    if (!('item' in r)) return false;
-    const { kind, name } = r.item;
-    return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));
-  };
   function reviewDue(): { skill: boolean; memory: boolean } | undefined {
     if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;
     const rows = store.readLog(id, reviewMark);
-    let job = rows.length - 1;   // the job: from the newest user message
-    while (job > 0 && !(rows[job]!.type === 'message' && (rows[job]!.data as { role?: unknown }).role === 'user')) job--;
-    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), memoryOn: hosted.size > 0, hard: hardIn(rows.slice(Math.max(job, 0)), skillItem) });
+    return dueOf(rows, { every: readSetting(store, 'reviewEvery'), memoryOn: hosted.size > 0 });
   }
   /** Starts a review when one is due; true while one runs. */
   function reviewSoon(mid = false): boolean {
@@ -2494,6 +2488,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const ac = new AbortController();
     const memTools = new Set<string>();
     let stored = 0;
+    let skillSaved = false;
     const allowed = (n: string) => REVIEW_TOOLS.has(n) || memTools.has(n);
     const no = (n: string) => `${n} is not allowed in a review. Use only reins_find, reins_load, reins_skill${memTools.size ? ' and the memory tools' : ''}, and call them by name.`;
     // The review reads skills with its own "loaded" set: it must not mark anything loaded in the chat.
@@ -2519,7 +2514,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         call: async (name, args) => {
           if (!allowed(name)) return no(name);
           if (name === 'reins_find' || name === 'reins_load') return callLoader(name, args, ac.signal, ctx());
-          if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;
+          if (name === 'reins_skill') {
+            if (!canSave) return NO_SAVE_WORDS;
+            if (skillSaved) return 'Not saved: a review saves one skill change at most. End your answer now.';
+            const said = callSkill(args, 'review');
+            skillSaved = said.startsWith('Saved ');
+            return said;
+          }
           const said = await callBackend(name, args, 'review');
           if (deps.memory?.writes(name) && deps.memory.storedId?.(said)) stored++;   // only what memory took
           return said;
@@ -2778,6 +2779,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       playbooks: () => (deps.agentTools ? [...withWork(deps.agentTools.workflows(cwd)), ...deps.agentTools.templates()] : []),
       check: { ...(left !== undefined ? { chatLeft: left } : {}), hasCheck: !!deps.safety?.check(cwd) },
       blocks: () => deps.agentTools?.blocks() ?? [],
+      blockHelp: STEP_KINDS,
       specs: () => loadable,
       mcp: { tools: () => deps.mcp?.tools(cwd) ?? NO_MCP, one: async (serverId, sig) => (deps.mcp ? deps.mcp.one(cwd, serverId, sig) : NO_MCP) },
       loaded, signal,
@@ -2796,7 +2798,6 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** The MCP tool item a name stands for (live, from the cache, or of a starting server). The `--yes` deny and the implied load read it. */
   const mcpItem = (name: string): Item | undefined => {
     if (offered.has(name) || hosted.has(name)) return undefined;
-      blockHelp: STEP_KINDS,
     const r = resolve(findCtx(), name);
     return 'item' in r && r.item.server !== undefined && callOf(r.item, {})?.name === name ? r.item : undefined;
   };
@@ -2866,6 +2867,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {
       const like = nearSkill(name, typeof a.description === 'string' ? a.description : '', homeSkillItems());
       if (like !== undefined) return `A skill like this exists: ${like}. Patch it instead.`;
+    }
+    if (by && a.action === 'patch' && before && typeof a.old_text === 'string' && typeof a.text === 'string') {
+      const long = growthRefusal(before.toString('utf8'), a.old_text, a.text);
+      if (long) return long;
     }
     const r = saveSkill(args, { home: dir, skills: deps.agentTools!.skills?.(cwd) ?? [], playbookNames: taken, has: (s) => !!deps.redactor?.has(s) });
     forgetSkills();
@@ -3167,6 +3172,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   /** `reach`: a stop also stops the parallel run the chat's newest note names (the Stop button's reach). */
   function cardIn(text: string, kind: 'steer' | 'now' | 'stop', command: string | undefined, by: 'tool' | undefined, reach: boolean): Ack {
     if (closingP) return closingAck();
+    if (kind !== 'stop' && !by) deps.wrote?.(id);
     const attached = kind === 'stop' && reach ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {

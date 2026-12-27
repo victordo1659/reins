@@ -16,7 +16,7 @@ function hostOf(resume: Ack = OK) {
     dir: tmpDir(), now: () => 1000, pollMs: 5,
     sessions: () => ['a', 'b'].map((id) => ({ id, title: id, cwd: '/', status: 'idle', asks: [] })),
     rows: () => [],
-    row: () => {}, stopCard: () => {}, stopBackground: () => {}, askWrapUp: () => {}, dropWrapUp: () => false, scheduled: () => false, parallelOf: () => undefined,
+    row: () => {}, stopCard: () => {}, stopBackground: () => {}, tell: () => {}, askWrapUp: () => {}, dropWrapUp: () => false, scheduled: () => false, parallelOf: () => undefined,
     scheduler: { stop: () => {}, start: () => {} },
     message: () => resume,
     resumeRun: (id) => { calls.push(`resumeRun ${id}`); return resume; },
@@ -99,6 +99,47 @@ describe('a manual park lets the agent wrap up (W66)', () => {
     expect(park.view().items).toEqual([]);
     park.parkChat('a');
     expect(park.view().items).toHaveLength(1);
+  });
+});
+
+describe('one chat alone, and a message that goes on (W67)', () => {
+  function two() {
+    const s = { a: 'running', b: 'running', stopped: [] as string[], bg: [] as Array<string | undefined>, scheduler: 0 };
+    const h = {
+      ...hostOf().h, wrapMs: 20,
+      sessions: () => (['a', 'b'] as const).map((id) => ({ id, title: id, cwd: '/', status: s[id], asks: [] })),
+      rows: (id: string) => [{ type: 'status', seq: 1, sessionId: id, data: {} }],
+      dropWrapUp: () => true,
+      stopBackground: (_why: string, only?: string) => { s.bg.push(only); },
+      stopCard: (id: 'a' | 'b') => { s.stopped.push(id); s[id] = 'idle'; },
+      scheduler: { stop: () => { s.scheduler++; }, start: () => {} },
+    } as unknown as ParkHost;
+    return { s, park: createPark(h) };
+  }
+
+  it('parks only that chat: the other one, its background work and the scheduler go on', async () => {
+    const { s, park } = two();
+    await park.park({ only: 'a' }).done;
+    expect(s).toMatchObject({ stopped: ['a'], b: 'running', bg: ['a'], scheduler: 0 });
+    expect(park.parked()).toBe(false);
+    expect([park.cut('a'), park.cut('b')]).toEqual([true, false]);
+  });
+
+  it('a message ends a park of all chats; the other chat keeps its item', async () => {
+    const { s, park } = two();
+    await park.park().done;
+    s.a = 'idle';
+    park.wrote('a');
+    expect(park.parked()).toBe(false);
+    park.wentOn('a');   // the server calls it when the message row is written
+    expect([park.cut('a'), park.cut('b')]).toEqual([false, true]);
+  });
+
+  it('a message does not end the park of a closing Reins', async () => {
+    const { park } = two();
+    await park.park({ auto: true }).done;
+    park.wrote('a');
+    expect(park.parked()).toBe(true);
   });
 });
 

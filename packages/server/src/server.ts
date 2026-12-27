@@ -785,8 +785,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const wakeWords = (list: BgItem[]) => redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } }));
   /** W56: what ended while this chat is in a turn, taken off the wake queue and handed to that turn after its tool round. */
   const wrapAsks = new Set<string>();   // W66: the chats whose agent is still to be told that Reins is parking
+  const tells = new Map<string, string[]>();   // W67: what park has to tell a chat's agent
   const endedWork = (id: string): string[] => {
-    if (wrapAsks.delete(id) && park.parked()) return ['[Reins] The user pressed Park. Background work was stopped. Start nothing new: end your turn now with a short message that says what is done, what is half done, and the exact next step. You go on from it when the user presses Resume. The turn is cut if you take longer than a minute.'];
+    const told = tells.get(id);
+    if (told) { tells.delete(id); return told; }
+    if (wrapAsks.delete(id) && (park.parked() || park.cut(id))) return ['[Reins] The user pressed Park. Background work was stopped. Start nothing new: end your turn now with a short message that says what is done, what is half done, and the exact next step. You go on from it when the user presses Resume. The turn is cut if you take longer than a minute.'];
     const list = pendingWakes.get(id);
     if (!list?.length || closingNow || park.parked() || park.cut(id)) return [];
     pendingWakes.delete(id);
@@ -822,7 +825,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (left.length) pendingWakes.set(id, left);
     else pendingWakes.delete(id);
   };
-  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { wrapAsks.delete(id); flushWakes(id); flushCaps(id); }, parkChat: (id) => park.parkChat(id), toResume: (id) => park.parked() || park.cut(id), parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { if (row.type === 'message' && (row.data as { role?: string; by?: string }).role === 'user' && (row.data as { by?: string }).by !== 'reins') park.wentOn(row.sessionId); for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), onText: saying, parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { wrapAsks.delete(id); flushWakes(id); flushCaps(id); }, parkChat: (id) => park.parkChat(id), wrote: (id) => park.wrote(id), toResume: (id) => park.parked() || park.cut(id), parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { if (row.type === 'message' && (row.data as { role?: string; by?: string }).role === 'user' && (row.data as { by?: string }).by !== 'reins') park.wentOn(row.sessionId); if (row.type === 'answer' && !(row.data as { by?: string }).by && !park.parked()) park.answered(row.sessionId); for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), onText: saying, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -840,7 +843,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     rows: (id) => o.store.readLog(id),
     row: chatRow,
     stopCard: (id) => { sessions.get(id)?.parkStop(park.stopText); },
-    stopBackground: (why) => background.stopAll(why),
+    stopBackground: (why, only) => background.stopAll(why, only),
+    tell: (id, text) => { tells.set(id, [...(tells.get(id) ?? []), redact(text)]); },
     askWrapUp: (id) => { wrapAsks.add(id); },
     dropWrapUp: (id) => wrapAsks.delete(id),
     // A scheduled run still going (the chat of an old run that the owner talks in now is a plain chat).
@@ -894,7 +898,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const b = r.b as Record<string, unknown>;
     if (sub === '') {
       if (b.open !== undefined && !(Array.isArray(b.open) && (b.open as unknown[]).every(str))) return fail(400, 'open must be a list of chat ids.');
-      return ok(hide(park.park({ auto: b.auto === true, ...(b.open ? { open: b.open as string[] } : {}) }).state));
+      if (b.only !== undefined && !(str(b.only) && sessions.has(b.only))) return fail(404, 'The chat is gone.');
+      return ok(hide(park.park({ ...(b.only !== undefined ? { only: b.only as string } : {}), auto: b.auto === true, ...(b.open ? { open: b.open as string[] } : {}) }).state));
     }
     if (sub === 'unpark') return ok(hide(park.unpark()));
     if (sub === 'dismiss-all') return ok(hide(park.dismissAll()));
@@ -1122,6 +1127,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
 
   function create(b: Body): Reply {
+    park.wrote('');   // a new chat is the person going on: a park by hand ends
     if (park.parked()) return fail(409, PARKED_WORDS);
     if (b.plain === true) b.cwd = plainFolder;
     if (b.cwd === plainFolder) {

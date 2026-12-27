@@ -31,7 +31,8 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     const dir = tmpDir();
     const db = path.join(dir, 'reins.db');
     // Turn 1 holds (chat A is running at park). Turn 2 is the resume of A, which holds again so the second park cuts it once more.
-    const eng = testEngine([{ hold: true }, { hold: true }]);
+    // Turns 3 and 4 are Bravo's: parked alone, then the person writes on.
+    const eng = testEngine([{ hold: true }, { hold: true }, { hold: true }, { hold: true }]);
     const boot = (o: { port?: number; token?: string } = {}) => {
       store = openStore(db);
       return startServer({
@@ -69,7 +70,7 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     await api('POST', `/api/sessions/${ids[0]}/message`, { text: 'work on it' });
     await expect.poll(async () => ((await (await api('GET', '/api/state')).json()) as { sessions: Array<{ id: string; status: string }> }).sessions.find((s) => s.id === ids[0])?.status).toBe('running');
 
-    await page.getByRole('button', { name: 'Park', exact: true }).click();
+    await page.getByRole('button', { name: 'Park all', exact: true }).click();
     await page.getByRole('button', { name: 'Unpark', exact: true }).waitFor();
     // Both open chats get a note (Bravo is idle but in a tab); only the cut turn is an item.
     await expect.poll(() => page.locator('.park-note').count()).toBe(2);
@@ -105,7 +106,7 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     const paneBox = (await panes.first().boundingBox())!;
     expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(paneBox.y + 1);
     // A fresh start is never parked (review B4).
-    await page.getByRole('button', { name: 'Park', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Park all', exact: true }).waitFor();
 
     // Focus Bravo, then Resume: Alpha is shown in its own pane (the left one), the layout keeps two panes, and the card empties.
     await page.getByRole('tab', { name: 'Bravo chat', exact: true }).click();
@@ -118,10 +119,34 @@ describe.skipIf(skip)('park in the app (W48 T5)', () => {
     expect(eng.turns[1]).toContain('[Reins resume]');
 
     // The resumed turn holds again; a second park cuts it once more, and Dismiss removes that row.
-    await page.getByRole('button', { name: 'Park', exact: true }).click();
+    await page.getByRole('button', { name: 'Park all', exact: true }).click();
     await card.waitFor();
     await expect.poll(() => card.getByRole('button', { name: 'Dismiss' }).count()).toBe(1);
     await card.getByRole('button', { name: 'Dismiss' }).click();
+    await expect.poll(() => card.count()).toBe(0);
+
+    // W67: Park in a chat's title bar parks that chat alone, and a message typed in it goes on.
+    await page.getByRole('button', { name: 'Unpark', exact: true }).click();
+    const statusOf = async (id: string) => ((await (await api('GET', '/api/state')).json()) as { sessions: Array<{ id: string; status: string }> }).sessions.find((s) => s.id === id)?.status;
+    const alpha = await statusOf(ids[0]!);
+    const bravo = panes.nth(1);
+    await page.getByRole('tab', { name: 'Bravo chat', exact: true }).click();
+    await bravo.getByLabel('Message', { exact: true }).fill('bravo work');
+    await bravo.getByLabel('Message', { exact: true }).press('Enter');
+    await expect.poll(() => eng.turns.length).toBe(3);
+    await bravo.getByRole('button', { name: 'Park this chat', exact: true }).click();
+    await expect.poll(() => card.textContent()).toContain('Bravo chat');
+    expect(await card.textContent()).not.toContain('Alpha chat');
+    expect(await page.getByRole('button', { name: 'Unpark', exact: true }).count()).toBe(0);   // Reins itself is not parked
+    expect(await statusOf(ids[0]!)).toBe(alpha);
+    await api('POST', `/api/sessions/${ids[1]}/card`, { text: '', kind: 'stop' });
+    await expect.poll(() => statusOf(ids[1]!)).toBe('idle');
+    await bravo.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    if (process.env.PARK_SHOT) await page.screenshot({ path: process.env.PARK_SHOT });
+    await bravo.getByLabel('Message', { exact: true }).fill('go on please');
+    await bravo.getByLabel('Message', { exact: true }).press('Enter');
+    await expect.poll(() => eng.turns.length).toBe(4);
+    expect(eng.turns[3]).toContain('go on please');
     await expect.poll(() => card.count()).toBe(0);
     expect(errors).toEqual([]);
   }, T);
