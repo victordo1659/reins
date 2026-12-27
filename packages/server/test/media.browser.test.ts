@@ -179,6 +179,21 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     await isBlob(shown);
     await page.locator('.md video.mimg').waitFor();
 
-    expect(errors).toEqual([]);
+    // 5. formulas (W67): drawn in KaTeX's own font, with the places it gives its parts (the page's policy lets them through)
+    await idle();
+    fake.push({ text: 'Tạm coi hai giao diện như nhau (\\(H_0: p_A=p_B\\)), đối thuyết là khác nhau (\\(p_A\\ne p_B\\)).\n\n**3. Độ lắc của chênh lệch:**\n\n$$SE=\\sqrt{0.09\\times0.91\\times\\left(\\tfrac1{1200}+\\tfrac1{1200}\\right)}=\\sqrt{0.0001365}\\approx0.01168$$\n\n**4. Chênh mấy bước?** \\(z = 0.03/0.01168\\approx2.57\\), a price of $5 to $10.' });
+    await box.fill('math');
+    await box.press('Enter');
+    const big = page.locator('.md .katex-display');
+    await big.waitFor();
+    expect(await page.locator('.md .katex').count()).toBe(4);
+    expect(await page.evaluate(`(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.replace(/"/g, '') === 'KaTeX_Main' && f.status === 'loaded'); })()`)).toBe(true);
+    expect(await big.locator('.vlist > span').first().getAttribute('style')).toMatch(/top:/);
+    // the open bracket under the root stands beside what it opens: a style of the app's own `.mopen` once pushed it to another line
+    expect(await page.evaluate(`(() => { const [a, b] = ['.mopen.delimcenter', '.mclose.delimcenter'].map((s) => document.querySelector('.md .katex-display ' + s).getBoundingClientRect()); return Math.abs(a.top - b.top) < 3 && a.right < b.left; })()`)).toBe(true);
+    await page.getByText('a price of $5 to $10.').waitFor();
+    if (process.env.MATH_SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: process.env.MATH_SHOT }); }
+
+    expect([...new Set(errors)].slice(0, 5)).toEqual([]);
   }, T);
 });

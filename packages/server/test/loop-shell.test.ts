@@ -581,6 +581,15 @@ describe('the Reins home word scan (spec 4.3)', () => {
     expect(scan(command, 'linux'), `linux: ${command}`).toBe(false);
   });
 
+  it('a plain path into skills, workflows or mods passes; a way out of them, or another folder too, does not', () => {
+    for (const c of ['python ~/.reins/skills/a/run.py', 'ls "$HOME/.reins/mods"', 'cat .reins/workflows/x.reins.md']) for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(false);
+    expect(scan('type C:\\Users\\Zed\\.reins\\skills\\a\\SKILL.md', 'win32')).toBe(false);
+    expect(scan('cat /home/zed/.reins/skills/a/SKILL.md', 'linux')).toBe(false);
+    for (const c of ['cat ~/.reins/skills/../secrets.json', 'cat ~/.reins/skills/../mod-trust.json', 'cd ~/.reins/skills; cat ../mod-trust.json', 'cat ~/.reins/skills/.?/mod-trust.json', "cat ~/.reins/skills/.'.'/mod-trust.json", 'cat ~/.reins/skills/a ~/.reins/mod-trust.json', 'ls ~/.reins/skills-old', 'cat ~/.reins/skills/a/secrets.json']) {
+      for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(true);
+    }
+  });
+
   // The list is written out here on purpose: a needle taken out of the source must turn a test red, not shrink the list.
   const NEEDLES = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
   it('the source has no needle that is not tested', () => {
@@ -641,7 +650,7 @@ describe('the Reins home word scan (spec 4.3)', () => {
       expect(tool.refuse!({ command: 'cat ~/.reins/secrets.json' }, ctx)).toBe(HOME_NAMED_WORDS);
       expect(tool.refuse!({ command: 'echo hi' }, ctx)).toBeUndefined();
     }
-    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names the Reins home, which Reins keeps closed.');
+    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.');
     expect(HOME_NAMED_WORDS).not.toMatch(/guard|read-only/i);
   });
 });

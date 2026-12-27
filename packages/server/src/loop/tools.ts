@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import picomatch from 'picomatch';
 import { sniff, type Media, type Policy } from '@reins/core';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBounded, readBoundedSync, replaceFile, type Bounded } from './fileio.js';
-import { HOME_WORDS, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
+import { HOME_WORDS, homeCloses, isUnder, toRel, walkFiles, type FsLike } from './paths.js';
 import { HOME_NAMED_WORDS, namesHome, runShell } from './shell.js';
 import { fileWriteWords, writeTargets } from './shell-guard.js';
 import type { BgChat } from '../mods/types.js';
@@ -578,7 +578,7 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
   const real = (p: string) => { try { return (ctx.fs ?? fs).realpathSync.native(p); } catch { return p; } };
   const homes = [...new Set([path.resolve(ctx.home), real(path.resolve(ctx.home))])];
   const base = t.scope ?? t.root;
-  const allowed = (abs: string) => isUnder(abs, base, ctx.platform) && ((t.open !== undefined && isUnder(abs, t.open, ctx.platform)) || !homes.some((h) => isUnder(abs, h, ctx.platform)));
+  const allowed = (abs: string) => isUnder(abs, base, ctx.platform) && ((t.open !== undefined && isUnder(abs, t.open, ctx.platform)) || !homes.some((h) => homeCloses(abs, h, ctx.platform)));
   const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: allowed, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
   for await (const abs of files) {
     if (ctx.signal.aborted) return;

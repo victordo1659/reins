@@ -262,7 +262,7 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true; /** It stops for the user's OK, which only a run enforces. */ gated?: true; /** The run file has other steps than the know-how. */ differs?: true }
 
 const SKILL_PLAYBOOK = 'playbook.reins.md';
 /** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */
@@ -332,6 +332,8 @@ export const stepsIn = (text: string): string | undefined => {
   const s = always.length ? `Rules for every step:\n${always.map((r) => `- ${r}`).join('\n')}\n\n${body}` : body;
   return s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s;
 };
+/** Whether a playbook has a gate block: a stop for the user's OK. */
+export const hasGate = (text: string): boolean => /^#{2,6} gate\b/m.test(text);
 /** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
 export const skillsIn = (text: string): string[] => {
   const out: string[] = [];

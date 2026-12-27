@@ -203,6 +203,17 @@ describe('patch', () => {
     expect(read('q', 'playbook.reins.md')).toContain('> Do C.');
   });
 
+  it('a patch of the steps in SKILL.md reaches the run file; one changed by hand stays and the save says so', () => {
+    expect(refused(run({ action: 'playbook', name: 'two', description: 'Make a thing in steps.', text: 'Rules: be careful.\n\n1. Pick. Take one.\n2. Build. Make it.' }))).toBeUndefined();
+    const fix = (old_text: string, text: string) => run({ action: 'patch', name: 'two', old_text, text });
+    expect(JSON.stringify(fix('Take one.', 'Take the oldest.'))).not.toContain('A run follows');
+    expect(read('two', 'playbook.reins.md')).toContain('Take the oldest.');
+    expect(JSON.stringify(run({ action: 'patch', name: 'two', file: 'playbook.reins.md', old_text: 'Make it.', text: 'Make it by hand.' }))).toContain('A run follows');
+    expect(JSON.stringify(fix('Take the oldest.', 'Take the newest.'))).toContain('A run follows');
+    expect(read('two', 'playbook.reins.md')).toContain('Make it by hand.');
+    expect(read('two', 'playbook.reins.md')).not.toContain('Take the newest.');
+  });
+
   it('refuses when the target changes between the check and the rename', () => {
     seed('r');
     const target = path.join(dir('r'), 'SKILL.md');

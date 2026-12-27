@@ -529,7 +529,7 @@ describe('playbooks through the loader', () => {
     expect(path.relative(w.cwd, shown).startsWith('..')).toBe(true);
     expect(fs.readFileSync(shown, 'utf8')).toBe('print("saved")\n');
     expect(namesHome(`python3 ${shown}`, { home, platform: process.platform })).toBe(false);
-    expect(namesHome(`python3 ${saved}`, { home, platform: process.platform })).toBe(true);   // the guard is as it was
+    expect(namesHome(`python3 ${saved}`, { home, platform: process.platform })).toBe(false);   // workflows is an open folder of the home (W67)
     fs.writeFileSync(shown, 'print("changed")\n');
     expect(fs.readFileSync(saved, 'utf8')).toBe('print("saved")\n');
     // the reins_run_playbook reply (a run, in its own copy of the project) shows the same working paths

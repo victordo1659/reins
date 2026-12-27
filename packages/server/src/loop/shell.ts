@@ -7,6 +7,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { BgChat } from '../mods/types.js';
 import { spawnHeld, stopHeld } from '../proc.js';
+import { HOME_OPEN } from './paths.js';
 import type { ToolOut } from './tools.js';
 
 export interface ShellCtx {
@@ -43,7 +44,7 @@ export const KILL_WAIT_MS = 1000;
 
 export const NO_ENV_WORDS = 'Blocked by Reins: Reins has no safe environment to run a command in.';
 export const NO_REDACT_WORDS = 'Blocked by Reins: Reins cannot hide keys in the output of this command.';
-export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names the Reins home, which Reins keeps closed.';
+export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.';
 export const NO_SHELL_WORDS = 'Cannot start the shell: no shell was found in the places Reins trusts.';
 
 const fail = (text: string): ToolOut => ({ text, isError: true });
@@ -83,8 +84,11 @@ export function namesHome(command: string, o: { home: string; platform: NodeJS.P
   const homes = [o.home, realOrUndefined(o.home)].filter((h): h is string => !!h);
   const needles = [...homes.map((h) => h.replace(/[\\/]+$/, '')), ...WORDS_FIXED].filter((n) => n !== '').map(fold);
   const res = PATTERNS.map((p) => new RegExp(p, ci(o.platform) ? 'i' : ''));
+  // A plain path into an open folder (paths.ts HOME_OPEN) is no mention; with a `..`, or a wildcard that can be one, anywhere in the command it still is.
+  const open = new RegExp(`(?:\\.reins|${homes.map((h) => fold(h.replace(/[\\/]+$/, '')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})/(?:${HOME_OPEN.join('|')})(?=$|[\\s/"'\`;,)|&>])`, 'g');
+  const seen = (t: string) => (/\.[.*?[]/.test(t) ? t : t.replace(open, 'open'));
   // The command as written, and with the characters a shell drops from a word (quotes, a backtick, a caret): s''ecrets.json is secrets.json.
-  return [command, command.replace(/['"`^]/g, '')].map(fold).some((text) => needles.some((n) => text.includes(n)) || res.some((r) => r.test(text)));
+  return [command, command.replace(/['"`^]/g, '')].map(fold).map(seen).some((text) => needles.some((n) => text.includes(n)) || res.some((r) => r.test(text)));
 }
 
 // ---- the output ---------------------------------------------------------------------------------------------------------------------

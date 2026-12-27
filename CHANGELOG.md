@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed (W67): a playbook the AI saved was one block with the whole job in it. Each numbered step is a block now, the rules above the list go to every step, "Wait for the user's OK" stops the run until you approve, and "Repeat from step N until ..." is a loop. A playbook saved before stays as it was.
 - Fixed (W67): in a long chat Reins cleared the text of loaded skills and playbooks with the old tool results, so the AI lost the rules it worked by. They stay now, and the summary of a compressed chat keeps the user's rules.
 - Fixed (W67): a picture, video or sound the AI showed by its path was a broken picture in the app and only words in Discord. It shows in both now, when it is in the chat's folder.
+- Formulas are drawn in the chat (W67): `$$ $$`, `\[ \]`, `\( \)` and `$ $`. Prices and code stay as they are.
+- The AI can read and change your skills, playbooks and mods in the Reins folder with its normal tools (W67). Keys, logins, chats and the trust list stay closed, and changed mod code still waits for your trust.
+- Fixed (W67): a fix to the steps of a playbook reached only the text the AI reads, and a run went on with the old steps. Both change together now, and the AI is told when they differ.
+- A playbook that stops for your OK is started as a run, where Reins sends each step with its rules and enforces the stop (W67).
+- A long playbook is folded into lines that fit its pane, so every block shows at a readable size (W67). It was one endless row.
 - Fixed (W67): in Discord a long turn stopped at "The rest is in the Reins app." and its reply never came. It goes on in new messages now, and a reply to a steer or an approval comes below it.
 - Fixed (W67): every MCP server started in every folder with an open chat, used or not (five servers in three folders were about 90 processes). A server Reins has run before now starts when a chat first needs one of its tools.
 - The AI says when a job suits a playbook, saves one after the first round, and offers a run when many items are left (W67).

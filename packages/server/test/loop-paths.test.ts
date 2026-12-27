@@ -202,6 +202,14 @@ describe('the Reins home (4.3 step 4)', () => {
     expect(confine('homelink/secrets.json', { cwd, home: real })).toEqual({ ok: false, reason: HOME_WORDS });
   });
 
+  it('skills, workflows and mods are open as folders outside the project; the rest, and a way out of them, stay closed', () => {
+    fs.mkdirSync(path.join(home, 'skills', 'mine'), { recursive: true });
+    for (const p of ['skills/mine/SKILL.md', 'skills', 'workflows/a.reins.md', 'mods/x/mod.json']) expect(confine(path.join(home, p), { cwd, home }), p).toMatchObject({ ok: true, inside: false });
+    for (const p of ['', 'mod-trust.json', 'secrets.json', 'logins/a.json', 'skills-old/a', 'skill-undo/a']) expect(confine(path.join(home, p), { cwd, home }), p).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(`${home}/skills/../secrets.json`, { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
+    if (!link(home, path.join(home, 'skills', 'up'))) expect(confine(path.join(home, 'skills', 'up', 'secrets.json'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
+  });
+
   it('the words say nothing a receipt would count as a guard or a read-only refusal', () => {
     for (const words of [HOME_WORDS, EMPTY_WORDS, LEXICAL_WORDS('x'), (confine('con', { cwd, home }) as { reason: string }).reason]) {
       expect(words).not.toMatch(/guard|read-only/i);

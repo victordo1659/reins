@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { applySize, applyTheme, followSystem, readSize, readTheme } from './theme.js';
+import 'katex/dist/katex.min.css';
 import './tokens.css';
 import './scroll.css';
 import './app.css';

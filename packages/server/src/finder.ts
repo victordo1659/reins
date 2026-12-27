@@ -2,6 +2,7 @@
 // suggestions on each message are rows of `SOURCES`. The rows read only what `FindCtx` hands them, so this file imports no session code.
 import type { AgentToolSpec } from '@reins/core';
 import { filesNote, playbookLookup, type Playbook } from './agent-tools.js';
+import { STEPS_DIFFER } from './skill-save.js';
 import type { Offered, Seen } from './mcp/pool.js';
 import type { Skill } from './skills.js';
 
@@ -129,10 +130,11 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       return [
         `${p.id}: ${(p.purpose ?? p.label ?? p.id).replace(/\.$/, '')}. Needs: ${p.needs === 'check' ? 'a test command' : 'nothing'}. Budget: ${p.usd === undefined ? 'none' : money(p.usd)}.`,
         ...(p.skills?.length ? [`Skills its steps use: ${usesOf(p.skills, have)}. Load each with reins_load before its step.`] : []),
-        ...(know !== undefined ? ['', `Know-how of ${p.id} (follow it in this chat):`, know] : steps ? ['', `Steps of ${p.id} (follow them in this chat):`, steps] : []),
+        ...(know !== undefined ? ['', `Know-how of ${p.id}${p.gated ? '' : ' (follow it in this chat)'}:`, know] : steps ? ['', `Steps of ${p.id}${p.gated ? '' : ' (follow them in this chat)'}:`, steps] : []),
         ...(p.files?.length ? [filesNote(p.files).trimStart()] : []),
         // With nothing to follow here, running it is the only way to do it.
-        '', `${know !== undefined || steps ? 'Only when the user asks for a watched run:' : 'Run it with'} reins_call { id: "${item.id}", input: {} }.`,
+        ...(p.differs ? ['', STEPS_DIFFER] : []),
+        '', p.gated ? `Do this job as a run, not in this chat: reins_call { id: "${item.id}", input: {} }. A run keeps track of the step, sends each step with its rules, and stops for the user's OK. In the chat nothing enforces that.` : `${know !== undefined || steps ? 'Only when the user asks for a watched run:' : 'Run it with'} reins_call { id: "${item.id}", input: {} }.`,
       ].join('\n');
     },
     call: (item, input) => ({ name: 'reins_run_playbook', input: { ...input, name: item.name } }),

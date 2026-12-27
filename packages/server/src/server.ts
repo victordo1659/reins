@@ -71,7 +71,8 @@ import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
+import { runFileDiffers } from './skill-save.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, hasGate, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, refusedWords, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -1030,16 +1031,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         try { text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(w.path);
-        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(hasGate(text) ? { gated: true as const } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
       const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {
         let usd: number | undefined;
         let skills: string[] = [];
-        try { const text = fs.readFileSync(s.playbook!, 'utf8'); usd = usdIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
+        let gated = false;
+        try { const text = fs.readFileSync(s.playbook!, 'utf8'); usd = usdIn(text); skills = skillsIn(text); gated = hasGate(text); } catch { /* unreadable: no budget known */ }
+        const differs = runFileDiffers(path.dirname(s.playbook!), s.name);
         const bad = loadWorkflow(s.playbook!).diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(s.playbook!);
-        return { id: s.name, path: s.playbook!, skill: true as const, ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: s.name, path: s.playbook!, skill: true as const, ...(gated ? { gated } : {}), ...(differs ? { differs } : {}), ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       return [...mine, ...skilled];
     },
