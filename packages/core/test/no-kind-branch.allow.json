@@ -532,7 +532,7 @@
         "if (kind === 'gate') {",
         "if (p.type === 'gate') {",
         "const ans = parseAnswer('gate', a);",
-        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...review, ...title });"
+        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...about, ...review, ...title });"
       ],
       "packages/server/src/parallel.ts": [
         "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
@@ -1384,7 +1384,7 @@
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
         "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
-        "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
+        "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.about !== undefined ? { about: show(q.about) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
         "const said = await callBackend(name, args, 'review');",
         "const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown; by?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' && d.by === 'review' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });",
         "function callSkill(args: unknown, by?: 'review' | 'learn', lesson?: Lesson): string {",

@@ -51,6 +51,8 @@ button.chip, a.chip { height: auto; }
 .qprompt code { padding: 2px var(--s2); border-radius: var(--r-key); background: var(--sunk); border: 1px solid var(--line); color: var(--code); }
 .qcard > .diff { margin-top: var(--s2); padding: var(--s2) 0; width: auto; max-height: 320px; overflow: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-ctl); }
 .qdetails > summary { width: fit-content; margin-top: var(--s1); color: var(--t2); font-size: var(--fs-sm); cursor: pointer; }
+.qcard > .md { margin-bottom: var(--s3); }
+.sx-livelog .qcard > .md { max-height: 320px; overflow: auto; }   /* on the canvas the card hangs under a block */
 .qcard .btns { margin-top: var(--s3); }
 .qcard .btns button:first-child { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .qdetail { margin-top: 6px; padding: 6px var(--s2); background: var(--sunk); border-radius: var(--r-key); white-space: pre-wrap; overflow: auto; max-height: 320px; }

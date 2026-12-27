@@ -527,7 +527,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // Keys are hidden FIRST, on the original text; a hidden character inside a key would stop the redactor from finding it once escaped.
     const show = (s: string) => showText(deps.redactor ? deps.redactor.redact(s) : s, { lines: true });
     const rid = bgCard(q) ? undefined : runId;   // a background helper's card is no run's: a run's end must not cancel it
-    log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
+    log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.about !== undefined ? { about: show(q.about) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);
     if (auto !== undefined && !q.human) {
       log('answer', { questionId: q.id, answer: auto, by: 'fence' }, rid);
       return Promise.resolve(auto);

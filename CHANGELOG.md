@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed (W67): a `role:` in a playbook the AI saved did nothing, so every step ran in the chat, on the chat's model. A step with a role is a subagent on that role's model now, and so is the one that fixes what a judge refused. The step gets the skills its text names, a judge is not told what the builder said, and each block shows the model it runs on.
 - Fixed (W67): the canvas drew a playbook with a loop inside a loop wrong: a passed check seemed to go back to the first step, and the steps after it were dim and said "never runs" while they ran. The run itself was right.
 - While a playbook runs, its blocks are dim until the run reaches them, and stay lit after (W67). The next round of a loop starts dim again.
+- Fixed (W67): a playbook that waits for your OK shows what to approve on the card: the whole message, formatted, with its pictures. It was a squashed block of raw text with no pictures.
 - Fixed (W67): in a long chat Reins cleared the text of loaded skills and playbooks with the old tool results, so the AI lost the rules it worked by. They stay now, and the summary of a compressed chat keeps the user's rules.
 - Fixed (W67): a picture, video or sound the AI showed by its path was a broken picture in the app and only words in Discord. It shows in both now, when it is in the chat's folder.
 - Formulas are drawn in the chat (W67): `$$ $$`, `\[ \]`, `\( \)` and `$ $`. Prices and code stay as they are.

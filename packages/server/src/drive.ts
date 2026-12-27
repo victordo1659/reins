@@ -24,6 +24,8 @@ export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'to
   plain?: string;
   review?: string;
   media?: Media[];
+  /** What there is to approve: the reply before the gate, whole, as markdown. The card draws it, pictures too. */
+  about?: string;
   /** Never answered by auto-approve or a fence. */
   human?: true }
 export interface DriveIo {
@@ -139,10 +141,12 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
   if (p.type === 'gate') {
     io.say(`⏸ gate ${p.stepId}: until ${p.cond ? printCond(p.cond) : 'you approve'}`);
     const last = lastTurnText(run.getEvents(), p.track);
-    if (last) io.say(indent(last.split('\n').slice(-15).join('\n')) + '\n');
+    const text = last.split(/\r?\n/).filter((l) => !/^\s*REINS:/.test(l)).join('\n').trim();
+    const about = io.reviewMedia && text ? { about: text } : {};   // the app draws it on the card; a terminal prints its end
+    if (last && !io.reviewMedia) io.say(indent(last.split('\n').slice(-15).join('\n')) + '\n');
     // A gate bound to one revision shows it in full, and only a person answers it: auto-approve, a fence and `--yes` leave it alone.
     if (p.review && !io.reviewMedia) io.say(showText(io.redact?.(p.review) ?? p.review, { lines: true }));
-    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...review, ...title });
+    const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...about, ...review, ...title });
     if (a === null) return false;
     const ans = parseAnswer('gate', a);
     if (ans.t === 'approve') run.approve(p.track);

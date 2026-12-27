@@ -173,7 +173,8 @@ export function card(question: Record<string, unknown>, chatId: string): Card | 
   const only = appOnly(question);
   if (only) return only;
   const tool = question.kind === 'tool';
-  const line = show(String((tool && question.plain) || question.prompt || ''));
+  // `about` is the AI's message just above in the thread, with its pictures
+  const line = question.about ? 'is what is shown above OK?' : show(String((tool && question.plain) || question.prompt || ''));
   const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${tool ? plainMd(clip(line, 1200)) : clip(line, 1200)}${detailBlock(question)}`;
   const buttons: Button[] = [];
   actionsOf(question.kind).forEach((a, i) => {

@@ -385,6 +385,23 @@ describe('files (D10)', () => {
     expect(w.read()).toContain('The file c.png (0.0 MB) is too big for Discord. It is in the Reins app.');
   });
 
+  it('a playbook that waits for an OK: the words, then the pictures, then the buttons', async () => {
+    const w = await setup();
+    w.media.set('jobs/day.jpg', Buffer.from('abc'));
+    w.media.set('jobs/night.jpg', Buffer.from('abcd'));
+    const about = 'Is this look OK?\n![day](jobs/day.jpg)\n![night](jobs/night.jpg)';
+    const gate = { id: 'abababababab', kind: 'gate', prompt: 'approve / changes <note> / stop', about };
+    const before = w.posted().length;
+    w.log('c1', 'engine', eng('text', { text: about }));
+    w.open.set('c1', [gate]);
+    w.log('c1', 'question', gate);
+    await w.run();
+    await w.run();
+    const sent = w.posted().slice(before).map((r) => (r.body.files ? 'file' : r.body.components ? 'buttons' : 'words'));
+    expect(sent).toEqual(['words', 'file', 'file', 'buttons']);
+    expect(w.read().at(-1)).toBe('Reins asks: is what is shown above OK?');
+  });
+
   it('a picture the reply names by path uploads; one that is not there is said; code and web pictures are left alone', async () => {
     const w = await setup();
     w.media.set('jobs/look.jpg', Buffer.from('abc'));

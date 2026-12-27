@@ -37,6 +37,8 @@ type Thread = {
   behind: boolean;
   modelSent?: string;
   lastPost?: Promise<Result>;
+  /** Files still being read. A card waits for them: what it asks about stands above it. */
+  files?: Promise<unknown>;
   typing?: () => void;
 };
 
@@ -127,18 +129,28 @@ export function makeOutbound(o: OutboundOpts) {
   /** A message of its own, after everything the live message has so far; what comes next goes below it, not into the message above. */
   const post = (t: Thread, text: string): Promise<Result> => { endStream(t); return send(t, { content: fit(text) }); };
 
-  function files(t: Thread, media: unknown): void {
+  /** `p` settles once its file is in the send queue, which keeps the order from there. It never rejects. */
+  function hold(t: Thread, p: Promise<unknown>): void {
+    const all: Promise<unknown> = Promise.all([t.files, p]).then(() => { if (t.files === all) t.files = undefined; });
+    t.files = all;
+  }
+  function files(t: Thread, media: unknown): void { hold(t, putFiles(t, media)); }
+  function putFiles(t: Thread, media: unknown): Promise<unknown> {
+    const puts: Array<Promise<unknown>> = [];
     for (const m of Array.isArray(media) ? media : []) {
       const name = R(m?.name) || 'file';
       const size = Number(m?.size) || 0;
       if (size > MAX_UPLOAD) { void post(t, tooBig(name, size)); continue; }
-      // ponytail: the file is read first, so a line logged right after it can get there before it
-      void host.readMedia(str(m?.sha)).then(async (bytes) => {
+      const failed = () => { if (!stopped) void post(t, `The file ${name} could not be sent.`); };
+      // ponytail: the file is read first, so a line logged right after it can get there before it (a card waits, see `ask`)
+      puts.push(host.readMedia(str(m?.sha)).then((bytes) => {
         if (stopped) return;
-        const r = await sender.upload(t.id, name, bytes, fit(name));
-        if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
-      }).catch(() => { if (!stopped) void post(t, `The file ${name} could not be sent.`); });
+        void sender.upload(t.id, name, bytes, fit(name)).then((r) => {
+          if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
+        }).catch(failed);
+      }).catch(failed));
     }
+    return Promise.all(puts);
   }
 
   /** Words of the AI, then the pictures, videos and sounds it shows in them by path. */
@@ -147,11 +159,11 @@ export function makeOutbound(o: OutboundOpts) {
     const paths = [...new Set(mediaPaths(text))];
     if (!paths.length) return touch(t);
     endStream(t);
-    for (const p of paths) void host.fileMedia(t.chat, p).then((m) => {
+    for (const p of paths) hold(t, host.fileMedia(t.chat, p).then((m) => {
       if (stopped) return;
       if ('error' in m) void post(t, `The file ${R(p)} could not be sent. ${m.error}`);
-      else files(t, [m]);
-    }).catch(() => { if (!stopped) void post(t, `The file ${R(p)} could not be sent.`); });
+      else return putFiles(t, [m]);
+    }).catch(() => { if (!stopped) void post(t, `The file ${R(p)} could not be sent.`); }));
   }
 
   // ---- cards ----
@@ -162,7 +174,8 @@ export function makeOutbound(o: OutboundOpts) {
     const made = card(question, t.chat);
     const content = clipBlock(host.redact(typeof made === 'string' ? made : made.content), 1900);
     endStream(t);
-    const msg = send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
+    const put = () => send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
+    const msg = t.files ? t.files.then(put) : put();
     t.cards.set(id, { kind: str(question.kind), content, msg });
   }
   function settle(t: Thread, row: LogRow): void {

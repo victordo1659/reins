@@ -3,6 +3,7 @@ import type { LogRow } from '@reins/server/store.js';
 import type { Question } from '@reins/server/drive.js';
 import type { Media } from '@reins/core';
 import { ApiError } from './api.js';
+import { ChatIdCtx, Md } from './Md.js';
 import { MediaList } from './Media.js';
 import { actionsFor, answerWords, detailFor, promptWords, type Action } from './questions.js';
 import type { Sess } from './state.js';
@@ -68,6 +69,7 @@ export function QuestionCard({ row, sess, answer }: { row: LogRow; sess: Sess; a
   return (
     <section className={`qcard ${q.kind}`} ref={ref} aria-label={`${q.kind} question${q.title ? `: ${q.title}` : ''}`} data-qid={q.id}>
       {q.title && <div className="qtitle">{q.title}</div>}
+      {q.about && <ChatIdCtx.Provider value={sess.id}><Md text={q.about} /></ChatIdCtx.Provider>}
       {q.review !== undefined
         ? <>
           <Review text={q.review} />
