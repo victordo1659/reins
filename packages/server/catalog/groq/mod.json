@@ -1,0 +1,21 @@
+{
+  "reins": 1,
+  "id": "groq",
+  "kind": "provider",
+  "version": "1.0.0",
+  "label": "Groq",
+  "description": "Open models served fast by Groq.",
+  "icon": "logo.svg",
+  "homepage": "https://console.groq.com/",
+  "protocol": "openai-chat",
+  "baseUrl": "https://api.groq.com/openai/v1",
+  "auth": { "style": "bearer", "keyEnv": ["GROQ_API_KEY"] },
+  "catalog": "groq",
+  "defaultModel": "openai/gpt-oss-120b",
+  "models": [
+    { "id": "openai/gpt-oss-120b", "label": "GPT OSS 120B", "context": 131072, "maxOutput": 65536, "tools": true, "price": { "input": 0.33, "output": 0.71, "cacheRead": 0.17 }, "_source": "https://models.dev/api.json#groq" },
+    { "id": "openai/gpt-oss-20b", "label": "GPT OSS 20B", "context": 131072, "maxOutput": 65536, "tools": true, "price": { "input": 0.17, "output": 0.36, "cacheRead": 0.09 }, "_source": "https://models.dev/api.json#groq" },
+    { "id": "qwen/qwen3.8-27b", "label": "Qwen3.8 27B", "context": 131072, "maxOutput": 16384, "tools": true, "price": { "input": 0.8, "output": 4 }, "_source": "https://models.dev/api.json#groq" }
+  ],
+  "untested": true
+}

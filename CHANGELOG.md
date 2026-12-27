@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
+- xAI (Grok), Groq and Mistral are in the list of providers to add (W67). Untested with a real key.
 - Fixed (W67): a playbook the AI saved was one block with the whole job in it. Each numbered step is a block now, the rules above the list go to every step, "Wait for the user's OK" stops the run until you approve, and "Repeat from step N until ..." is a loop. A playbook saved before stays as it was.
 - A playbook the AI saves can use more than plain steps (W67): a fresh subagent that judges the work, with fixes until it passes, a subagent that does a step, and a command Reins runs that sends the step again while it fails. The AI is told how when it loads a block, and when it saves a playbook where nothing checks the work.
 - Fixed (W67): a `role:` in a playbook the AI saved did nothing, so every step ran in the chat, on the chat's model. A step with a role is a subagent on that role's model now, and so is the one that fixes what a judge refused. The step gets the skills its text names, a judge is not told what the builder said, and each block shows the model it runs on.

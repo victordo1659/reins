@@ -19,7 +19,7 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { migrateMods } from './mods/migrate.js';
-import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, isFirstRun, importApply, importPreview, installMods, listMods, warmModSkills, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, isFirstRun, importApply, importPreview, installMods, listMods, warmModSkills, loginCheck, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
@@ -1684,7 +1684,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       reply = await deleteKey(env, id);
       if (reply.status === 200) await stopChannel(id); // a channel without its key stops at once; a new key applies at the next start
     }
-    else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
+    else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.check === true ? loginCheck(env, id) : b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'consent') reply = (await given((b) => setConsent(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'consent') reply = await revokeConsent(env, id);
     else if (req.method === 'POST' && id !== undefined && action === 'test') reply = await testConnection(env, id);
