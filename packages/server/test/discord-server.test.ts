@@ -270,7 +270,7 @@ describe('the Discord bridge in the real server', () => {
       && (r.data as { questionId: string; answer: string }).questionId === first.id
       && (r.data as { answer: string }).answer === 'y'));
     expect((await w.waitContent(THREAD, /Answered in Discord: Allow$/, 'PATCH')).body.components).toEqual([]);
-    await w.waitContent(THREAD, /DISCORD APPROVED$/, 'PATCH');
+    await w.waitContent(THREAD, /DISCORD APPROVED$/, 'POST'); // below the card, not edited into the message above it
     await w.settled(id, 1);
 
     w.send('run another');

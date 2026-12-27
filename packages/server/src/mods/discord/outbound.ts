@@ -15,6 +15,7 @@ type Reaction = {
   state: ReactionState; last: number; attempted?: ReactionState; shown?: ReactionState;
   busy?: boolean; cancel?: () => void;
 };
+const ROLL_PARTS = 3;
 const TYPING_MS = 8000;
 const MAX_CATCH_UP = 30;
 const MAX_HISTORY_PAIRS = 10;
@@ -116,8 +117,14 @@ export function makeOutbound(o: OutboundOpts) {
   };
   const endStream = (t: Thread) => { flush(t); t.stream = newStream(); }; // its timer still makes the last edit
 
-  /** A message of its own, after everything the live message has so far. */
-  const post = (t: Thread, text: string): Promise<Result> => { flush(t); return send(t, { content: fit(text) }); };
+  /** The live message to add to. A long turn goes on in a new one: `Live` cuts at 10 parts, and the reply comes after hours of tool lines. */
+  const live = (t: Thread): Live => {
+    if (t.stream.live.take().length > ROLL_PARTS) endStream(t);
+    return t.stream.live;
+  };
+
+  /** A message of its own, after everything the live message has so far; what comes next goes below it, not into the message above. */
+  const post = (t: Thread, text: string): Promise<Result> => { endStream(t); return send(t, { content: fit(text) }); };
 
   function files(t: Thread, media: unknown): void {
     for (const m of Array.isArray(media) ? media : []) {
@@ -140,7 +147,7 @@ export function makeOutbound(o: OutboundOpts) {
     if (!question) return; // already answered (auto-approve answers in the same call)
     const made = card(question, t.chat);
     const content = clipBlock(host.redact(typeof made === 'string' ? made : made.content), 1900);
-    flush(t);
+    endStream(t);
     const msg = send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
     t.cards.set(id, { kind: str(question.kind), content, msg });
   }
@@ -267,26 +274,27 @@ export function makeOutbound(o: OutboundOpts) {
         if (d.text) void post(t, appLine(R(d.text)));
         return files(t, d.media);
       case 'card_queued':
-        if (!mine(row)) void post(t, steerLine(R(d.card)));
+        if (mine(row)) endStream(t); // the answer goes below what the person wrote in Discord
+        else void post(t, steerLine(R(d.card)));
         return;
       case 'engine':
-        if (d.type === 'text') t.stream.live.text(R(d.text));
-        else if (showsThinking(d)) t.stream.live.thinking(R(d.text));
-        else if (d.type === 'tool_call') t.stream.live.tool(R(d.plain) || R(d.tool));
+        if (d.type === 'text') live(t).text(R(d.text));
+        else if (showsThinking(d)) live(t).thinking(R(d.text));
+        else if (d.type === 'tool_call') live(t).tool(R(d.plain) || R(d.tool));
         else if (d.type === 'tool_result' && d.show) return files(t, d.media);
         else return;
         return touch(t);
       case 'say':
-        t.stream.live.say(R(d.text));
+        live(t).say(R(d.text));
         return touch(t);
       case 'note':
         if (OWN_NOTE.test(str(d.text))) return;
-        t.stream.live.note(R(d.text));
+        live(t).note(R(d.text));
         return touch(t);
       case 'turn_ended':
         // a compaction's words are a note already
         if (!d.text || spoke || d.text === t.lastNote) return;
-        t.stream.live.text(R(d.text));
+        live(t).text(R(d.text));
         return touch(t);
       case 'turn_failed':
         void post(t, failedLine(R(d.error)));

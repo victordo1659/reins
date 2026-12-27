@@ -205,6 +205,31 @@ describe('the mirror (D7)', () => {
     for (const p of parts) { expect(p.length).toBeLessThanOrEqual(1900); expect(p.split('\n').every((l) => l === line)).toBe(true); }
   });
 
+  it('a turn with hundreds of tool calls still shows its reply, in order, and nothing is cut', async () => {
+    const w = await setup();
+    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('tool_call', { tool: 'Bash', plain: `Run ${i} ${'x'.repeat(90)}` })); if (i % 40 === 0) await w.run(2000); }
+    w.log('c1', 'engine', eng('text', { text: 'THE REPLY' }));
+    await w.run(5000);
+    const all = w.read().join('\n');
+    expect([...all.matchAll(/Run (\d+) /g)].map((m) => Number(m[1]))).toEqual([...Array(400).keys()]);
+    expect(all.endsWith('THE REPLY')).toBe(true);
+    expect(all).not.toContain('The rest is in the Reins app.');
+    expect(w.drops).toEqual([]);
+  });
+
+  it('the reply to a steer goes below it, from the app and from Discord', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('text', { text: 'before' }));
+    await w.run(2000);
+    w.log('c1', 'card_queued', { card: 'done yet?' });
+    w.log('c1', 'engine', eng('text', { text: 'yes' }));
+    await w.run(2000);
+    w.out.fromDiscord('c1', [w.log('c1', 'card_queued', { card: 'sure?' })]);
+    w.log('c1', 'engine', eng('text', { text: 'very' }));
+    await w.run(2000);
+    expect(w.read()).toEqual(['before', 'App (steer): done yet?', 'yes', 'very']);
+  });
+
   it('turn_ended speaks only when no text came; a failure is redacted and cut; a wake shows its line, then its reply', async () => {
     const w = await setup();
     w.log('c1', 'engine', eng('text', { text: 'said' }));
