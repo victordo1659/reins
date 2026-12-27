@@ -91,6 +91,7 @@ import { startBackfill } from './usage-backfill.js';
 import { createLiveCalls, unknownModel } from './usage-live.js';
 import { BadUsageQuestion, report } from './usage-report.js';
 import type { ChatCall, LiveCall, UsageReport } from './usage-types.js';
+import { chatMedia } from './chat-media.js';
 import { INLINE, put as putMedia, read as readMedia, refOf as mediaRef } from './media.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
@@ -2712,6 +2713,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         } catch { return { error: 'The file could not be stored.' }; } // an fs error names a folder
       },
       readMedia: (sha) => readMedia(o.dir, sha),
+      fileMedia: async (chatId, file) => { const s = sessions.get(chatId); return s ? chatMedia(o.dir, s.info().cwd, file, redact) : { error: 'No such chat.' }; },
       note: (chatId, text) => { if ((live.running || live.stopping) && sessions.has(chatId)) deps.onRow?.(o.store.appendLog(chatId, { type: 'note', data: { text: redact(text) } })); },
       onRow: (fn) => {
         const f = (row: LogRow) => {

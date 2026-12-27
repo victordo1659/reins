@@ -447,6 +447,8 @@ export interface ChannelHost {
   questions(id: string): Array<Record<string, unknown>>;
   putMedia(bytes: Readable, name: string): Promise<{ sha: string; name: string; size: number; mime: string } | { error: string }>;
   readMedia(sha: string): Promise<Buffer>;
+  /** A picture, video or sound in the chat's folder, by the path a reply names; stored, so `readMedia` has its bytes. */
+  fileMedia(id: string, file: string): Promise<{ sha: string; name: string; size: number; mime: string } | { error: string }>;
   /** A redacted note in a chat. */
   note(id: string, text: string): void;
   /** Calls `fn` with each row of every chat; a throw is dropped. Returns the remover. */

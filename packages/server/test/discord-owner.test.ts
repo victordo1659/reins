@@ -91,6 +91,7 @@ async function setup(o: Setup = {}) {
     questions: () => [],
     putMedia: async () => ({ error: 'no' }),
     readMedia: async () => Buffer.alloc(0),
+    fileMedia: async () => ({ error: 'none' }),
     note: () => {},
     onRow: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
   };

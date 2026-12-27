@@ -82,6 +82,7 @@ function scripted(dir: string, token: string | undefined) {
       return { sha: `sha${h.files.length}`, name, size, mime: 'application/octet-stream' };
     },
     readMedia: async () => Buffer.alloc(0),
+    fileMedia: async () => ({ error: 'none' }),
     note: (id, text) => { h.notes.push([id, text]); },
     onRow: () => () => {},
   };

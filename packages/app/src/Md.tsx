@@ -1,8 +1,9 @@
-import { Fragment, memo } from 'react';
+import { createContext, Fragment, memo, useContext } from 'react';
 import Markdown, { defaultUrlTransform, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { showText } from '../../core/src/display.js';
 import { Code } from './Code.js';
+import { FileMedia } from './Media.js';
 
 // No raw HTML (react-markdown drops it). A web or mail link opens in a new tab; any other has nowhere to go from here (a file of the project, a
 // part of the page), so it is drawn as its words, with the path after them when it is one.
@@ -11,7 +12,7 @@ const plugins: Options['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]];
 const textOf = (n: any): string => (n?.type === 'text' ? n.value : (n?.children ?? []).map(textOf).join(''));
 const WEB = /^(https?|mailto):/i;
 /** A web link, a path or a file: address as it is; any other scheme (javascript:) is dropped. "C:" is a drive, not a scheme. */
-const urlOf = (url: string, key: string) => (key === 'href' && /^(file:|[a-z]:)/i.test(url) ? url : defaultUrlTransform(url));
+const urlOf = (url: string, key: string) => ((key === 'href' || key === 'src') && /^(file:|[a-z]:)/i.test(url) ? url : defaultUrlTransform(url));
 /** The path as it was written: markdown gives it percent-encoded. */
 const pathOf = (url: string) => { try { return showText(decodeURI(url)); } catch { return showText(url); } };
 const Link = ({ node, href = '', children, ...p }: any) => {
@@ -19,10 +20,18 @@ const Link = ({ node, href = '', children, ...p }: any) => {
   const path = href.startsWith('#') ? '' : pathOf(href);
   return <>{children}{path && path !== textOf(node) && ` (${path})`}</>;
 };
+/** The chat a text belongs to: a picture named by path is read from its folder. '' outside a chat. */
+export const ChatIdCtx = createContext('');
+const Img = ({ src = '', alt = '', title }: any) => {
+  const session = useContext(ChatIdCtx);
+  if (/^https?:/i.test(src)) return <img src={src} alt={alt} title={title} />;
+  const path = pathOf(src);
+  return session && path ? <FileMedia session={session} path={path} alt={alt} /> : <>{alt}{path && ` (${path})`}</>;
+};
 /** The word after the fence: ```js */
 const langOf = (pre: any): string | undefined => (pre?.children?.[0]?.properties?.className as string[] | undefined)?.find((c) => String(c).startsWith('language-'))?.slice(9);
 // a fenced block gets its own Copy code button, shown on hover and focus of the block (chat.css)
-const components = { a: Link,
+const components = { a: Link, img: Img,
   pre: ({ node, children }: any) => <Code text={textOf(node).replace(/\n$/, '')} lang={langOf(node)}>{children}</Code> };
 
 /**

@@ -1,6 +1,7 @@
 // What the chats say back in their threads (W39 D7 to D10, D13): the mirror, the live message, cards, the model line, files,
 // the typing indicator, the history of a newly bound thread and what was missed while the bridge was off.
 // Every input is redacted before it is cut, and every body again as it goes out.
+import { mediaPaths } from '../../chat-media.js';
 import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
 import type { Links } from './links.js';
@@ -138,6 +139,19 @@ export function makeOutbound(o: OutboundOpts) {
         if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
       }).catch(() => { if (!stopped) void post(t, `The file ${name} could not be sent.`); });
     }
+  }
+
+  /** Words of the AI, then the pictures, videos and sounds it shows in them by path. */
+  function reply(t: Thread, text: string): void {
+    live(t).text(R(text));
+    const paths = [...new Set(mediaPaths(text))];
+    if (!paths.length) return touch(t);
+    endStream(t);
+    for (const p of paths) void host.fileMedia(t.chat, p).then((m) => {
+      if (stopped) return;
+      if ('error' in m) void post(t, `The file ${R(p)} could not be sent. ${m.error}`);
+      else files(t, [m]);
+    }).catch(() => { if (!stopped) void post(t, `The file ${R(p)} could not be sent.`); });
   }
 
   // ---- cards ----
@@ -278,8 +292,8 @@ export function makeOutbound(o: OutboundOpts) {
         else void post(t, steerLine(R(d.card)));
         return;
       case 'engine':
-        if (d.type === 'text') live(t).text(R(d.text));
-        else if (showsThinking(d)) live(t).thinking(R(d.text));
+        if (d.type === 'text') return reply(t, str(d.text));
+        if (showsThinking(d)) live(t).thinking(R(d.text));
         else if (d.type === 'tool_call') live(t).tool(R(d.plain) || R(d.tool));
         else if (d.type === 'tool_result' && d.show) return files(t, d.media);
         else return;
@@ -294,8 +308,7 @@ export function makeOutbound(o: OutboundOpts) {
       case 'turn_ended':
         // a compaction's words are a note already
         if (!d.text || spoke || d.text === t.lastNote) return;
-        live(t).text(R(d.text));
-        return touch(t);
+        return reply(t, str(d.text));
       case 'turn_failed':
         void post(t, failedLine(R(d.error)));
         return;

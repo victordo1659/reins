@@ -358,7 +358,7 @@ export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read 
 /**
  * The file the agent's save writes. Agents write skills as plain Markdown, not the playbook syntax (the W15 benchmark: three tries, three refusals),
  * so Reins makes the blocks from a numbered list: each item is a phase, the text above the list goes to every step (`always`), and a last item
- * "Repeat from step N until ..." puts the steps from N on in a repeat block. Text with no such list is one phase.
+ * "Repeat from step N until ..." puts the steps from N on in a repeat block. A step that starts "Wait for the user's OK" gets a gate after it. Text with no such list is one phase.
  * A whole playbook file (it starts with front matter) is used as it is.
  */
 export function playbookFile(name: string, text: string): string {
@@ -374,7 +374,10 @@ export function playbookFile(name: string, text: string): string {
     const last = loops && i === steps.length - 1;
     const title = last ? 'go again or stop' : s.title.split(/[.:](?:\s|$)/)[0]!.trim().slice(0, 60) || `step ${i + 1}`;
     const ask = last ? '\n>\n> Do not start the next round yourself, Reins does. If it is not time to stop, end your reply with the line REINS: again in place of REINS: done. REINS: done ends the whole playbook.' : '';
-    return `${loops && i >= from - 1 ? '###' : '##'} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}\n`;
+    const h = loops && i >= from - 1 ? '###' : '##';
+    // The step shows the work; the gate after it stops the run for the person (auto-approve never answers a gate).
+    const gate = !last && /^(?:wait for|get|ask for)\b.*\b(?:ok|approval|yes)\b/i.test(title) ? `\n${h} gate\nid: ok-${i + 1}\nuntil: you approve\n` : '';
+    return `${h} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}\n${gate}`;
   });
   // `agent says done`, not `llm says`: that one asks the person at every round (drive.ts askJudge).
   // ponytail: a repeat block must have a max; 99 rounds, then the run pauses and the person can allow more.

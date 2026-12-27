@@ -87,6 +87,8 @@ export function forgetBlobUrl(path: string): void {
 }
 /** Where a stored attachment is read. */
 export const mediaPath = (sha: string) => `/api/media/${sha}`;
+/** A picture, video or sound in the chat's folder, by the path a reply names. */
+export const fileMedia = (session: string, path: string) => get<Media>(`/api/files/media?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);
 /** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */
 export async function uploadMedia(file: File): Promise<Media> {
   const res = await reach('/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-name': encodeURIComponent(file.name) }, body: file });

@@ -85,6 +85,21 @@ describe('a loop keeps its own condition', () => {
     expect(r.run.status).toBe('done');
   });
 
+  it('a saved step "Wait for the user\'s OK" stops the run at each round until the person approves', async () => {
+    const text = playbookFile('factory', '1. Build. Make one.\n2. Wait for the user\'s OK. Show the file.\n3. Repeat from step 1 until the queue is empty.');
+    const d = 'REINS: done';
+    const r = await play(text, { turns: [d, d, 'REINS: again', d, d, d] });
+    expect(r.turns()).toEqual(['step-1', 'step-2']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-2' });
+    r.run.approve();
+    await go(r);
+    expect(r.turns()).toEqual(['step-1', 'step-2', 'step-3', 'step-1', 'step-2']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-2' });
+    r.run.approve();
+    await go(r);
+    expect(r.run.status).toBe('done');
+  });
+
   it('another command than the one in the body is asked at the end of a pass whose command failed', async () => {
     const r = await play(head() + '## repeat\nid: loop\nuntil: `npm run lint` passes\nmax: 3\n\n### run `npm test`\n\n### phase fix\n> fix\n', { exits: { 'npm test': 1, 'npm run lint': 0 } });
     expect(r.commands).toEqual(['npm test', 'npm run lint']);

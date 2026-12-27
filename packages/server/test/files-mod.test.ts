@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { HOME_WORDS } from '../src/loop/paths.js';
 import files from '../src/mods/files/index.js';
 import type { RouteFactory, RouteHost, RouteReply } from '../src/mods/types.js';
+import { GREEN_PNG } from './media-fixtures.js';
 
 const made: string[] = [];
 const tmp = () => { const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reins-files-'))); made.push(d); return d; };
@@ -170,6 +171,26 @@ describe('read', () => {
     const f = factoryOf();
     const r = await f({ method: 'GET', sub: 'read', query: new URLSearchParams({ session: 'c1', path: 'a.txt', cwd: other }), body: {} });
     expect(r.body).toEqual({ text: 'mine' });
+  });
+});
+
+describe('media', () => {
+  const media = (p: string) => factoryOf()({ method: 'GET', sub: 'media', query: new URLSearchParams({ session: 'c1', path: p }), body: {} });
+  it('stores a picture of the folder, by relative, absolute and file: path', async () => {
+    const s = setup();
+    put(w(s.cwd, 'a', 'look.png'), GREEN_PNG());
+    const abs = w(s.cwd, 'a', 'look.png');
+    for (const p of ['a/look.png', abs, `file:///${abs.replace(/\\/g, '/').replace(/^\//, '')}`]) {
+      const r = await media(p);
+      expect(r.body, p).toMatchObject({ kind: 'image', mime: 'image/png', name: 'look.png' });
+      expect(fs.readFileSync(w(s.home, 'media', (r.body as { sha: string }).sha)).equals(GREEN_PNG())).toBe(true);
+    }
+  });
+  it('refuses a path outside, the home, a missing file, and text or keys under a picture name; nothing is stored', async () => {
+    const s = setup(true); const out = tmp();
+    put(w(out, 'o.png'), GREEN_PNG()); put(w(s.home, 'h.png'), GREEN_PNG()); put(w(s.cwd, 'fake.png'), `KEY=${KEY}`); put(w(s.cwd, '.env'), 'A=1');
+    for (const p of [w(out, 'o.png'), '../x.png', '.reins-home/h.png', 'gone.png', 'fake.png', '.env', '']) expect((await media(p)).status, p).toBe(400);
+    expect(fs.existsSync(w(s.home, 'media'))).toBe(false);
   });
 });
 

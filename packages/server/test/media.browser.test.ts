@@ -168,6 +168,17 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     expect(at).toBeGreaterThan(blocks.findIndex((b) => b.type === 'tool_result'));
     expect(Buffer.from(blocks[at].source.data, 'base64').equals(RED_PNG())).toBe(true);
 
+    // 4. the reply names a picture and a video of the folder by path (W67): both show
+    await idle();
+    fs.writeFileSync(path.join(folder, 'clip.mp4'), Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypisom'), Buffer.alloc(64)]));
+    fake.push({ text: `Here it is.\n\n![the look](${path.join(folder, 'green.png')})\n\n![the clip](clip.mp4)` });
+    await box.fill('send img');
+    await box.press('Enter');
+    const shown = page.locator('.md img.mimg');
+    await shown.waitFor();
+    await isBlob(shown);
+    await page.locator('.md video.mimg').waitFor();
+
     expect(errors).toEqual([]);
   }, T);
 });

@@ -87,6 +87,7 @@ function scripted(dir: string) {
     questions: (id) => open.get(id) ?? [],
     putMedia: async () => ({ error: 'no' }),
     readMedia: async (sha) => media.get(sha)!,
+    fileMedia: async (_id, file) => (media.has(file) ? { sha: file, name: path.basename(file), size: media.get(file)!.length, mime: 'image/png' } : { error: 'This file is not there.' }),
     note: (id, text) => { s.notes.push([id, text]); log(id, 'note', { text }); },
     onRow: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
   };
@@ -382,6 +383,18 @@ describe('files (D10)', () => {
     w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's1', name: 'c.png', size: 3 }] }));
     await w.run();
     expect(w.read()).toContain('The file c.png (0.0 MB) is too big for Discord. It is in the Reins app.');
+  });
+
+  it('a picture the reply names by path uploads; one that is not there is said; code and web pictures are left alone', async () => {
+    const w = await setup();
+    w.media.set('jobs/look.jpg', Buffer.from('abc'));
+    w.log('c1', 'engine', eng('text', { text: 'Look:\n![the look](jobs/look.jpg)\n![x](nope.png) `![c](code.png)` ![w](https://a.b/c.png)' }));
+    await w.run();
+    await w.run();
+    expect(w.posted().flatMap((r) => r.body.files ?? [])).toEqual([{ name: 'look.jpg', size: 3 }]);
+    expect(w.read()).toContain('The file nope.png could not be sent. This file is not there.');
+    expect(w.read()).not.toContain('The file code.png');
+    expect(w.read()).not.toContain('The file https');
   });
 
   it('a file that cannot be read is said in the thread', async () => {
