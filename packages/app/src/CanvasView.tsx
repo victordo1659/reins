@@ -16,7 +16,7 @@ import { forkFamily, menuEntries } from './families.js';
 import { StatusCtx } from './StepChips.js';
 import type { Layout } from './editorState.js';
 import { cx } from './generic.js';
-import { NODE_H, NODE_W, graphOf, type GNode, type GWire, type PortName } from './graph.js';
+import { NODE_H, NODE_W, graphOf, wrapped, type GNode, type GWire, type PortName } from './graph.js';
 import { isTyping, matchKey, type ActName, type On } from './keys.js';
 import { neighbour, readingOrder, stepIds, stepKey, type Key } from './selection.js';
 import { at as pointer, rect } from './zoom.js';
@@ -128,10 +128,16 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
   useEffect(() => () => gesture.current?.(), []);
   const edit = (fn: (m: Workflow) => Workflow, o?: CanvasEdit) => onEdit(fn, structural(o));
   const set = (c: Cam) => { camRef.current = c; setCam(c); };
-  const commit = (c: Cam) => { set(c); onCam(c); };
+  const folded = useRef<number | undefined>(undefined);   // the fold on the page, for the wheel's timer too
+  /** Every way to move the camera saves it here, with the fold it was made for. */
+  const save = () => { const { x, y, zoom } = camRef.current, cols = folded.current; onCam({ x, y, zoom, ...(cols ? { cols } : {}) }); };
+  const commit = (c: Cam) => { set(c); save(); };
   const user = () => onUserCam?.();   // only where the user moves the camera; never in fit / zoom / commit (fit runs on mount)
 
-  const g = useMemo(() => graphOf(w, lay.loose), [w, lay.loose]);
+  const [pane, setPane] = useState({ w: 0, h: 0 });   // the size the playbook is folded for
+  const flat = useMemo(() => graphOf(w, lay.loose), [w, lay.loose]);
+  const g = useMemo(() => wrapped(flat, pane), [flat, pane]);
+  folded.current = g.folds?.cols;
   const shape = useMemo(() => g.nodes.map((n) => `${n.key}@${n.x},${n.y}`).join(' '), [g]);   // not the model object: the same text read again is a new one
   const moved = drag.shape === shape ? drag.at : NONE;
   const at = (n: GNode): Pt => ({ x: n.x + (moved.get(n.key)?.x ?? 0), y: n.y + (moved.get(n.key)?.y ?? 0) });
@@ -142,20 +148,38 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
 
   const size = () => rect(view.current!);
   const zoom = (f: number) => { const r = size(); commit(zoomAt(camRef.current, { x: r.width / 2, y: r.height / 2 }, f)); };
+  const measure = () => { const r = size(), h = r.height - 92; if (r.width > 0) setPane((p) => (p.w === r.width && p.h === h ? p : { w: r.width, h })); };   // a hidden canvas has no size: it keeps its fold
   const fit = () => {
     if (!view.current) return;
-    const b = boundsOf([...rects.values()]);
+    measure();
+    const b = boundsOf([...rects.values(), ...(g.folds ? [g.folds.frame] : [])]);
     if (!b) return;
-    const r = size(), f = fitBounds(b, { w: r.width, h: r.height - 92 }, 24);
+    const r = size(), f = fitBounds(b, { w: r.width, h: r.height - 92 }, g.folds ? 8 : 24);
     commit({ ...f, y: f.y + 44 }); // 44 px clear at the top and 48 at the bottom (the zoom toolbar): no node ends under either
   };
+  // The playbook is folded again when its pane changes size, but not while something is selected: the side panel a click opens must not move the node under the pointer.
+  const held = useRef(false);
+  held.current = sel.size > 0;
   useLayoutEffect(() => {
-    if (saved || !view.current) return;
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => { if (!held.current && view.current) measure(); });
+    ro.observe(view.current!);
+    return () => ro.disconnect();
+  }, []);
+  // A new fold is a new picture, so a camera of another fold (a saved one too) says nothing about it: show all of it.
+  const cols = g.folds?.cols, seen = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!pane.w) return;
+    const was = seen.current;
+    seen.current = cols ?? 0;
+    if (was === undefined ? (saved ? saved.cols !== cols : cols !== undefined) : was !== seen.current) return fit();
+    if (was !== undefined || saved) return;
     const b = boundsOf([...rects.values()]);
     if (!b) return;
     const r = size();
     commit(openCam(b, order.slice(0, 4).map((k) => rects.get(k)!), { w: r.width, h: r.height }));
-  }, []);
+  }, [pane, cols]);
   // A node is a tab stop of its own only for the arrow walk: the canvas is one tab stop.
   useLayoutEffect(() => {
     for (const el of view.current!.querySelectorAll<HTMLElement>(NODE)) if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
@@ -174,17 +198,19 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
     const el = elOf(id);
     if (!el) return undefined;
     const log = el.nextElementSibling?.matches('.sx-livelog') ? [el.nextElementSibling] : [];
-    const vr = size(), c = camRef.current, own = rect(el), all = [el, ...log].map(rect);
+    const vr = size(), own = rect(el), all = [el, ...log].map(rect);   // measured on the page, so read with `cam`, the camera it was drawn with: camRef can be a step ahead
     const l = Math.min(...all.map((r) => r.left)), t = Math.min(...all.map((r) => r.top)), r = Math.max(...all.map((r) => r.right)), bt = Math.max(...all.map((r) => r.bottom));
-    const b = r - l <= vr.width - 88 && bt - t <= vr.height - 88 ? new DOMRect(l, t, r - l, bt - t) : own, o = toWorld(c, { x: b.left - vr.left, y: b.top - vr.top });
-    const next = revealCam(c, { ...o, w: b.width / c.zoom, h: b.height / c.zoom }, { w: vr.width, h: vr.height });
+    const b = r - l <= vr.width - 88 && bt - t <= vr.height - 88 ? new DOMRect(l, t, r - l, bt - t) : own, o = toWorld(cam, { x: b.left - vr.left, y: b.top - vr.top });
+    // 20 px clear at the sides (less than `fit` leaves, so a node it shows is not moved again), 44 above and below
+    const over = 24 / cam.zoom, next = revealCam(camRef.current, { x: o.x, y: o.y - over, w: b.width / cam.zoom, h: b.height / cam.zoom + 2 * over }, { w: vr.width, h: vr.height }, 20);
     if (next) commit(next);
     return el;
   };
-  useEffect(() => { if (reveal) bring(reveal.id)?.focus({ preventScroll: true }); }, [reveal?.n]);
+  const ready = pane.w > 0;   // before the pane is measured the nodes are not at their places yet, and a camera set then would pass for a saved one
+  useEffect(() => { if (ready && reveal) bring(reveal.id)?.focus({ preventScroll: true }); }, [reveal?.n, ready]);
   const status = useContext(StatusCtx);
   const asking = status.live?.asking;   // its card hangs under the node: the view follows when it comes
-  useEffect(() => { if (follow !== undefined) bring(follow); }, [follow, followTick, asking]);
+  useEffect(() => { if (ready && follow !== undefined) bring(follow); }, [follow, followTick, asking, ready]);
 
   const focusAfter = (id: string | undefined) => (ok: boolean) => { if (ok && id !== undefined) refocus.current = id; };
   const capNote = (capped: string[]) => `Added max 3 to ${capped.length === 1 ? '1 link that now points' : `${capped.length} links that now point`} back: ${capped.join(', ')}.`;
@@ -386,7 +412,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       const f =e.ctrlKey ? Math.exp(-e.deltaY / 100) : e.deltaY < 0 ? ZOOM.wheel : 1 / ZOOM.wheel;
       set(zoomAt(camRef.current, { x: p.x - r.left, y: p.y - r.top }, f));
       clearTimeout(timer);
-      timer = setTimeout(() => onCam(camRef.current), 250);
+      timer = setTimeout(save, 250);
     };
     v.addEventListener('wheel', wheel, { passive: false });
     return () => { v.removeEventListener('wheel', wheel); clearTimeout(timer); };
@@ -437,7 +463,7 @@ export function Canvas({ w, lay, sel, primary, cam: saved, reveal, ran, onShowIn
       if (panned) set({ ...start, x: start.x + dx, y: start.y + dy });
     };
     up = () => {
-      if (panned) onCam(camRef.current);
+      if (panned) save();
       else if (e.button === 0) onSel(new Set());
     };
     track(go, up, () => setPanning(false));

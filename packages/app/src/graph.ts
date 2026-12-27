@@ -5,6 +5,7 @@ import { viewOf } from './canvasKinds.js';
 import { COND_VIEWS } from './condKinds.js';
 import type { Loose } from './editorState.js';
 import { familyOf } from './families.js';
+import { boundsOf, fitBounds, type Pt, type Rect } from './surface.js';
 
 // The canvas as a projection of the model (W2 spec 4.2): pure, no kind name; the flags of the served views say what each step is.
 export type PortName = 'in' | 'out' | 'yes' | 'no' | 'fail';
@@ -12,8 +13,40 @@ export type NodeRole = 'start' | 'step' | 'check' | 'split' | 'cap' | 'loose';
 export type GWireKind = 'next' | 'yes' | 'no' | 'back' | 'fail' | 'against' | 'join' | 'exit' | 'disc';
 export interface GNode { key: string; role: NodeRole; kind?: string; family: string; col: number; row: number; x: number; y: number; ports: PortName[]; never?: true; tries?: number }
 export interface GWire { key: string; from: string; port: PortName; to: string; kind: GWireKind; label?: string; max?: number; fixed?: true; link?: { kind: string; index: number } }
-export interface Graph { nodes: GNode[]; wires: GWire[] }
+export interface Graph { nodes: GNode[]; wires: GWire[]; folds?: Folds }
+/** A long playbook folded into lines: where each line starts and ends, and the box all of it takes with the wires around it. */
+export interface Folds { cols: number; lines: Array<{ top: number; bottom: number }>; frame: Rect }
 export const NODE_W = 252, NODE_H = 80, COL_GAP = 370, ROW_GAP = 128;
+const LINE_GAP = 110, DISC_END = 240, EDGE = 76;   // between two lines run the wires; the model disc hangs under Start down to DISC_END
+const READABLE = 0.4;   // one line that fits at this zoom stays: a short playbook with branches is clearer unfolded
+
+function fold(g: Graph, cols: number): Graph {
+  const flow = g.nodes.filter((n) => n.role !== 'loose'), put = new Map<string, Pt>(), lines: Folds['lines'] = [];
+  let top = 0;
+  for (let k = 0; k <= Math.max(...flow.map((n) => Math.floor(n.col / cols))); k++) {
+    const mine = flow.filter((n) => Math.floor(n.col / cols) === k), rows = [...new Set(mine.map((n) => n.row))].sort((a, b) => a - b);
+    for (const n of mine) put.set(n.key, { x: (n.col % cols) * COL_GAP, y: top + rows.indexOf(n.row) * ROW_GAP });
+    const bottom = Math.max(top + (rows.length - 1) * ROW_GAP + NODE_H, k === 0 ? DISC_END : 0);
+    lines.push({ top, bottom });
+    top = bottom + LINE_GAP;
+  }
+  g.nodes.filter((n) => n.role === 'loose').forEach((n, i) => put.set(n.key, { x: (i % cols) * COL_GAP, y: top + Math.floor(i / cols) * ROW_GAP }));
+  const nodes = g.nodes.map((n) => ({ ...n, ...put.get(n.key)! }));
+  const right = Math.max(...nodes.map((n) => n.x)) + NODE_W, low = Math.max(lines.at(-1)!.bottom, ...nodes.map((n) => n.y + NODE_H));
+  return { nodes, wires: g.wires, folds: { cols, lines, frame: { x: -EDGE, y: -EDGE, w: right + 2 * EDGE, h: low + 2 * EDGE } } };
+}
+
+/** The graph for a pane of this size: one line while that is readable, else folded into the lines that show it largest. `col` and `row` stay the flow's own. */
+export function wrapped(g: Graph, view: { w: number; h: number }): Graph {
+  const zoom = (r: Rect) => fitBounds(r, view, 8).zoom, all = boundsOf(g.nodes.map((n) => ({ x: n.x, y: n.y, w: NODE_W, h: NODE_H })))!;
+  let best = g, size = zoom(all);
+  if (view.w <= 0 || view.h <= 0 || size >= READABLE) return g;
+  for (let cols = Math.max(...g.nodes.map((n) => n.col)); cols >= 2; cols--) {
+    const f = fold(g, cols), z = zoom(f.folds!.frame);
+    if (z > size) { best = f; size = z; }
+  }
+  return best;
+}
 
 const REVISE = 'Revise: changes, then asks again';
 // What a run can take, and the ones that put a node one column on.

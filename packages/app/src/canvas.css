@@ -19,6 +19,7 @@
 .cv-disc::after { content: ''; position: absolute; top: 0; left: 50%; box-sizing: border-box; width: 10px; height: 10px; border-radius: 2px; transform: translate(-5px, -7px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
 .cv-diamond { position: absolute; left: 50%; bottom: -4px; box-sizing: border-box; width: 10px; height: 10px; margin-bottom: -1px; border-radius: 2px; transform: translateX(-5px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
 .cv-wire[data-wk='disc'] { opacity: .35; }
+.cv-wire[data-wk='disc'].cv-far { opacity: 0; } /* to a lower line of a folded playbook it would cross the nodes between: only when lit */
 .cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
 .cv-face[data-loose] { opacity: .55; }
