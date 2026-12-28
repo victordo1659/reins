@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
+- Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.
+- Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).
+- A job that changed no file shows no Keep card any more, and "Save as playbook" is under "..." on the others (W67).
 - A question you steer into a running turn: the AI is told to answer it as a reply, because it sometimes answered in its reasoning only (W67).
 - The background review saves far less (W67): it runs after 50 tool calls, not 10, an error alone no longer starts it, "nothing to save" is its normal answer, and it makes one skill change at most. A background fix adds at most 500 characters to a skill, and none to one that is over 8,000.
 - Each chat has its own Park button in its title bar, and the one at the bottom says Park all (W67). A message in a parked chat goes on with it; it was refused.

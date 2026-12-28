@@ -43,7 +43,7 @@ function world(tools: unknown[] = TOOLS, extra: Record<string, unknown> = {}) {
   const backend = knowlBackend(host);
   backend.configure({ program: entry }, LIMITS);
   backends.push(backend);
-  return { backend, spawns, entry };
+  return { backend, spawns, entry, host };
 }
 function project() {
   const root = tmp();
@@ -167,7 +167,28 @@ describe('the tools of an engine with no MCP client (host reins)', () => {
     const t0 = Date.now();
     expect((await w.backend.hostConfig!('reins', { cwd }))!.tools).toHaveLength(3);
     expect(Date.now() - t0).toBeLessThan(500);
-  });  it('starts the one pooled client when needed: no second process', async () => {
+  });
+  it('the first turn after Reins restarts has the tools at once from the saved list, but not of another Knowl version (W67)', async () => {
+    const cwd = project();
+    const w = world(TOOLS, { warmDelayMs: 4000 });
+    const root = tmp();
+    const entry = path.join(root, 'dist', 'index.js');
+    const version = (v: string) => fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '@dat999zx/knowl', version: v }));
+    fs.mkdirSync(path.dirname(entry));
+    fs.writeFileSync(entry, '');
+    version('5.28.4');
+    const fresh = () => { const b = knowlBackend(w.host); b.configure({ program: entry }, LIMITS); backends.push(b); return b; };
+    const first = fresh();
+    expect((await first.start({ cwd }, sig())).state).toBe('ready');
+    const list = await first.hostConfig!('reins', { cwd });
+    await first.stopAll();
+    const t0 = Date.now();
+    expect(await fresh().hostConfig!('reins', { cwd })).toEqual(list);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    version('5.28.5');
+    expect((await fresh().hostConfig!('reins', { cwd }))!.pending).toMatch(/still starting/);
+  }, 30_000);
+  it('starts the one pooled client when needed: no second process', async () => {
     const cwd = project();
     const w = world();
     await w.backend.hostConfig!('reins', { cwd });

@@ -89,6 +89,15 @@ describe('card', () => {
   });
 });
 
+describe('a job that changed no file (W67)', () => {
+  it('draws no card, kept or not; one with something to tell still does', () => {
+    expect(card([pointRow({ files: [] })])).toBeNull();
+    expect(card([pointRow({ files: [], check: undefined }), choice('kept')])).toBeNull();
+    expect(html(card([pointRow({ files: [], why: 'Too many files.' })]))).toContain('Too many files.');
+    expect(html(card([pointRow({ files: [], check: { ...passed, exitCode: 1, passed: false } })]))).toContain('Check failed');
+  });
+});
+
 describe('folded card', () => {
   it('kept', () => {
     const rows = [pointRow(), choice('kept')];

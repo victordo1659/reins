@@ -172,11 +172,12 @@ describe.skipIf(skip)('job card and restore (W5 5.5, 5.6)', () => {
     await second.getByText(/^Kept \d\d:\d\d/).waitFor();
     expect(await second.getByRole('button', { name: 'Keep', exact: true }).count()).toBe(0);
     expect(await second.getByRole('button', { name: 'Revise', exact: true }).count()).toBe(0);
-    for (const name of ['Save as playbook', 'See changes']) await second.getByRole('button', { name, exact: true }).waitFor();
+    await second.getByRole('button', { name: 'See changes', exact: true }).waitFor();
+    expect(await second.getByRole('button', { name: 'Save as playbook', exact: true }).isVisible()).toBe(false);   // under More (W67)
     expect(await second.getByRole('button', { name: 'Remember something' }).count()).toBe(0);   // note drafts are gone (W6 U3)
     expect(await second.getByRole('button', { name: 'Restore', exact: true }).isVisible()).toBe(false);
     await second.getByLabel('More').click();
-    await second.getByRole('button', { name: 'Restore', exact: true }).waitFor();
+    for (const name of ['Restore', 'Save as playbook']) await second.getByRole('button', { name, exact: true }).waitFor();
     await shot('06-kept');
 
     expect(errors).toEqual([]);

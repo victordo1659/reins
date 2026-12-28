@@ -179,7 +179,7 @@ describe('the mirror (D7)', () => {
     w.log('c1', 'engine', eng('text', { text: 'second' }));
     w.log('c1', 'status', { status: 'idle' });
     await w.run(500);
-    expect(w.read()).toEqual(['first\n-# 🔧 Run the tests\nsecond']);
+    expect(w.read()).toEqual(['first\n-# 🔧 Worked: 1 command\nsecond']);
     expect(w.edits()).toHaveLength(1);
     expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
   });
@@ -206,9 +206,17 @@ describe('the mirror (D7)', () => {
     for (const p of parts) { expect(p.length).toBeLessThanOrEqual(1900); expect(p.split('\n').every((l) => l === line)).toBe(true); }
   });
 
-  it('a turn with hundreds of tool calls still shows its reply, in order, and nothing is cut', async () => {
+  it('400 tool calls in a row are one line in one message (W67)', async () => {
     const w = await setup();
-    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('tool_call', { tool: 'Bash', plain: `Run ${i} ${'x'.repeat(90)}` })); if (i % 40 === 0) await w.run(2000); }
+    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('tool_call', { tool: 'Bash', plain: `Run ${i}` })); if (i % 40 === 0) await w.run(2000); }
+    w.log('c1', 'engine', eng('text', { text: 'THE REPLY' }));
+    await w.run(5000);
+    expect(w.read()).toEqual(['-# 🔧 Worked: 400 commands\nTHE REPLY']);
+  });
+
+  it('a turn with hundreds of lines still shows its reply, in order, and nothing is cut', async () => {
+    const w = await setup();
+    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('text', { text: `Run ${i} ${'x'.repeat(90)}` })); if (i % 40 === 0) await w.run(2000); }
     w.log('c1', 'engine', eng('text', { text: 'THE REPLY' }));
     await w.run(5000);
     const all = w.read().join('\n');

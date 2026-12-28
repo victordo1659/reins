@@ -173,8 +173,8 @@ describe('the Discord bridge in the real server', () => {
     const { id } = await w.startThread('hello from Discord');
     await w.settled(id, 1);
 
-    const first = await w.waitContent(THREAD, /^-# 🔧 .*echo live/, 'POST');
-    const combined = await w.waitContent(THREAD, /^-# 🔧 .*echo live[\s\S]*DISCORD REPLY$/, 'PATCH');
+    const first = await w.waitContent(THREAD, /^-# 🔧 Worked: 1 command/, 'POST');
+    const combined = await w.waitContent(THREAD, /^-# 🔧 Worked: 1 command[\s\S]*DISCORD REPLY$/, 'PATCH');
     expect(combined.path).toBe(`/channels/${THREAD}/messages/${1001 + w.fd.requests.indexOf(first)}`);
     expect(first.body).toMatchObject({ allowed_mentions: { parse: [] }, flags: 4 });
     expect((await w.state()).sessions).toEqual(expect.arrayContaining([

@@ -307,7 +307,7 @@ export function makeOutbound(o: OutboundOpts) {
       case 'engine':
         if (d.type === 'text') return reply(t, str(d.text));
         if (showsThinking(d)) live(t).thinking(R(d.text));
-        else if (d.type === 'tool_call') live(t).tool(R(d.plain) || R(d.tool));
+        else if (d.type === 'tool_call') live(t).tool(str(d.tool));
         else if (d.type === 'tool_result' && d.show) return files(t, d.media);
         else return;
         return touch(t);
