@@ -573,6 +573,18 @@ function storeOn(db: DatabaseSync) {
       seqs.set(sessionId, seq);
       return { sessionId, seq, ts, ...(row.runId ? { runId: row.runId } : {}), type: row.type, data: row.data ?? null };
     },
+    /** Writes rows into a new chat as they are, `seq` and time included (a branch): the conversation file names rows by `seq`. All or none. */
+    copyLog(sessionId: string, rows: LogRow[]): void {
+      db.exec('begin');
+      try {
+        for (const r of rows) insLog.run(sessionId, r.seq, r.ts, r.runId ?? null, r.type, JSON.stringify(r.data ?? null));
+        db.exec('commit');
+      } catch (e) {
+        db.exec('rollback');
+        throw e;
+      }
+      seqs.delete(sessionId);
+    },
     /** How many log rows a failed write dropped since this store opened. */
     droppedLogs: () => dropped,
     /** The rows after `after`, oldest first; at most `limit` of them (a negative limit: all). */

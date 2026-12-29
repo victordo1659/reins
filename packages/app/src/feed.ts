@@ -210,6 +210,9 @@ export const ROLE: Record<string, Fold> = {
     w.pieces.push({ type: 'note', row });
     return true;
   },
+  // a side question stands beside the turn it was asked in: never folded into it, and it never ends it
+  btw: (w, row) => { w.pieces.push({ type: 'bead', row }); return true; },
+  btw_answer: (w, row) => { w.pieces.push({ type: 'bead', row }); return true; },
   status: (w, row, x) => { if (x.status === 'idle' || x.status === 'closed') closePlain(w, row.ts, 'stopped'); return false; },
   run_started: (_w, _row, x, s) => {
     if (s) {

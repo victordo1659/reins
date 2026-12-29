@@ -325,6 +325,9 @@ export function makeOutbound(o: OutboundOpts) {
       case 'turn_failed':
         void post(t, failedLine(R(d.error)));
         return;
+      case 'btw_answer':
+        void post(t, clip(d.error === undefined ? `Side answer: ${R(d.text)}` : `The side question was not answered: ${R(d.error)}`, 1900));
+        return;
       case 'goal':
         void post(t, goalLine(R(d.text)));
         return;

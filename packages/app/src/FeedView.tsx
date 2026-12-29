@@ -243,13 +243,14 @@ export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending 
       choose: (pid: string, to: 'kept' | 'revised') => handlers.current.act.choose?.(pid, to), restore: (pid: string, to: 'before' | 'undo') => handlers.current.act.restore?.(pid, to),
       changesOf: (pid: string) => handlers.current.act.changesOf?.(pid), saveChat: (upTo: number) => handlers.current.act.saveChat?.(upTo),
       openPlaybook: (file: string) => handlers.current.act.openPlaybook?.(file), checkNow: (pid: string) => handlers.current.act.checkNow?.(pid),
-      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (seq: number) => handlers.current.act.edit?.(seq) },
+      retry: (seq: number) => handlers.current.act.retry?.(seq), resend: (seq: number) => handlers.current.act.resend?.(seq), edit: (seq: number) => handlers.current.act.edit?.(seq),
+      branch: (seq: number) => handlers.current.act.branch?.(seq) },
   }), []);
   const c: PieceProps = { ctx: { sess, act: stable.act, card: f.cards, seenSeq: seenSeq.current, animated: animated.current, thinking, asked: f.asked }, run, open, onToggle: stable.onToggle, onBlock: stable.onBlock };
   const draw = (p: Item, c: PieceProps) => (PIECES[p.type] as (p: Item, c: PieceProps) => ReactNode)(p, c);
-  // A replaced row has no Edit, Resend or Retry; Restore on its point card stays.
+  // A replaced row has no Edit, Resend, Retry or Branch; Restore on its point card stays.
   const past = (pf: FeedData) => {
-    const { retry: _r, resend: _s, edit: _e, ...kept } = stable.act;
+    const { retry: _r, resend: _s, edit: _e, branch: _b, ...kept } = stable.act;
     return pf.pieces.map((p) => draw(p, { ...c, ctx: { ...c.ctx, act: kept, card: pf.cards, asked: pf.asked } }));
   };
   const foldBefore = (p: Item) => {

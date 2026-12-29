@@ -844,6 +844,7 @@ export function App() {
                     start={(o) => <StartPanel cwd={cur.cwd} sessionId={cur.id} pick={o.pick} />}
                     restore={on ? editor[cur.cwd] : undefined} onState={(patch) => { if (on) onState(cur.cwd, patch); }}
                     onDirty={(d) => { if (on) dirty.current = d; }} onError={say}
+                    onBranched={(v) => { commit(loadSessions(stRef.current, [v])); select(v.id); }}
                     onOpenDraft={onOpenDraft} onOpenPlaybook={openPlaybook} {...(on && draftAsk ? { draft: draftAsk } : {})} {...(on && jump?.id === cur.id ? { jump } : {})}
                     takeRefill={(input) => {
                       const r = takeRefill(stRef.current, cur.id, input);
