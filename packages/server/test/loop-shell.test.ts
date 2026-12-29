@@ -568,19 +568,19 @@ describe('the Reins home word scan (spec 4.3)', () => {
 
   // Every spelling the first review marked as caught, and the ones added after the second.
   const CAUGHT = [
-    'cat ~/.reins/secrets.json', 'cat ~\\.reins\\x', 'cat $HOME/.reins/x', 'cat ${HOME}/.reins/x', 'type %USERPROFILE%\\.reins\\secrets.json', 'type %HOMEPATH%\\.reins\\a',
-    'Get-Content $env:USERPROFILE\\.reins\\secrets.json', 'Get-Content "$env:HOME\\sub\\..\\.reins\\a"', 'cat foo/.reins//secrets', 'cat secrets.json', 'echo $REINS_HOME',
-    'cat $HOME\\.reins', 'cat $env:USERPROFILE/.reins', 'Resolve-Path ~/.reins', 'echo $env:HOMEDRIVE$env:HOMEPATH\\.reins', 'cat .\\.reins\\secrets.json',
-    'find / -name secrets.json', 'echo $env:REINS_HOME', 'cd ~/.reins; cat logins/claude-sub.json', 'cat logins/x.json',
-    // added after the review:
-    'cat ${env:USERPROFILE}\\.reins/*', 'cat .reins/*', 'ls .reins', 'ls .reins;', 'cd ".reins"', 'ls (.reins)', 'x=.reins/a',
+    'cat ~/.reins/secrets.json', 'cat ~/.reins/card-key', 'cat $HOME/.reins/serve.lock', 'cat ${HOME}/.reins/mod-trust.json', 'type %USERPROFILE%\\.reins\\secrets.json',
+    'Get-Content $env:USERPROFILE\\.reins\\secrets.json', 'Get-Content "$env:HOME/sub/../.reins/open.html"', 'cat secrets.json', 'cat $REINS_HOME/card-key',
+    'cat .\\.reins\\secrets.json', 'find / -name secrets.json', 'cat $env:REINS_HOME/serve.last', 'cat ${REINS_HOME}/card-key', 'cat %REINS_HOME%/card-key',
+    'cd ~/.reins; cat logins/claude-sub.json', 'cat logins/x.json', 'cd ~/.reins; cat card-key', 'cd ~/.reins && cat ./card-key', 'ls ~/.reins/logins', 'echo x >.reins/rules.json',
+    'cp -r ~/.reins/browser /tmp', 'ls .reins/mod-cache',
+    // the same names, spelled round the scan
     "cat s''ecrets.json", 'cat se"cr"ets.json', 'cat s`ecrets.json', 'cat s^ecrets.json', 'cat secret?.json', 'cat secret*', 'ls secrets*', 'ls secrets?',
-    'Get-ChildItem -Recurse -Filter secrets*', 'cat .reins//x/../secrets', 'cat ~//.reins', "cat '.re'ins/x",
-    // round 2: punctuation around the name, trailing dots, a share
-    'Get-Item .reins,.reins', 'ls;.reins', 'ls|.reins', 'echo hi >.reins', 'ls ,.reins', 'ls [.reins', 'ls @.reins', 'ls (.reins)', 'ls .reins,', 'ls .reins]',
-    'ls .reins.', 'Get-Content .reins./marker', 'ls .reins ', 'ls \\\\server\\share\\.reins',
+    'Get-ChildItem -Recurse -Filter secrets*', 'cat ~//.reins//card-key', "cat '.re'ins/card-key", "cat ~/.reins/card''-key", 'Get-Content .reins./card-key',
   ];
   const PASSES = [
+    // the home is open
+    'ls ~/.reins', 'cat ~/.reins/reins.log', 'cat $HOME/.reins/conversations/a.jsonl', 'echo $REINS_HOME', 'ls .reins/*', 'rm ~/.reins/conversations/a.lock', 'ls ~/.reins/mods/browser',
+    'cat card-key', 'cat rules.json', 'npm run browser',
     'cd ../reins-project', 'git log --grep=reins', 'npm run reins', 'cd .reins-docs', 'echo x.reinsurance', 'echo hello', 'git status', 'Get-Content notes.txt', 'echo $env:HOME',
     'cat reins.md', 'ls .git', 'cat secret.txt', 'echo secrets', 'echo "I keep secrets"', 'cd my.reins', 'ls .reinsfile',
     'ls .reinsx', 'cat /home/me/.reins-backup/x', "echo 'x.reinsurance'", 'echo foo.reins',
@@ -596,17 +596,17 @@ describe('the Reins home word scan (spec 4.3)', () => {
     expect(scan(command, 'linux'), `linux: ${command}`).toBe(false);
   });
 
-  it('a plain path into skills, workflows or mods passes; a way out of them, or another folder too, does not', () => {
+  it('a plain path into skills, workflows or mods passes; a way out of them to a closed file does not', () => {
     for (const c of ['python ~/.reins/skills/a/run.py', 'ls "$HOME/.reins/mods"', 'cat .reins/workflows/x.reins.md']) for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(false);
     expect(scan('type C:\\Users\\Zed\\.reins\\skills\\a\\SKILL.md', 'win32')).toBe(false);
     expect(scan('cat /home/zed/.reins/skills/a/SKILL.md', 'linux')).toBe(false);
-    for (const c of ['cat ~/.reins/skills/../secrets.json', 'cat ~/.reins/skills/../mod-trust.json', 'cd ~/.reins/skills; cat ../mod-trust.json', 'cat ~/.reins/skills/.?/mod-trust.json', "cat ~/.reins/skills/.'.'/mod-trust.json", 'cat ~/.reins/skills/a ~/.reins/mod-trust.json', 'ls ~/.reins/skills-old', 'cat ~/.reins/skills/a/secrets.json']) {
+    for (const c of ['cat ~/.reins/skills/../secrets.json', 'cat ~/.reins/skills/../mod-trust.json', 'cd ~/.reins/skills; cat ../mod-trust.json', "cat ~/.reins/skills/.'.'/mod-trust.json", 'cat ~/.reins/skills/a ~/.reins/mod-trust.json', 'cat ~/.reins/skills/a/secrets.json']) {
       for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(true);
     }
   });
 
   // The list is written out here on purpose: a needle taken out of the source must turn a test red, not shrink the list.
-  const NEEDLES = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
+  const NEEDLES = ['secrets.json', 'logins/'];
   it('the source has no needle that is not tested', () => {
     expect([...WORDS_FIXED]).toEqual(NEEDLES);
   });
@@ -617,19 +617,21 @@ describe('the Reins home word scan (spec 4.3)', () => {
   });
 
   it('the absolute home path is named with either separator and with doubled ones on win32, and exactly on linux', () => {
-    expect(scan('cat C:\\Users\\Zed\\.reins\\x', 'win32')).toBe(true);
-    expect(scan('cat C:/Users/Zed/.reins/x', 'win32')).toBe(true);
-    expect(scan('cat C:\\\\Users\\\\Zed\\\\.reins\\\\x', 'win32')).toBe(true);
-    expect(scan('cat /home//zed///.reins/x', 'linux')).toBe(true);
-    expect(scan('cat /home/zed/.reins/x', 'linux')).toBe(true);
+    expect(scan('cat C:\\Users\\Zed\\.reins\\card-key', 'win32')).toBe(true);
+    expect(scan('cat C:/Users/Zed/.reins/card-key', 'win32')).toBe(true);
+    expect(scan('cat C:\\\\Users\\\\Zed\\\\.reins\\\\card-key', 'win32')).toBe(true);
+    expect(scan('cat /home//zed///.reins/card-key', 'linux')).toBe(true);
+    expect(scan('cat /home/zed/.reins/card-key', 'linux')).toBe(true);
+    // a home of another name (REINS_HOME)
+    expect(scan('cat /srv/state/card-key', 'linux', '/srv/state')).toBe(true);
   });
 
   it('case is ignored on win32 and darwin, and matters on linux', () => {
-    expect(scan('CAT c:\\USERS\\zed\\.REINS\\X', 'win32')).toBe(true);
-    expect(scan('cat ~/.REINS/x', 'win32')).toBe(true);
+    expect(scan('CAT c:\\USERS\\zed\\.REINS\\CARD-KEY', 'win32')).toBe(true);
+    expect(scan('cat ~/.REINS/card-key', 'win32')).toBe(true);
     expect(scan('cat SECRETS.JSON', 'win32')).toBe(true);
-    expect(scan('cat /HOME/ZED/.REINS/x', 'darwin', '/home/zed/.reins')).toBe(true);
-    expect(scan('cat /HOME/ZED/.REINS/x', 'linux')).toBe(false);
+    expect(scan('cat /HOME/ZED/.REINS/card-key', 'darwin', '/home/zed/.reins')).toBe(true);
+    expect(scan('cat /HOME/ZED/.REINS/card-key', 'linux')).toBe(false);
   });
 
   it('the scan is linear: 1 MB and 10 MB commands of the worst repeated shapes finish in time', () => {
@@ -654,8 +656,8 @@ describe('the Reins home word scan (spec 4.3)', () => {
     } catch (e) {
       return skip(t, `links cannot be created here (${(e as Error).message})`);
     }
-    expect(namesHome(`cat ${real}/x`, { home: alias, platform: process.platform })).toBe(true);
-    expect(namesHome(`cat ${alias}/x`, { home: alias, platform: process.platform })).toBe(true);
+    expect(namesHome(`cat ${real}/card-key`, { home: alias, platform: process.platform })).toBe(true);
+    expect(namesHome(`cat ${alias}/card-key`, { home: alias, platform: process.platform })).toBe(true);
   });
 
   it('the shell tools carry the scan as their refuse, with words that mention neither guard nor read-only', () => {
@@ -665,7 +667,7 @@ describe('the Reins home word scan (spec 4.3)', () => {
       expect(tool.refuse!({ command: 'cat ~/.reins/secrets.json' }, ctx)).toBe(HOME_NAMED_WORDS);
       expect(tool.refuse!({ command: 'echo hi' }, ctx)).toBeUndefined();
     }
-    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.');
+    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names a file of Reins that holds keys, logins, or what the user trusts and forbids. The rest of its folder is open.');
     expect(HOME_NAMED_WORDS).not.toMatch(/guard|read-only/i);
   });
 });
@@ -842,7 +844,7 @@ describe('through the engine', () => {
 
   it('the scan words are used for the plain mentions, whatever the platform', async () => {
     const r = await make();
-    const { said } = await go(r, WRITE_MODE, call('a', SHELL, { command: 'cat ~/.reins/secrets.json' }), call('b', SHELL, { command: 'echo $REINS_HOME' }));
+    const { said } = await go(r, WRITE_MODE, call('a', SHELL, { command: 'cat ~/.reins/secrets.json' }), call('b', SHELL, { command: 'cat $REINS_HOME/card-key' }));
     expect(said).toEqual([HOME_NAMED_WORDS, HOME_NAMED_WORDS]);
   });
 
@@ -883,7 +885,7 @@ describe('survivors of the break round', () => {
     const win = { home: 'C:\\Users\\Zed\\.reins', platform: 'win32' as const };
     const mac = { home: '/Users/zed/.reins', platform: 'darwin' as const };
     const lin = { home: '/home/zed/.reins', platform: 'linux' as const };
-    for (const c of ['ls .REINS', 'cat .Reins/x', 'ls SECRET?.json', 'ls Secrets*']) {
+    for (const c of ['cat .Reins/card-key', 'cat .reins/CARD-KEY', 'ls SECRET?.json', 'ls Secrets*']) {
       expect(namesHome(c, win), `win32: ${c}`).toBe(true);
       expect(namesHome(c, mac), `darwin: ${c}`).toBe(true);
       expect(namesHome(c, lin), `linux: ${c}`).toBe(false);

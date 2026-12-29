@@ -8,7 +8,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { BgChat } from '../mods/types.js';
 import { spawnHeld, stopHeld } from '../proc.js';
-import { HOME_OPEN } from './paths.js';
+import { HOME_CLOSED } from './paths.js';
 import type { ToolOut } from './tools.js';
 
 export interface ShellCtx {
@@ -45,7 +45,7 @@ export const KILL_WAIT_MS = 1000;
 
 export const NO_ENV_WORDS = 'Blocked by Reins: Reins has no safe environment to run a command in.';
 export const NO_REDACT_WORDS = 'Blocked by Reins: Reins cannot hide keys in the output of this command.';
-export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.';
+export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names a file of Reins that holds keys, logins, or what the user trusts and forbids. The rest of its folder is open.';
 export const NO_SHELL_WORDS = 'Cannot start the shell: no shell was found in the places Reins trusts.';
 
 const fail = (text: string): ToolOut => ({ text, isError: true });
@@ -56,7 +56,7 @@ export const clampTimeout = (s: unknown): number => (typeof s === 'number' && Nu
 const ci = (platform: NodeJS.Platform) => platform === 'win32' || platform === 'darwin';
 
 // ---- the word scan (spec 4.3) -------------------------------------------------------------------------------------------------------
-// ponytail: this only stops the plain mention of the Reins home. A command can still build the path at run time (variables, globs such as
+// ponytail: this only stops the plain mention of a closed file of the Reins home (paths.ts HOME_CLOSED). A command can still build the path at run time (variables, globs such as
 // `.rei*` or `*.json`, 8.3 aliases, base64, a folder listing), and a shell can read anything the user can. The real guards are the approval
 // (Task 13) and the key-free environment. Matching is case-insensitive on win32 and darwin, exact elsewhere; on win32 `\` and `/` are one
 // separator, and a run of separators is one.
@@ -69,27 +69,30 @@ const realOrUndefined = (p: string) => {
   }
 };
 
-export const WORDS_FIXED = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
+/** Refused wherever they stand: these names are Reins' own enough. */
+export const WORDS_FIXED = ['secrets.json', 'logins/'];
 
-// The pattern sources: `.reins` as a whole name (not part of a longer word, `.reins-docs` or `x.reinsurance`; a dot after it is fine, Windows drops
-// trailing dots), and a secrets file name with a wildcard. Every pattern must stay linear in the length of the command: this runs before any
-// approval, on text the model wrote, and a backtracking pattern would stall the server.
-const PATTERNS = ['(?<![\\w.-])\\.reins(?![\\w-])', 'secrets?[*?]'];
+// Every pattern must stay linear in the length of the command: this runs before any approval, on text the model wrote, and a backtracking pattern
+// would stall the server. `.reins` is a whole name (not `.reins-docs` or `x.reinsurance`; a dot after it is fine, Windows drops trailing dots).
+const HOME_NAME = '(?<![\\w.-])\\.reins(?![\\w-])';
+const HOME_VAR = /\$\{?(?:env:)?REINS_HOME\}?|%REINS_HOME%/gi;
+// A closed name directly in the home, or as a word of its own (`cd ~/.reins; cat card-key`). `mods/browser` is neither.
+const CLOSED_NAME = `(?:^|[\\s"'=(;|&>,]|\\.reins\\.?/|\\.\\.?/)(?:${HOME_CLOSED.map((n) => n.replace(/\./g, '\\.')).join('|')})(?![\\w-])`;
 
-/** True when `command` names the Reins home by one of the plain spellings. */
+/** True when `command` names a closed file of the Reins home by one of the plain spellings. The other names count only next to a mention of the home. */
 export function namesHome(command: string, o: { home: string; platform: NodeJS.Platform }): boolean {
   const fold = (s: string) => {
     const t = o.platform === 'win32' ? s.replace(/\\/g, '/') : s;
     return (ci(o.platform) ? t.toLowerCase() : t).replace(/\/+/g, '/');
   };
-  const homes = [o.home, realOrUndefined(o.home)].filter((h): h is string => !!h);
-  const needles = [...homes.map((h) => h.replace(/[\\/]+$/, '')), ...WORDS_FIXED].filter((n) => n !== '').map(fold);
-  const res = PATTERNS.map((p) => new RegExp(p, ci(o.platform) ? 'i' : ''));
-  // A plain path into an open folder (paths.ts HOME_OPEN) is no mention; with a `..`, or a wildcard that can be one, anywhere in the command it still is.
-  const open = new RegExp(`(?:\\.reins|${homes.map((h) => fold(h.replace(/[\\/]+$/, '')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})/(?:${HOME_OPEN.join('|')})(?=$|[\\s/"'\`;,)|&>])`, 'g');
-  const seen = (t: string) => (/\.[.*?[]/.test(t) ? t : t.replace(open, 'open'));
+  const homes = [o.home, realOrUndefined(o.home)].filter((h): h is string => !!h).map((h) => fold(h.replace(/[\\/]+$/, ''))).filter((h) => h !== '');
+  const flags = ci(o.platform) ? 'i' : '';
+  const [wild, home, closed] = ['secrets?[*?]', HOME_NAME, CLOSED_NAME].map((p) => new RegExp(p, flags)) as [RegExp, RegExp, RegExp];
+  // Every spelling of the home becomes `.reins`, so one pattern reads them all.
+  const seen = (t: string) => homes.reduce((s, h) => s.split(h).join('.reins'), t.replace(HOME_VAR, '.reins'));
   // The command as written, and with the characters a shell drops from a word (quotes, a backtick, a caret): s''ecrets.json is secrets.json.
-  return [command, command.replace(/['"`^]/g, '')].map(fold).map(seen).some((text) => needles.some((n) => text.includes(n)) || res.some((r) => r.test(text)));
+  return [command, command.replace(/['"`^]/g, '')].map(fold).map(seen)
+    .some((text) => WORDS_FIXED.some((n) => text.includes(n)) || wild.test(text) || (home.test(text) && closed.test(text)));
 }
 
 // ---- the output ---------------------------------------------------------------------------------------------------------------------

@@ -50,7 +50,7 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     store.appendLog(ids['Alpha chat']!, { type: 'turn_ended', data: { cost: 0 } });
 
     browser = await chromium.launch();
-    const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+    const page: Page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })).newPage();   // a menu's place is read once: not while it slides in
     await skipWelcome(page);
     page.setDefaultTimeout(W);
     const errors: string[] = [];

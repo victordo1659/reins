@@ -298,15 +298,23 @@ export function openConversation(home: string, id: string, o: Opts = {}): Conver
     }
   };
 
-  /** Whether the process named in the lock file is still there. Unreadable or garbage: no. */
-  const ownerAlive = (): boolean => {
+  const pidIn = (p: string): unknown => {
     try {
-      const v: unknown = JSON.parse(String(fs.readFileSync(lockFile, 'utf8')));
-      const pid = isObj(v) ? v.pid : undefined;
-      return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid);
+      const v: unknown = JSON.parse(String(fs.readFileSync(p, 'utf8')));
+      return isObj(v) ? v.pid : undefined;
     } catch {
-      return false;
+      return undefined;
     }
+  };
+  /**
+   * Whether the process named in the lock file still has the conversation. Unreadable or garbage: no. When this process is the one server of the
+   * home (serve.lock), a lock with another pid was left by a server that is gone: after a shutdown its pid can be another program's by now, so
+   * the pid being alive says nothing.
+   */
+  const ownerAlive = (): boolean => {
+    const pid = pidIn(lockFile);
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+    return pidIn(path.join(home, 'serve.lock')) !== process.pid && alive(pid);
   };
 
   function write(v: Obj): void {

@@ -31,6 +31,10 @@ describe('reins ask: steer from the terminal', () => {
     const f = await fakeHome([{ on: 'long job', delayMs: 1500 }, {}]);
     const r = reins(['long job'], f, true);
     await working(f);
+    // The request can reach the provider before `ask` reads the terminal, and a line that waits there (or arrives in its first 100 ms) is
+    // kept for a question, not sent. Type once the reader has been up for a moment, as a person would.
+    await until(() => r.stdin.listenerCount('data') > 0, 30_000);
+    await new Promise((ok) => setTimeout(ok, 200));
     r.stdin.write('also add tests\n');
     expect(await r.done).toBe(0);
     expect(cards(f).some((t) => t.includes('also add tests'))).toBe(true);

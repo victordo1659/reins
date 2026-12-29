@@ -573,12 +573,14 @@ async function* results(ctx: ToolCtx, t: Target, state: WalkState, deadline: num
     return;
   }
   // `t.abs` already passed `confine` (real path, no forbidden link). The walk follows no link, so what is below it is real too: a text check per entry
-  // (inside the cwd, or the approved path; never the Reins home, except the chat's own spill folder) replaces a `confine` per entry. That one redid
+  // (inside the cwd, or the approved path; never a closed file of the Reins home) replaces a `confine` per entry. That one redid
   // the link walks and the real paths of the cwd and the home each time: seconds for a few thousand files on a busy Windows machine.
   const real = (p: string) => { try { return (ctx.fs ?? fs).realpathSync.native(p); } catch { return p; } };
   const homes = [...new Set([path.resolve(ctx.home), real(path.resolve(ctx.home))])];
   const base = t.scope ?? t.root;
-  const allowed = (abs: string) => isUnder(abs, base, ctx.platform) && ((t.open !== undefined && isUnder(abs, t.open, ctx.platform)) || !homes.some((h) => homeCloses(abs, h, ctx.platform)));
+  // A search of a folder ABOVE the home (the user folder) does not go into it: chats and logs would drown the results. A search in the home does.
+  const shut = homes.filter((h) => !isUnder(t.abs, h, ctx.platform));
+  const allowed = (abs: string) => isUnder(abs, base, ctx.platform) && ((t.open !== undefined && isUnder(abs, t.open, ctx.platform)) || !(shut.some((h) => isUnder(abs, h, ctx.platform)) || homes.some((h) => homeCloses(abs, h, ctx.platform))));
   const files = state.single ? [t.abs] : walkFiles(t.abs, { allowDir: allowed, signal: ctx.signal, state, deadline, now: ctx.now ?? Date.now, ...(ctx.maxEntries ? { maxEntries: ctx.maxEntries } : {}) });
   for await (const abs of files) {
     if (ctx.signal.aborted) return;

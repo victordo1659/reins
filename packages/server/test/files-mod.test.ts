@@ -86,10 +86,10 @@ describe('list', () => {
     expect(r.status).toBe(400);
     expect(r.body).toEqual({ error: "This is outside the chat's folder." });
   });
-  it('leaves the Reins home out of the list', async () => {
+  it('leaves the closed files of the Reins home out of the list', async () => {
     const s = setup(true);
-    put(w(s.cwd, 'a.txt')); put(w(s.home, 'secrets.json'), KEY);
-    expect(names(await s.list(''))).toEqual(['a.txt']);
+    put(w(s.home, 'a.txt')); put(w(s.home, 'secrets.json'), KEY); put(w(s.home, 'logins', 'x.json'), KEY);
+    expect(names(await s.list('.reins-home'))).toEqual(['a.txt']);
   });
   it('refuses a path outside, UNC and drive-relative', async () => {
     const s = setup();
@@ -186,10 +186,10 @@ describe('media', () => {
       expect(fs.readFileSync(w(s.home, 'media', (r.body as { sha: string }).sha)).equals(GREEN_PNG())).toBe(true);
     }
   });
-  it('refuses a path outside, the home, a missing file, and text or keys under a picture name; nothing is stored', async () => {
+  it('refuses a path outside, a closed folder of the home, a missing file, and text or keys under a picture name; nothing is stored', async () => {
     const s = setup(true); const out = tmp();
-    put(w(out, 'o.png'), GREEN_PNG()); put(w(s.home, 'h.png'), GREEN_PNG()); put(w(s.cwd, 'fake.png'), `KEY=${KEY}`); put(w(s.cwd, '.env'), 'A=1');
-    for (const p of [w(out, 'o.png'), '../x.png', '.reins-home/h.png', 'gone.png', 'fake.png', '.env', '']) expect((await media(p)).status, p).toBe(400);
+    put(w(out, 'o.png'), GREEN_PNG()); put(w(s.home, 'browser', 'h.png'), GREEN_PNG()); put(w(s.cwd, 'fake.png'), `KEY=${KEY}`); put(w(s.cwd, '.env'), 'A=1');
+    for (const p of [w(out, 'o.png'), '../x.png', '.reins-home/browser/h.png', 'gone.png', 'fake.png', '.env', '']) expect((await media(p)).status, p).toBe(400);
     expect(fs.existsSync(w(s.home, 'media'))).toBe(false);
   });
 });

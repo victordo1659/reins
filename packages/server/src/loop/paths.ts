@@ -15,7 +15,7 @@ export interface FsLike {
 
 export interface ConfineCtx {
   cwd: string;
-  /** The Reins home (host.home). Refused, inside the cwd or not, except its `HOME_OPEN` folders. */
+  /** The Reins home (host.home). Its `HOME_CLOSED` names are refused, inside the cwd or not. */
   home: string;
   platform?: NodeJS.Platform;
   fs?: FsLike;
@@ -27,7 +27,7 @@ export type Confined =
   | { ok: true; abs: string; inside: boolean; /** The real cwd the path was judged against. */ root: string }
   | { ok: false; reason: string };
 
-export const HOME_WORDS = 'Blocked by Reins: this path belongs to Reins itself. In its folder only skills, workflows and mods are open.';
+export const HOME_WORDS = 'Blocked by Reins: this file of Reins holds keys, logins, or what the user trusts and forbids. The rest of its folder is open.';
 const shown = (p: string) => p.slice(0, 200).replace(/\0/g, '\\0');
 export const LEXICAL_WORDS = (p: string) => `Blocked by Reins: Reins does not open network, device or short-name paths (${shown(p)}).`;
 const UNRESOLVED_WORDS = (p: string) => `Blocked by Reins: Reins cannot tell where this path leads (${shown(p)}).`;
@@ -151,15 +151,17 @@ function under(P: path.PlatformPath, ci: boolean, child: string, parent: string)
 }
 
 /**
- * The folders of the Reins home the agent works in like any folder: the user's own skills, playbooks and mods. Outside the project, so a write asks
- * unless auto-approve is on, and new mod code waits for the user's trust. The rest (keys, logins, the database, what is trusted) stays closed.
+ * The names directly in the Reins home that stay closed: what holds a key, a login or the token of the running server, and what the user decided
+ * about the agent (trusted mod code, rules). All else is open like any folder outside the project: a write asks unless auto-approve is on.
  */
-export const HOME_OPEN = ['skills', 'workflows', 'mods'];
-/** True when `p` is in the Reins home and not in one of its open folders. */
+export const HOME_CLOSED = ['secrets.json', 'logins', 'card-key', 'serve.lock', 'serve.last', 'open.html', 'browser', 'mod-trust.json', 'mod-cache', 'rules.json'];
+/** True when `p` is, or is below, a closed name of the Reins home (or a temporary copy of one: `serve.lock.12.ab`, `.secrets-12-ab.tmp`). */
 export function homeCloses(p: string, home: string, platform: NodeJS.Platform = process.platform): boolean {
   if (!isUnder(p, home, platform)) return false;
-  const P = platform === 'win32' ? path.win32 : path.posix;
-  return !HOME_OPEN.some((d) => isUnder(p, P.join(home, d), platform));
+  // By length, not `path.relative`: the posix one minds the case, and on macOS `/H/.Reins` is `/h/.reins`.
+  const top = p.slice(home.length).split(/[\\/]/).find((x) => x) ?? '';
+  const name = platform === 'win32' || platform === 'darwin' ? top.toLowerCase() : top;
+  return name.startsWith('.secrets-') || HOME_CLOSED.some((n) => name === n || name.startsWith(`${n}.`));
 }
 
 /** True when `child` is `parent` or below it, by the case rule of the platform. For a search the user approved outside the project. */

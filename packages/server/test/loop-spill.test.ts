@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { HOME_WORDS } from '../src/loop/paths.js';
 import { loneFile } from '../src/loop/shell-guard.js';
 import { shellToolName } from '../src/loop/tools.js';
 import { KEY, loopTmp, rig, toolResults, type Rig } from './loop-harness.js';
@@ -104,7 +103,7 @@ describe('spill of a big result', () => {
     expect(fs.existsSync(path.join(r.host.home, 'conversations', `${s.sessionId}.out`))).toBe(false);
   });
 
-  it('Read of the path works with no card and no home words; Write to it gets the home words', async () => {
+  it('Read of the path works with no card; Write to it asks, like any file outside the project', async () => {
     const cwd = loopTmp('reins-sp-');
     const r = await make();
     r.push(call('a', TOOL, {}));
@@ -119,10 +118,8 @@ describe('spill of a big result', () => {
     await s.turn('read it, then write it');
     const read = toolResults(r.fake.requests[3]!.body).slice(-1)[0]!;
     expect(read.content).toContain('START');
-    expect(read.content).not.toContain('belongs to Reins');
-    expect(asked).toEqual([]);
-    expect(toolResults(r.fake.requests[4]!.body).slice(-1)[0]!.content).toBe(HOME_WORDS);
-    expect(fs.readFileSync(file, 'utf8')).toContain('START');
+    expect(asked).toEqual(['Write']);
+    expect(fs.readFileSync(file, 'utf8')).toBe('no');
   });
 
   it('Grep of the path finds a line in it (the file or its folder)', async () => {

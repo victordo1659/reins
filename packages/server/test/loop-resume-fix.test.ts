@@ -330,6 +330,24 @@ describe('one session at a time owns a conversation (a lock file for the life of
     d.release();
     expect(fs.existsSync(lockFile)).toBe(false);
   });
+
+  it('after a restart: this process is the server of the home, so a lock of the old server is stale even when its pid is alive again', () => {
+    const home = tmp();
+    const id = randomUUID();
+    put(home, id, [u('q')]);
+    const lockFile = path.join(home, 'conversations', `${id}.lock`);
+    const serve = path.join(home, 'serve.lock');
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 4242, startedAt: 1 }));
+    // Another process is the server: its lock counts.
+    fs.writeFileSync(serve, JSON.stringify({ pid: 4242, port: 1, token: 't' }));
+    expect(() => openConversation(home, id, { alive: () => true }).lock()).toThrow(BUSY);
+    fs.writeFileSync(serve, JSON.stringify({ pid: process.pid, port: 1, token: 't' }));
+    const c = openConversation(home, id, { alive: () => true });
+    c.lock();
+    // A second session of this same process is still refused.
+    expect(() => openConversation(home, id, { alive: () => true }).lock()).toThrow(BUSY);
+    c.release();
+  });
 });
 
 describe('the unpaired retry sends something different: every tool round as plain text', () => {

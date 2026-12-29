@@ -338,6 +338,7 @@ describe('which calls of a chat are which', () => {
     await vi.waitFor(() => expect(w.got.map(w.shape).filter((c) => c.who === 'helper')).toEqual([of('helper', false), of('helper', false)]));
 
     w.got.length = 0;
+    w.store.putSetting('reviewEvery', 10);   // the calls written below make a review due
     await w.say('from now on use pnpm', async () => { for (let i = 0; i < 10; i++) w.store.appendLog('s1', { type: 'engine', data: { type: 'tool_call', tool: 'Read', input: {} } }); });
     await vi.waitFor(() => expect(w.got.map(w.shape)).toContainEqual(of('learn', false)));
     expect(w.got.map(w.shape)).toContainEqual(of('review', false));

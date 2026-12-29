@@ -163,8 +163,8 @@ describe('case rule (4.3 step 3)', () => {
 
   it('the Reins home is compared the same way', () => {
     expect(confine('c:\\USERS\\a\\.REINS\\secrets.json', ctx('win32', 'C:\\work', 'C:\\Users\\a\\.reins'))).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine('/H/.Reins/x', ctx('darwin', '/work', '/h/.reins'))).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine('/H/.Reins/x', ctx('linux', '/work', '/h/.reins'))).toMatchObject({ ok: true });
+    expect(confine('/H/.Reins/Card-Key', ctx('darwin', '/work', '/h/.reins'))).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine('/H/.Reins/Card-Key', ctx('linux', '/work', '/h/.reins'))).toMatchObject({ ok: true });
   });
 
   it.runIf(win)('a real path with the drive letter in the other case is inside (real fs)', () => {
@@ -175,13 +175,13 @@ describe('case rule (4.3 step 3)', () => {
 });
 
 describe('the Reins home (4.3 step 4)', () => {
-  it('is refused outside the folder, inside the folder, and the home itself', () => {
+  it('a closed file is refused outside the folder and inside the folder; the home itself is open', () => {
     expect(confine(path.join(home, 'secrets.json'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine(home, { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(home, { cwd, home })).toMatchObject({ ok: true, inside: false });
     const inner = path.join(cwd, '.reins');
     fs.mkdirSync(inner);
     expect(confine('.reins/secrets.json', { cwd, home: inner })).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine('.reins/conversations/new.jsonl', { cwd, home: inner })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine('.reins/conversations/new.jsonl', { cwd, home: inner })).toMatchObject({ ok: true, inside: true });
     expect(confine('other-file.txt', { cwd, home: inner })).toMatchObject({ ok: true, inside: true });
   });
 
@@ -202,10 +202,10 @@ describe('the Reins home (4.3 step 4)', () => {
     expect(confine('homelink/secrets.json', { cwd, home: real })).toEqual({ ok: false, reason: HOME_WORDS });
   });
 
-  it('skills, workflows and mods are open as folders outside the project; the rest, and a way out of them, stay closed', () => {
+  it('the home is open as a folder outside the project; keys, logins and what the user trusts stay closed, by any way in', () => {
     fs.mkdirSync(path.join(home, 'skills', 'mine'), { recursive: true });
-    for (const p of ['skills/mine/SKILL.md', 'skills', 'workflows/a.reins.md', 'mods/x/mod.json']) expect(confine(path.join(home, p), { cwd, home }), p).toMatchObject({ ok: true, inside: false });
-    for (const p of ['', 'mod-trust.json', 'secrets.json', 'logins/a.json', 'skills-old/a', 'skill-undo/a']) expect(confine(path.join(home, p), { cwd, home }), p).toEqual({ ok: false, reason: HOME_WORDS });
+    for (const p of ['skills/mine/SKILL.md', 'skills', 'workflows/a.reins.md', 'mods/x/mod.json', 'mods/browser/mod.json', 'reins.log', 'conversations/a.lock']) expect(confine(path.join(home, p), { cwd, home }), p).toMatchObject({ ok: true, inside: false });
+    for (const p of ['mod-trust.json', 'secrets.json', '.secrets-12-ab.tmp', 'logins', 'logins/a.json', 'card-key', 'serve.lock', 'serve.lock.12.ab', 'serve.last', 'open.html', 'browser/x', 'mod-cache/x', 'rules.json']) expect(confine(path.join(home, p), { cwd, home }), p).toEqual({ ok: false, reason: HOME_WORDS });
     expect(confine(`${home}/skills/../secrets.json`, { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
     if (!link(home, path.join(home, 'skills', 'up'))) expect(confine(path.join(home, 'skills', 'up', 'secrets.json'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
   });
@@ -231,27 +231,27 @@ describe('confine `open` (W27 4.1): one folder under the home that a read may op
     out = path.join(home, 'conversations', 'chat.out');
     fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(path.join(out, 'a.txt'), 'spilled');
-    fs.writeFileSync(path.join(home, 'secret.json'), 'key');
+    fs.writeFileSync(path.join(home, 'secrets.json'), 'key');
   });
 
   it('a file below open is allowed, inside, with open as the root', () => {
     expect(confine(path.join(out, 'a.txt'), { cwd, home, open: out })).toEqual({ ok: true, abs: path.join(out, 'a.txt'), inside: true, root: out });
   });
 
-  it('without open the same path is refused as the home', () => {
-    expect(confine(path.join(out, 'a.txt'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
+  it('without open the same path is a path outside the project', () => {
+    expect(confine(path.join(out, 'a.txt'), { cwd, home })).toMatchObject({ ok: true, inside: false });
   });
 
-  it('the rest of the home, and a `..` out of open, are still refused', () => {
-    expect(confine(path.join(home, 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine(path.join(out, '..', 'chat.jsonl'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
-    expect(confine(path.join(out, '..', '..', 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+  it('a closed file is still refused, and a `..` out of open is outside the project', () => {
+    expect(confine(path.join(home, 'secrets.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(path.join(out, '..', 'chat.jsonl'), { cwd, home, open: out })).toMatchObject({ ok: true, inside: false });
+    expect(confine(path.join(out, '..', '..', 'secrets.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
   });
 
-  it('a link inside open that leads out of it is refused', () => {
+  it('a link inside open that leads to a closed file is refused', () => {
     const bad = link(home, path.join(out, 'up'));
     if (bad) return; // ponytail: no links here, so nothing to test
-    expect(confine(path.join(out, 'up', 'secret.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine(path.join(out, 'up', 'secrets.json'), { cwd, home, open: out })).toEqual({ ok: false, reason: HOME_WORDS });
   });
 
   it('a folder that is not there yet still opens (the first spill makes it)', () => {

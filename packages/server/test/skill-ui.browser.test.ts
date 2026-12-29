@@ -11,7 +11,9 @@ import { cleanup, request } from './http-helpers.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const skip = !fs.existsSync(path.join(APP, 'index.html')) && !process.env.CI;
-const SHOTS = 'E:/bench/w31-shots';
+// SHOTS=1 also saves pictures under docs/plan/w31-shots
+const OUT = fileURLToPath(new URL('../../../docs/plan/w31-shots/', import.meta.url));
+const shot = async (page: Page, name: string) => { if (process.env.SHOTS) await page.screenshot({ path: path.join(OUT, `${name}.png`) }); };
 const T = 180_000;
 const W = 15_000;
 const OLD = '---\nname: csv-report\ndescription: Make a CSV summary\n---\n\nOld step.\nKeep this line.\n';
@@ -67,7 +69,6 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     patchSeq = w.store.appendLog(id, { type: 'note', data: { text: 'Saved the skill csv-report (patch).', skill: 'csv-report', action: 'patch', file: 'SKILL.md', dir: path.join(skills(), 'csv-report'), backup, sha: shaOf(NEW) } }).seq;
     w.store.appendLog(id, { type: 'note', data: { text: 'Saved the skill review-made (create).', skill: 'review-made', action: 'create', file: 'SKILL.md', dir: path.join(skills(), 'review-made'), by: 'review', sha: shaOf(MADE) } });
     w.store.appendLog(id, { type: 'note', data: { text: 'Reins reviewed this chat: saved the skill review-made (create).', review: true, saved: ['the skill review-made (create)'], knowl: 0 } });
-    fs.mkdirSync(SHOTS, { recursive: true });
     browser = await chromium.launch();
   }, T);
 
@@ -97,7 +98,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await box.fill('/');
     await popup.waitFor();
     await popup.getByRole('option', { name: /35 more/ }).waitFor();
-    await page.screenshot({ path: path.join(SHOTS, 'popup-37-skills.png') });
+    await shot(page, 'popup-37-skills');
 
     // arrow keys walk the visible lines; Enter on "more" opens the group
     await box.fill('/skill-');
@@ -107,7 +108,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await box.press('Enter');
     await expect.poll(() => opts.count()).toBe(34);
     await expect.poll(() => opts.nth(5).getAttribute('aria-selected')).toBe('true');   // the cursor is on the first line that came out
-    await page.screenshot({ path: path.join(SHOTS, 'popup-group-open.png') });
+    await shot(page, 'popup-group-open');
 
     // a click on the group head folds it
     await popup.locator('.dd-group', { hasText: /skills/i }).click();
@@ -132,7 +133,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await expect.poll(async () => (await popup.locator('.dd-group').first().innerText()).toLowerCase()).toBe('recent');
     expect((await names())[0]).toBe('/csv-report');
     expect(await page.evaluate(`localStorage.getItem('reins.recent')`)).toContain('Skills:csv-report');
-    await page.screenshot({ path: path.join(SHOTS, 'popup-recent.png') });
+    await shot(page, 'popup-recent');
     expect(errors).toEqual([]);
   }, T);
 
@@ -149,7 +150,7 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await add.fill('csv');
     const list = inspector.getByRole('listbox', { name: 'Installed skills' });
     await expect.poll(async () => list.getByRole('option').allInnerTexts()).toEqual(['csv-report']);
-    await page.screenshot({ path: path.join(SHOTS, 'step-picker.png') });
+    await shot(page, 'step-picker');
     await add.press('Enter');
     await inspector.getByRole('listitem').filter({ hasText: 'csv-report' }).waitFor();
     await add.fill('zet');
@@ -173,12 +174,12 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     await page.locator('.sx-review', { hasText: 'Reins reviewed this chat' }).waitFor();
     // the review's save is inside its line, not a second line of its own
     expect(await page.locator('.skline', { hasText: 'Saved skill review-made' }).count()).toBe(1);
-    await page.screenshot({ path: path.join(SHOTS, 'chat-save-lines.png') });
+    await shot(page, 'chat-save-lines');
 
     await line.getByRole('button', { name: 'See changes' }).click();
     await line.locator('.dl.add', { hasText: 'New step.' }).waitFor();
     await line.locator('.dl.del', { hasText: 'Old step.' }).waitFor();
-    await page.screenshot({ path: path.join(SHOTS, 'chat-save-changes.png') });
+    await shot(page, 'chat-save-changes');
     await line.getByRole('button', { name: 'See changes' }).click();
 
     await line.getByRole('button', { name: 'Open' }).click();

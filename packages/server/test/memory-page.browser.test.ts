@@ -302,7 +302,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('tab', { name: 'Code', exact: true }).click();
     const editor = page.getByRole('textbox', { name: 'Playbook text' });
     await editor.focus();
-    await page.keyboard.press('Control+End');
+    await editor.evaluate((e: any) => e.setSelectionRange(e.value.length, e.value.length));   // the caret to the end; Control+End does nothing on a Mac
     await page.keyboard.type('Z');
     const typed = await editor.inputValue();
     expect(typed.endsWith('Z')).toBe(true);

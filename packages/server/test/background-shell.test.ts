@@ -237,7 +237,7 @@ describe('through the engine', () => {
     bg.stopAll('test over');
   }, 90_000);
 
-  it('workdir runs in a sub-folder; outside the project asks; the Reins home is refused', async () => {
+  it('workdir runs in a sub-folder; outside the project asks; a closed folder of the Reins home is refused', async () => {
     const bg = make();
     const asked: string[] = [];
     const r = await make2(bg, asked);
@@ -253,7 +253,7 @@ describe('through the engine', () => {
     expect(asked.some((a) => a.includes('outside the project'))).toBe(true);
     expect(toolResults(r.fake.requests[3]!.body)[0]!.content).toContain(tmp);
 
-    r.push({ toolCalls: [call('c', SHELL, { command: pwd, workdir: r.host.home })] }, { text: 'three' });
+    r.push({ toolCalls: [call('c', SHELL, { command: pwd, workdir: path.join(r.host.home, 'logins') })] }, { text: 'three' });
     await (await r.open({ cwd, policy })).turn('go');
     const said = toolResults(r.fake.requests[5]!.body)[0]!.content;
     expect(said).not.toContain('exit 0');

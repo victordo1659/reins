@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import fs, { type BigIntStats } from 'node:fs';
 import path from 'node:path';
+import { homeCloses } from './paths.js';
 
 const CHUNK = 1024 * 1024;
 /** Read-only and, where the platform has it, non-blocking: opening a FIFO with no writer must not hang. The handle is checked to be a regular file before any read. */
@@ -77,7 +78,7 @@ export const HOME_UNKNOWN_WORDS = 'Blocked by Reins: Reins could not check wheth
 const idOf = (st: { dev: bigint; ino: bigint }) => `${st.dev}:${st.ino}`;
 
 /**
- * Every regular file below the Reins home, as `dev:ino`, found without following any link, within HOME_ENTRIES entries and HOME_MS.
+ * Every closed file of the Reins home (paths.ts HOME_CLOSED), as `dev:ino`, found without following any link, within HOME_ENTRIES entries and HOME_MS.
  * `failed` is true when the walk could not be completed (a folder that cannot be listed, a limit, any error): then nothing can be said.
  */
 export function scanHome(home: string): { ids: Set<string>; failed: boolean } {
@@ -106,6 +107,7 @@ export function scanHome(home: string): { ids: Set<string>; failed: boolean } {
         for (const n of names) {
           if (++seen > HOME_ENTRIES || Date.now() - began > HOME_MS) return { ids, failed: true };
           const p = path.join(dir, n);
+          if (!homeCloses(p, root)) continue;
           let st: BigIntStats;
           try {
             st = fs.lstatSync(p, { bigint: true });
@@ -126,7 +128,7 @@ export function scanHome(home: string): { ids: Set<string>; failed: boolean } {
 
 /**
  * Whether an opened file is another name of a file of the Reins home. `'ok'` for a file with one name (the home is not even looked at),
- * `'home'` for a second name of a home file, `'unknown'` when the home could not be checked (refuse). The home is scanned at most once per guard,
+ * `'home'` for a second name of a closed home file, `'unknown'` when the home could not be checked (refuse). The home is scanned at most once per guard,
  * so one guard per tool call serves a Grep over many files. Only a file with more than one name can be affected; a hard-linked file
  * elsewhere (a package store) passes.
  */
