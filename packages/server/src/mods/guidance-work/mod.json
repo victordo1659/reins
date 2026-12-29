@@ -4,7 +4,7 @@
   "kind": "skills",
   "version": "1.0.0",
   "label": "How the agent works",
-  "description": "The work rules for every chat: edit with the edit tools, keep going, stay in the project",
+  "description": "The work rules for every chat: edit with the edit tools, keep going, ask before leaving the project",
   "order": 10,
   "guidance": { "part": "work" }
 }
