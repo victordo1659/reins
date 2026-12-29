@@ -100,9 +100,12 @@ async function setup(o: { threads?: string[]; bind?: boolean; before?: (h: Retur
   const fd = await startFakeDiscord();
   stops.push(() => fd.stop());
   const time = clock();
+  // a request on its way counts too: on a slow machine it reaches the fake later than one 40 ms look
+  let flying = 0;
+  const counted: typeof fetch = async (...a) => { flying++; try { return await fetch(...a); } finally { flying--; } };
   const settle = async () => {
     let n = -1;
-    while (n !== fd.requests.length) { n = fd.requests.length; await sleep(40); }
+    while (n !== fd.requests.length || flying) { n = fd.requests.length; await sleep(40); }
   };
   const folder = path.join(dir, 'discord');
   const threads = o.threads ?? [T1];
@@ -112,7 +115,7 @@ async function setup(o: { threads?: string[]; bind?: boolean; before?: (h: Retur
   const make = () => {
     const links = Links.load(folder);
     const sender = createSender({
-      token: 'tok.token', api: fd.apiUrl, redact: h.host.redact, after: async () => {},
+      token: 'tok.token', api: fd.apiUrl, fetch: counted, redact: h.host.redact, after: async () => {},
       onDrop: (w) => drops.push(w), onFatal: () => {}, onForbidden: (c, code) => forbidden.push([c, code]),
     });
     const out = makeOutbound({ host: h.host, sender, links, save: () => links.save(), now: time.now, after: time.after });

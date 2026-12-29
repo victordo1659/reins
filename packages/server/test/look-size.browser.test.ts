@@ -192,7 +192,9 @@ describe.skipIf(skip)('W57 T2 look and size', () => {
     await expect.poll(() => page.locator('.note[role="status"]').innerText()).toMatch(/already has a wire/);
     await page.keyboard.press('Escape');
 
-    const was = await box(blk('implement'));
+    // the canvas can still fold again after the drag above: measure once the block holds still
+    let was = await box(blk('implement'));
+    await expect.poll(async () => { const p = was; await page.waitForTimeout(300); was = await box(blk('implement')); return Math.abs(was.x - p.x) + Math.abs(was.y - p.y); }, { timeout: W }).toBeLessThan(0.5);
     await drag(page, mid(was), { x: mid(was).x + 90, y: mid(was).y + 30 });
     await page.waitForTimeout(500);   // the picked block is read again: it stays where it was dropped (W64)
     near((await box(blk('implement'))).x, was.x + 90, 'block x');
@@ -223,8 +225,12 @@ describe.skipIf(skip)('W57 T2 look and size', () => {
     near((await box(blk('implement'))).y, from.y + 20, 'pan y');
     await page.mouse.click(free.x + 20, free.y + 20, { button: 'right' });
     await menu.waitFor();
-    near((await box(menu)).x, free.x + 20, 'canvas menu x');
-    near((await box(menu)).y, free.y + 20, 'canvas menu y');
+    // the free spot can be near an edge of the canvas, where the menu is moved inside
+    const surface = '../../app/src/surface.js';   // by name: the file needs the DOM types, which the server's tests do not have
+    const { placeMenu } = await import(/* @vite-ignore */ surface);
+    const m = await box(menu), put = placeMenu({ x: free.x + 20 - v.x, y: free.y + 20 - v.y }, { w: m.width, h: m.height }, { w: v.width, h: v.height });
+    near(m.x, v.x + put.x, 'canvas menu x');
+    near(m.y, v.y + put.y, 'canvas menu y');
     await page.keyboard.press('Escape');
 
     // a dropdown sits under its button

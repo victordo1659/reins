@@ -84,7 +84,7 @@ describe.skipIf(skip)('chat actions', () => {
     // Edit moves the caret to the end a frame later: a fill in that frame would add to the old words instead of replacing them
     const startEdit = async () => { await edit.click(); await page.evaluate('new Promise(requestAnimationFrame)'); };
     await box.fill('my own draft');
-    await edit.click();
+    await startEdit();
     await bar.waitFor();
     expect(await box.inputValue()).toBe('first words');
     // the edit goes on while the box is away on the Playbook tab
