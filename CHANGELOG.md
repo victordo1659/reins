@@ -48,6 +48,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed (W66): Restore no longer writes over a file it could not read when it saved the undo point, and unsaved playbook text is asked about when you click the open chat again.
 - Fixed (W66): long notes pushed others off the Memory page's list, so it could show 11 where it has room for 25.
 - Fixed (W66): in the installed desktop app every memory search failed when vector search was on, because the app was packed without the part that runs it.
+- Fixed: the agent took the project folder for a hard wall and saved work in the wrong place. The work rules and the file tools now say that a path elsewhere is allowed once the user says yes.
 - The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.
 - Mods opens as its groups, and each opens on a press; What Reins learned on Memory starts folded. Long lists (Mods, Agents, Inbox and every other page of rows) draw 30 rows and more as you scroll (W65).
 - Fixed (W65): while the chats loaded, Agents asked for each folder's git branch again and again, and every other page waited behind it. It asks once, stops when you leave, and reads the branch without starting git.

@@ -190,7 +190,7 @@ const read: Tool = {
   schema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'The file to read: a path inside the project folder.' },
+      file_path: { type: 'string', description: 'The file to read (any path).' },
       offset: { type: 'integer', description: 'The line number to start at (from 1).', minimum: 1 },
       limit: { type: 'integer', description: 'How many lines to read.', minimum: 1 },
       column: { type: 'integer', description: 'Only for a line too long for one call: the character of the line at offset to start at (from 1).', minimum: 1 },
@@ -298,12 +298,12 @@ const write: Tool = {
   name: 'Write',
   class: 'write',
   refuse: keepFile('Write'),
-  description: 'Writes a file inside the project folder, replacing it if it exists. Read an existing file first: Write refuses one you have not read. Creates the folders it needs. To change part of a file, use Edit. After a successful write do not read the file again; the result is reliable.',
+  description: 'Writes a file, replacing it if it exists. Read an existing file first: Write refuses one you have not read. Creates the folders it needs. To change part of a file, use Edit. After a successful write do not read the file again; the result is reliable.',
   words: 'Write the file {file_path}',
   schema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'The file to write: a path inside the project folder.' },
+      file_path: { type: 'string', description: 'The file to write (any path).' },
       content: { type: 'string', description: 'The whole new content of the file.' },
     },
     required: ['file_path', 'content'],
@@ -474,7 +474,7 @@ const edit: Tool = {
   schema: {
     type: 'object',
     properties: {
-      file_path: { type: 'string', description: 'The file to edit: a path inside the project folder.' },
+      file_path: { type: 'string', description: 'The file to edit (any path).' },
       old_string: { type: 'string', description: 'The text to replace. Must be unique in the file unless replace_all is true.' },
       new_string: { type: 'string', description: 'The text to put in its place.' },
       replace_all: { type: 'boolean', description: 'Replace every occurrence of old_string.' },

@@ -129,7 +129,7 @@ describe('the shipped work rules', () => {
       'After changes, run the project',
       'Keep working until the job is done. When told to work alone, do not stop to ask.',
       'Do not commit unless asked.',
-      'Stay inside the project folder.',
+      'Work in the project folder unless the job needs a file elsewhere (Reins asks the user; undo does not cover it). In a parallel task, never leave your copy.',
       'Never run git push, git reset --hard, rm -rf or other destructive or outward-facing commands unless the user asked for them in this conversation.',
       'Say when you are unsure.',
     ]) expect(text, s).toContain(s);

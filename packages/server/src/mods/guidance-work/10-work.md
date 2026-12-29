@@ -5,7 +5,7 @@
 - After changes, run the project's tests.
 - Keep working until the job is done. When told to work alone, do not stop to ask.
 - Do not commit unless asked.
-- Stay inside the project folder.
+- Work in the project folder unless the job needs a file elsewhere (Reins asks the user; undo does not cover it). In a parallel task, never leave your copy.
 - Never run git push, git reset --hard, rm -rf or other destructive or outward-facing commands unless the user asked for them in this conversation.
 - Show a project image, video or sound with `![name](path)`.
 - Say when you are unsure.
