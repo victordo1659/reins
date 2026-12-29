@@ -8,7 +8,7 @@
 
 ## Install
 
-Take the desktop app for Windows from the [latest release](https://gitlab.com/dat999zx/reins/-/releases). It needs no Node. It is not signed yet, so Windows says "Windows protected your PC" on first run: click More info, then Run anyway. At start the app asks gitlab.com once if a new version is out and shows a link; set `REINS_NO_UPDATE_CHECK=1` to turn that off.
+Take the desktop app for Windows from the [latest release](https://github.com/victordo1659/reins/releases). It needs no Node. It is not signed yet, so Windows says "Windows protected your PC" on first run: click More info, then Run anyway. At start the app asks github.com once if a new version is out and shows a link; set `REINS_NO_UPDATE_CHECK=1` to turn that off.
 
 Or from npm:
 
@@ -203,7 +203,7 @@ max: 4
 until: you approve
 ```
 
-Put playbooks in `<project>/.reins/workflows/` or `~/.reins/workflows/`. More in [`examples/`](https://gitlab.com/dat999zx/reins/-/tree/main/examples).
+Put playbooks in `<project>/.reins/workflows/` or `~/.reins/workflows/`. More in [`examples/`](https://github.com/victordo1659/reins/tree/main/examples).
 
 ### Job rules (opt-in)
 
@@ -336,13 +336,13 @@ reins serve [--port <n>]       the local server, without opening a browser
 ## Develop
 
 ```
-git clone https://gitlab.com/dat999zx/reins && cd reins
+git clone https://github.com/victordo1659/reins && cd reins
 npm ci
 npx playwright install chromium   # for the browser smoke test
 npm run build && npm test
 ```
 
-Three packages in `packages/`: `core` (format, engine), `server` (CLI, HTTP, provider adapters; published as `reins-ai`), `app` (the UI). Changes are listed in the [CHANGELOG](https://gitlab.com/dat999zx/reins/-/blob/main/CHANGELOG.md).
+Three packages in `packages/`: `core` (format, engine), `server` (CLI, HTTP, provider adapters; published as `reins-ai`), `app` (the UI). Changes are listed in the [CHANGELOG](https://github.com/victordo1659/reins/blob/main/CHANGELOG.md).
 
 ## License
 

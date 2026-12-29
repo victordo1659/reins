@@ -1,13 +1,13 @@
 // The desktop app's update link, with no Electron in it so a test can load it.
 export const APP_ID = 'ai.reins.desktop';
-export const LATEST = 'https://gitlab.com/api/v4/projects/dat999zx%2Freins/releases/permalink/latest';
-const PAGES = 'https://gitlab.com/dat999zx/reins/-/releases/';
+export const LATEST = 'https://api.github.com/repos/victordo1659/reins/releases/latest';
+const PAGES = 'https://github.com/victordo1659/reins/releases/';
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
 // The newest release as { version, url }, or undefined. The url is only ever a release page of this project.
 export function latestOf(json) {
   const tag = json?.tag_name;
-  const url = json?._links?.self;
+  const url = json?.html_url;
   if (typeof tag !== 'string' || typeof url !== 'string' || !SEMVER.test(tag) || !url.startsWith(PAGES)) return undefined;
   return { version: tag.replace(/^v/, ''), url };
 }

@@ -4,7 +4,7 @@ import { APP_ID, LATEST, latestOf, newer } from '../desktop/update.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../desktop/package.json', import.meta.url), 'utf8'));
 const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8');
-const rel = 'https://gitlab.com/dat999zx/reins/-/releases/v0.3.0';
+const rel = 'https://github.com/victordo1659/reins/releases/tag/v0.3.0';
 
 describe('newer', () => {
   it('compares numbers, not strings', () => {
@@ -19,7 +19,7 @@ describe('newer', () => {
 
 describe('latestOf', () => {
   it('reads the version and the page', () => {
-    expect(latestOf({ tag_name: 'v0.3.0', _links: { self: rel } })).toEqual({ version: '0.3.0', url: rel });
+    expect(latestOf({ tag_name: 'v0.3.0', html_url: rel })).toEqual({ version: '0.3.0', url: rel });
   });
   it('gives nothing for bad input', () => {
     expect(latestOf('nope')).toBeUndefined();
@@ -27,15 +27,15 @@ describe('latestOf', () => {
     expect(latestOf({})).toBeUndefined();
   });
   it('gives nothing for a link outside the project releases', () => {
-    expect(latestOf({ tag_name: 'v0.3.0', _links: { self: 'file:///C:/x' } })).toBeUndefined();
-    expect(latestOf({ tag_name: 'v0.3.0', _links: { self: 'https://evil.example/' } })).toBeUndefined();
+    expect(latestOf({ tag_name: 'v0.3.0', html_url: 'file:///C:/x' })).toBeUndefined();
+    expect(latestOf({ tag_name: 'v0.3.0', html_url: 'https://evil.example/' })).toBeUndefined();
   });
 });
 
 describe('desktop package', () => {
   it('uses the app id of the build', () => expect(APP_ID).toBe(pkg.build.appId));
   it('asks the release permalink', () => {
-    expect(LATEST).toBe('https://gitlab.com/api/v4/projects/dat999zx%2Freins/releases/permalink/latest');
+    expect(LATEST).toBe('https://api.github.com/repos/victordo1659/reins/releases/latest');
   });
   it('packs every local module main.mjs imports', () => {
     const imports = [...main.matchAll(/from '\.\/([^']+\.mjs)'/g)].map((m) => m[1]);
