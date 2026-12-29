@@ -47,7 +47,7 @@ function ok<T extends object>(x: T | { why: string }): T {
   return x as T;
 }
 const sys = (dir: string, ...args: string[]) => {
-  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8' });
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', ...args], { cwd: dir, encoding: 'utf8' }); // no background upkeep: its lock file comes and goes
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout;
 };

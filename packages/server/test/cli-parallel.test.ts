@@ -171,7 +171,7 @@ describe('reins parallel', () => {
     store.putSetting(`check.${createHash('sha256').update(folderKey(cwd)).digest('hex').slice(0, 12)}`, { command: `${NODE} chk.mjs`, at: 1 });
     store.close();
     const r = reins(['parallel', 'tasks.txt'], { home, cwd, tty: true, stdin: 'y\n' });
-    expect(await r.done).toBe(0);
+    expect(await r.done, r.said.out + r.said.err).toBe(0);
     expect(r.said.out).not.toContain('Merge now?');
     const [run] = runsOf(home);
     expect(run!.phase).toBe('done');
