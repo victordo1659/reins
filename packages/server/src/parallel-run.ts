@@ -461,14 +461,40 @@ export async function cleanRun(job: ParallelJob, d: RunDeps): Promise<{ removed:
     if (t !== job.runBranch) try { dirty = await git(t.dir, ['status', '--porcelain'], d); } catch { /* folder already gone: nothing to lose */ }
     if (dirty) { kept.push({ name: t.name, why: `${t.dir} has uncommitted changes; commit or discard there, then clean again` }); unfinished = true; continue; }
     copyReports(job, t);
+    // Git on Windows follows a junction and empties its target (a task may link the main checkout's node_modules into its copy).
+    const stuck = await unlinkAll(t.dir);
+    // A copy that stays gets its tracked links back, or every later clean would find it changed. It was clean just above, so nothing else is lost.
+    // Only with its own `.git` file still there: without it git would act on a repo further up.
+    const relink = async () => {
+      if (t !== job.runBranch && fs.existsSync(path.join(t.dir, '.git'))) await git(t.dir, ['checkout', '--', '.'], d, { noSignal: true }).catch(() => undefined);
+    };
+    if (stuck) { await relink(); kept.push({ name: t.name, why: `${t.dir} stays: the link or folder ${stuck} could not be cleared; remove it by hand, then clean again` }); unfinished = true; continue; }
     try { await git(job.repo, ['worktree', 'remove', '--force', t.dir], d); } catch (e) {
-      if (!/not a working tree/.test(String((e as { stderr?: string }).stderr))) { kept.push({ name: t.name, why: `${t.dir} is still in use; run clean again` }); unfinished = true; continue; } // already gone: still drop the branch
+      if (!/not a working tree/.test(String((e as { stderr?: string }).stderr))) { await relink(); kept.push({ name: t.name, why: `${t.dir} is still in use; run clean again` }); unfinished = true; continue; } // already gone: still drop the branch
     }
     try { await git(job.repo, ['branch', '-d', t.branch], d); } catch { kept.push({ name: t.name, why: `${t.branch} could not be deleted; run clean again` }); unfinished = true; continue; }
     removed.push(t.name);
   }
   try { fs.rmdirSync(job.folder); } catch { /* not empty, or gone */ }
   return { removed, kept, unfinished };
+}
+
+/** Removes every link at or below `p`, at any depth, as a link: its target is never entered. Answers the first path it could not clear, else undefined. */
+async function unlinkAll(p: string): Promise<string | undefined> {
+  try {
+    const st = await fs.promises.lstat(p);
+    if (st.isSymbolicLink()) await fs.promises.unlink(p).catch(() => fs.promises.rmdir(p));
+    else if (st.isDirectory()) {
+      for (const e of await fs.promises.readdir(p, { withFileTypes: true })) {
+        if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+        const stuck = await unlinkAll(path.join(p, e.name));
+        if (stuck) return stuck;
+      }
+    }
+    return undefined;
+  } catch (e) {
+    return (e as { code?: string }).code === 'ENOENT' ? undefined : p;
+  }
 }
 
 /** `<dir>/<reports>/*-report.md` to `<repo>/<reports>/reports/`: the folder is usually ignored, and the remove deletes ignored files. */

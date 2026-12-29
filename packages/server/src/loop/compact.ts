@@ -137,6 +137,20 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
     const id = loadOf(b);
     return id !== undefined && !used.has(id) ? id : undefined;
   };
+  // A skill or a playbook that was loaded is rules to follow, not data that was read once: the newest copy of each stays (W67), up to the same share as the newest results.
+  const rules = new Set<string>();
+  const argsOf = new Map(msgs.flatMap((m) => m.blocks.flatMap((b) => (b.type === 'tool_call' ? [[b.id, JSON.stringify(b.args)] as const] : []))));
+  const copies = new Set<string>();
+  let room = Math.floor(trigger * CLEAR_KEEP_SHARE) * CHARS_PER_TOKEN;
+  for (let i = msgs.length - 1; i >= 0; i--) for (const b of msgs[i]!.blocks) {
+    const x = b.type === 'tool_result' ? items?.get(b.id) : undefined;
+    if (b.type !== 'tool_result' || !x?.load || x.unloadable) continue;
+    const key = argsOf.get(b.id) ?? x.id;
+    if (copies.has(key) || b.content.length > room) continue;
+    copies.add(key);
+    rules.add(b.id);
+    room -= b.content.length;
+  }
   let cut = false;
   for (let i = 0; i < mi && need > 0; i++) {
     const m = msgs[i]!;
@@ -155,6 +169,7 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
         } else if (b.type === 'tool_result' && b.content.length <= STUB_OVER && b.media?.length) {
           next = { type: 'tool_result', id: b.id, content: `${b.content}\n${MEDIA_CLEARED}`, ...(b.isError ? { isError: true } : {}) };
         } else if (b.type === 'tool_result' && b.content.length > STUB_OVER) {
+          if (rules.has(b.id)) return [b];
           const gone = stale(b);
           if (gone === undefined && loadOf(b) !== undefined) return [b]; // a load in use keeps its text
           next = { type: 'tool_result', id: b.id, content: gone !== undefined ? unloadedText(gone, b.content.length) : clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
@@ -185,7 +200,8 @@ export const clearedArg = (s: string): string => `[cleared by Reins, was ${s.len
 export const SUMMARY_SYSTEM =
   'You write the summary of an earlier part of a conversation between a user and a coding agent. The summary replaces that part, and the agent '
   + 'will carry on from it, so it must be enough to continue the work without the original. Write plain notes, no greeting and no questions. '
-  + 'Cover: what the user asked for; what was done; the files that were read, changed or made; the decisions taken and why; and what is left to do. '
+  + 'Cover: what the user asked for; every rule, correction and wish of the user that still holds, in the user\'s own words; the id of each skill or playbook '
+  + 'the work follows, and that it must be loaded again with reins_load before the work goes on; what was done; the files that were read, changed or made; the decisions taken and why; and what is left to do. '
   + 'Keep exact names, paths, commands and error messages that matter. Do not call any tool. Do not carry on the work yourself.';
 
 /** The head as the text of one user message: each message labelled, tool calls and results as plain text. No tool blocks, so it is valid on any wire. */

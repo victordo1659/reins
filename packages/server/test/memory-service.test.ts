@@ -423,8 +423,14 @@ describe('settings and routes', () => {
 
     fake.items = [item('k_big', 'Big', 'z'.repeat(9000))];
     const big = await mem.items(cwd, { limit: 5 }) as { items: Array<{ text: string; cut?: true }> };
-    expect(big.items[0].text.length).toBeLessThanOrEqual(8000);
+    expect(big.items[0].text.length).toBeLessThanOrEqual(100);
     expect(big.items[0].cut).toBe(true);
+    // W66: long notes push no other note out of the list
+    fake.items = Array.from({ length: 24 }, (_, i) => ({ ...item(`k_${i}`, `A title of a usual length for a note, number ${i}`, 'z'.repeat(2000)), paths: ['packages/server/src/memory.ts', 'packages/app/src/MemoryPage.tsx'] }));
+    const long = await mem.items(cwd, { limit: 25 }) as { items: unknown[]; more: boolean };
+    expect(long.items).toHaveLength(24);
+    expect(long.more).toBe(false);
+    fake.items = [item('k_big', 'Big', 'z'.repeat(9000))];
     expect((await mem.item(cwd, 'k_big') as { item: { text: string } }).item.text.length).toBeLessThanOrEqual(8000);
     expect(await mem.item(cwd, 'k_none')).toBeUndefined();
   });

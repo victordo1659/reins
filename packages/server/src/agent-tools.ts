@@ -1,6 +1,7 @@
 // The pure checks and words of the agent's tools (the loader, reins_parallel, reins_run_playbook, reins_skill, reins_memory). The calls live in `session.ts`.
 import fs from 'node:fs';
 import path from 'node:path';
+import { stringify } from 'yaml';
 import { parseWorkflow, type AgentToolSpec } from '@reins/core';
 import { SOURCES } from './finder.js';
 import { filesOverlap, globWords } from './job-files.js';
@@ -90,7 +91,7 @@ export const AGENT_TOOL_SPECS: AgentToolSpec[] = [
   {
     name: 'reins_skill',
     words: 'Save to the skill {name} ({action}).',
-    description: 'Save know-how as a skill for later chats. create: a new skill (text is the SKILL.md body). patch: fix a skill (old_text is a unique part, text replaces it). file: add a file under references/, templates/, scripts/ or assets/. playbook: a large job as a skill Reins can run (text is the steps, files the scripts). Save only what lasts. Patch a skill that was wrong. No secrets.',
+    description: 'Save know-how as a skill for later chats. create: a new skill (text is the SKILL.md body). patch: fix a skill (old_text is a unique part, text replaces it). file: add a file under references/, templates/, scripts/ or assets/. playbook: a large job as a skill Reins can run (text is a numbered list, a block per item; files the scripts). Save only what lasts. Patch a skill that was wrong. No secrets.',
     schema: closed({
       action: { type: 'string', enum: ['create', 'patch', 'file', 'playbook'] },
       name: { type: 'string', description: 'Skill name, lower case with dashes.' },
@@ -261,7 +262,7 @@ export function costLine(capUsd: number | undefined, spent: number | undefined):
 }
 
 /** A template or a saved playbook as the lookups see it; `usd` is its own budget. */
-export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true }
+export interface Playbook { id: string; label?: string; purpose?: string; broken?: string; needs?: 'check'; usd?: number; steps?: string | undefined; triggers?: string[]; skills?: string[]; files?: string[]; /** A skill folder's `playbook.reins.md`: the know-how is the skill's text, not `steps`. */ skill?: true; /** It stops for the user's OK, which only a run enforces. */ gated?: true; /** The run file has other steps than the know-how. */ differs?: true }
 
 const SKILL_PLAYBOOK = 'playbook.reins.md';
 /** The folder of a playbook's files: `<name>.files` next to `<name>.reins.md` (the workflow list reads only `*.reins.md`, so the folder never shows as a playbook); a skill folder's `playbook.reins.md` is its own folder. */
@@ -331,6 +332,8 @@ export const stepsIn = (text: string): string | undefined => {
   const s = always.length ? `Rules for every step:\n${always.map((r) => `- ${r}`).join('\n')}\n\n${body}` : body;
   return s.length > STEPS_MAX ? `${s.slice(0, STEPS_MAX)} (cut)` : s;
 };
+/** Whether a playbook has a gate block: a stop for the user's OK. */
+export const hasGate = (text: string): boolean => /^#{2,6} gate\b/m.test(text);
 /** The skill names of a playbook's `skills:` lines, each once, in order (the lines the run reads, core/src/nodes/turn.ts). */
 export const skillsIn = (text: string): string[] => {
   const out: string[] = [];
@@ -353,17 +356,108 @@ export function playbookLookup(name: string, o: { templates: Playbook[]; workflo
 /** The skills the agent can load: read by the agent, with no problem, not hidden by a same-named one. */
 export const usableSkills = (all: Skill[]): Skill[] => all.filter((s) => s.read && !s.problem && !s.shadowedBy);
 
-/** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
+const JUDGE = '>\n> You did not make this work. Judge only what you open and see yourself, not what anyone says about it. Change nothing. For each point write PASS or FAIL with what you see. If you could not open something, that point is FAIL. End with one line: VERDICT: PASS only when every point passes, else VERDICT: FAIL.';
+const JUDGED = '> Read the verdict of the judge above. On VERDICT: PASS change nothing and end your reply with REINS: done. Else fix every point that failed, then end your reply with the line REINS: again in place of REINS: done: a new judge looks at it. Never overrule the judge.';
+
+const WORKER = '>\n> You are a subagent: you see nothing of the chat, and the next steps see only your answer and the files. End with a short report: what you made, the paths, what is left. Commands here have no background: start one that takes over 10 minutes as its own process with its output in a log file, then wait for it with commands of under 10 minutes. Do not end while it runs.';
+const roleOf = (text: string) => /\brole: ([a-z0-9-]{1,30})\b/.exec(text)?.[1];
+/** Who does a step: a role other than the chat's own (orchestrator) means a subagent, since a role picks a model only there. */
+const workerOf = (text: string): string | undefined => /\bby: (judge|subagent)\b/.exec(text)?.[1] ?? ((roleOf(text) ?? 'orchestrator') !== 'orchestrator' ? 'role' : undefined);
+/** The role and the skills of a subagent step. A subagent cannot load a skill, so the ones its text names are sent with it. */
+const workerAttrs = (text: string): string => {
+  const role = roleOf(text), skills = [...new Set([...text.matchAll(/\bskill:([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]!))];
+  return `${role ? `role: ${role}\n` : ''}${skills.length ? `skills: ${skills.join(', ')}\n` : ''}`;
+};
+
+/** What a step of a saved playbook can be besides a plain step. Said when the agent loads a block, and when it saves a playbook of plain steps only. */
+export const STEP_KINDS = [
+  'Steps in the numbered list of a playbook can be more than a plain step. Write it inside the step:',
+  '- `by: judge`: a fresh subagent that did not make the work checks it and cannot edit; the role of the step before fixes what it refuses, then a new judge looks, 3 rounds at most. Add `role: review` for that role\'s model. For looks, writing, a review. Name in the step the files to open, the example to compare with and the points to judge: the judge sees nothing else of the chat.',
+  '- `role: build` (or plan, review, easy): a fresh subagent does the step on the model the user set for that role, and hands back a short report. Use it for all heavy work, so it does not fill the chat. It sees only its step and the rules above the list: name the files to read and write, and write skill:<name> for a skill it needs.',
+  '- no role, or `role: orchestrator`: the step runs in the chat, on the chat\'s model. For picking the next item, talking to the user, and starting and waiting for a job of hours.',
+  '- check: `command`: Reins runs the command after the step and sends the step again while it fails, 3 times at most. For all a script can measure. The command runs as written, so no <name> in it.',
+  '- a step that starts "Wait for the user\'s OK": the run stops until the user approves. Put it before the slow or costly step.',
+  '- a last step "Repeat from step N until ...": a loop.',
+  'For branches at the same time (fork), a condition (if) or a model switch (model), change playbook.reins.md of the saved playbook by hand.',
+].join('\n');
+
+/** The note after a save: the blocks that were made, and what else there is when all of them are plain. */
+export function blocksNote(file: string): string {
+  const kinds = [...file.matchAll(/^#{2,6} (?!phase\b)([a-z][a-z-]*)\b/gm)].map((m) => m[1]!);
+  const plain = [...file.matchAll(/^#{2,6} phase\b/gm)].length;
+  if (plain + kinds.length < 3) return '';
+  const count = [...new Set(kinds)].map((k) => `${kinds.filter((x) => x === k).length} ${k}`);
+  const inChat = [...file.matchAll(/^#{2,6} phase (.+)$/gm)].map((m) => m[1]!);
+  const where = inChat.length ? `\nThese steps run in the chat, on its model, and fill its context: ${inChat.join('; ')}. Give the ones with heavy work a \`role:\`.` : '';
+  return `\nBlocks: ${[`${plain} phase`, ...count].join(', ')}.${where}${/^#{2,6} (?:subagent|run)\b/m.test(file) ? '' : `\nNothing in it checks the work but the one who made it. If a step can be judged or measured, patch SKILL.md now.\n${STEP_KINDS}`}`;
+}
+
 /**
  * The file the agent's save writes. Agents write skills as plain Markdown, not the playbook syntax (the W15 benchmark: three tries, three refusals),
- * so plain text becomes a one-phase playbook whose prompt is that text; a whole playbook file (it starts with front matter) is used as it is.
+ * so Reins makes the blocks from a numbered list: each item is a phase, the text above the list goes to every step (`always`), and a last item
+ * "Repeat from step N until ..." puts the steps from N on in a repeat block. A step that starts "Wait for the user's OK" gets a gate after it;
+ * a `role:`, `by: judge` and check: `command` make a subagent, a judged loop and a checked loop (STEP_KINDS). Text with no such list is one phase.
+ * A whole playbook file (it starts with front matter) is used as it is.
  */
 export function playbookFile(name: string, text: string): string {
   if (/^---\r?\n/.test(text)) return text;
-  const prompt = text.trim().split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
-  return `---\nreins: 1\nname: ${name}\nalways: []\n---\n\n## phase do\n${prompt}\n`;
+  const quote = (s: string) => s.trim().split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')).join('\n');
+  const head = (always: string[]) => `---\n${stringify({ reins: 1, name, always }, { lineWidth: 0 })}---\n\n`;
+  const { intro, steps } = numbered(text);
+  if (steps.length < 2) return `${head([])}## phase do\n${quote(text)}\n`;
+  const always = intro.map((l) => l.replace(/^\s*(?:[-*]\s+|#+\s+)?/, '').trim()).filter((l) => l && !l.endsWith(':'));
+  const from = Number(/^repeat\b.*?\bstep (\d+)/i.exec(steps.at(-1)!.title)?.[1] ?? 0);
+  const loops = from >= 1 && from < steps.length;
+  const blocks = steps.map((s, i) => {
+    const last = loops && i === steps.length - 1;
+    const title = last ? 'go again or stop' : s.title.split(/[.:](?:\s|$)/)[0]!.trim().slice(0, 60) || `step ${i + 1}`;
+    const ask = last ? '\n>\n> Do not start the next round yourself, Reins does. If it is not time to stop, end your reply with the line REINS: again in place of REINS: done. REINS: done ends the whole playbook.' : '';
+    const h = loops && i >= from - 1 ? '###' : '##';
+    // The step shows the work; the gate after it stops the run for the person (auto-approve never answers a gate).
+    const gate = !last && /^(?:wait for|get|ask for)\b.*\b(?:ok|approval|yes)\b/i.test(title) ? `\n${h} gate\nid: ok-${i + 1}\nuntil: you approve\n` : '';
+    // A step that shows something to the person stays in the chat, whatever its role.
+    const by = last || gate ? undefined : workerOf(s.text);
+    const cmd = last || by === 'judge' ? undefined : /\bcheck: `([^`\n]+)`/.exec(s.text)?.[1]?.trim();
+    const checked = cmd ? `\n>\n> Reins runs \`${cmd}\` after this step and sends the step again while it fails. If you get this step again, run it, read what fails and fix that.` : '';
+    const work = (at: string) => (by
+      ? `${at} subagent ${title}\nid: step-${i + 1}\n${workerAttrs(s.text)}${by === 'judge' ? 'mode: read-only\nblind: yes\n' : ''}${quote(s.text)}${by === 'judge' ? `\n${JUDGE}` : `${checked}\n${WORKER}`}\n`
+      : `${at} phase ${title}\nid: step-${i + 1}\n${quote(s.text)}${ask}${checked}\n`);
+    // Who fixes what a judge refused: the worker of the step before, as a new subagent that gets that step's text; else the chat.
+    const before = i > 0 ? steps[i - 1]!.text : '';
+    const maker = by === 'judge' && !['judge', undefined].includes(workerOf(before)) ? before : undefined;
+    const fixer = maker
+      ? `subagent Fix what the judge refused\nid: fix-${i + 1}\n${workerAttrs(maker)}${JUDGED}\n>\n> The work was made by this step. Do not do it all again, only what the judge refused:\n>\n${quote(maker)}\n${WORKER}\n>\n> The last line of the report is REINS: done or REINS: again, as said above.`
+      : `phase Fix what the judge refused\nid: fix-${i + 1}\n${JUDGED}`;
+    const loop = (until: string, body: string) => `${h} repeat\nid: loop-${i + 1}\nuntil: ${until}\nmax: 3\n\n${body}`;
+    if (by === 'judge') return `${loop('agent says done', `${work(`${h}#`)}\n${h}# ${fixer}\n`)}${gate}`;
+    if (cmd) return `${loop(`\`${cmd}\` passes`, `${work(`${h}#`)}\n${h}# run \`${cmd}\`\nid: check-${i + 1}\n`)}${gate}`;
+    return work(h) + gate;
+  });
+  // `agent says done`, not `llm says`: that one asks the person at every round (drive.ts askJudge).
+  // ponytail: a repeat block must have a max; 99 rounds, then the run pauses and the person can allow more.
+  if (loops) blocks.splice(from - 1, 0, '## repeat\nid: rounds\nuntil: agent says done\nmax: 99\n');
+  return head(always) + blocks.join('\n');
 }
 
+/** The numbered steps at the left edge of a plain text ("1. Pick", "## 1. Pick", "**Step 1:** Pick"), outside code fences, and the lines above them. A list of another style inside a step stays in the step. */
+function numbered(text: string): { intro: string[]; steps: Array<{ title: string; text: string }> } {
+  const intro: string[] = [];
+  const steps: Array<{ title: string; text: string }> = [];
+  let style: string | undefined;
+  let fence = false;
+  for (const l of text.trim().split(/\r?\n/)) {
+    if (/^\s*```/.test(l)) fence = !fence;
+    const m = fence ? null : /^((?:#{1,6}\s+)?(?:\*\*)?(?:step\s+)?)(\d+)[.):](?=[\s*])(.+)$/i.exec(l);
+    if (m && Number(m[2]) === steps.length + 1 && (style === undefined || style === m[1])) {
+      style = m[1]!;
+      steps.push({ title: m[3]!.replace(/[*_`#]/g, '').trim(), text: l });
+    } else if (steps.length) steps.at(-1)!.text += `\n${l}`;
+    else intro.push(l);
+  }
+  return { intro, steps };
+}
+
+/** Whether a playbook may be saved: a good name, no saved key, text that loads with no error. Returns `{}` or the refusal. */
 export function saveCheck(name: string, text: string, redactor: { has(s: string): boolean }): { refused?: string } {
   if (!TEMPLATE_NAME.test(name)) return { refused: notSavedWords('the name must be 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit') };
   if (redactor.has(name) || redactor.has(text)) return { refused: KEY_IN_WORKFLOW };   // before the load: a diagnostic may quote the text

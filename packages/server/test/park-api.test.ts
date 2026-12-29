@@ -69,6 +69,24 @@ describe('park', () => {
     expect((await parkOf(w)).items).toHaveLength(1);
   });
 
+  it('W66: the person writes on in a cut chat without Resume: its goal is judged again', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const id = await w.session();
+    await w.say(id, 'run the long thing');
+    await until(() => hasCall(w, id));
+    await doPark(w, { auto: true });
+    await until(() => statusOf(w, id) === 'idle', 20_000);
+    await w.api('POST', '/api/park/unpark', { body: {} });
+    expect((await parkOf(w)).items).toHaveLength(1);
+    w.store.appendLog(id, { type: 'goal', data: { text: 'finish all steps' } });
+    const before = w.fake.requests.length;
+    w.fake.push({ text: 'moved on' }, { text: 'judged' });
+    await w.say(id, 'go on');
+    await until(() => w.fake.requests.length >= before + 2, 20_000);   // the reply, then the judge
+  });
+
   it('(c) a turn stopped by hand before park gives no item; a second park is fine', async () => {
     const w = await bootLoop([{ tools: [HANG] }]);
     w.store.putSetting('autoApprove', true);
@@ -82,7 +100,7 @@ describe('park', () => {
     expect((await parkOf(w)).items).toEqual([]);
   });
 
-  it('(e) Resume of a cut turn sends the resume text that names the call, the request holds INTERRUPTED, and auto-approve is off for it (B5)', async () => {
+  it('(e) Resume of a cut turn sends the resume text that names the call, the request holds INTERRUPTED, and auto-approve still holds (W66)', async () => {
     // Only the tool call is queued: a turn's trailing text would be spent by the resume.
     const w = await bootLoop([]);
     w.fake.push(HANG_CALL, { ...HANG_CALL, on: '[Reins resume]' });
@@ -97,9 +115,12 @@ describe('park', () => {
     expect(res.status).toBe(200);
     expect(res.json.parked).toBe(false);
     expect(res.json.items).toEqual([]);
-    // The model sends the same shell call again: with auto-approve on everywhere, it still asks.
-    const q = await askedQuestion(w.store, id, 'tool', 20_000);
-    expect(q.prompt).toContain('setTimeout');
+    // The model sends the same shell call again: auto-approve is on, so no card waits for the owner.
+    await until(() => toolCalls(w, id) === 2, 20_000);
+    await new Promise((r) => setTimeout(r, 1000));   // time for a card to open, if one would
+    const answered = new Set(w.rows(id, 'answer').map((r) => (r.data as { questionId?: string }).questionId));
+    expect(w.rows(id, 'question').filter((r) => !answered.has((r.data as { id?: string }).id))).toEqual([]);
+    expect(statusOf(w, id)).toBe('running');
     const last = bodies(w).find((b) => b.includes('[Reins resume]'))!;
     expect(last).toContain('may or may not have run');
     expect(last).toContain('setTimeout');
@@ -108,7 +129,44 @@ describe('park', () => {
     expect((await act(w, item.key, 'resume')).status).toBe(409);
   });
 
-  it('B3: parked, a wake or a channel-like internal message sends no request', async () => {
+  it('W66: the Park button tells the agent, which ends its own turn; Resume goes on from its last message', async () => {
+    const w = await bootLoop([]);
+    const SHORT = { toolCalls: [{ id: 'toolu_s', name: SH, args: JSON.stringify({ command: 'node -e "setTimeout(()=>{},2500)"' }) }] };
+    w.fake.push(SHORT, { text: 'Half done. Next: step two.' });
+    w.store.putSetting('autoApprove', true);
+    const id = await w.session();
+    await w.say(id, 'go');
+    await until(() => hasCall(w, id));
+    await doPark(w);
+    await until(() => statusOf(w, id) === 'idle', 30_000);
+    expect(bodies(w).at(-1)).toContain('The user pressed Park');
+    expect(w.rows(id, 'card_queued')).toEqual([]);   // it was not stopped
+    await until(() => readPark(w.dir)!.items[0]?.wrapped === true, 10_000);
+    const [item] = (await parkOf(w)).items;
+    w.fake.push({ text: 'going on' });
+    expect((await act(w, item.key, 'resume')).status).toBe(200);
+    await until(() => bodies(w).some((b) => b.includes('You wrapped up then')), 20_000);
+  });
+
+  it('W66: the agent parks its own chat with reins_park; Reins is not parked, and a message from the user clears the item', async () => {
+    const w = await bootLoop([]);
+    const PARK = { toolCalls: [{ id: 'toolu_p', name: 'reins_call', args: JSON.stringify({ id: 'tool:reins_park', input: {} }) }] };
+    w.fake.push({ toolCalls: [{ id: 'toolu_l', name: 'reins_load', args: JSON.stringify({ id: 'tool:reins_park' }) }] }, PARK, { text: 'Parked. Next: step two.' });
+    w.store.putSetting('autoApprove', true);
+    const id = await w.session();
+    w.store.appendLog(id, { type: 'goal', data: { text: 'finish all steps' } });   // its judge would send a fourth request and go on
+    await w.say(id, 'park it, we go on tomorrow');
+    await until(() => statusOf(w, id) === 'idle' && w.fake.requests.length === 3, 30_000);
+    const st = await parkOf(w);
+    expect(st.parked).toBe(false);
+    expect(st.items).toEqual([expect.objectContaining({ sessionId: id, what: 'turn', wrapped: true })]);
+    w.fake.push({ text: 'ok' });
+    expect((await w.say(id, 'go on')).status).toBe(200);
+    await until(() => w.fake.requests.length >= 4, 20_000);   // the goal goes on too, so its judge may ask right after
+    expect((await parkOf(w)).items).toEqual([]);
+  });
+
+  it('B3: parked, nothing sends a request by itself; a message of the person ends the park and is sent (W67)', async () => {
     const w = await bootLoop([{ text: 'one' }, { text: 'two' }]);
     const id = await w.session();
     await w.say(id, 'hi');
@@ -116,9 +174,37 @@ describe('park', () => {
     await doPark(w);
     const sent = w.fake.requests.length;
     expect((await w.post(id, 'compress')).status).toBe(409);
-    expect((await w.card(id, 'now', 'now')).status).toBe(409);
     await new Promise((r) => setTimeout(r, 300));
     expect(w.fake.requests.length).toBe(sent);
+    expect((await parkOf(w)).parked).toBe(true);
+    expect((await w.say(id, 'go on')).status).toBe(200);
+    expect((await parkOf(w)).parked).toBe(false);
+    await until(() => w.fake.requests.length > sent, 20_000);
+  });
+
+  it('W67: parking one chat leaves the other one running; a message in the parked one goes on', async () => {
+    const w = await bootLoop([]);
+    w.store.putSetting('autoApprove', true);
+    const [a, b] = [await w.session(), await w.session()];
+    w.fake.push(HANG_CALL);
+    await w.say(a, 'hang');
+    await until(() => w.fake.requests.length === 1, 20_000);
+    w.fake.push(HANG_CALL);
+    await w.say(b, 'hang too');
+    await until(() => w.fake.requests.length === 2, 20_000);
+    expect((await w.api('POST', '/api/park', { body: { only: a } })).status).toBe(200);
+    const st = await parkOf(w);
+    expect(st.parked).toBe(false);
+    expect(st.items.map((i: { sessionId: string }) => i.sessionId)).toEqual([a]);
+    await w.card(a, '', 'stop');
+    await until(() => statusOf(w, a) === 'idle', 20_000);
+    expect(statusOf(w, b)).toBe('running');
+    w.fake.push({ text: 'going on' });
+    expect((await w.say(a, 'go on')).status).toBe(200);
+    await until(() => statusOf(w, a) === 'idle' && w.fake.requests.length >= 3, 20_000);
+    expect((await parkOf(w)).items).toEqual([]);
+    expect((await w.api('POST', '/api/park', { body: { only: 'nope' } })).status).toBe(404);
+    await w.card(b, '', 'stop');
   });
 
   it('F1 B1: a wake in a cut chat waits past Unpark until that item is resumed or dismissed', async () => {

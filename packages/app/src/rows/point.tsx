@@ -103,6 +103,9 @@ function checkLine(p: PointRow & { choice?: PointChoice }, ctx: Ctx): ReactNode 
 
 /** The whole card, from the rows of the chat. A pure function of its inputs: the two bits of state live in `ShowOutput` and `SetCheck`. */
 export function cardView(row: LogRow, ctx: Ctx): ReactNode {
+  const p = foldPoint(ctx.sess.rows, (row.data as PointRow).id) ?? (row.data as PointRow & { choice?: PointChoice });
+  // A job that changed no file, with nothing wrong to tell, has nothing to keep, revise or restore (W67).
+  if (!p.files.length && !p.truncated && p.why === undefined && p.choice?.to !== 'restored' && (!p.check || p.check.passed)) return null;
   const mark = autoMark(ctx.sess.rows, (row.data as PointRow).id);
   return (
     <>
@@ -132,9 +135,8 @@ function cardBody(row: LogRow, ctx: Ctx): ReactNode {
       <section className="pt" aria-label="Job card">
         <div className="pt-line">
           <span>{to === 'kept' ? 'Kept' : 'Revising'} {clock(p.choice!.at)}</span>
-          {to === 'kept' && <button type="button" onClick={() => act.saveChat?.(row.seq)}>Save as playbook</button>}
           {changes}
-          {canRestore && <details className="pt-more"><summary aria-label="More">...</summary>{restore}</details>}
+          {(canRestore || to === 'kept') && <details className="pt-more"><summary aria-label="More">...</summary>{restore}{to === 'kept' && <button type="button" onClick={() => act.saveChat?.(row.seq)}>Save as playbook</button>}</details>}
         </div>
       </section>
     );

@@ -3,9 +3,10 @@ import path from 'node:path';
 import type { SchedulerHost } from '../../scheduler-host.js';
 import type { JobBook } from './api.js';
 import { deliver } from './deliver.js';
-import { addRun, day, decide, live, setTickProblem, type Job, type Run } from './jobs.js';
+import { addRun, day, decide, live, setTickProblem, waiting, type Job, type Run } from './jobs.js';
 
 const CLOSED = 'Reins closed during the run';
+const ASLEEP = 60_000; // the short watch looks every second: a gap this long means the PC slept
 
 /** The daily sweep's part: files under <home>/cron/output/<job>/ older than `days` go. */
 export function pruneOutput(dir: string, now: number, days = 14): void {
@@ -19,6 +20,7 @@ export function pruneOutput(dir: string, now: number, days = 14): void {
 /** What one tick does (spec D3): watch the runs that go, then fire what is due. One tick at a time. */
 export function createRunner(host: SchedulerHost, book: JobBook) {
   const clock = new Map<string, { at: number; waited: number }>(); // per chat, for cron.maxMinutes: time waiting on the user is not counted
+  let beat: number | undefined; // the short watch's last look (a tick alone is too far apart to tell sleep by)
   let busy: Promise<void> | undefined;
 
   const limit = (key: string): number => { const v = host.setting(key); return typeof v === 'number' && v > 0 ? v : 0; }; // 0 = none
@@ -49,6 +51,10 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   function watch(): void {
     const now = host.now();
     const maxMs = limit('cron.maxMinutes') * 60_000;
+    if (beat !== undefined && now - beat > ASLEEP) { // time asleep is not run time
+      for (const t of clock.values()) { t.waited += now - t.at; t.at = now; }
+      beat = now;
+    }
     for (const job of book.read()) for (const run of job.runs) {
       const sid = run.sessionId;
       if (!live(run) || !sid) continue; // no chat id yet: the start is still going
@@ -109,12 +115,19 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       if (!d.fire && !d.row) continue;
       const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };
       if (d.row) { book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count }); continue; }
-      const skip = (why: string) => book1(job, move, { at: now, endedAt: now, status: 'skipped', why });
+      // A skipped time is not a run: it uses no repeat. With no next time (a one-time job) `nextAt` stays where it was.
+      const last = d.nextAt === job.nextAt;
+      const skip = (why: string, m: Partial<Job> = { nextAt: d.nextAt, lastFire: d.lastFire, ...(last ? { ended: true } : {}) }) => book1(job, m, { at: now, endedAt: now, status: 'skipped', why });
       if (job.runs.some(live)) { skip('the last run is still going'); continue; }
       const dayMax = limit('cron.dayUsd');
       if (dayMax > 0) {
         const spent = book.read().flatMap((j) => j.runs).filter((r) => day(r.at) === day(now)).reduce((n, r) => n + (r.costUsd ?? 0), 0);
-        if (spent >= dayMax - 1e-9) { skip(`today's $${dayMax} for scheduled runs is used`); continue; }
+        if (spent >= dayMax - 1e-9) {
+          const why = `today's $${dayMax} for scheduled runs is used`;
+          // A one-time job has no other time: it stays due, said once, and runs when the limit allows.
+          if (!last) skip(why); else if (!waiting(job)) skip(`${why}, so it runs when the limit allows`, {});
+          continue;
+        }
       }
       const most = limit('cron.maxRunning');
       if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace
@@ -133,7 +146,8 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
 
   return {
     tick,
-    watch: said(watch),
+    /** The short timer's look: it also keeps the beat that shows a PC's sleep. */
+    watch: said(() => { watch(); beat = host.now(); }),
     /** At start: a run still going whose chat is idle or gone was cut by a close. */
     recover: said(() => {
       for (const job of book.read()) for (const run of job.runs) {
@@ -148,7 +162,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       const job = book.read().find((j) => j.id === id);
       if (!job) return { error: 'No such job.' };
       if (job.runs.some(live)) return { error: 'The last run is still going.' };
-      return launch(job, {});
+      return launch(job, waiting(job) ? { ended: true } : {}); // this is the run it waited for
     },
   };
 }

@@ -292,12 +292,30 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
     ['a table alone', table, [/Alpha\s+Beta/, /1111\s+2222/], 0],
     ['a table then a program that exits 3', `${table}; cmd /c exit 3`, [/1111\s+2222/], 3],
     ['a table then a failed cmdlet', `${table}; ${gone}`, [/1111\s+2222/, /reins-nope-x/], 1],
+    ['low priority, also for what the command starts', `(Get-Process -Id $PID).PriorityClass; & $env:NODE -p 'os.getPriority()'`, [/^BelowNormal\r?$/m, /^10\r?$/m], 0],
+    ['no such command, and the rest still runs', `reins-no-such-command; 'more-x'`, [/reins-no-such-command/, /^more-x\r?$/m], 0],
+    ['a .NET error, and the rest still runs', `[int]'x'; 'more-x'`, [/^more-x\r?$/m], 0],
+    ['a throw keeps a long word whole', `throw '${'y'.repeat(100)} ${'Ab1'.repeat(20)}'`, [new RegExp(`y ${'Ab1'.repeat(20)}`)], 1],
     ['text, table, text', `'before-x'; ${table}; 'after-x'`, [/before-x[\s\S]*1111\s+2222[\s\S]*after-x/], 0],
     ['an error silenced by a preference on an earlier line', `$ErrorActionPreference='SilentlyContinue'\n${gone}`, [], 0],
   ])('output and code: %s', async (_name, command, shows, code) => {
     const { text } = await run(command);
     for (const s of shows) expect(text).toMatch(s);
     expect(text).toMatch(new RegExp(`(^|\\n)exit ${code}$`));
+  }, 60_000);
+
+  it('a table of a command that holds a throw is not spread over the wide console', async (t) => {
+    if (!win) return skip(t, 'PowerShell is the Windows shell');
+    for (let k = 0; k < 20; k++) fs.writeFileSync(path.join(cwd, `f${k}.txt`), 'x');
+    const { text } = await run("Get-ChildItem; if ($false) { throw 'no' }");
+    expect(text).toContain('f19.txt');
+    expect(text.length).toBeLessThan(5000);
+  }, 60_000);
+
+  it('the bootstrap leaves none of its own variables to the command', async (t) => {
+    if (!win) return skip(t, 'PowerShell is the Windows shell');
+    const res = await run("$b += 'b'; $u += 'u'; $s += 's'; $r += 'r'; $sb += 'x'; \"$b$u$s$r$sb\"; if ($false) { throw 'no' }");
+    expect(res.text).toBe('busrx\r\nexit 0');
   }, 60_000);
 
   it('non-ASCII text reaches PowerShell as the same code points (checked as numbers, not by echo)', async (t) => {
@@ -578,6 +596,15 @@ describe('the Reins home word scan (spec 4.3)', () => {
     expect(scan(command, 'linux'), `linux: ${command}`).toBe(false);
   });
 
+  it('a plain path into skills, workflows or mods passes; a way out of them, or another folder too, does not', () => {
+    for (const c of ['python ~/.reins/skills/a/run.py', 'ls "$HOME/.reins/mods"', 'cat .reins/workflows/x.reins.md']) for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(false);
+    expect(scan('type C:\\Users\\Zed\\.reins\\skills\\a\\SKILL.md', 'win32')).toBe(false);
+    expect(scan('cat /home/zed/.reins/skills/a/SKILL.md', 'linux')).toBe(false);
+    for (const c of ['cat ~/.reins/skills/../secrets.json', 'cat ~/.reins/skills/../mod-trust.json', 'cd ~/.reins/skills; cat ../mod-trust.json', 'cat ~/.reins/skills/.?/mod-trust.json', "cat ~/.reins/skills/.'.'/mod-trust.json", 'cat ~/.reins/skills/a ~/.reins/mod-trust.json', 'ls ~/.reins/skills-old', 'cat ~/.reins/skills/a/secrets.json']) {
+      for (const p of ['win32', 'linux'] as const) expect(scan(c, p), `${p}: ${c}`).toBe(true);
+    }
+  });
+
   // The list is written out here on purpose: a needle taken out of the source must turn a test red, not shrink the list.
   const NEEDLES = ['~/.reins', '~\\.reins', '$HOME/.reins', '${HOME}/.reins', '$env:USERPROFILE\\.reins', '%USERPROFILE%\\.reins', '%HOMEPATH%\\.reins', 'secrets.json', 'logins/', 'REINS_HOME'];
   it('the source has no needle that is not tested', () => {
@@ -638,7 +665,7 @@ describe('the Reins home word scan (spec 4.3)', () => {
       expect(tool.refuse!({ command: 'cat ~/.reins/secrets.json' }, ctx)).toBe(HOME_NAMED_WORDS);
       expect(tool.refuse!({ command: 'echo hi' }, ctx)).toBeUndefined();
     }
-    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names the Reins home, which Reins keeps closed.');
+    expect(HOME_NAMED_WORDS).toBe('Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.');
     expect(HOME_NAMED_WORDS).not.toMatch(/guard|read-only/i);
   });
 });

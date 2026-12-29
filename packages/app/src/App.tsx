@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import type { LogRow } from '@reins/server/store.js';
 import { ApiError, cleanRun, get, initToken, mergeRun, parallelRuns, post, put, readBranch, resumeAll, setCap, stopAll, stream } from './api.js';
 import { branchJobs, inPool } from './changes.js';
@@ -120,6 +121,8 @@ export function App() {
   const [pathBox, setPathBox] = useState(false);
   const [path, setPath] = useState('');
   const dirty = useRef(false);
+  // a new number draws a page's form anew: a yes to "Discard unsaved changes?" on the page's own side button empties it
+  const [pageKey, setPageKey] = useState(0);
   const [door, setDoor] = useState(() => readView(location.hash).start); // the front door asked for (v=start); it also shows by itself while no chat is open
   const [changed, setChanged] = useState<string | null>(() => readView(location.hash).c); // the Changes view the address names (a point id, 'folder' or a board row key)
   const [file, setFile] = useState<string | null>(() => readView(location.hash).f); // the file the address names (f=<path>), shown in the focused pane in place of its chat
@@ -358,7 +361,7 @@ export function App() {
   const parkCall = (p: Promise<ParkView>) => p.then(setPark, (e: Error) => say(e.message));
   const askPark = () => {
     if (parkedRef.current) { void parkCall(unpark()); return; }
-    if (!window.confirm('Park Reins? Running work stops at a safe point and each open chat gets a note of where it was.')) return;
+    if (!window.confirm('Park ALL chats? The running work of every chat stops at a safe point. To stop one chat only, use Park at the top of that chat.')) return;
     const open = [...new Set(order(layoutRef.current).flatMap((p) => layoutRef.current.panes[p]!.tabs))];
     void parkCall(parkNow(open));
   };
@@ -373,7 +376,7 @@ export function App() {
   setResume(resumeItemNow);
   useEffect(() => { window.addEventListener(PARK_ASK, askPark); return () => window.removeEventListener(PARK_ASK, askPark); }, []);
   // The card sits above the panes; with no open item the main area is as it was (no wrapper in the shell grid).
-  const card = <ResumeCard view={parked} name={(id) => { const s = st.sessions[id]; return s && sessionTitle(s); }} busy={(id) => ['running', 'waiting'].includes(st.sessions[id]?.status ?? '')} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
+  const card = <ResumeCard view={parked} name={(id) => { const s = st.sessions[id]; return s && sessionTitle(s); }} busy={(id) => ['running', 'waiting'].includes(st.sessions[id]?.status ?? '')} waiting={(id) => st.sessions[id]?.status === 'waiting'} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
   const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length || parked.stopped ?<div className="parkwrap">{card}{main}</div> : main);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
@@ -396,6 +399,9 @@ export function App() {
     return '';
   });
   const leave = () => !dirty.current || window.confirm('Discard unsaved changes?');
+  // A page (Schedule, Mods, Memory) tells its unsaved text to `dirty` as the playbook editor does; leaving it loses the text even for the chat already chosen.
+  const onPage = side !== 'sessions' && side !== 'playbooks' && side !== 'files';
+  const pageDirty = (d: boolean) => { dirty.current = d; };
   // Shows chat `id` in its pane (the focused one, or the one that already holds it), once the caller has asked leave().
   const show = (id: string) => {
     setSettings(null);
@@ -410,8 +416,9 @@ export function App() {
     setTab('chat');
   };
   showRef.current = show;
+  // Asked for the chat already chosen too: show() puts its chat tab up, which closes the Playbook view and its unsaved text.
   const select = (id: string): boolean => {
-    if (id !== selected && !leave()) return false;
+    if (!leave()) return false;
     show(id);
     return true;
   };
@@ -419,6 +426,18 @@ export function App() {
   const focusPane = (p: string): boolean => {
     const a = layoutRef.current.panes[p]?.active;
     return !!a && (p === layoutRef.current.focus || select(a));
+  };
+  // The mouse over a pane focuses it and its text box. Not when that would close something (a file, the changes, the Files panel, a playbook),
+  // take the keyboard from a menu, a dialog, a question card or another field, or drop a text selection. An archived chat being read has no tab, so
+  // a switch of panes would put it away.
+  // False = refused for now, so Panes asks again on the next move. It runs on moves: nothing here may measure the page.
+  const hoverPane = (p: string, el: HTMLElement): boolean => {
+    const a = document.activeElement;
+    if (a?.matches('input, select, textarea:not([aria-label="Message"]), [contenteditable]') || a?.closest('.qcard, .rp-dock, .resume-card, .toast') || document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]') || getSelection()?.isCollapsed === false) return false;
+    // drawn at once: a click right after (a tab's close button) must see the new focus, or the late one opens the closed tab again
+    if (p !== layoutRef.current.focus && (dirty.current || side !== 'sessions' || tab !== 'chat' || changed || file || (selected && st.sessions[selected]?.archived) || !flushSync(() => focusPane(p)))) return false;
+    el.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true });
+    return true;
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
   const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
@@ -454,6 +473,8 @@ export function App() {
       const v = at.v ?? (at.start ? h.side : at.s ? 'sessions' : 'agents');
       if (v === h.side && at.start === h.door && at.c === h.changed && at.f === h.file && (at.t ?? 'chat') === h.tab && at.set === h.settings && (at.d ?? null) === h.detail && (at.s === null || at.s === h.selected)) return;
       if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
+      // a yes over a page's unsaved text empties its form, as the page's side button does: the page may stay mounted
+      if (dirty.current && h.side !== 'sessions' && h.side !== 'playbooks' && h.side !== 'files') { setPageKey((k) => k + 1); dirty.current = false; }
       setSettings(at.set);
       setDetail(at.d ?? null);
       setDoor(at.start);
@@ -473,7 +494,7 @@ export function App() {
     const live = Object.values(st.sessions).filter((s) => s.status !== 'closed');
     const owner = live.find((s) => norm(file).startsWith(`${norm(s.cwd).replace(/\/$/, '')}/`)) ?? live.find((s) => s.id === selected) ?? live[0];
     if (!owner) { say('Open a chat first.'); return; }
-    select(owner.id);
+    if (!select(owner.id)) return;
     setSide('playbooks');
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
   };
@@ -503,10 +524,12 @@ export function App() {
   const start = (cwd: string, inline = false) => open({ cwd }, inline);
   const startPlain = () => void open({ plain: true });
   const open = async (where: { cwd: string } | { plain: true }, inline = false): Promise<string | undefined> => {
+    // asked before the chat is made: a refusal must not leave an empty chat in the list. '' = not started, with nothing to say.
+    if (!leave()) return '';
     try {
       const v = await post<SessionView>('/api/sessions', { ...where, sameAsLast: true });
       commit(loadSessions(stRef.current, [v]));
-      select(v.id);
+      show(v.id);
       return undefined;
     } catch (e) {
       if (!inline) say((e as Error).message);
@@ -719,7 +742,7 @@ export function App() {
   };
 
   const openSettings = (id?: string) => { if (leave()) setSettings(id ?? 'all'); };
-  const goSide = (s: Side) => { if (s !== 'sessions' && s !== 'playbooks' && s !== 'files') { if (!leave()) return; dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
+  const goSide = (s: Side) => { if (onPage || (s !== 'sessions' && s !== 'playbooks' && s !== 'files')) { if (!leave()) return; if (dirty.current && s === side) setPageKey((k) => k + 1); dirty.current = false; } setSettings(null); setDetail(null); setDoor(false); setChanged(null); setFile(null); setSide(s); if (s === 'playbooks' && sess && tab === 'chat') toTab('blocks'); };
   const onOpenDraft = (id: string) => { goSide('playbooks'); setDraftAsk((a) => ({ id, n: (a?.n ?? 0) + 1 })); };
   goRef.current = goSide;
   const flip = () => { const next = theme === 'dark' ? 'light' : 'dark'; applyTheme(next); };
@@ -786,23 +809,23 @@ export function App() {
           group={'group' in agentFilter ? <ParallelGroup state={st} parallel={parallel.filter((r) => r.id === agentFilter.group)}
             onStopAll={(id) => void groupAction(() => stopAll(id))} onResumeAll={(id) => void resumeAllFlash(id)} onCap={(id, usd) => void groupAction(() => setCap(id, usd))} onMerge={(id) => void groupAction(() => mergeRun(id))} onClean={cleanGroup} /> : undefined} />
       ) : side === 'schedule' ? (
-        <SchedulePage folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
+        <SchedulePage key={pageKey} onDirty={pageDirty} folders={[...new Set(openSessions.map((s) => s.cwd))]} providers={providers} onOpen={select} detail={detail} onDetail={setDetail} />
       ) : side === 'running' ? (
         <RunningPage tabs={agentTabs} start={parallelStart} onOpen={select} onAgents={(id) => { goSide('agents'); setAgentFilter({ group: id }); }} known={new Set(Object.keys(st.sessions))} />
       ) : side === 'inbox' ? withCard(
         <InboxPage st={st} onOpen={select} onSchedule={() => goSide('schedule')} />
       ) : side === 'mods' ? (
-        <ModsPage detail={detail} onDetail={setDetail} onChanged={marketChanged} />
+        <ModsPage key={pageKey} onDirty={pageDirty} detail={detail} onDetail={setDetail} onChanged={marketChanged} />
       ) : side === 'usage' ? (
         <UsagePage chats={st.sessions} onOpen={select} onBack={() => openSettings()} />
       ) : side === 'memory' ? (
         openSessions.length === 0
           ? <Page label="Memory"><PageHeader title="Memory" /><PickFolder recent={recentList} lead="Pick a folder to see what Reins remembers there." onPick={(c) => void pickFolder(c, true, () => setSide('memory'))} onOpen={() => void newSession()} /></Page>
-          : <MemoryPage detail={detail} onDetail={setDetail} sessions={openSessions}onSettings={() => openSettings('memory')} onOpen={select} />
+          : <MemoryPage key={pageKey} onDirty={pageDirty} detail={detail} onDetail={setDetail} sessions={openSessions}onSettings={() => openSettings('memory')} onOpen={select} />
       ) : sess ? withCard(
         <Panes layout={layout} title={(p) => { const a = st.sessions[layout.panes[p]!.active ?? '']; return a ? sessionTitle(a) : ''; }}
           nameOf={(id) => { const s = st.sessions[id]; return s ? sessionTitle(s) : ''; }}
-          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onDrop={dropLayout} onOne={setOnePane} dragRef={dragRef}
+          onResize={(path, at) => setLayout((l) => resize(l, path, at))} onFocus={focusPane} onHover={hoverPane} onDrop={dropLayout} onOne={setOnePane} dragRef={dragRef}
           render={(p, n, drag) => {
             // Only the focused pane has the Playbook views, the Changes view and the editor state; the others show Chat.
             const pane = layout.panes[p]!;

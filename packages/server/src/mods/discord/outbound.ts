@@ -1,6 +1,7 @@
 // What the chats say back in their threads (W39 D7 to D10, D13): the mirror, the live message, cards, the model line, files,
 // the typing indicator, the history of a newly bound thread and what was missed while the bridge was off.
 // Every input is redacted before it is cut, and every body again as it goes out.
+import { mediaPaths } from '../../chat-media.js';
 import type { LogRow } from '../../store.js';
 import type { ChannelHost } from '../types.js';
 import type { Links } from './links.js';
@@ -15,6 +16,7 @@ type Reaction = {
   state: ReactionState; last: number; attempted?: ReactionState; shown?: ReactionState;
   busy?: boolean; cancel?: () => void;
 };
+const ROLL_PARTS = 3;
 const TYPING_MS = 8000;
 const MAX_CATCH_UP = 30;
 const MAX_HISTORY_PAIRS = 10;
@@ -35,6 +37,8 @@ type Thread = {
   behind: boolean;
   modelSent?: string;
   lastPost?: Promise<Result>;
+  /** Files still being read. A card waits for them: what it asks about stands above it. */
+  files?: Promise<unknown>;
   typing?: () => void;
 };
 
@@ -116,21 +120,50 @@ export function makeOutbound(o: OutboundOpts) {
   };
   const endStream = (t: Thread) => { flush(t); t.stream = newStream(); }; // its timer still makes the last edit
 
-  /** A message of its own, after everything the live message has so far. */
-  const post = (t: Thread, text: string): Promise<Result> => { flush(t); return send(t, { content: fit(text) }); };
+  /** The live message to add to. A long turn goes on in a new one: `Live` cuts at 10 parts, and the reply comes after hours of tool lines. */
+  const live = (t: Thread): Live => {
+    if (t.stream.live.take().length > ROLL_PARTS) endStream(t);
+    return t.stream.live;
+  };
 
-  function files(t: Thread, media: unknown): void {
+  /** A message of its own, after everything the live message has so far; what comes next goes below it, not into the message above. */
+  const post = (t: Thread, text: string): Promise<Result> => { endStream(t); return send(t, { content: fit(text) }); };
+
+  /** `p` settles once its file is in the send queue, which keeps the order from there. It never rejects. */
+  function hold(t: Thread, p: Promise<unknown>): void {
+    const all: Promise<unknown> = Promise.all([t.files, p]).then(() => { if (t.files === all) t.files = undefined; });
+    t.files = all;
+  }
+  function files(t: Thread, media: unknown): void { hold(t, putFiles(t, media)); }
+  function putFiles(t: Thread, media: unknown): Promise<unknown> {
+    const puts: Array<Promise<unknown>> = [];
     for (const m of Array.isArray(media) ? media : []) {
       const name = R(m?.name) || 'file';
       const size = Number(m?.size) || 0;
       if (size > MAX_UPLOAD) { void post(t, tooBig(name, size)); continue; }
-      // ponytail: the file is read first, so a line logged right after it can get there before it
-      void host.readMedia(str(m?.sha)).then(async (bytes) => {
+      const failed = () => { if (!stopped) void post(t, `The file ${name} could not be sent.`); };
+      // ponytail: the file is read first, so a line logged right after it can get there before it (a card waits, see `ask`)
+      puts.push(host.readMedia(str(m?.sha)).then((bytes) => {
         if (stopped) return;
-        const r = await sender.upload(t.id, name, bytes, fit(name));
-        if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
-      }).catch(() => { if (!stopped) void post(t, `The file ${name} could not be sent.`); });
+        void sender.upload(t.id, name, bytes, fit(name)).then((r) => {
+          if (isFail(r) && r.status === 413) void post(t, tooBig(name, size || bytes.length));
+        }).catch(failed);
+      }).catch(failed));
     }
+    return Promise.all(puts);
+  }
+
+  /** Words of the AI, then the pictures, videos and sounds it shows in them by path. */
+  function reply(t: Thread, text: string): void {
+    live(t).text(R(text));
+    const paths = [...new Set(mediaPaths(text))];
+    if (!paths.length) return touch(t);
+    endStream(t);
+    for (const p of paths) hold(t, host.fileMedia(t.chat, p).then((m) => {
+      if (stopped) return;
+      if ('error' in m) void post(t, `The file ${R(p)} could not be sent. ${m.error}`);
+      else return putFiles(t, [m]);
+    }).catch(() => { if (!stopped) void post(t, `The file ${R(p)} could not be sent.`); }));
   }
 
   // ---- cards ----
@@ -140,8 +173,9 @@ export function makeOutbound(o: OutboundOpts) {
     if (!question) return; // already answered (auto-approve answers in the same call)
     const made = card(question, t.chat);
     const content = clipBlock(host.redact(typeof made === 'string' ? made : made.content), 1900);
-    flush(t);
-    const msg = send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
+    endStream(t);
+    const put = () => send(t, { content, ...(typeof made === 'string' ? {} : { components: made.components }) });
+    const msg = t.files ? t.files.then(put) : put();
     t.cards.set(id, { kind: str(question.kind), content, msg });
   }
   function settle(t: Thread, row: LogRow): void {
@@ -267,27 +301,27 @@ export function makeOutbound(o: OutboundOpts) {
         if (d.text) void post(t, appLine(R(d.text)));
         return files(t, d.media);
       case 'card_queued':
-        if (!mine(row)) void post(t, steerLine(R(d.card)));
+        if (mine(row)) endStream(t); // the answer goes below what the person wrote in Discord
+        else void post(t, steerLine(R(d.card)));
         return;
       case 'engine':
-        if (d.type === 'text') t.stream.live.text(R(d.text));
-        else if (showsThinking(d)) t.stream.live.thinking(R(d.text));
-        else if (d.type === 'tool_call') t.stream.live.tool(R(d.plain) || R(d.tool));
+        if (d.type === 'text') return reply(t, str(d.text));
+        if (showsThinking(d)) live(t).thinking(R(d.text));
+        else if (d.type === 'tool_call') live(t).tool(str(d.tool));
         else if (d.type === 'tool_result' && d.show) return files(t, d.media);
         else return;
         return touch(t);
       case 'say':
-        t.stream.live.say(R(d.text));
+        live(t).say(R(d.text));
         return touch(t);
       case 'note':
         if (OWN_NOTE.test(str(d.text))) return;
-        t.stream.live.note(R(d.text));
+        live(t).note(R(d.text));
         return touch(t);
       case 'turn_ended':
         // a compaction's words are a note already
         if (!d.text || spoke || d.text === t.lastNote) return;
-        t.stream.live.text(R(d.text));
-        return touch(t);
+        return reply(t, str(d.text));
       case 'turn_failed':
         void post(t, failedLine(R(d.error)));
         return;

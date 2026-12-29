@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ApiError, checkNow as runCheckNow, choosePoint, post, saveChatDraft } from './api.js';
 import { showText } from '../../core/src/display.js';
 import { CopyButton } from './copy.js';
+import { AutoLinksCtx } from './Links.js';
+import { ChatIdCtx } from './Md.js';
 import { at as pointer } from './zoom.js';
 import { settle, type Pending } from './sending.js';
 import { FileViewer } from './FileViewer.js';
@@ -385,7 +387,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
       {tab === 'chat' ? (
         <>
           <RunLine run={run} sess={sess} live={false} />
-          <Feed show={{ seq: hit?.seq, knot: focus?.key }} folds={folds} pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
+          <AutoLinksCtx.Provider value={autoApprove}><ChatIdCtx.Provider value={sess.id}><Feed show={{ seq: hit?.seq, knot: focus?.key }} folds={folds} pending={waiting}{...(sentAt !== undefined ? { sentAt } : {})} f={f} sess={sess} run={run} act={act} thinking={thinking} calm={problemOf(providers, sess.engine) === undefined ? undefined : 'The provider is not ready. The status bar says why.'} open={open} logRef={log}
             onToggle={(key, next) => { if (next) setStick(false); setOpen((o) => ({ ...o, [key]: next })); }} onBlock={toBlock}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -400,7 +402,7 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
               else if (reached || shrank) toEnd();
               else if (up) setStick(false);
               setAway(!stick.current && gap > el.clientHeight);
-            }} />
+            }} /></ChatIdCtx.Provider></AutoLinksCtx.Provider>
           {(fresh || away) && <button className="pill" onClick={toEnd}>{fresh ? 'Jump to live ↓' : 'Go to the end ↓'}</button>}
           {sess.missing && <div className="banner bad" role="alert">{sess.missing}</div>}
           {restoring && <div className="rp-dock"><RestorePreview key={`${restoring.point}:${restoring.to}`} sessionId={sess.id} point={restoring.point} to={restoring.to} onClose={() => setRestoring(undefined)} /></div>}

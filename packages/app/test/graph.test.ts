@@ -5,7 +5,9 @@ import { stackEnd } from '../src/blocks.js';
 import { flatSteps } from '../src/canvas.js';
 import { KINDS, viewOf } from '../src/canvasKinds.js';
 import { checkFamily, familyOf, forkFamily, members, menuEntries } from '../src/families.js';
-import { COL_GAP, ROW_GAP, graphOf, type GWire, type Graph } from '../src/graph.js';
+import { COL_GAP, ROW_GAP, graphOf, wrapped, type GWire, type Graph } from '../src/graph.js';
+import { fitBounds } from '../src/surface.js';
+import { anchor, boxOf, router } from '../src/Wires.js';
 
 const read = (rel: string): Workflow => {
   const p = parseWorkflow(fs.readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n'));
@@ -48,6 +50,38 @@ describe('coverage', () => {
       const g = graphOf(read(rel));
       for (const n of g.nodes) expect([n.x, n.y]).toEqual([n.col * COL_GAP, n.row * ROW_GAP]);
       expect(new Set(g.nodes.map((n) => `${n.col}/${n.row}`)).size).toBe(g.nodes.length);
+    }
+  });
+});
+
+describe('a long playbook folds to its pane', () => {
+  const long = () => graphOf(text(`## repeat\nid: rounds\nuntil: agent says done\nmax: 9\n\n${Array.from({ length: 11 }, (_, i) => `### phase S${i}\nid: s${i}\n> do ${i}\n`).join('\n')}`));
+  const pane = { w: 680, h: 778 };
+
+  it('is readable in a narrow pane, and one line stays where it fits', () => {
+    const g = long(), f = wrapped(g, pane);
+    expect(f.folds!.lines.length).toBeGreaterThan(1);
+    expect(fitBounds(f.folds!.frame, pane, 8).zoom).toBeGreaterThan(0.5);
+    expect(new Set(f.nodes.map((n) => `${n.x}/${n.y}`)).size).toBe(g.nodes.length);
+    expect(wrapped(g, { w: 6000, h: 900 })).toBe(g);
+    expect(wrapped(g, { w: 0, h: 0 })).toBe(g);
+  });
+
+  const chips = () => graphOf(text('## repeat\nuntil: `npm test` passes\nmax: 5\n\n### phase fix\n> Fix it.\n\n## phase plan\nnext: end-1\n> Write a plan.\n\n## run `npm test`\n\n## end\n\n## verify\nagainst: plan\non-fail: plan (max 2)\n\n## end\n'));
+  const all: Array<[string, () => Graph]> = [['long', long], ['chips', chips], ...files.map(([n]): [string, () => Graph] => [n, () => graphOf(load(n))])];
+  const sizes = [500, 680, 900, 1200].flatMap((w) => [350, 500, 700].map((h) => [w, h] as const));
+  it.each(all.flatMap(([n, g]) => sizes.map(([w, h]): [string, number, number, () => Graph] => [n, w, h, g])))('no wire crosses a node: %s at %i x %i', (_name, w, h, make) => {
+    const f = wrapped(make(), { w, h });
+    if (!f.folds) return;
+    const route = router(f.folds), box = new Map(f.nodes.map((n) => [n.key, boxOf(n)]));
+    for (const x of f.wires.filter((y) => y.kind !== 'disc')) {
+      const from = box.get(x.from)!, to = box.get(x.to)!;
+      const p = (route(anchor(from, x.port), anchor(to, 'in'), [...box.values()].filter((r) => r !== from && r !== to), x.port === 'fail').d.match(/-?[\d.]+/g) ?? []).map(Number);
+      const pts = p.flatMap((v, i) => (i % 2 ? [] : [{ x: v, y: p[i + 1]! }]));
+      for (const [i, b] of pts.slice(1).entries()) for (let t = 0.02; t < 1; t += 0.02) {
+        const a = pts[i]!, q = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        for (const [k, r] of box) expect(q.x > r.x && q.x < r.x + r.w && q.y > r.y && q.y < r.y + r.h, `${x.key} over ${k}`).toBe(false);
+      }
     }
   });
 });
@@ -120,16 +154,16 @@ describe('the examples as tables', () => {
     const joins = g.wires.filter((x) => x.kind === 'join');
     expect(joins.map((x) => `${x.from}>${x.to}`)).toEqual(['end-2>merge', 'end-3>merge']);
     expect(joins.every((x) => x.link === undefined)).toBe(true);
-    // the nested repeat: no Check at all (the run leaves the OUTER loop); the inner back wire starts at the last kid
-    expect(node(g, 'repeat-1').role).toBe('step');
-    expect(node(g, 'repeat-2').role).toBe('step');
-    expect(one(g, 'merge', 'repeat-1', 'next').port).toBe('out');
-    expect(one(g, 'repeat-1', 'repeat-2', 'next').port).toBe('out');
-    expect(one(g, 'repeat-2', 'run-1', 'next').port).toBe('out');
-    expect(one(g, 'run-1', 'if-1', 'exit').port).toBe('out');
+    // the nested repeat: the run leaves the INNER loop, and the outer loop's Check comes after it
+    expect(one(g, 'merge', 'run-1', 'next').port).toBe('out');
+    expect(one(g, 'run-1', 'repeat-2', 'next').port).toBe('out');
+    expect(one(g, 'repeat-2', 'repeat-1', 'exit').port).toBe('yes');
+    expect(one(g, 'repeat-2', 'patch', 'no').port).toBe('no');
     expect(one(g, 'patch', 'run-1', 'back')).toMatchObject({ max: 2, port: 'out' });
-    expect(g.wires.filter((x) => x.kind === 'back')).toHaveLength(1);
-    expect(g.nodes.filter((n) => n.role === 'check').map((n) => n.key)).toEqual(['if-1']);
+    expect(one(g, 'repeat-1', 'if-1', 'yes').port).toBe('yes');
+    expect(one(g, 'repeat-1', 'run-1', 'back')).toMatchObject({ max: 3, port: 'no' });
+    expect(g.wires.filter((x) => x.kind === 'back')).toHaveLength(2);
+    expect(g.nodes.filter((n) => n.role === 'check').map((n) => n.key).sort()).toEqual(['if-1', 'repeat-1', 'repeat-2']);
     // the if: yes to its first kid, no to its first else step; both lists run on into wrap
     expect(one(g, 'if-1', 'ship', 'yes').port).toBe('yes');
     expect(one(g, 'if-1', 'say-1', 'no').port).toBe('no');
@@ -149,6 +183,23 @@ describe('the examples as tables', () => {
     expect(one(g, 'review', 'fix', 'next').port).toBe('out');
     expect(one(g, 'fix', 'gate-1', 'next').port).toBe('out');
     expect(from(g, 'gate-1')).toEqual([]);   // the last step, and not an approve gate: no fixed loop
+  });
+});
+
+describe('loops in a loop', () => {
+  it('a passing check leaves its own loop and goes on to the next step, and every step is reached in order', () => {
+    const loop = (n: number) => `### repeat\nid: loop-${n}\nuntil: \`gate ${n}\` passes\nmax: 3\n\n#### phase W${n}\nid: work-${n}\n> do it\n\n#### run \`gate ${n}\`\nid: check-${n}\n`;
+    const g = graphOf(text(`## repeat\nid: rounds\nuntil: agent says done\nmax: 9\n\n### phase Pick\nid: pick\n> pick\n\n${loop(1)}\n${loop(2)}\n### phase Last\nid: last\n> stop?\n`));
+    expect(one(g, '', 'pick', 'next').port).toBe('out');
+    expect(one(g, 'check-1', 'loop-1', 'next').port).toBe('out');
+    expect(one(g, 'loop-1', 'work-2', 'exit').port).toBe('yes');
+    expect(one(g, 'loop-1', 'work-1', 'back')).toMatchObject({ port: 'no', max: 3 });
+    expect(one(g, 'loop-2', 'last', 'exit').port).toBe('yes');
+    expect(one(g, 'last', 'rounds', 'next').port).toBe('out');
+    expect(from(g, 'rounds').map((x) => [x.to, x.kind])).toEqual([['pick', 'back']]);
+    expect(g.nodes.filter((n) => n.never)).toEqual([]);
+    const order = ['', 'pick', 'work-1', 'check-1', 'loop-1', 'work-2', 'check-2', 'loop-2', 'last', 'rounds'];
+    expect(order.map((k) => node(g, k).col)).toEqual(order.map((_, i) => i));
   });
 });
 

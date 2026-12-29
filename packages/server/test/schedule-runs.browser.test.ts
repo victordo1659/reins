@@ -113,6 +113,7 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await main.locator('.schp-form').getByLabel('Schedule').fill('soon');
     await button('Save job').click();
     await page.getByRole('alert').filter({ hasText: /Not saved/ }).waitFor();
+    page.once('dialog', (d) => void d.accept());   // W66: it asks before it drops what was typed
     await button('Cancel').click();
     await title('Nightly check').waitFor();
     await button('Back').click();

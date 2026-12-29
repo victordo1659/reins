@@ -44,6 +44,22 @@ describe('markdown in the chat', () => {
     expect(md('![x](javascript:alert(1))')).not.toContain('javascript:');
   });
 
+  it('a formula is drawn in each way a model writes it, also in a list and over more lines', () => {
+    for (const t of ['so \\(H_0: p_A=p_B\\) holds', 'so $H_0: p_A=p_B$ holds', 'so $$H_0: p_A=p_B$$ holds']) expect(md(t), t).toContain('class="katex"');
+    for (const t of ['$$SE=\\sqrt{0.09\\times0.91}$$', '\\[\nz\n= \\frac{1}{2}\n\\]', '$$\na\n- b\n$$', '1. step\n   $$\n   x^2\n   $$']) {
+      expect(md(t), t).toContain('katex-display');
+      expect(md(t), t).not.toContain('katex-error');
+    }
+    expect(md('\\(a*b*c\\) and *d*').match(/<em>/g)).toHaveLength(1);
+  });
+
+  it('money, shell names, code and an open formula stay as they are written', () => {
+    for (const t of ['from $5 to $10', '$5-$10, or $20', '**$5** and **$10**', '`$x$`', '```\n$$x$$\n\\(y\\)\n```', '```\n$$x$$', '~~~\n\\[x\\]\n~~~', '- ```\n  $a$\n  ```', '$HOME and $PATH', '$HOME/$USER', 'open $$x + 1', '\\$x$']) expect(md(t), t).not.toContain('katex');
+    expect(md('from $5 to $10')).toContain('<p>from $5 to $10</p>');
+    expect(md('```\n$$x$$\n```\n\nthen \\(y\\)')).toContain('$$x$$');
+    expect(md('```\n$$x$$\n```\n\nthen \\(y\\)')).toContain('katex');
+  });
+
   it('plain text keeps its words; the agent text, its reasoning and a subagent result draw it', () => {
     expect(md('just words here')).toContain('just words here');
     expect(renderToStaticMarkup(renderRow(row('engine', { type: 'text', text: '**hi**' }), ctx))).toContain('<div class="msg agent txt"><div class="md"><p><strong>hi</strong></p></div><button class="chip speaker"');

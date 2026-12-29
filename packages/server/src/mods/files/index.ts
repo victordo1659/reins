@@ -1,6 +1,7 @@
 // The `files` route mod (W46): the Files side lists a chat's folder and reads one file. The folder is always the chat's own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { chatMedia } from '../../chat-media.js';
 import { binary } from '../../edits.js';
 import { MAX } from '../../git-changes.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from '../../loop/fileio.js';
@@ -67,9 +68,10 @@ function read(host: RouteHost, cwd: string, r: RouteReq): RouteReply {
 
 export default function (api: ModApi): void {
   api.registerRoute('files', (host) => (r) => {
-    if (r.method !== 'GET' || (r.sub !== 'list' && r.sub !== 'read')) return bad(404, 'Not found.');
+    if (r.method !== 'GET' || !['list', 'read', 'media'].includes(r.sub)) return bad(404, 'Not found.');
     const chat = host.chat(r.query.get('session') ?? '');
     if (!chat) return bad(404, 'No such chat.'); // the folder is the chat's; a `cwd=` in the query is never read
+    if (r.sub === 'media') return chatMedia(host.dir, chat.cwd, r.query.get('path') ?? '', (s) => host.redact(s)).then((m) => ('error' in m ? bad(400, m.error) : { status: 200, body: m }));
     return r.sub === 'list' ? list(host, chat.cwd, r) : read(host, chat.cwd, r);
   });
 }

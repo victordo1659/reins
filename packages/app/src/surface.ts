@@ -13,7 +13,7 @@ export function putInside(m: HTMLElement, at: Pt): void {
   m.style.left = `${p.x}px`;
   m.style.top = `${p.y}px`;
 }
-export type Cam = { x: number; y: number; zoom: number }; // screen = world * zoom + (x, y), in viewport pixels
+export type Cam = { x: number; y: number; zoom: number; cols?: number }; // screen = world * zoom + (x, y), in viewport pixels; `cols`: the fold a saved camera was made for
 export const ZOOM = { min: 0.25, max: 2, step: 1.25, wheel: 1.1, fit: 0.1 }; // `fit`: the floor of Fit's overview, below the manual minimum
 
 export const toScreen = (c: Cam, p: Pt): Pt => ({ x: p.x * c.zoom + c.x, y: p.y * c.zoom + c.y });

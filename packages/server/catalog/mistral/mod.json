@@ -1,0 +1,22 @@
+{
+  "reins": 1,
+  "id": "mistral",
+  "kind": "provider",
+  "version": "1.0.0",
+  "label": "Mistral",
+  "description": "Mistral models through Mistral's own API.",
+  "icon": "logo.svg",
+  "homepage": "https://console.mistral.ai/",
+  "protocol": "openai-chat",
+  "baseUrl": "https://api.mistral.ai/v1",
+  "auth": { "style": "bearer", "keyEnv": ["MISTRAL_API_KEY"] },
+  "usage": { "streamOptions": false },
+  "catalog": "mistral",
+  "defaultModel": "mistral-large-latest",
+  "models": [
+    { "id": "mistral-large-latest", "label": "Mistral Large", "context": 1048576, "maxOutput": 262144, "tools": true, "price": { "input": 0.7, "output": 2.1, "cacheRead": 0.07 }, "_source": "https://models.dev/api.json#mistral" },
+    { "id": "mistral-5-flash", "label": "Mistral 5 Flash", "context": 1048576, "maxOutput": 256000, "tools": true, "price": { "input": 0.21, "output": 0.6, "cacheRead": 0.025 }, "_source": "https://models.dev/api.json#mistral" },
+    { "id": "mistral-5-nano", "label": "Mistral 5 Nano", "context": 1048576, "maxOutput": 256000, "tools": true, "price": { "input": 0.105, "output": 0.3, "cacheRead": 0.0125 }, "_source": "https://models.dev/api.json#mistral" }
+  ],
+  "untested": true
+}

@@ -168,6 +168,54 @@ describe.skipIf(skip)('W25 media in the chat', () => {
     expect(at).toBeGreaterThan(blocks.findIndex((b) => b.type === 'tool_result'));
     expect(Buffer.from(blocks[at].source.data, 'base64').equals(RED_PNG())).toBe(true);
 
-    expect(errors).toEqual([]);
+    // 4. the reply names a picture and a video of the folder by path (W67): both show
+    await idle();
+    fs.writeFileSync(path.join(folder, 'clip.mp4'), Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypisom'), Buffer.alloc(64)]));
+    fake.push({ text: `Here it is.\n\n![the look](${path.join(folder, 'green.png')})\n\n![the clip](clip.mp4)` });
+    await box.fill('send img');
+    await box.press('Enter');
+    const shown = page.locator('.md img.mimg');
+    await shown.waitFor();
+    await isBlob(shown);
+    await page.locator('.md video.mimg').waitFor();
+
+    // 5. formulas (W67): drawn in KaTeX's own font, with the places it gives its parts (the page's policy lets them through)
+    await idle();
+    fake.push({ text: 'Tạm coi hai giao diện như nhau (\\(H_0: p_A=p_B\\)), đối thuyết là khác nhau (\\(p_A\\ne p_B\\)).\n\n**3. Độ lắc của chênh lệch:**\n\n$$SE=\\sqrt{0.09\\times0.91\\times\\left(\\tfrac1{1200}+\\tfrac1{1200}\\right)}=\\sqrt{0.0001365}\\approx0.01168$$\n\n**4. Chênh mấy bước?** \\(z = 0.03/0.01168\\approx2.57\\), a price of $5 to $10.' });
+    await box.fill('math');
+    await box.press('Enter');
+    const big = page.locator('.md .katex-display');
+    await big.waitFor();
+    expect(await page.locator('.md .katex').count()).toBe(4);
+    expect(await page.evaluate(`(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.replace(/"/g, '') === 'KaTeX_Main' && f.status === 'loaded'); })()`)).toBe(true);
+    expect(await big.locator('.vlist > span').first().getAttribute('style')).toMatch(/top:/);
+    // the open bracket under the root stands beside what it opens: a style of the app's own `.mopen` once pushed it to another line
+    expect(await page.evaluate(`(() => { const [a, b] = ['.mopen.delimcenter', '.mclose.delimcenter'].map((s) => document.querySelector('.md .katex-display ' + s).getBoundingClientRect()); return Math.abs(a.top - b.top) < 3 && a.right < b.left; })()`)).toBe(true);
+    await page.getByText('a price of $5 to $10.').waitFor();
+    if (process.env.MATH_SHOT) { await page.waitForTimeout(500); await page.screenshot({ path: process.env.MATH_SHOT }); }
+
+    // 6. links (W67): clickable in both messages, the person's with its card at once, the AI's after a press. LINK_SHOT reads the real page.
+    await idle();
+    const video = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    if (!process.env.LINK_SHOT) await page.route('**/api/link/preview*', (r) => r.fulfill({ json: { title: 'A song', site: 'YouTube' } }));
+    fake.push({ text: `Here: ${video}, or [the horse page](https://en.wikipedia.org/wiki/Horse).` });
+    await box.fill(`yo check ${video}`);
+    await box.press('Enter');
+    const said = page.locator('.msg.user', { hasText: 'yo check' });
+    expect(await said.locator('.txt a').getAttribute('href')).toBe(video);
+    await said.locator('.lcard', { hasText: 'YouTube' }).waitFor();
+    const reply = page.locator('.msg.agent', { hasText: 'the horse page' });
+    expect(await reply.locator('.md a').count()).toBe(2);
+    expect(await reply.locator('.lcard').count()).toBe(0);
+    await reply.getByRole('button', { name: 'Show preview of youtube.com' }).click();
+    await reply.locator('.lcard').waitFor();
+    if (process.env.LINK_SHOT) {
+      await reply.getByRole('button', { name: 'Show preview of en.wikipedia.org' }).click();
+      await reply.locator('.lcard img').nth(1).waitFor();
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: process.env.LINK_SHOT });
+    }
+
+    expect([...new Set(errors)].slice(0, 5)).toEqual([]);
   }, T);
 });

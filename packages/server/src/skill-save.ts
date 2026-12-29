@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'yaml';
-import { filesCheck, notSavedWords, playbookFile, saveCheck, stepsIn } from './agent-tools.js';
+import { blocksNote, filesCheck, notSavedWords, playbookFile, saveCheck, stepsIn } from './agent-tools.js';
 import { AGENTS_MAX } from './loop/system.js';
 import { isUnder } from './loop/paths.js';
 import { DEVICE_NAME } from './run-cli.js';
@@ -23,6 +23,33 @@ const TREE_FILES = 200; // ponytail: a skill folder takes new files up to 200 an
 const TREE_BYTES = 10 * 1_048_576;
 const DIRS = ['references', 'templates', 'scripts', 'assets'];
 const LINK_LINE = 'Reins runs this as a playbook (playbook.reins.md). Other agents: follow the steps below.';
+
+const PLAYBOOK = 'playbook.reins.md';
+/** The run file Reins makes from the steps in a playbook's SKILL.md; undefined for a skill that is no such playbook. */
+const madeFrom = (name: string, md: string): string | undefined => {
+  const steps = md.replace(/\r\n/g, '\n').split(`\n\n${LINK_LINE}\n\n`)[1];
+  return steps?.trim() ? playbookFile(name, steps) : undefined;
+};
+const readText = (file: string): string | undefined => { try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; } };
+/** True when the steps an agent reads (SKILL.md) are not the ones a run follows (playbook.reins.md). */
+export function runFileDiffers(dir: string, name: string): boolean {
+  const want = madeFrom(name, readText(path.join(dir, 'SKILL.md')) ?? '');
+  return want !== undefined && want !== readText(path.join(dir, PLAYBOOK))?.replace(/\r\n/g, '\n');
+}
+/**
+ * SKILL.md went from `before` to what it is now: the run file follows, when it was the one made from `before` or is gone. One that was changed by
+ * hand (a model on a block, a check) stays. Returns false when it stays behind.
+ */
+export function followSteps(dir: string, name: string, before: string): boolean {
+  const to = path.join(dir, PLAYBOOK);
+  const now = readText(to)?.replace(/\r\n/g, '\n');
+  const want = madeFrom(name, readText(path.join(dir, 'SKILL.md')) ?? '');
+  if (want === undefined || want === now) return true;
+  if (now !== undefined && now !== madeFrom(name, before)) return false;
+  const tmp = path.join(dir, tmpName(PLAYBOOK));
+  try { fs.writeFileSync(tmp, want); fs.renameSync(tmp, to); return true; } catch { fs.rmSync(tmp, { force: true }); return false; }
+}
+export const STEPS_DIFFER = `A run follows ${PLAYBOOK}, and that file does not have the same steps as SKILL.md. To make it from SKILL.md again, delete ${PLAYBOOK} and patch SKILL.md; to keep it, put the change in it too.`;
 
 export type SkillSaved = { refused: string } | { saved: string; name: string; action: string };
 interface Opts { home: string; skills: Skill[]; playbookNames: string[]; has(s: string): boolean }
@@ -153,7 +180,7 @@ function make(action: string, name: string, description: string, text: string, f
     fs.mkdirSync(path.dirname(note), { recursive: true });
     fs.writeFileSync(note, JSON.stringify(Object.fromEntries([['SKILL.md', md], ...out].map(([rel, t]) => [rel, shaOf(t!)]))));
   } catch { /* the save is done; Undo then takes only what it can tell is from Reins */ }
-  return { saved: `Saved the skill ${name} (${action}). It is in ${target}.`, name, action };
+  return { saved: `Saved the skill ${name} (${action}). It is in ${target}.${action === 'playbook' ? blocksNote(playbookFile(name, text)) : ''}`, name, action };
 }
 
 /** The real folder of a home skill Reins may write in, or the words that refuse. */
@@ -216,7 +243,9 @@ function patch(name: string, old: string, text: string, file: string | undefined
   const why = top === 'skill.md' ? mdProblem(next, path.basename(h.dir)) : top === 'playbook.reins.md' ? saveCheck(name, next, o).refused : undefined;
   if (why) return refuse(top === 'skill.md' ? notSavedWords(why) : why);
   const failed = replace(abs, next, before);
-  return failed ? refuse(failed) : { saved: `Saved the skill ${name} (patch). It is in ${h.dir}.`, name, action: 'patch' };
+  if (failed) return refuse(failed);
+  const same = top === 'skill.md' ? followSteps(h.dir, name, raw) : top !== PLAYBOOK || !runFileDiffers(h.dir, name);
+  return { saved: `Saved the skill ${name} (patch). It is in ${h.dir}.${same ? '' : ` ${STEPS_DIFFER}`}`, name, action: 'patch' };
 }
 
 function addFile(name: string, rel: string, text: string, o: Opts): SkillSaved {

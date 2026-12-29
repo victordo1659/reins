@@ -19,7 +19,7 @@ import type { Catalog, CatalogModel } from './catalog.js';
 import { isWire } from './mod-kinds/provider.js';
 import { CATALOG_DIR, checkEnvFrom, consentFrom, defaultProviderOf, hostSend, liveListSource, providerGeneration, providerOrigin, providerViews, readinessOf, shellEnvFrom, startMods, type ProviderView } from './engines.js';
 import { migrateMods } from './mods/migrate.js';
-import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, isFirstRun, importApply, importPreview, installMods, listMods, warmModSkills, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
+import { addCustom, addHook, addMcp, customizeFile, customizeMod, deleteKey, editMod, exportBundle, exportMod, firstRunDone, isFirstRun, importApply, importPreview, installMods, listMods, warmModSkills, loginCheck, loginFinish, modIcon, loginStart, providerStatus, putKey, reinstallMod, removeMod, revokeConsent, setConsent, skillSourcesOf, testConnection, trustMod, type ConsentStore } from './mods/actions.js';
 import { buildPalette, fillArg, resolveSlash, type Command, type Palette } from './palette.js';
 import { findSkills, forgetSkills, warmSkills, type Skill } from './skills.js';
 import { skillChange, undoSkill, type SkillRow } from './skill-undo.js';
@@ -71,7 +71,8 @@ import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
-import { AGENT_TOOL_SPECS, TEMPLATE_NAME, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
+import { runFileDiffers } from './skill-save.js';
+import { AGENT_TOOL_SPECS, TEMPLATE_NAME, hasGate, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
 import { contextSize, detachedRuns, dropWebPins, priceFor, readJobSettings, readMemory, readRestore, readSetting, refusedWords, SETTINGS, switchEstimate } from './settings.js';
 import { KEY_IN_IDENTITY, KeyInIdentity, type LogRow, type Store } from './store.js';
@@ -91,6 +92,7 @@ import { startBackfill } from './usage-backfill.js';
 import { createLiveCalls, unknownModel } from './usage-live.js';
 import { BadUsageQuestion, report } from './usage-report.js';
 import type { ChatCall, LiveCall, UsageReport } from './usage-types.js';
+import { chatMedia } from './chat-media.js';
 import { INLINE, put as putMedia, read as readMedia, refOf as mediaRef } from './media.js';
 import { folderKey, type AutoLane, type LedgerBy } from './growth-types.js';
 
@@ -514,8 +516,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   // The one env of workflow commands and helpers, worked out at each start: it reads the providers and keys as they are THEN.
   const children = shellEnvFrom(mods, o.env ?? process.env, (t) => !!sender.holdsSecret?.(t) || !!o.redactor?.has(t));
   const openCwds = () => [...sessions.values()].filter((s) => s.status() !== 'closed').map((s) => s.info().cwd);
+  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
+  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
   const memory = o.memory === undefined ? undefined : createMemory({
-    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children }),
+    store: o.store, found: typeof o.memory === 'function' ? { id: 'test', factory: o.memory } : activeMemory(mods), host: memoryHost({ home: o.dir, helperEnv: children, plainFolder }),
     ...(o.redactor ? { redactor: o.redactor } : {}), openCwds,
   });
   const drafts = createDrafts({ store: o.store, home: o.dir, ...(o.redactor ? { redactor: o.redactor } : {}), ...(memory ? { memory } : {}), openCwds, roleView: (role) => {
@@ -577,7 +581,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (s.state === 'running') return { text: `Running · ${plural(s.tools, 'tool')}`, tone: 'ok', tools: s.names };
     if (s.state === 'failed') return { text: `${s.ran ? 'Stopped' : 'Failed to start'}: ${s.words}`, tone: 'warn' };
     if (s.state === 'needs-key') return { text: 'Needs a key', tone: 'warn' };
-    return { text: 'Starts with a chat', tone: 'ok' };
+    return { text: 'Starts when needed', tone: 'ok' };
   }
   const syncMcp = () => mcpPool.sync(mcpServers());
   void syncMcp();
@@ -735,6 +739,14 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   const holds = createHolds();
   // W55: every model call goes in the usage table; the ones the open turn will pay for are the live figure too.
   const calls = createLiveCalls((t) => (o.redactor ? o.redactor.redact(t) : t));
+  // W66: the reply each chat is writing now, whole, so a page that connects in the middle gets its start too. Its row takes its place.
+  const said = new Map<string, string>();
+  const saidSubs = new Set<(chat: string, text?: string) => void>();
+  const saying = (chat: string, piece?: string) => {
+    if (piece !== undefined) said.set(chat, (said.get(chat) ?? '') + piece);
+    else if (!said.delete(chat)) return;
+    for (const f of saidSubs) f(chat, piece);
+  };
   const counted = (c: ChatCall) => {
     const { used: _u, window: _w, joins: _j, ...row } = c;
     o.store.addCalls([{ ...row, sure: true }]);
@@ -772,7 +784,12 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   };
   const wakeWords = (list: BgItem[]) => redact(wakeText(list, (i) => background.tail(i.id, 2000), (i) => { try { return fs.readFileSync(i.log, 'utf8'); } catch { return ''; } }));
   /** W56: what ended while this chat is in a turn, taken off the wake queue and handed to that turn after its tool round. */
+  const wrapAsks = new Set<string>();   // W66: the chats whose agent is still to be told that Reins is parking
+  const tells = new Map<string, string[]>();   // W67: what park has to tell a chat's agent
   const endedWork = (id: string): string[] => {
+    const told = tells.get(id);
+    if (told) { tells.delete(id); return told; }
+    if (wrapAsks.delete(id) && (park.parked() || park.cut(id))) return ['[Reins] The user pressed Park. Background work was stopped. Start nothing new: end your turn now with a short message that says what is done, what is half done, and the exact next step. You go on from it when the user presses Resume. The turn is cut if you take longer than a minute.'];
     const list = pendingWakes.get(id);
     if (!list?.length || closingNow || park.parked() || park.cut(id)) return [];
     pendingWakes.delete(id);
@@ -808,7 +825,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (left.length) pendingWakes.set(id, left);
     else pendingWakes.delete(id);
   };
-  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { park.idle(id); flushWakes(id); flushCaps(id); }, parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), parallel: parallelSeam(o.store, queue, wave) };
+  const deps: SessionDeps = { dropWakes, holds, background, endedWork, onIdle: (id) => { wrapAsks.delete(id); flushWakes(id); flushCaps(id); }, parkChat: (id) => park.parkChat(id), wrote: (id) => park.wrote(id), toResume: (id) => park.parked() || park.cut(id), parked: () => (park.parked() ? PARKED_WORDS : undefined), kinds: () => kindVersions(mods), store: o.store, makeEngine: (a) => o.makeEngine({ ...a, settings }), dir: o.dir, env: children, ...(o.redactor ? { redactor: o.redactor } : {}), describeModel, describeEffort, providers: checkEnvFrom(mods, { env: o.env ?? process.env, home: o.dir }, catalogModels), consent: asks, origin: (provider) => providerOrigin(mods, provider), generation: (provider) => providerGeneration(mods, provider), agents: { style: () => activeStyle(mods.registry), defaultModel: (provider) => providers.find((pr) => pr.id === provider)?.defaultModel, peers: (sid) => runOfSession(o.store, sid)?.tasks.map((t) => t.sessionId) ?? [sid] }, onRow: (row) => { if (row.type === 'message' && (row.data as { role?: string; by?: string }).role === 'user' && (row.data as { by?: string }).by !== 'reins') park.wentOn(row.sessionId); if (row.type === 'answer' && !(row.data as { by?: string }).by && !park.parked()) park.answered(row.sessionId); for (const f of subs) f(row); calls.row(row); diskFull(row.sessionId); }, onCall: (c) => counted(c), onText: saying, parallel: parallelSeam(o.store, queue, wave) };
   if (memory) deps.memory = memory;
 
   // W48: park and resume. Parked lives in memory only (review B4); park.json holds the items.
@@ -826,11 +843,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     rows: (id) => o.store.readLog(id),
     row: chatRow,
     stopCard: (id) => { sessions.get(id)?.parkStop(park.stopText); },
-    stopBackground: (why) => background.stopAll(why),
+    stopBackground: (why, only) => background.stopAll(why, only),
+    tell: (id, text) => { tells.set(id, [...(tells.get(id) ?? []), redact(text)]); },
+    askWrapUp: (id) => { wrapAsks.add(id); },
+    dropWrapUp: (id) => wrapAsks.delete(id),
     // A scheduled run still going (the chat of an old run that the owner talks in now is a plain chat).
     scheduled: (id) => jobsNow().some((j) => j.runs.some((r) => r.sessionId === id && (r.status === 'running' || r.status === 'needs-you'))),
     parallelOf: (id) => o.store.listParallel().find((r) => OPEN_PHASES(r.phase) && r.tasks.some((t) => t.sessionId === id))?.id,
-    parallelChats: (pid) => o.store.listParallel().find((r) => r.id === pid)?.tasks.map((t) => t.sessionId) ?? [],
     scheduler: {
       stop: () => scheduler?.stop(),
       // Unpark: the scheduler goes on, and the wakes that waited are sent.
@@ -853,8 +872,6 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const results = (r.body as { results: Array<{ result: string }> }).results;
       return results.some((x) => x.result === 'resumed') ? { ok: true } : { ok: false, status: 409, error: 'Nothing in this parallel run could resume. Open it to merge or check it again.' };
     },
-    autoOff: (id) => sessions.get(id)?.askAll(true),
-    autoBack: (id) => sessions.get(id)?.askAll(false),
     // Review B12: the runs since this boot that fired late (past their grace) or were missed.
     missed: (since) => jobsNow().flatMap((j) => j.runs.filter((r) => r.at >= since && (r.caughtUp || r.status === 'missed')).map((r): Missed => ({ job: j.id, name: j.name, at: r.at, done: r.caughtUp ? 'ran once now' : 'skipped' }))),
     redact,
@@ -881,7 +898,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const b = r.b as Record<string, unknown>;
     if (sub === '') {
       if (b.open !== undefined && !(Array.isArray(b.open) && (b.open as unknown[]).every(str))) return fail(400, 'open must be a list of chat ids.');
-      return ok(hide(park.park({ auto: b.auto === true, ...(b.open ? { open: b.open as string[] } : {}) }).state));
+      if (b.only !== undefined && !(str(b.only) && sessions.has(b.only))) return fail(404, 'The chat is gone.');
+      return ok(hide(park.park({ ...(b.only !== undefined ? { only: b.only as string } : {}), auto: b.auto === true, ...(b.open ? { open: b.open as string[] } : {}) }).state));
     }
     if (sub === 'unpark') return ok(hide(park.unpark()));
     if (sub === 'dismiss-all') return ok(hide(park.dismissAll()));
@@ -1018,16 +1036,18 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         try { text = fs.readFileSync(w.path, 'utf8'); usd = usdIn(text); purpose = purposeIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
         const bad = w.diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(w.path);
-        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: w.name, path: w.path, ...(purpose ? { purpose } : {}), get steps() { return stepsIn(text); }, ...(hasGate(text) ? { gated: true as const } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       // A skill folder's playbook is one item for the agent: its id is the skill name, its know-how is read through `readSkill` (the `skill` mark). `disable-model-invocation` keeps it from the agent.
       const skilled = skillPlaybooks(cwd, list).filter((s) => !s.userOnly).map((s) => {
         let usd: number | undefined;
         let skills: string[] = [];
-        try { const text = fs.readFileSync(s.playbook!, 'utf8'); usd = usdIn(text); skills = skillsIn(text); } catch { /* unreadable: no budget known */ }
+        let gated = false;
+        try { const text = fs.readFileSync(s.playbook!, 'utf8'); usd = usdIn(text); skills = skillsIn(text); gated = hasGate(text); } catch { /* unreadable: no budget known */ }
+        const differs = runFileDiffers(path.dirname(s.playbook!), s.name);
         const bad = loadWorkflow(s.playbook!).diagnostics.find((d) => d.severity === 'error')?.message;
         const files = savedFiles(s.playbook!);
-        return { id: s.name, path: s.playbook!, skill: true as const, ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
+        return { id: s.name, path: s.playbook!, skill: true as const, ...(gated ? { gated } : {}), ...(differs ? { differs } : {}), ...(s.description ? { purpose: s.description } : {}), ...(s.triggers ? { triggers: s.triggers } : {}), ...(skills.length ? { skills } : {}), ...(files.length ? { files } : {}), ...(bad ? { broken: bad } : {}), ...(usd !== undefined ? { usd } : {}) };
       });
       return [...mine, ...skilled];
     },
@@ -1106,10 +1126,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     }, rolesOf(mods.registry).find((r) => r.id === id)?.label ?? id);
   };
 
-  // A chat with no project (`plain`) works in one ordinary folder that Reins makes when it is first needed.
-  const plainFolder = path.join(o.userHome ?? os.homedir(), 'Reins', 'Chats');
-
   function create(b: Body): Reply {
+    park.wrote('');   // a new chat is the person going on: a park by hand ends
     if (park.parked()) return fail(409, PARKED_WORDS);
     if (b.plain === true) b.cwd = plainFolder;
     if (b.cwd === plainFolder) {
@@ -1672,7 +1690,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       reply = await deleteKey(env, id);
       if (reply.status === 200) await stopChannel(id); // a channel without its key stops at once; a new key applies at the next start
     }
-    else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
+    else if (req.method === 'POST' && id !== undefined && action === 'login') reply = (await given((b) => (b.check === true ? loginCheck(env, id) : b.code === undefined ? loginStart(env, id) : loginFinish(env, id, b)))) as Reply;
     else if (req.method === 'POST' && id !== undefined && action === 'consent') reply = (await given((b) => setConsent(env, id, b))) as Reply;
     else if (req.method === 'DELETE' && id !== undefined && action === 'consent') reply = await revokeConsent(env, id);
     else if (req.method === 'POST' && id !== undefined && action === 'test') reply = await testConnection(env, id);
@@ -2405,6 +2423,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       res.on('close', on);
     });
     let offCalls = () => {};
+    // W66: a named event too. A piece of a reply to add; no text: drop what is shown.
+    const words = (chat: string, text?: string) => { if (!only || only.has(chat)) res.write(`event: said\ndata: ${JSON.stringify({ chat, text })}\n\n`); };
     const replay = async () => {
       for (const id of waiting) {
         // Read step by step until nothing is new (W63: reading a long chat in one go froze the server for over a second). Rows may come while this
@@ -2422,6 +2442,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const figure = (c: LiveCall) => { if (!only || only.has(c.chat)) res.write(`event: call\ndata: ${JSON.stringify(c)}\n\n`); };
       calls.all().forEach(figure);
       offCalls = calls.subscribe(figure);
+      said.forEach((text, chat) => words(chat, text));
+      saidSubs.add(words);
     };
     replay().catch((e: unknown) => { console.error('[reins] the chats could not be sent to the app:', e); res.destroy(); });   // the app connects again
     // W48: the park state changed; the page reads GET /api/park again.
@@ -2435,7 +2457,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); watchers--; });
+    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); saidSubs.delete(words); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the
@@ -2449,7 +2471,11 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     if (!ref) return send(res, fail(404, 'Not found.'));
     const ctl = new AbortController();
     res.on('close', () => ctl.abort());
-    const body = await readMedia(o.dir, sha, ctl.signal);
+    let body: Buffer;
+    try { body = await readMedia(o.dir, sha, ctl.signal); } catch (e) {
+      if (ctl.signal.aborted) return;   // the page left (a reload): nobody waits for the bytes
+      throw e;
+    }
     res.writeHead(200, {
       'content-type': ref.mime, 'content-length': body.length, 'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=31536000, immutable',
@@ -2478,7 +2504,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       // Media: raw bytes in and out, so neither goes through dispatch (a 1 MB JSON parse) or send (hide() would change the bytes).
       if (req.method === 'POST' && url.pathname === '/api/media') return send(res, ok(await putMedia(o.dir, req, decodeURIComponent(String(req.headers['x-name'] ?? 'file')), redact)));
       const mm = req.method === 'GET' ? /^\/api\/media\/([^/]+)$/.exec(url.pathname) : null;
-      if (mm) return serveMedia(res, mm[1]!);
+      if (mm) return await serveMedia(res, mm[1]!);   // awaited, so its error is caught below: lost, it ended the whole server
       send(res, await dispatch(req, res, url));
     } catch (e) {
       // A fixed message: the text of an error can carry paths. The reason goes to server.log.
@@ -2696,6 +2722,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         } catch { return { error: 'The file could not be stored.' }; } // an fs error names a folder
       },
       readMedia: (sha) => readMedia(o.dir, sha),
+      fileMedia: async (chatId, file) => { const s = sessions.get(chatId); return s ? chatMedia(o.dir, s.info().cwd, file, redact) : { error: 'No such chat.' }; },
       note: (chatId, text) => { if ((live.running || live.stopping) && sessions.has(chatId)) deps.onRow?.(o.store.appendLog(chatId, { type: 'note', data: { text: redact(text) } })); },
       onRow: (fn) => {
         const f = (row: LogRow) => {

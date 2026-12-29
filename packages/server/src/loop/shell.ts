@@ -3,10 +3,12 @@
 // The shell is always started by an absolute path. The env comes from the host, worked out once per command; the only `process.env` read here is
 // SystemRoot, to find the Windows folder.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { BgChat } from '../mods/types.js';
 import { spawnHeld, stopHeld } from '../proc.js';
+import { HOME_OPEN } from './paths.js';
 import type { ToolOut } from './tools.js';
 
 export interface ShellCtx {
@@ -43,7 +45,7 @@ export const KILL_WAIT_MS = 1000;
 
 export const NO_ENV_WORDS = 'Blocked by Reins: Reins has no safe environment to run a command in.';
 export const NO_REDACT_WORDS = 'Blocked by Reins: Reins cannot hide keys in the output of this command.';
-export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names the Reins home, which Reins keeps closed.';
+export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names the Reins home, which Reins keeps closed. Only its skills, workflows and mods folders are open.';
 export const NO_SHELL_WORDS = 'Cannot start the shell: no shell was found in the places Reins trusts.';
 
 const fail = (text: string): ToolOut => ({ text, isError: true });
@@ -83,8 +85,11 @@ export function namesHome(command: string, o: { home: string; platform: NodeJS.P
   const homes = [o.home, realOrUndefined(o.home)].filter((h): h is string => !!h);
   const needles = [...homes.map((h) => h.replace(/[\\/]+$/, '')), ...WORDS_FIXED].filter((n) => n !== '').map(fold);
   const res = PATTERNS.map((p) => new RegExp(p, ci(o.platform) ? 'i' : ''));
+  // A plain path into an open folder (paths.ts HOME_OPEN) is no mention; with a `..`, or a wildcard that can be one, anywhere in the command it still is.
+  const open = new RegExp(`(?:\\.reins|${homes.map((h) => fold(h.replace(/[\\/]+$/, '')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})/(?:${HOME_OPEN.join('|')})(?=$|[\\s/"'\`;,)|&>])`, 'g');
+  const seen = (t: string) => (/\.[.*?[]/.test(t) ? t : t.replace(open, 'open'));
   // The command as written, and with the characters a shell drops from a word (quotes, a backtick, a caret): s''ecrets.json is secrets.json.
-  return [command, command.replace(/['"`^]/g, '')].map(fold).some((text) => needles.some((n) => text.includes(n)) || res.some((r) => r.test(text)));
+  return [command, command.replace(/['"`^]/g, '')].map(fold).map(seen).some((text) => needles.some((n) => text.includes(n)) || res.some((r) => r.test(text)));
 }
 
 // ---- the output ---------------------------------------------------------------------------------------------------------------------
@@ -151,12 +156,15 @@ const withLine = (out: string, line: string) => `${out}${out === '' || out.endsW
  * also when a silenced cmdlet comes after (`robocopy a b; Remove-Item t -ea 0` with `t` missing gives robocopy's code).
  * The script never calls `exit` after the command: PowerShell 5.1 holds tables of plain objects back for a moment and `exit` threw them away
  * (and the error text after them). `SetShouldExit` sets the code and the script ends the normal way.
+ * A command that holds a `throw` gets a wide console: the error text was wrapped at 119 characters, which cut a saved key in two, and the redactor
+ * missed it. Only then, because a wide console pads some tables (Get-ChildItem) to its width; `squeeze` takes that padding out again.
+ * Never a `try` around `& $sb`: in one, any small error ends the command. The command reads the variables of this script, so ours have `Reins` names.
+ * ponytail: the error of a cmdlet (a missing file with a very long name) is still wrapped, and a key in it can be cut.
  */
 export const BOOTSTRAP =
   '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Text.UTF8Encoding]::new($false);' +
-  '$r=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false));' +
-  "$s=$r.ReadToEnd();try{$sb=[scriptblock]::Create($s+[char]10+';$global:ReinsOk=$?;$global:ReinsEap=$ErrorActionPreference')}catch{$sb=[scriptblock]::Create($s)};if(!$sb){exit 1};" +
-  "$Error.Clear();$global:LASTEXITCODE=0;& $sb;$c=$LASTEXITCODE;$x=0;$e=$Error[0];if($ReinsOk -or ($c -eq -1 -and $s -match 'select.* -f')){}elseif($c){$x=$c}" +
+  "$ReinsIn=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false)).ReadToEnd();try{$ReinsSb=[scriptblock]::Create($ReinsIn+[char]10+';$global:ReinsOk=$?;$global:ReinsEap=$ErrorActionPreference')}catch{$ReinsSb=[scriptblock]::Create($ReinsIn)};if(!$ReinsSb){exit 1};" +
+  "$Error.Clear();$global:LASTEXITCODE=0;if($ReinsSb.Ast.Find({$args[0] -is [Management.Automation.Language.ThrowStatementAst]},$true)){try{&{$u=$host.UI.RawUI;$b=$u.BufferSize;$b.Width=4000;$u.BufferSize=$b}}catch{}};& $ReinsSb;$c=$LASTEXITCODE;$x=0;$e=$Error[0];if($ReinsOk -or ($c -eq -1 -and $ReinsIn -match 'select.* -f')){}elseif($c){$x=$c}" +
   "elseif($ReinsOk -eq $false -and $e -and $ReinsEap -notmatch 'SilentlyContinue|Ignore' -and $e.FullyQualifiedErrorId -notlike 'NativeCommandError*' -and $e.InvocationInfo.Line -notmatch 'SilentlyContinue|-ea 0'){$x=1};" +
   'if($x){$host.SetShouldExit($x)}';
 
@@ -251,12 +259,19 @@ export function runShell(input: { command: string; timeout?: number; background?
     try {
       held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', input.command] }, { cwd: ctx.cwd, env });
       child = held.child;
+      // A build or a test run must not slow the person's own programs. Set on the holder before it starts the shell; what they start inherits it.
+      try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already, or the system says no */ }
     } catch (e) {
       return resolve(fail(`Cannot start the shell: ${ctx.redactAll(e instanceof Error ? e.message : String(e))}`));
     }
     child.on('error', (e) => done(fail(`Cannot start the shell: ${ctx.redactAll(e.message)}`)));
+    // The padding of a wide console (see BOOTSTRAP): a long run of spaces becomes two.
+    const squeeze = sh.bootstrap && /\bthrow\b/i.test(input.command) ? (t: string) => t.replace(/ {200,}/g, '  ') : (t: string) => t;
     for (const stream of [child.stdout, child.stderr]) {
-      const pipe = { dec: new StringDecoder('utf8'), red: make() };
+      const dec = new StringDecoder('utf8');
+      const raw = dec.write.bind(dec);
+      dec.write = (b: Buffer) => squeeze(raw(b));
+      const pipe = { dec, red: make() };
       pipes.push(pipe);
       stream?.on('data', (b: Buffer) => {
         ctx.alive?.();

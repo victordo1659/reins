@@ -66,7 +66,7 @@
     "reason": "`attempts` as a count field of a step's status and the status rule key. Not the attempts condition.",
     "files": {
       "packages/app/src/stepStatus.ts": [
-        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
+        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string; /** The run went back to a step before this one: its state is of the round before. */ ahead?: true }"
       ],
       "packages/core/src/nodes/fields.ts": [
         "attempts?: string; cursor?: true; gate?: true; opens?: true;"
@@ -254,6 +254,8 @@
       ],
       "packages/core/src/run.ts": [
         "export type RunStatus = 'running' | 'paused' | 'done' | 'stopped';",
+        "export function reinsStatus(text: string): { word: 'done' | 'pass' | 'fail' | 'blocked'; reason: string } | undefined {",
+        "return { word: m[2]!.toLowerCase() as 'done' | 'pass' | 'fail' | 'blocked', reason };",
         "done?: true;",
         "this.status = 'done';",
         "this.status = 'done';"
@@ -358,7 +360,7 @@
         "for (const p of parallel) if (p.phase !== 'done' && p.phase !== 'failed' && p.phase !== 'interrupted') for (const t of p.tasks) taskOf.set(t.sessionId, p.id);"
       ],
       "packages/server/src/mods/park/park.ts": [
-        "function park(o: { auto?: boolean; open?: string[] } = {}): { state: ParkState; done: Promise<void> } {",
+        "function park(o: { auto?: boolean; open?: string[]; only?: string } = {}): { state: ParkState; done: Promise<void> } {",
         "return { state: view(), done: waits };",
         "export interface Missed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }",
         "const until = async (gen: number, done: () => boolean) => { while (gen === generation && !closed && !done()) await sleep(host.pollMs ?? 50); };",
@@ -481,9 +483,9 @@
         "label: string; line?: ReactNode; lead?: ReactNode; end?: ReactNode; actions?: ReactNode;"
       ],
       "packages/server/src/last-run.ts": [
-        "export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; end?: { at: number; why: string; asked: boolean } }",
+        "export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; rssMb?: number; freeMb?: number; totalMb?: number; end?: { at: number; why: string; asked: boolean } }",
         "end: (why: string, asked: boolean) => finish(why, asked, false),",
-        "Object.assign(run, heap(), { alive: now(), end: { at: now(), why: words, asked } });"
+        "Object.assign(run, memory(), { alive: now(), end: { at: now(), why: words, asked } });"
       ]
     }
   },
@@ -497,7 +499,7 @@
         "install?: string; gate?: string; gateRetry?: string; reports?: string;"
       ],
       "packages/app/src/stepStatus.ts": [
-        "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean }"
+        "interface Cursor { track: string; step?: string; gate?: string; v2?: boolean; path?: string[] }"
       ],
       "packages/core/src/nodes/fields.ts": [
         "attempts?: string; cursor?: true; gate?: true; opens?: true;",
@@ -530,7 +532,7 @@
         "if (kind === 'gate') {",
         "if (p.type === 'gate') {",
         "const ans = parseAnswer('gate', a);",
-        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...review, ...title });"
+        "const a = await io.ask({ id: questionId(), kind: 'gate', prompt: 'approve / changes <note> / stop', ...(p.bound !== undefined ? { detail: p.bound, long: true as const, human: true as const } : {}), ...about, ...review, ...title });"
       ],
       "packages/server/src/parallel.ts": [
         "for (const k of ['install', 'gate', 'gateRetry'] as const) if (o[k] !== undefined && !text(o[k])) return { error: `${k} must be a non-empty string.` };",
@@ -613,7 +615,7 @@
         "const size = live?.used === undefined ? usage : { model: live.model, used: live.used, ...(live.window !== undefined ? { window: live.window } : {}), stale: true };"
       ],
       "packages/app/src/stepStatus.ts": [
-        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }"
+        "export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string; /** The run went back to a step before this one: its state is of the round before. */ ahead?: true }"
       ],
       "packages/app/src/usage.ts": [
         "export interface Usage { model: string; used: number; window?: number; stale: boolean; compressed?: true; unknown?: true } // unknown: the reply gave no figure, `used` means nothing; compressed: `used` is the provider's figure after a compaction, a lower bound",
@@ -1266,14 +1268,14 @@
         "export interface RunSpec { title: string; capUsd?: number; approve?: 'fence'; install?: string; gate?: string; gateRetry?: string; gateWeight?: number; reports?: string; plannerModel?: string; plannerEffort?: string; runner?: string; expectFail?: Array<{ file?: string; test?: string; reason: string }>; copy: string[]; tasks: Array<{ name: string; slug: string; playbook: string; prompt?: string; model?: string; effort?: string; role?: string; why?: string; needs?: string[]; files?: string[] }> }"
       ],
       "packages/server/src/session.ts": [
-        "return kind === 'skill' || (kind === 'playbook' && !!deps.agentTools?.skills?.(cwd).some((s) => s.name === name && s.playbook));",
         "return items(findCtx()).filter((i) => (i.kind === 'skill' || i.kind === 'playbook') && home.has(i.name));",
         "if (by === 'review' && (a.action === 'create' || a.action === 'playbook')) {",
         "const what = r.action === 'create' || r.action === 'playbook' ? newSkill(r.action === 'create' ? 'skill' : 'playbook', r.name) : skillFix(r.name, file);"
       ],
       "packages/server/src/skill-save.ts": [
         "playbook: ['name', 'description', 'text', 'files'],",
-        "if (action === 'playbook') {"
+        "if (action === 'playbook') {",
+        "return { saved: `Saved the skill ${name} (${action}). It is in ${target}.${action === 'playbook' ? blocksNote(playbookFile(name, text)) : ''}`, name, action };"
       ],
       "packages/server/src/skill-undo.ts": [
         "const whole = row.action === 'create' || row.action === 'playbook';"
@@ -1379,9 +1381,9 @@
       "packages/server/src/session.ts": [
         "if (reviewOff || reviewing || run || closed || stopping || !deps.agentTools || deps.parallel?.fenced(id) || !readSetting(store, 'review')) return undefined;",
         "if (failed !== undefined) { if (!reviewFailNoted) log('note', { text: `Reins could not review this chat: ${failed}`, review: true }); reviewFailNoted = true; return; }",
-        "if (name === 'reins_skill') return canSave ? callSkill(args, 'review') : NO_SAVE_WORDS;",
+        "const said = callSkill(args, 'review');",
         "child = await openSubagent({ step: 'review', title: 'review', ...(model ? { model } : {}), ...(byRole ? { role: byRole } : {}), policy: () => ({ mode: 'read-only', guards: [], allowShell: false }) }, {",
-        "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
+        "log('question', { ...q, prompt: show(q.prompt), ...(q.plain !== undefined ? { plain: show(q.plain) } : {}), ...(q.detail !== undefined ? { detail: show(q.detail) } : {}), ...(q.about !== undefined ? { about: show(q.about) } : {}), ...(q.review !== undefined ? { review: show(q.review) } : {}), ...(q.title !== undefined ? { title: show(q.title) } : {}) }, rid);",
         "const said = await callBackend(name, args, 'review');",
         "const saved = store.readLog(id, from).flatMap((r) => { const d = r.data as { skill?: unknown; action?: unknown; by?: unknown } | null; return r.type === 'note' && typeof d?.skill === 'string' && d.by === 'review' ? [`the skill ${d.skill} (${String(d.action)})`] : []; });",
         "function callSkill(args: unknown, by?: 'review' | 'learn', lesson?: Lesson): string {",
@@ -1633,7 +1635,9 @@
       ],
       "packages/server/src/mods/park/park.ts": [
         "if (busy && rid) out.push({ key: cutKey.run(chat.id, rid, rows), sessionId: chat.id, what: 'run', runId: rid });",
-        "run: (c) => guarded(c, [c.sessionId], () => host.resumeRun(c.sessionId, c.runId!)),"
+        "run: (c) => host.resumeRun(c.sessionId, c.runId!),",
+        "if (c.what === 'run') { if (busy === 'waiting') act(c.key, 'resume'); continue; }",
+        "const mine = (state?.items ?? []).filter((c) => !c.state && c.what === 'run' && c.sessionId === id);"
       ],
       "packages/server/src/cli/park.ts": [
         "run: (i) => `playbook run ${i.runId ?? ''}`.trim(),"
@@ -1809,7 +1813,7 @@
         "const a = await io.ask({ id: questionId(), kind: 'resume', prompt: 'resume [note] / stop', ...title, ...review, ...(p.review || (p.type === 'stop' && !p.stepId) ? { human: true as const } : {}) });"
       ],
       "packages/server/src/loop/engine.ts": [
-        "how: { repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},",
+        "how: { live?: boolean; repair?: boolean; again?: () => Promise<'ok' | 'cancelled' | { stop: string } | undefined> } = {},",
         "): Promise<Reply | 'cancelled' | { stop: string }> {",
         "async function compactNow(signal: AbortSignal, trigger: 'manual' | 'overflow'): Promise<{ before: number; after: number } | 'none' | 'cancelled' | { stop: string }> {",
         "if (reply === 'cancelled' || 'stop' in reply) return reply;",
@@ -1855,6 +1859,7 @@
         "if (a === 'stop') return { to: 'stop' };",
         "if (stopping || intent?.kind === 'stop' || run?.stopHeld) {",
         "if (intent?.kind === 'stop') return undefined;",
+        "if (kind !== 'stop' && !by) deps.wrote?.(id);",
         "intent = { kind: 'stop' };",
         "if (kind === 'stop') stopOpening();",
         "else if (kind === 'stop') void applyStop();",

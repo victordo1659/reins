@@ -1,4 +1,4 @@
-// The Discord gateway client (W36 D8) over Node's global WebSocket: hello, identify, beats, resume, and giving up honestly.
+// The Discord gateway client (W36 D8) over Node's global WebSocket: hello, identify, beats, resume, and giving up only on a refusal.
 // The token is only in the Identify and Resume frames. No state word, thrown error or URL holds it.
 export type GatewayUser = { id: string; bot?: boolean; [k: string]: unknown };
 export type GatewayState = 'connecting' | 'ready' | 'stopped';
@@ -27,7 +27,9 @@ export interface GatewayOpts {
 }
 
 const INTENTS = 1 + 512 + 32768; // GUILDS, GUILD_MESSAGES, MESSAGE_CONTENT
-const MAX_FAILS = 10;
+// After this many failures in a row the quick tries end, and one try every SLOW_MS goes on for as long as it takes.
+const QUICK_TRIES = 10;
+const SLOW_MS = 5 * 60_000;
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 const FATAL_WORDS: Record<number, string> = {
   4004: 'Discord refused the bot token.',
@@ -72,18 +74,22 @@ export function connectGateway(o: GatewayOpts): { stop(): Promise<void> } {
 
   const withQuery = (u: string) => { const x = new URL(u); x.searchParams.set('v', '10'); x.searchParams.set('encoding', 'json'); return x.toString(); };
 
-  // A link that fell: wait 1, 2, 4 ... 60 s, then open again. READY or RESUMED resets the count.
+  const trying = () => (failures >= QUICK_TRIES ? 'Discord cannot be reached. Trying again every 5 minutes.' : session ? 'Reconnecting to Discord.' : 'Connecting to Discord.');
+
+  // A link that fell: wait 1, 2, 4 ... 60 s, then 5 minutes each time, and open again. READY or RESUMED resets the count.
   const lost = () => {
     ws = undefined; clear();
-    if (++failures >= MAX_FAILS) return giveUp('Discord could not be reached 10 times. Restart Reins to try again.');
-    say('connecting', session ? 'Reconnecting to Discord.' : 'Connecting to Discord.');
-    timer(connect, Math.min(60_000, 1000 * 2 ** (failures - 1)));
+    failures++;
+    say('connecting', trying());
+    timer(connect, failures >= QUICK_TRIES ? SLOW_MS : Math.min(60_000, 1000 * 2 ** (failures - 1)));
   };
 
   // Drop this socket on purpose and open the next one now (a dead link, or op 7). A session resumes.
   const hangUp = () => {
+    gen++; // its own close event must not count as a second failure
     try { ws?.close(4000); } catch { /* already gone */ }
-    if (++failures >= MAX_FAILS) return giveUp('Discord could not be reached 10 times. Restart Reins to try again.'); // a server that keeps sending op 7 meets the cap
+    if (failures + 1 >= QUICK_TRIES) return lost(); // a server that keeps sending op 7 waits like the rest
+    failures++;
     connect();
   };
 
@@ -151,7 +157,7 @@ export function connectGateway(o: GatewayOpts): { stop(): Promise<void> } {
   function connect() {
     clear();
     const g = ++gen;
-    say('connecting', session ? 'Reconnecting to Discord.' : 'Connecting to Discord.');
+    say('connecting', trying());
     let s: GatewaySocket;
     const resumeAt = session && (session.url.startsWith('wss://') || o.url.startsWith('ws://')) ? session.url : undefined; // the token goes there in Resume
     try { s = open(resumeAt ? withQuery(resumeAt) : o.url); } catch { return lost(); }

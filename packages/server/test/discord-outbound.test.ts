@@ -87,6 +87,7 @@ function scripted(dir: string) {
     questions: (id) => open.get(id) ?? [],
     putMedia: async () => ({ error: 'no' }),
     readMedia: async (sha) => media.get(sha)!,
+    fileMedia: async (_id, file) => (media.has(file) ? { sha: file, name: path.basename(file), size: media.get(file)!.length, mime: 'image/png' } : { error: 'This file is not there.' }),
     note: (id, text) => { s.notes.push([id, text]); log(id, 'note', { text }); },
     onRow: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
   };
@@ -178,7 +179,7 @@ describe('the mirror (D7)', () => {
     w.log('c1', 'engine', eng('text', { text: 'second' }));
     w.log('c1', 'status', { status: 'idle' });
     await w.run(500);
-    expect(w.read()).toEqual(['first\n-# 🔧 Run the tests\nsecond']);
+    expect(w.read()).toEqual(['first\n-# 🔧 Worked: 1 command\nsecond']);
     expect(w.edits()).toHaveLength(1);
     expect(w.fd.requests.map((r) => r.raw).join()).not.toMatch(/SECRET THOUGHT|RAW OUTPUT/);
   });
@@ -203,6 +204,39 @@ describe('the mirror (D7)', () => {
     const parts = w.read();
     expect(parts).toHaveLength(3);
     for (const p of parts) { expect(p.length).toBeLessThanOrEqual(1900); expect(p.split('\n').every((l) => l === line)).toBe(true); }
+  });
+
+  it('400 tool calls in a row are one line in one message (W67)', async () => {
+    const w = await setup();
+    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('tool_call', { tool: 'Bash', plain: `Run ${i}` })); if (i % 40 === 0) await w.run(2000); }
+    w.log('c1', 'engine', eng('text', { text: 'THE REPLY' }));
+    await w.run(5000);
+    expect(w.read()).toEqual(['-# 🔧 Worked: 400 commands\nTHE REPLY']);
+  });
+
+  it('a turn with hundreds of lines still shows its reply, in order, and nothing is cut', async () => {
+    const w = await setup();
+    for (let i = 0; i < 400; i++) { w.log('c1', 'engine', eng('text', { text: `Run ${i} ${'x'.repeat(90)}` })); if (i % 40 === 0) await w.run(2000); }
+    w.log('c1', 'engine', eng('text', { text: 'THE REPLY' }));
+    await w.run(5000);
+    const all = w.read().join('\n');
+    expect([...all.matchAll(/Run (\d+) /g)].map((m) => Number(m[1]))).toEqual([...Array(400).keys()]);
+    expect(all.endsWith('THE REPLY')).toBe(true);
+    expect(all).not.toContain('The rest is in the Reins app.');
+    expect(w.drops).toEqual([]);
+  });
+
+  it('the reply to a steer goes below it, from the app and from Discord', async () => {
+    const w = await setup();
+    w.log('c1', 'engine', eng('text', { text: 'before' }));
+    await w.run(2000);
+    w.log('c1', 'card_queued', { card: 'done yet?' });
+    w.log('c1', 'engine', eng('text', { text: 'yes' }));
+    await w.run(2000);
+    w.out.fromDiscord('c1', [w.log('c1', 'card_queued', { card: 'sure?' })]);
+    w.log('c1', 'engine', eng('text', { text: 'very' }));
+    await w.run(2000);
+    expect(w.read()).toEqual(['before', 'App (steer): done yet?', 'yes', 'very']);
   });
 
   it('turn_ended speaks only when no text came; a failure is redacted and cut; a wake shows its line, then its reply', async () => {
@@ -357,6 +391,35 @@ describe('files (D10)', () => {
     w.log('c1', 'engine', eng('tool_result', { show: true, media: [{ sha: 's1', name: 'c.png', size: 3 }] }));
     await w.run();
     expect(w.read()).toContain('The file c.png (0.0 MB) is too big for Discord. It is in the Reins app.');
+  });
+
+  it('a playbook that waits for an OK: the words, then the pictures, then the buttons', async () => {
+    const w = await setup();
+    w.media.set('jobs/day.jpg', Buffer.from('abc'));
+    w.media.set('jobs/night.jpg', Buffer.from('abcd'));
+    const about = 'Is this look OK?\n![day](jobs/day.jpg)\n![night](jobs/night.jpg)';
+    const gate = { id: 'abababababab', kind: 'gate', prompt: 'approve / changes <note> / stop', about };
+    const before = w.posted().length;
+    w.log('c1', 'engine', eng('text', { text: about }));
+    w.open.set('c1', [gate]);
+    w.log('c1', 'question', gate);
+    await w.run();
+    await w.run();
+    const sent = w.posted().slice(before).map((r) => (r.body.files ? 'file' : r.body.components ? 'buttons' : 'words'));
+    expect(sent).toEqual(['words', 'file', 'file', 'buttons']);
+    expect(w.read().at(-1)).toBe('Reins asks: is what is shown above OK?');
+  });
+
+  it('a picture the reply names by path uploads; one that is not there is said; code and web pictures are left alone', async () => {
+    const w = await setup();
+    w.media.set('jobs/look.jpg', Buffer.from('abc'));
+    w.log('c1', 'engine', eng('text', { text: 'Look:\n![the look](jobs/look.jpg)\n![x](nope.png) `![c](code.png)` ![w](https://a.b/c.png)' }));
+    await w.run();
+    await w.run();
+    expect(w.posted().flatMap((r) => r.body.files ?? [])).toEqual([{ name: 'look.jpg', size: 3 }]);
+    expect(w.read()).toContain('The file nope.png could not be sent. This file is not there.');
+    expect(w.read()).not.toContain('The file code.png');
+    expect(w.read()).not.toContain('The file https');
   });
 
   it('a file that cannot be read is said in the thread', async () => {

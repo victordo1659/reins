@@ -21,6 +21,15 @@ describe('the approval card', () => {
     expect(html).toContain('all shown below');
   });
 
+  it('a gate shows what there is to approve, formatted, above its buttons', () => {
+    const html = draw({ id: 'q3', kind: 'gate', prompt: 'approve / changes <note> / stop', about: '**Your call:** is this OK?\n\n- Day\n- Night\n\n![the day set](jobs/x/look_day.jpg)' });
+    expect(html).toContain('<strong>Your call:</strong>');
+    expect(html).toContain('<li>Day</li>');
+    expect(html).toContain('the day set');
+    expect(html).not.toContain('![');
+    expect(html.indexOf('Your call')).toBeLessThan(html.indexOf('Approve</button>'));
+  });
+
   it('shows escapes the server wrote as plain text, not as markup', () => {
     const html = draw({ id: 'q2', kind: 'tool', prompt: '? Allow Bash: echo hi<U+202E>there  [y / n <reason>]', detail: '{"command":"echo hi<U+202E>there"}' });
     expect(html).toContain('echo hi&lt;U+202E&gt;there');

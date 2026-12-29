@@ -87,6 +87,11 @@ export function forgetBlobUrl(path: string): void {
 }
 /** Where a stored attachment is read. */
 export const mediaPath = (sha: string) => `/api/media/${sha}`;
+export interface LinkPreview { title?: string; site?: string; description?: string; image?: Media }
+/** The title and picture of a web page; `{}` when it has none or cannot be read. */
+export const linkPreview = (url: string) => get<LinkPreview>(`/api/link/preview?url=${encodeURIComponent(url)}`);
+/** A picture, video or sound in the chat's folder, by the path a reply names. */
+export const fileMedia = (session: string, path: string) => get<Media>(`/api/files/media?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`);
 /** Store a file the user picked: its bytes as the body, its name in a header. The server answers the ref. */
 export async function uploadMedia(file: File): Promise<Media> {
   const res = await reach('/api/media', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-name': encodeURIComponent(file.name) }, body: file });
@@ -140,12 +145,16 @@ export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jo
 export interface ParkItemView {
   key: string; sessionId: string; what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled'; title: string; how: 'parked' | 'sudden'; at: number;
   runId?: string; parallelId?: string; bg?: { command: string; cwd: string; name: string }; calls?: string[];
+  /** W66: the agent ended its own turn for the park; that turn may still be ending. */
+  wrapped?: true;
 }
 export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
 export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: number; items: ParkItemView[]; missed: ParkMissed[]; stopped?: { at: number; words: string; about: boolean } }
 export const parkState = () => get<ParkView>('/api/park');
 /** `open`: the chats in the app's tabs, so each gets a note even when idle. */
 export const park = (open?: string[]) => post<ParkView>('/api/park', open ? { open } : {});
+/** W67: parks this one chat; every other chat goes on. */
+export const parkChat = (only: string) => post<ParkView>('/api/park', { only });
 export const unpark = () => post<ParkView>('/api/park/unpark');
 export const parkItem = (key: string, act: 'resume' | 'dismiss') => post<ParkView>(`/api/park/items/${encodeURIComponent(key)}`, { act });
 export const dismissAllPark = () => post<ParkView>('/api/park/dismiss-all');

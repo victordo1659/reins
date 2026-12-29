@@ -21,6 +21,7 @@ interface Opts { changes?: Change[]; refuse?: boolean; stored?: string; learn?: 
 
 function setup(o: Opts = {}) {
   const store = openStore(':memory:');
+  store.putSetting('reviewEvery', 10);
   const cwd = tmp();
   const home = tmp();
   const made: Array<Parameters<MakeEngine>[0]> = [];

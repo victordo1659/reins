@@ -69,7 +69,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
 
     await page.goto(srv.url);
 
-    // 1. the form: node <fixture>, then the row says "Starts with a chat"
+    // 1. the form: node <fixture>, then the row says "Starts when needed"
     await open();
     await dialog.getByRole('button', { name: 'Add MCP server' }).click();
     const form = dialog.getByRole('form', { name: 'Add MCP server' });
@@ -79,7 +79,7 @@ describe.skipIf(skip)('W24 MCP servers in the Marketplace', () => {
     await form.getByRole('button', { name: 'Add server' }).click();
     await form.waitFor({ state: 'detached' });
     await rowOf().waitFor();
-    await rowOf().locator('.mpill', { hasText: 'Starts with a chat' }).waitFor();
+    await rowOf().locator('.mpill', { hasText: 'Starts when needed' }).waitFor();
     await close();
 
     // 2. a chat where the model calls the tool shows the tool row

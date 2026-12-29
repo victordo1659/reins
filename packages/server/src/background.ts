@@ -1,13 +1,15 @@
 // W33 D3: the background registry. One per server. An item is a command that was detached from a shell call (or a set of helpers); it has an id `b1`, `b2`, ...
-// A shell item keeps a rolling redacted buffer, writes all its redacted output to `<outDir>/bg-<id>.log` (the chat's spill folder, so Read and Grep open it),
+// A shell item keeps a rolling redacted buffer, writes its redacted output (up to LOG_MAX) to `<outDir>/bg-<id>.log` (the chat's spill folder, so Read and Grep open it),
 // and ends on its own exit, a stop, `bg.maxMinutes`, or the server closing. It logs `bg_started` and `bg_ended` rows; `onEnd` runs once per item.
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopHeld } from './proc.js';
 import type { BgChat } from './mods/types.js';
 
-/** Characters of output kept in memory per item: only the last 2,000 are ever read (the last line, the wake). The log file keeps all. */
+/** Characters of output kept in memory per item: only the last 2,000 are ever read (the last line, the wake). The log file keeps more (LOG_MAX). */
 export const BUFFER = 4_000;
+/** A command that never stops printing must not fill the disk: its log stops growing here. The command goes on. */
+export const LOG_MAX = 100 * 1024 * 1024;
 /** After the command exits, how long its pipes get to drain before the item ends anyway (a grandchild may hold them open). */
 const DRAIN_MS = 200;
 /** After a stop, how long a helpers set gets to close its helpers and say what they cost. Then it ends with its cost not known. */
@@ -57,6 +59,8 @@ export interface BackgroundOptions {
   onEnd?(item: BgItem): void;
   /** The `bg.maxMinutes` setting now; 0 or none: no limit. */
   maxMinutes?: () => number;
+  /** The size in bytes at which a log stops growing (tests make it small). */
+  logMax?: number;
 }
 
 interface Live {
@@ -95,9 +99,20 @@ export function createBackground(o: BackgroundOptions) {
       if (announced) lostNote();
     };
     // ponytail: the log is written with appendFileSync; a very chatty command blocks the loop a little. A write stream would not.
+    const max = o.logMax ?? LOG_MAX;
+    let size = 0;
+    let full = false;
+    const toLog = (text: string) => {
+      if (full) return;
+      const bytes = Buffer.byteLength(text);
+      // The piece that would pass the limit is left out whole (never half a character), and the log says why it ends.
+      full = size + bytes > max;
+      size += bytes;
+      try { fs.appendFileSync(log, full ? `\n[Reins: this log reached ${Math.round(max / (1024 * 1024))} MB, so no more output is written here. The command goes on.]\n` : text); } catch (e) { lose(e); }   // a full disk must not end the chat
+    };
     const write = (text: string) => {
       if (text === '') return;
-      try { fs.appendFileSync(log, text); } catch (e) { lose(e); }   // a full disk must not end the chat
+      toLog(text);
       live.buf = (live.buf + text).slice(-BUFFER);
       item.lastLine = lastLineOf(live.buf) || item.lastLine;
     };
@@ -203,7 +218,8 @@ export function createBackground(o: BackgroundOptions) {
     restore(older: BgItem[]) { old = older.map((i) => ({ ...i })); },
     past: (): BgItem[] => old.map((i) => ({ ...i })),
     stop: (id: string, by: 'agent' | 'person' | 'close') => stop(id, by),
-    stopAll(why: string) { for (const id of items.keys()) stop(id, 'close', why); },
+    /** `only`: the items of this chat. */
+    stopAll(why: string, only?: string) { for (const id of items.keys()) stop(id, 'close', why, only); },
     /** Items running now. */
     count: (sessionId?: string) => [...items.values()].filter((l) => l.item.endedAt === undefined && (sessionId === undefined || l.item.sessionId === sessionId)).length,
     /** Ends an item that has no process of its own (a helpers set). */

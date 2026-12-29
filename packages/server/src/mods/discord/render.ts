@@ -63,17 +63,35 @@ export function tables(s: string): string {
   return out.join('\n');
 }
 
+/** What a tool call counts as in the work line, the words of the app's own "Worked:" line. */
+const COUNTED: Record<string, string> = { Read: 'read', Grep: 'search', Glob: 'search', web_search: 'search', Bash: 'command', PowerShell: 'command', Edit: 'edit', Write: 'edit', web_fetch: 'page' };
+const ORDER = [...new Set(Object.values(COUNTED))];
+const OTHER = 'other step';
+const MANY: Record<string, string> = { search: 'searches' };
+
 /** The live message of a turn: what was appended so far, as message-sized parts. */
 export class Live {
   private buf = '';
 
+  /** The tool calls since the last words: one line that counts them, rewritten at each call. `at`: where it starts in `buf`. */
+  private work?: { at: number; counts: Map<string, number> };
+
   private push(line: string): void {
+    this.work = undefined;
     const clean = line.replace(/\r\n/g, '\n').replace(/^\s*\n|\s+$/g, '');
     if (clean) this.buf += this.buf ? `\n${clean}` : clean;
   }
   text(s: string): void { this.push(tables(s)); }
   /** `-# ` is Discord's small grey line: tools and notes stay quiet next to the reply. */
-  tool(line: string): void { this.push(`-# 🔧 ${plainMd(clip(flat(line), 300))}`); }
+  tool(name: string): void {
+    const work = this.work ?? { at: this.buf.length, counts: new Map<string, number>() };
+    const what = COUNTED[name] ?? OTHER;
+    work.counts.set(what, (work.counts.get(what) ?? 0) + 1);
+    const words = [...ORDER, OTHER].flatMap((w) => { const n = work.counts.get(w); return n ? [`${n} ${n === 1 ? w : MANY[w] ?? `${w}s`}`] : []; });
+    this.buf = this.buf.slice(0, work.at);
+    this.push(`-# 🔧 Worked: ${words.join(', ')}`);
+    this.work = work;
+  }
   thinking(s: string): void {
     const block = s.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       .map((line) => `-# 💭 ${plainMd(line)}`).join('\n');
@@ -173,7 +191,8 @@ export function card(question: Record<string, unknown>, chatId: string): Card | 
   const only = appOnly(question);
   if (only) return only;
   const tool = question.kind === 'tool';
-  const line = show(String((tool && question.plain) || question.prompt || ''));
+  // `about` is the AI's message just above in the thread, with its pictures
+  const line = question.about ? 'is what is shown above OK?' : show(String((tool && question.plain) || question.prompt || ''));
   const content = `${tool ? 'Approval needed' : 'Reins asks'}: ${tool ? plainMd(clip(line, 1200)) : clip(line, 1200)}${detailBlock(question)}`;
   const buttons: Button[] = [];
   actionsOf(question.kind).forEach((a, i) => {

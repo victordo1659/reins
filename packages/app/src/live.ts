@@ -13,10 +13,24 @@ export const liveStore = {
   clear: () => { gen++; held.clear(); tell(); },
 };
 
-/** Empties the map (a new stream sends every held figure again) and listens for `call` on this one. */
+const said = new Map<string, string>();
+/** W66: the reply a chat is writing now. Its saved row takes its place. */
+export const saidStore = { get: (chat: string): string | undefined => said.get(chat), subscribe: liveStore.subscribe };
+
+/** Empties the maps (a new stream sends every held figure and text again) and listens for `call` and `said` on this one. */
 export function listenLive(es: EventSource): EventSource {
+  said.clear();
   liveStore.clear();
   const mine = gen;
+  es.addEventListener('said', (m) => {
+    const { chat, text }: { chat: string; text?: string } = JSON.parse((m as MessageEvent).data);
+    // the same wait: the text goes when its row is on screen, not before
+    setTimeout(() => {
+      if (mine !== gen) return;
+      if (text === undefined) said.delete(chat); else said.set(chat, (said.get(chat) ?? '') + text);
+      tell();
+    }, 16);
+  });
   es.addEventListener('call', (m) => {
     const c: LiveCall = JSON.parse((m as MessageEvent).data);
     // App holds saved rows for 16 ms. The same wait keeps this figure behind the rows sent before it, so the total never dips.

@@ -227,7 +227,8 @@ describe('W15 guidance words', () => {
     const t = read('guidance-claude-code/20-playbook.md');
     for (const n of ['reins_find', 'reins_load', 'reins_call']) expect(t, n).toContain(n);
     expect(t).not.toContain('reins_find_playbook');
-    expect(t).toContain('inside a run Reins refuses helpers');
+    expect(t).toContain('Inside a run Reins refuses helpers');
+    expect(t).toContain('say in one line that this job suits a playbook, do one round, save it');
     expect(read('guidance-claude-code/30-parallel.md')).toContain('A list of separate fixes or review findings counts');
   });
 

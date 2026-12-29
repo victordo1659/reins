@@ -14,7 +14,7 @@ const failed = (data: object) => ({ type: 'turn_failed', data }) as unknown as L
 describe('the Log in steps', () => {
   it('posts start with an empty body, then the trimmed code, and returns the link and the words', async () => {
     const send = vi.fn(async (_p: string, body: unknown) => ((body as { code?: string }).code === undefined ? { url: 'https://login.test/a' } : { message: 'Logged in to Claude.' }));
-    expect(await startLogin('claude-sub', send as never)).toBe('https://login.test/a');
+    expect(await startLogin('claude-sub', send as never)).toEqual({ url: 'https://login.test/a' });
     expect(await finishLogin('claude-sub', ' abc#def\n', send as never)).toBe('Logged in to Claude.');
     expect(send.mock.calls).toEqual([['/api/mods/claude-sub/login', {}], ['/api/mods/claude-sub/login', { code: 'abc#def' }]]);
   });
@@ -38,6 +38,12 @@ describe('the Log in view', () => {
     expect(h).toContain('aria-label="Login code"');
     expect(h).toContain('Finish');
     expect(h).not.toContain('Log in</button>');
+  });
+  it('a login that comes back by itself says so, and keeps the box as the way out', () => {
+    const h = view({ url: 'https://login.test/a', caught: true });
+    expect(h).toContain('Reins goes on by itself');
+    expect(h).toContain('Only if that page does not load');
+    expect(view({ url: 'https://login.test/a' })).not.toContain('by itself');
   });
   it('shows a message in a status line', () => {
     expect(view({ msg: 'That code is from another login.' })).toContain('role="status">That code is from another login.');

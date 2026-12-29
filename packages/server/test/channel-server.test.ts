@@ -63,7 +63,7 @@ describe('the channel mod in the server', () => {
   it('starts after boot, once, with exactly the host of the spec', async () => {
     const w = await boot();
     expect(w.toy().started).toBe(1);
-    expect(Object.keys(w.host()).sort()).toEqual(['act', 'autoApprove', 'chat', 'chats', 'commands', 'dir', 'items', 'key', 'note', 'now', 'onRow', 'open', 'projects', 'putMedia', 'questions', 'readMedia', 'redact', 'rows', 'setting', 'suggest'].sort());
+    expect(Object.keys(w.host()).sort()).toEqual(['act', 'autoApprove', 'chat', 'chats', 'commands', 'dir', 'fileMedia', 'items', 'key', 'note', 'now', 'onRow', 'open', 'projects', 'putMedia', 'questions', 'readMedia', 'redact', 'rows', 'setting', 'suggest'].sort());
     expect(w.host().chats()).toEqual([]);
     expect(w.host().autoApprove()).toBe(false);
   });

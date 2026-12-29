@@ -185,7 +185,9 @@ describe('find and load', () => {
     const t = (await call(w, 'reins_load', { id: 'tool:reins_parallel' })).text!;
     expect(t).toContain('Input schema:');
     expect(t).toContain('reins_call { id: "tool:reins_parallel"');
-    expect((await call(w, 'reins_load', { id: 'block:fork' })).text).toBe('Fork: Run branches side by side.');
+    const fork = (await call(w, 'reins_load', { id: 'block:fork' })).text!;
+    expect(fork).toMatch(/^Fork: Run branches side by side\.\n/);
+    expect(fork).toContain('`by: judge`');   // how a saved playbook gets more than plain steps
   });
 
   it('reins_helpers is in the tool list of a fresh chat, so a find does not list it and it is no item', async () => {
@@ -529,7 +531,7 @@ describe('playbooks through the loader', () => {
     expect(path.relative(w.cwd, shown).startsWith('..')).toBe(true);
     expect(fs.readFileSync(shown, 'utf8')).toBe('print("saved")\n');
     expect(namesHome(`python3 ${shown}`, { home, platform: process.platform })).toBe(false);
-    expect(namesHome(`python3 ${saved}`, { home, platform: process.platform })).toBe(true);   // the guard is as it was
+    expect(namesHome(`python3 ${saved}`, { home, platform: process.platform })).toBe(false);   // workflows is an open folder of the home (W67)
     fs.writeFileSync(shown, 'print("changed")\n');
     expect(fs.readFileSync(saved, 'utf8')).toBe('print("saved")\n');
     // the reins_run_playbook reply (a run, in its own copy of the project) shows the same working paths

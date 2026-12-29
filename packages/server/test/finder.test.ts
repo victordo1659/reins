@@ -527,6 +527,14 @@ describe('a skill folder that is also a playbook (W31)', () => {
     expect(r.text).not.toContain('or run it as a run');
   });
 
+  it('a playbook that stops for the user\'s OK is to be run, not followed in the chat; other steps in its run file are said', async () => {
+    const c = { ...ctxOf({ skills: [folder('gated')], playbooks: [asPlaybook('gated', { gated: true, differs: true })] }), readSkill: async () => 'Know.' };
+    const text = (await loadItem(c, 'playbook:gated')).text;
+    expect(text).toContain('Do this job as a run, not in this chat: reins_call { id: "playbook:gated", input: {} }.');
+    expect(text).not.toContain('follow it in this chat');
+    expect(text).toContain('does not have the same steps as SKILL.md');
+  });
+
   it('a plain playbook still shows its steps, cut as before', async () => {
     const c = ctxOf({ playbooks: [{ id: 'plain', purpose: 'Do it.', steps: 'Step one.' }] });
     const text = (await loadItem(c, 'playbook:plain')).text;

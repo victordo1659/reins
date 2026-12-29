@@ -1,6 +1,7 @@
 import type { Media } from '@reins/core';
 import type { LogRow } from '@reins/server/store.js';
 import type { CardState } from '../feed.js';
+import { LinkCards, Linked } from '../Links.js';
 import { MediaList } from '../Media.js';
 import type { Ctx } from '../rows.js';
 
@@ -14,5 +15,5 @@ export const render = (row: LogRow, ctx?: Ctx) => {
   const mine = d.kind !== 'stop' && d.source !== 'auto';   // words a person typed look like every message of theirs
   const c = ctx?.card?.get(row.seq);
   const words = c && CARD_WORDS[c.state] ? `${CARD_WORDS[c.state]}${c.landed ? ` · in ${c.landed}` : ''}` : '';
-  return <div className={mine ? 'msg user' : 'row'}><span className="chip">{d.kind.charAt(0).toUpperCase() + d.kind.slice(1)}</span> <span className="txt">{d.card}</span>{words && <span className="muted"> · {words}</span>}<MediaList media={d.media} /></div>;
+  return <div className={mine ? 'msg user' : 'row'}><span className="chip">{d.kind.charAt(0).toUpperCase() + d.kind.slice(1)}</span> <span className="txt">{mine ? <Linked text={d.card} /> : d.card}</span>{words && <span className="muted"> · {words}</span>}<MediaList media={d.media} />{mine && <LinkCards text={d.card} mine />}</div>;
 };

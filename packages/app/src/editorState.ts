@@ -71,7 +71,7 @@ function cleanCanvas(raw: unknown, onDropped?: (n: number) => void): CanvasView 
     const good = Object.entries(free).flatMap(([id, p]) => (isObj(p) && num(p.x) && num(p.y) ? [[id, { x: p.x, y: p.y }] as const] : []));
     if (good.length) out.free = Object.fromEntries(good);
   }
-  if (isObj(cam) && num(cam.x) && num(cam.y) && num(cam.zoom) && cam.zoom > 0) out.cam = { x: cam.x, y: cam.y, zoom: Math.min(ZOOM.max, Math.max(ZOOM.fit, cam.zoom)) };
+  if (isObj(cam) && num(cam.x) && num(cam.y) && num(cam.zoom) && cam.zoom > 0) out.cam = { x: cam.x, y: cam.y, zoom: Math.min(ZOOM.max, Math.max(ZOOM.fit, cam.zoom)), ...(num(cam.cols) ? { cols: cam.cols } : {}) };
   if (isObj(script) && num(script.x) && num(script.y)) out.script = { x: script.x, y: script.y };
   if (Array.isArray(loose)) {
     const keys = new Set<string>(), list: Loose[] = [];

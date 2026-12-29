@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Media } from '@reins/core';
-import { blobUrl, getBlob, mediaPath } from './api.js';
+import { blobUrl, fileMedia, getBlob, mediaPath } from './api.js';
 import { ZoomImage } from './ZoomImage.js';
 
 /** The object URL of a stored file, read with the token. Nothing until it arrives; `bad` when the read failed. */
@@ -92,6 +92,19 @@ function One({ media, actions }: { media: Media; actions?: boolean }) {
   if (bad) return <span className="chip">{media.name} could not be loaded</span>;
   if (!src) return <span className="chip">{media.name}</span>;
   return <><MediaView media={media} src={src} actions={actions} onOpen={() => setOpen(true)} />{open && <Viewer media={media} src={src} onClose={() => setOpen(false)} />}</>;
+}
+
+/** A file of the chat's folder that a reply shows by its path. A span: it sits in a paragraph. */
+export function FileMedia({ session, path, alt }: { session: string; path: string; alt: string }) {
+  const [r, setR] = useState<{ media?: Media; error?: string }>({});
+  useEffect(() => {
+    let on = true;
+    setR({});
+    fileMedia(session, path).then((media) => on && setR({ media }), (e: Error) => on && setR({ error: e.message }));
+    return () => { on = false; };
+  }, [session, path]);
+  if (r.media) return <span className="media"><One media={r.media} /></span>;
+  return <span className="chip">{alt || path}{r.error && ` could not be shown (${path}). ${r.error}`}</span>;
 }
 
 /** Media of a message, a steer or a tool result: images and video large inline, any file opens full size (text and PDF readable), sound as a player. `actions` adds Save and Attach. */

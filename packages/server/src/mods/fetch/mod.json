@@ -7,5 +7,5 @@
   "description": "Search the web and read pages: the agent tools web_search and web_fetch",
   "main": "index.js",
   "order": 100,
-  "provides": { "tools": ["web_search", "web_fetch"] }
+  "provides": { "tools": ["web_search", "web_fetch"], "routes": ["link"] }
 }

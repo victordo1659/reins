@@ -1,4 +1,4 @@
-// Milestone P, Task 26 (spec 7.1): the 11 catalog manifests in packages/server/catalog. Data only; these tests guard its shape.
+// Milestone P, Task 26 (spec 7.1; xai, groq and mistral came with W67): the catalog manifests in packages/server/catalog. Data only; these tests guard its shape.
 // The real validator and the real install route, the real protocol mods, no network and no key.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -26,6 +26,9 @@ const TABLE: Array<[string, string, string, string[]]> = [
   ['zai', 'openai-chat', 'https://api.z.ai/api/paas/v4', ['GLM_API_KEY', 'ZAI_API_KEY']],
   ['minimax', 'anthropic-messages', 'https://api.minimax.io/anthropic', ['MINIMAX_API_KEY']],
   ['fireworks', 'openai-chat', 'https://api.fireworks.ai/inference/v1', ['FIREWORKS_API_KEY']],
+  ['xai', 'openai-chat', 'https://api.x.ai/v1', ['XAI_API_KEY']],
+  ['groq', 'openai-chat', 'https://api.groq.com/openai/v1', ['GROQ_API_KEY']],
+  ['mistral', 'openai-chat', 'https://api.mistral.ai/v1', ['MISTRAL_API_KEY']],
   ['ollama-cloud', 'openai-chat', 'https://ollama.com/v1', ['OLLAMA_API_KEY']],
   ['ollama', 'openai-chat', 'http://localhost:11434/v1', []],
   ['lm-studio', 'openai-chat', 'http://localhost:1234/v1', []],
@@ -85,7 +88,7 @@ async function boot() {
 }
 
 describe('the catalog folder', () => {
-  it('holds exactly the 11 providers of the spec table, and never the built-in one', () => {
+  it('holds exactly the providers of the table, and never the built-in one', () => {
     expect(folders).toEqual(TABLE.map((t) => t[0]).sort());
     expect(folders).not.toContain('claude-sub');
   });
@@ -175,9 +178,9 @@ describe('card data of every shipped and catalog manifest', () => {
     }
   });
 
-  it('gives claude-sub, chatgpt-sub and the 11 catalog providers a logo.svg of their own: a small, plain svg with no script', () => {
+  it('gives claude-sub, chatgpt-sub and the catalog providers a logo.svg of their own: a small, plain svg with no script', () => {
     const wanted = [...entries.map((e) => e.folder), 'claude-sub', 'chatgpt-sub'];
-    expect(wanted).toHaveLength(13);
+    expect(wanted).toHaveLength(TABLE.length + 2);
     for (const id of wanted) {
       const x = all.find((f) => f.folder === id)!;
       expect(x.raw.icon, id).toBe('logo.svg');
@@ -197,7 +200,7 @@ describe('card data of every shipped and catalog manifest', () => {
 });
 
 describe('the catalog through the install route', () => {
-  it('offers all 11 untested, installs them, and the list shows them without problems', async () => {
+  it('offers all of them untested, installs them, and the list shows them without problems', async () => {
     const w = await boot();
     const before = (await w.call('GET', '/api/mods')).json;
     expect(before.chooser.map((c: { id: string }) => c.id)).toEqual(TABLE.map((t) => t[0]).sort());

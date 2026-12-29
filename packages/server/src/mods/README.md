@@ -233,7 +233,7 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
 - `registerBlock(node)`: one argument, a `NodeType` (see `packages/core/src/nodes/README.md`). The block's view is the manifest's `view`. Code cannot give a view.
 - `registerCondition(c)`: a `CondType`.
 - `registerCard(c)`: a `CardType`.
-- `core`: exactly ten functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
+- `core`: exactly eleven functions (`buildApi` in `loader.ts`; the object is frozen). Nothing else: not `register`, `NODES`, `CONDS`, `CARDS` or `opOf`. They are plain functions of core; none of them registers anything or reads a registry for you to change.
 
   | Function | What it does | Safety |
   |---|---|---|
@@ -246,9 +246,10 @@ The default export of `main` is `activate(api)`. Reins calls it once. The `api` 
   | `driftFound(events)` | True when any drift signal fires in a run's events (the `drift` condition's test). | Pure; reads the array, never writes it. |
   | `globMatcher(glob)` | A function that tests a project-relative path against a playbook glob (picomatch's defaults). | Pure. A pattern it cannot read may throw, so check with `isValidGlob` first. |
   | `isValidGlob(glob)` | True when the text is a glob Reins accepts. | Pure. |
+  | `reinsStatus(text)` | The last `REINS: done / pass / fail / blocked` status of a reply as `{ word, reason }`, or undefined when it has none. | Pure. |
   | `relPath(path, cwd)` | A tool path with `\` turned into `/`, `.` and `..` resolved, and made relative to `cwd` when it lies inside it. | Pure; touches no file. |
 
-  The last four exist so that a condition or a card can do its work without importing a package: a mod may not import `@reins/core` or the glob package itself. The default pack uses them (`cond-touches` uses `globMatcher` and `relPath`, `cond-drift` uses `driftFound`, `card-guard` uses `isValidGlob`).
+  The last five exist so that a block, a condition or a card can do its work without importing a package: a mod may not import `@reins/core` or the glob package itself. The default pack uses them (`cond-touches` uses `globMatcher` and `relPath`, `cond-drift` uses `driftFound`, `card-guard` uses `isValidGlob`).
 - `env` and `registerProtocol`, as for a protocol mod.
 
 When `activate` returns or throws, the registrars refuse with "the api can only be used while the mod activates." `core` stays callable, because a block calls `turnInstr` when it runs.
@@ -475,6 +476,7 @@ An `mcp-server` mod with `paths` is a finder: it says which files of other tools
 
 - **A find waits for a server that is starting.** When the words of a `reins_find` name a server (its id or label) that is still starting, the find waits for that server, at most 15 seconds, then searches. A Stop ends the wait. Servers the words do not name are not waited for.
 - **Tool lists are cached on disk.** Each server's tool list is saved in `<home>/mcp-cache/<server id>.json` after it starts, so its tools can be found at second 0 of the next run. The tool text is saved redacted, and no key value is saved: the file is tied to a hash of the command and the key names. A load or a call still waits for the real server. The file is ignored when the command, its variables or the key names change. It is deleted when the server fails to start, and when the server is removed.
+- **A server with a cached list sleeps.** It has no process until a chat loads or calls one of its tools; that load or call starts it, in that chat's folder, and waits for it. It then runs until the last chat in the folder closes. A server with no list on disk (its first run) and a `url` server start when a chat opens. A tool the server gained since its last run is found after its next start.
 - **A found tool can be called by its own name.** After a find shows `mcp__ledger__balance`, the agent may call it by that name without a `reins_load` first. The call runs as if it were loaded: the same approval card, the same hooks and the same deny rules as `reins_call`, and it waits for a starting server. With `--yes` a call to a starting or cached-only server's tool is still denied. A name that is not a found tool (a playbook id, a made-up name) is refused as an unknown tool.
 - **The "Installed here" line names the MCP servers** by label, so a search has names to go on. It is taken when the chat opens and does not change in the chat.
 

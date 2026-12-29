@@ -19,6 +19,7 @@
 .cv-disc::after { content: ''; position: absolute; top: 0; left: 50%; box-sizing: border-box; width: 10px; height: 10px; border-radius: 2px; transform: translate(-5px, -7px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
 .cv-diamond { position: absolute; left: 50%; bottom: -4px; box-sizing: border-box; width: 10px; height: 10px; margin-bottom: -1px; border-radius: 2px; transform: translateX(-5px) rotate(45deg); background: var(--bg); border: 2px solid var(--mine); }
 .cv-wire[data-wk='disc'] { opacity: .35; }
+.cv-wire[data-wk='disc'].cv-far { opacity: 0; } /* to a lower line of a folded playbook it would cross the nodes between: only when lit */
 .cv-wire[data-wk='disc'].sx-on { opacity: 1; }
 .cv-face[data-never] { opacity: .55; }
 .cv-face[data-loose] { opacity: .55; }
@@ -47,7 +48,7 @@
 .cv-face[data-state='active'] { --g: var(--run); box-shadow: var(--hi), 0 0 0 1px color-mix(in srgb, var(--g) 55%, transparent), 0 0 22px -2px color-mix(in srgb, var(--g) 45%, transparent), 0 0 60px -10px color-mix(in srgb, var(--g) 40%, transparent); }
 .cv-face[data-state='waiting'] { --g: var(--need); box-shadow: var(--hi), 0 0 0 1px color-mix(in srgb, var(--g) 55%, transparent), 0 0 22px -2px color-mix(in srgb, var(--g) 45%, transparent); }
 .cv-face[data-state='failed'], .cv-face[data-state='stuck'] { box-shadow: var(--hi), 0 0 0 2px var(--bad); }
-.cv-face[data-state='done'] { opacity: .72; }
+.cv-face[data-ahead]:not(.sx-sel) { opacity: .45; } /* a step lights up when the run reaches it, and stays lit */
 .cv-face[data-ended='stopped'], .cv-face[data-ended='failed'] { box-shadow: var(--hi), inset 4px 0 0 var(--bad), 0 0 0 1px var(--line2); }
 .cv-face[data-ended='paused'] { box-shadow: var(--hi), inset 4px 0 0 var(--need), 0 0 0 1px var(--line2); }
 .cv-node .sx-livelog { margin: -4px 6px 2px; }

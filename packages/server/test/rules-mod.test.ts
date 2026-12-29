@@ -141,10 +141,12 @@ describe('the fixed check', () => {
     try {
       const list = hookListOf(mods, dir, { dir, chat: () => undefined, findText: () => [], redact: (s) => s, has: () => false });
       const verdict = (command: string) => runHooks(list, { event: 'PreToolUse', sessionId: 's', cwd: dir, env: () => process.env, redactAll: (s) => s, signal: new AbortController().signal, tool: 'Bash', input: { command } });
-      for (const c of ['reins mods remove rules', 'reins.cmd mods off rules', 'node reins.exe mods list', 'curl -X DELETE http://127.0.0.1:1/api/mods/rules', 'iwr localhost/api/rules']) {
+      for (const c of ['reins mods remove rules', 'reins.cmd mods add x', 'node reins.exe mods "remove" rules', 'cmd /c "reins mods add-hook a Stop x"', 'reins mods $verb rules', 'curl -X DELETE http://127.0.0.1:1/api/mods/rules', 'iwr localhost/api/rules',
+        'reins mods -- add evil', 'reins mods a""dd evil', "reins mods r''emove rules", 'reins mods a`dd evil', 'reins mods r^emove rules', 'reins mods ad$x evil', 'reins mods 2>$null add evil', 'reins mods <#x#> add evil', 'echo add evil | xargs reins mods',
+        'npx reins-ai mods remove rules', 'npx reins-ai@latest mods add x', '& "C:\\x\\reins.cmd" mods remove rules', 'reins.ps1 mods remove rules', 'reins "mods" remove rules', "reins 'mods' add x"]) {
         expect((await verdict(c)).ask, c).toBe('Rule: this command changes Reins mods, so a person must say yes.');
       }
-      for (const c of ['reins run flow.md', 'git status', 'echo modsx']) expect((await verdict(c)).ask, c).toBeUndefined();
+      for (const c of ['reins run flow.md', 'git status', 'echo modsx', 'reins mods list', 'reins mods', 'reins mods search x', 'cmd /c "reins mods list"', "Select-String 'reins mods words' a.test.ts", 'npx reins-ai mods list', 'reins "mods" list', '& "C:\\x\\reins.cmd" mods search x']) expect((await verdict(c)).ask, c).toBeUndefined();
     } finally {
       mods.dispose();
     }

@@ -15,7 +15,7 @@ export interface FsLike {
 
 export interface ConfineCtx {
   cwd: string;
-  /** The Reins home (host.home). Always refused, inside the cwd or not. */
+  /** The Reins home (host.home). Refused, inside the cwd or not, except its `HOME_OPEN` folders. */
   home: string;
   platform?: NodeJS.Platform;
   fs?: FsLike;
@@ -27,7 +27,7 @@ export type Confined =
   | { ok: true; abs: string; inside: boolean; /** The real cwd the path was judged against. */ root: string }
   | { ok: false; reason: string };
 
-export const HOME_WORDS = 'Blocked by Reins: this path belongs to Reins itself.';
+export const HOME_WORDS = 'Blocked by Reins: this path belongs to Reins itself. In its folder only skills, workflows and mods are open.';
 const shown = (p: string) => p.slice(0, 200).replace(/\0/g, '\\0');
 export const LEXICAL_WORDS = (p: string) => `Blocked by Reins: Reins does not open network, device or short-name paths (${shown(p)}).`;
 const UNRESOLVED_WORDS = (p: string) => `Blocked by Reins: Reins cannot tell where this path leads (${shown(p)}).`;
@@ -150,6 +150,18 @@ function under(P: path.PlatformPath, ci: boolean, child: string, parent: string)
   return c === p || c.startsWith(p.endsWith(P.sep) ? p : p + P.sep);
 }
 
+/**
+ * The folders of the Reins home the agent works in like any folder: the user's own skills, playbooks and mods. Outside the project, so a write asks
+ * unless auto-approve is on, and new mod code waits for the user's trust. The rest (keys, logins, the database, what is trusted) stays closed.
+ */
+export const HOME_OPEN = ['skills', 'workflows', 'mods'];
+/** True when `p` is in the Reins home and not in one of its open folders. */
+export function homeCloses(p: string, home: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (!isUnder(p, home, platform)) return false;
+  const P = platform === 'win32' ? path.win32 : path.posix;
+  return !HOME_OPEN.some((d) => isUnder(p, P.join(home, d), platform));
+}
+
 /** True when `child` is `parent` or below it, by the case rule of the platform. For a search the user approved outside the project. */
 export function isUnder(child: string, parent: string, platform: NodeJS.Platform = process.platform): boolean {
   return under(platform === 'win32' ? path.win32 : path.posix, platform === 'win32' || platform === 'darwin', child, parent);
@@ -196,7 +208,7 @@ export function confine(raw: string, ctx: ConfineCtx): Confined {
     // Before any component is followed: a name that lies under the home as written (or as the cwd spells it) is refused, so a link inside the
     // home that leads back into the project cannot make it allowed.
     for (const named of new Set([P.resolve(root, raw), P.resolve(ctx.cwd, raw)])) {
-      for (const home of homes) if (under(P, ci, named, home)) return { ok: false, reason: HOME_WORDS };
+      for (const home of homes) if (homeCloses(named, home, platform)) return { ok: false, reason: HOME_WORDS };
     }
     // Resolved against the real cwd, then the real path of the result. The tool is given this path, never the raw one.
     // ponytail: a folder on the way swapped for a link after this check and before the tool opens the file is not seen (Node has no open anchored
@@ -209,7 +221,7 @@ export function confine(raw: string, ctx: ConfineCtx): Confined {
     const abs = targetText(realOf(fs, P, wanted));
     // The second layer, for a link the walk could not read: what the path resolves to must not be a network or namespace form either.
     if (isNetworkForm(abs)) return { ok: false, reason: LEXICAL_WORDS(raw) };
-    for (const home of homes) if (under(P, ci, abs, home)) return { ok: false, reason: HOME_WORDS };
+    for (const home of homes) if (homeCloses(abs, home, platform)) return { ok: false, reason: HOME_WORDS };
     return { ok: true, abs, inside: under(P, ci, abs, root), root };
   } catch (e) {
     if (e instanceof Unresolved) return { ok: false, reason: UNRESOLVED_WORDS(raw) };

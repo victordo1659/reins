@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ModStore, useModsData } from './ModStore.js';
+import './welcome.css';
 
 /**
  * The welcome: the Marketplace in a native dialog with a welcome header, providers only (the installed ones first, marked Added) and one line of help.

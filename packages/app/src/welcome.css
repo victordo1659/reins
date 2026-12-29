@@ -1,0 +1,5 @@
+/* A narrow window: the picked mod's detail goes under the list, so it does not squeeze the names out from behind their Add buttons. */
+@media (max-width: 600px) {
+  .marketplace .mbody.open { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .marketplace .mbody.open .mdetail { border-left: 0; border-top: 1px solid var(--line); }
+}

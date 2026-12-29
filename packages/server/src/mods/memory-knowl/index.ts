@@ -282,6 +282,8 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     let root = up(start, configured);
     if (!root && git && main !== git) root = up(main!, configured);
     if (!root && main && env.KNOWL_DISABLE_SERVE_AUTO_INIT !== '1' && !has(path.join(main, '.knowl', 'skill-trust.json'))) root = main;
+    // Its own store, looked at last so it wins: the walk up from it ends at the person's own ~/.knowl, which is no project.
+    if (host.plainFolder && fold(start) === fold(real(host.plainFolder))) root = start;
     let r: Found = { words: NEED_GIT };
     if (root) {
       const home = real(env.KNOWL_HOME ?? path.join(env.HOME ?? env.USERPROFILE ?? os.homedir(), '.knowl'));
@@ -442,6 +444,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   function open(r: { root: string; key: string }, failures: number[]): Slot {
     const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], stopping: false, used: Date.now(), failures, retryAt: 0 };
     pool.set(r.key, s);
+    // Knowl starts a store by itself only in a git repository; an empty config is all it needs elsewhere (its `init` would write AGENTS.md and more there).
+    if (s.scaffold && !has(path.join(r.root, '.git'))) {
+      try {
+        fs.mkdirSync(path.join(r.root, '.knowl'), { recursive: true });
+        fs.writeFileSync(path.join(r.root, '.knowl', 'config.json'), '{}\n', { flag: 'wx' });
+      } catch { /* the first call says that there is no store */ }
+    }
     s.starting = handshake(s);
     const live = [...pool.values()].filter((o) => o.state === 'starting' || o.state === 'ready');
     while (live.length > limits.maxProjects) {
@@ -486,6 +495,21 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
   const backups = new Set<string>();
   /** The last tool list `hostConfig` gave per folder, for a turn that starts while Knowl is still starting. */
   const lastHost = new Map<string, HostConfig>();
+  /** W67: the same list on disk, so the first turn after a restart has the tools too (`callTool` waits for the start). Only for the Knowl version it came from. */
+  const hostFile = path.join(host.home, 'memory-knowl', 'host-tools.json');
+  const savedHost = (): HostConfig | undefined => {
+    try {
+      const v = JSON.parse(fs.readFileSync(hostFile, 'utf8'));
+      return v.version && v.version === pkgVersion(entryPath()) && Array.isArray(v.tools) && v.tools.length ? { tools: v.tools, guidance: dataFile('guidance.md').trim() } : undefined;
+    } catch { return undefined; }
+  };
+  const saveHost = (tools: HostConfig['tools']): void => {
+    try {
+      fs.mkdirSync(path.dirname(hostFile), { recursive: true });
+      fs.writeFileSync(`${hostFile}.tmp`, JSON.stringify({ version: pkgVersion(entryPath()), tools }));
+      fs.renameSync(`${hostFile}.tmp`, hostFile);
+    } catch { /* the next start waits as before */ }
+  };
   /** How long a first turn with no last list waits for Knowl (the same bound as the skill index), and what the chat is told if it is still not ready. */
   const HOST_WAIT_MS = 1500;
   const PENDING_NOTE = 'Memory is still starting. Its tools come with your next message.';
@@ -672,7 +696,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         const key = 'key' in r ? r.key : undefined;
         let slot = key ? pool.get(key) : undefined;
         if (slot?.state !== 'ready' || !slot.client) {
-          const last = key ? lastHost.get(key) : undefined;
+          const last = key ? lastHost.get(key) ?? savedHost() : undefined;
           const stop = new AbortController();
           const timer = setTimeout(() => stop.abort(), last ? 0 : HOST_WAIT_MS);
           await start(scope, stop.signal).catch(() => undefined);
@@ -686,6 +710,7 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
         try { words = JSON.parse(dataFile('agent-words.json')) as typeof words; } catch { /* no words: the agent gets Knowl's own */ }
         const tools = modJson().knowl.agent.flatMap((n) => slot.client!.tools.filter((t) => t.name === n).map((t) => forAgent(t, words[n])));
         const cfg = { tools, guidance: dataFile('guidance.md').trim() };
+        if (!lastHost.has(key!)) saveHost(tools);
         lastHost.set(key!, cfg);
         return cfg;
       }

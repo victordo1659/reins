@@ -286,7 +286,27 @@ export function redactingStore(store: Store, redactor: Pick<Redactor, 'redactJso
  */
 export function openStore(file: string) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file);
+    return storeOn(db);
+  } catch (e) {
+    try { db?.close(); } catch { /* it never opened */ }
+    throw openError(file, e);
+  }
+}
+
+/** SQLite's bare words ("file is not a database") name no file and no next step. Reins never deletes or replaces the file itself. */
+function openError(file: string, e: unknown): Error {
+  const why = e instanceof Error ? e.message : String(e);
+  const code = ((e as { errcode?: number }).errcode ?? 0) & 0xff;
+  const words = code === 11 || code === 26 // SQLITE_CORRUPT, SQLITE_NOTADB
+    ? `The database ${file} is damaged (${why}). Reins did not delete or change it. To go on, close Reins, then put back a copy of the file, or rename it (with its -wal and -shm files, if there) and start again with an empty one.`
+    : `Reins could not open the database ${file}: ${why}`;
+  return new Error(words, { cause: e });
+}
+
+function storeOn(db: DatabaseSync) {
   db.exec('pragma journal_mode=WAL; pragma busy_timeout=5000');
   db.exec(`
     create table if not exists runs (

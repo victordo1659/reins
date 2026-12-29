@@ -76,6 +76,77 @@ export function killTree(pid: number | undefined, env?: NodeJS.ProcessEnv): void
   }
 }
 
+/** The words of a command, by statement. Quoted text is one word; brackets and commas only part words. A pipeline stays one statement. */
+function statements(command: string): string[][] {
+  const out: string[][] = [[]];
+  for (const m of command.matchAll(/"([^"]*)"|'([^']*)'|(\|\||&&|[;&\r\n])|(\|)|([^\s"'`;&|(){},$=]+)/g)) {
+    if (m[3] !== undefined) out.push([]);
+    else out.at(-1)!.push((m[1] ?? m[2] ?? m[4] ?? m[5])!);
+  }
+  return out;
+}
+
+const KILLS = /^(stop-process|spps|kill|taskkill|pkill|killall|\.kill)$/;
+const FINDS = /^(get-process|gps|ps|pgrep|pidof)$/;
+const baseName = (word: string) => word.toLowerCase().replace(/^.*[\\/]/, '').replace(/\.exe$/, '');
+
+/**
+ * Why a shell command must not run: it would end this server (its pid, or a kill by the name of its program or of Reins). Undefined: it may run.
+ * ponytail: reads the words of the command only. A pid or a name kept in a variable or worked out at run time, `wmic`, a script file and
+ * `process.kill` in a program all get through. It can over-block: a `Where-Object` filter that leaves this process out is not read.
+ */
+export function stopsReins(command: string, me: { pid: number; exec: string } = { pid: process.pid, exec: process.execPath }): string | undefined {
+  const program = baseName(me.exec);
+  const pid = String(me.pid);
+  const isMine = (word: string) => {
+    const glob = baseName(word);
+    if (!glob || glob.startsWith('-')) return false;
+    const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+    return re.test(program) || re.test('reins');
+  };
+  const hit = (words: string[]): boolean => {
+    // A command handed to another shell as text (`cmd /c "..."`, `powershell -Command "..."`) is read the same way.
+    if (words.some((w, i) => i > 0 && /\s/.test(w) && /^(\/c|\/k|-c|-command)$/i.test(words[i - 1]!) && statements(w).some(hit))) return true;
+    const low = words.map((w) => (/\.kill$/i.test(w) ? '.kill' : baseName(w)));
+    // `docker ps` and `docker compose kill` act on containers, not on this computer's processes.
+    let docker = false;
+    low.forEach((w, i) => {
+      if (words[i] === '|') docker = false;
+      else if (/^(docker|podman)(-compose)?$/.test(w)) docker = true;
+      else if (docker && (w === 'ps' || w === 'kill')) low[i] = '';
+    });
+    const kill = low.findIndex((w) => KILLS.test(w));
+    if (kill < 0) return false;
+    return words.some((word, i) => {
+      const w = low[i]!;
+      // What a lookup names: `Get-Process node | Stop-Process`, `kill $(pgrep node)`. Its words end at the pipe.
+      if (FINDS.test(w)) {
+        for (let j = i + 1; j < words.length && words[j] !== '|'; j++) {
+          if (words[j] === pid || (!words[j]!.startsWith('-') && !/^\d+$/.test(words[j]!) && isMine(words[j]!))) return true;
+        }
+        return false;
+      }
+      if (!KILLS.test(w)) return false;
+      const byName = w === 'pkill' || w === 'killall';
+      let flag = '';
+      for (let j = i + 1; j < words.length && words[j] !== '|'; j++) {
+        const arg = words[j]!;
+        if (arg.startsWith('-') || /^\/{1,2}[a-z]+$/i.test(arg)) { flag = arg.replace(/^[-/]+/, '').toLowerCase(); continue; }
+        if (arg === pid && !byName) return true;
+        // A name counts only where a name is meant: -Name (or its short forms), taskkill /IM and /FI, pkill and killall.
+        const named = byName || (w === 'taskkill' ? flag === 'im' : /^(n|na|nam|name|processname)(:|$)/.test(flag));
+        if (named && isMine(arg)) return true;
+        const filter = w === 'taskkill' && flag === 'fi' ? /^(imagename|pid)\s+eq\s+(\S+)$/i.exec(arg) : null;
+        if (filter && (filter[1]!.toLowerCase() === 'pid' ? filter[2] === pid : isMine(filter[2]!))) return true;
+      }
+      // `-Name:node` and `-Id:123` are one word.
+      return words.slice(i + 1).some((a) => a.toLowerCase() === `-id:${pid}`) || words.slice(i + 1).some((a) => { const m = /^-(?:n|name|processname):(.+)$/i.exec(a); return !!m && isMine(m[1]!); });
+    });
+  };
+  if (!statements(command).some(hit)) return undefined;
+  return `Blocked by Reins: this command would stop Reins itself (it runs as ${program}, process ${pid}), so this chat would end. Name the exact process instead: find the process id of the one you mean and stop only that one.`;
+}
+
 /** Runs a Node script with this process's runtime. Inside the desktop app `execPath` is the app, so ELECTRON_RUN_AS_NODE makes it Node. */
 export function spawnNode(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams {
   return spawn(process.execPath, args, { cwd: o.cwd, shell: false, windowsHide: true, stdio: 'pipe', env: { ...o.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });

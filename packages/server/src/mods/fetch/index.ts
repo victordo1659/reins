@@ -8,6 +8,7 @@ import { dumpDom, findBrowser } from './browser.js';
 import { mcpCall } from './mcp.js';
 import { checkedAddress, maskUrl, safeGet, type GetOpts, type GetResult } from './net.js';
 import { decode, parse } from './parse-worker.js';
+import { previews } from './preview.js';
 import { readLong, wantsReader } from './reader.js';
 import { webSearch, searchModOf, type SearchMod } from './search.js';
 import { headerCharset, sniffBody } from './sniff.js';
@@ -172,6 +173,14 @@ export async function runFetch(input: Record<string, unknown>, ctx: ToolRunCtx, 
 }
 
 export default function activate(api: ModApi): void {
+  api.registerRoute('link', (host) => {
+    const preview = previews(host);
+    return async (r) => {
+      const url = r.query.get('url') ?? '';
+      if (r.method !== 'GET' || r.sub !== 'preview' || !url) return { status: 404, body: { error: 'Not found.' } };
+      return { status: 200, body: await preview(url) };
+    };
+  });
   api.registerTool({
     spec: {
       name: 'web_fetch',

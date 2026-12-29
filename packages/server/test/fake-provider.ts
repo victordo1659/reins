@@ -39,7 +39,7 @@ function chatBody(r: FakeReply, includeUsage: boolean): string {
   let out = frame({ role: 'assistant', content: '' });
   if (r.badLine) out += 'data: this is not json\n\n';
   if (r.reasoning) out += frame({ [r.reasoningField ?? 'reasoning_content']: r.reasoning });
-  if (r.text) out += frame({ content: r.text });
+  if (r.text) for (const t of chunks(r.text, r.split ?? 1)) out += frame({ content: t });
   (r.toolCalls ?? []).forEach((c, index) => {
     const pieces = chunks(c.args, r.split ?? 1);
     out += frame({ tool_calls: [{ index, id: c.id ?? `call_${index}`, type: 'function', function: { name: c.name, arguments: pieces[0] }, ...c.extra }] });
@@ -63,7 +63,7 @@ function messagesBody(r: FakeReply): string {
     index++;
   };
   if (r.thinking) block({ type: 'thinking', thinking: '' }, [{ type: 'thinking_delta', thinking: r.thinking.text }, { type: 'signature_delta', signature: r.thinking.signature }]);
-  if (r.text) block({ type: 'text', text: '' }, [{ type: 'text_delta', text: r.text }]);
+  if (r.text) block({ type: 'text', text: '' }, chunks(r.text, r.split ?? 1).map((text) => ({ type: 'text_delta', text })));
   (r.toolCalls ?? []).forEach((c, i) => {
     block({ type: 'tool_use', id: c.id ?? `toolu_${i}`, name: c.name, input: {}, ...c.extra }, chunks(c.args, r.split ?? 1).map((partial_json) => ({ type: 'input_json_delta', partial_json })));
   });

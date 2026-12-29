@@ -1,6 +1,7 @@
 // How a playbook's loops, checks and turn budget end, run through the real default pack with a scripted model and scripted commands.
 import { describe, expect, it } from 'vitest';
 import { FakeEngine, Run, parseWorkflow, validate, type RunSnapshot, type ScriptedTurn } from '@reins/core';
+import { playbookFile } from '../src/agent-tools.js';
 import { usePack } from './pack-helper.js';
 
 usePack();
@@ -74,6 +75,68 @@ describe('a loop keeps its own condition', () => {
     const r = await play(head() + '## repeat\nid: loop\nuntil: agent says done\nmax: 1\n\n### run `npm test`\n\n### phase fix\n> fix\n', { turns: ['REINS: done'], exits: { 'npm test': 0 } });
     expect(r.turns()).toEqual(['fix']);
     expect(r.run.status).toBe('done');
+  });
+
+  it('a playbook saved from a numbered list goes round until its last step says done, and asks nobody', async () => {
+    const text = playbookFile('factory', 'Rules.\n\n1. Setup. Go.\n2. Pick. Take one.\n3. Build. Make it.\n4. Repeat from step 2 until the queue is empty.');
+    const d = 'REINS: done';
+    const r = await play(text, { turns: [d, d, d, 'One left.\nREINS: again', d, d, d], judge: async () => { throw new Error('asked a person'); } });
+    expect(r.turns()).toEqual(['step-1', 'step-2', 'step-3', 'step-4', 'step-2', 'step-3', 'step-4']);
+    expect(r.run.status).toBe('done');
+  });
+
+  it('a saved step "Wait for the user\'s OK" stops the run at each round until the person approves', async () => {
+    const text = playbookFile('factory', '1. Build. Make one.\n2. Wait for the user\'s OK. Show the file.\n3. Repeat from step 1 until the queue is empty.');
+    const d = 'REINS: done';
+    const r = await play(text, { turns: [d, d, 'REINS: again', d, d, d] });
+    expect(r.turns()).toEqual(['step-1', 'step-2']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-2' });
+    r.run.approve();
+    await go(r);
+    expect(r.turns()).toEqual(['step-1', 'step-2', 'step-3', 'step-1', 'step-2']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-2' });
+    r.run.approve();
+    await go(r);
+    expect(r.run.status).toBe('done');
+  });
+
+  it('a saved step "by: judge" is judged by a fresh read-only subagent until it passes; "check:" sends its step again while the command fails', async () => {
+    const text = playbookFile('shorts', 'Rules.\n\n1. Build. Make the set.\n2. Judge the look. role: review. by: judge. Open a.jpg beside b.jpg.\n3. Voice. Record it. check: `node len.mjs`.\n4. Research. by: subagent. Read the docs.\n5. Repeat from step 1 until the queue is empty.');
+    const w = parseWorkflow(text).workflow!;
+    const kids = w.steps[0]!.kids!;
+    expect(kids.map((s) => s.kind)).toEqual(['phase', 'repeat', 'repeat', 'subagent', 'phase']);
+    expect(kids[1]!.kids!.map((s) => [s.kind, s.id])).toEqual([['subagent', 'step-2'], ['phase', 'fix-2']]);
+    expect(kids[1]!.kids![0]!.attrs).toMatchObject({ role: 'review', mode: 'read-only' });
+    expect(kids[3]!.attrs.mode).toBeUndefined();
+    const d = 'REINS: done';
+    // build | judge no, fix | judge yes, done | voice (fails), voice (passes) | research | stop
+    const r = await play(text, { turns: [d, 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d, d, 'found', d], exits: { 'node len.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    expect(r.passes('loop-2')).toBe(1);
+    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-4']);
+    expect(r.commands).toEqual(['node len.mjs', 'node len.mjs']);
+    expect(r.run.status).toBe('done');
+  });
+
+  it('a saved step with a role runs in a subagent on that role, its fixer too; the pick, the OK and the loop stay in the chat', async () => {
+    const text = playbookFile('shorts', '1. Pick. role: orchestrator. Take one.\n2. Build. role: build. Load skill:kit-a and make it. check: `node ok.mjs`.\n3. Judge. role: review. by: judge. Look.\n4. Wait for the user\'s OK. role: review. Show it.\n5. Repeat from step 1 until the queue is empty.');
+    const kids = parseWorkflow(text).workflow!.steps[0]!.kids!;
+    expect(kids.map((s) => s.kind)).toEqual(['phase', 'repeat', 'repeat', 'phase', 'gate', 'phase']);
+    expect(kids[1]!.kids![0]).toMatchObject({ kind: 'subagent', attrs: { role: 'build' } });
+    expect(text).toContain('role: build\nskills: kit-a\n');
+    expect(kids[2]!.kids!.map((s) => [s.kind, s.id, s.attrs.role])).toEqual([['subagent', 'step-3', 'review'], ['subagent', 'fix-3', 'build']]);
+    const d = 'REINS: done';
+    // pick | build (check fails), build | judge no, fix | judge yes, fix says done | show
+    const r = await play(text, { turns: [d, 'made', 'made', 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d], exits: { 'node ok.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-3', 'fix-3', 'step-3', 'fix-3']);
+    expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-4' });
+  });
+
+  it('a judge that never passes the work stops the run for the person', async () => {
+    const text = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
+    const again = 'Fixed.\nREINS: again';
+    const r = await play(text, { turns: ['REINS: done', 'VERDICT: FAIL', again, 'VERDICT: FAIL', again, 'VERDICT: FAIL', again] });
+    expect(r.run.pauseReason).toMatchObject({ type: 'budget-used', stepId: 'loop-2' });
+    expect(r.turns()).not.toContain('step-3');
   });
 
   it('another command than the one in the body is asked at the end of a pass whose command failed', async () => {

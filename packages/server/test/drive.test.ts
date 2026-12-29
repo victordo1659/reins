@@ -181,6 +181,17 @@ describe('driveRun', () => {
     expect(t.lines[0]).toMatch(/^⏸ gate g: until /);
   });
 
+  it('in the app a gate carries the whole reply before it, not its last lines as one squashed row', async () => {
+    const t = testIo(() => 'approve');
+    const reply = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
+    const run = gateRun();
+    const events = run.getEvents.bind(run);
+    run.getEvents = () => [...events(), { type: 'turn_ended', data: { text: `${reply}\nREINS: done` } }] as never;
+    await driveRun(run, { ...t.io, reviewMedia: async () => undefined }, () => {});
+    expect(t.questions[0]).toMatchObject({ kind: 'gate', about: reply });
+    expect(t.lines.join('\n')).not.toContain('line 39');
+  });
+
   it('a null answer detaches; the run stays paused', async () => {
     const run = gateRun();
     const r = await driveRun(run, testIo(() => null).io, () => {});

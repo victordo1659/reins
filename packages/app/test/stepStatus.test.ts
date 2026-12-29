@@ -43,6 +43,18 @@ describe('stepStatus', () => {
     expect(stepStatus([...stuck, row('run_resumed')]).l).toEqual(info({ attempts: 2, state: 'active' }));
   });
 
+  it('a loop that goes back puts the steps after that one ahead again, until the run reaches them', () => {
+    const start = (step: string, ...parents: string[]) => row('step_started', { step, parents });
+    const ahead = (rows: LogRow[]) => Object.entries(stepStatus(rows)).filter(([, i]) => i.ahead).map(([id]) => id);
+    const once = [start('rounds'), start('pick', 'rounds'), start('loop', 'rounds'), start('work', 'rounds', 'loop'), start('check', 'rounds', 'loop'), start('last', 'rounds')];
+    expect(ahead(once)).toEqual([]);
+    const again = [...once, start('pick', 'rounds')];
+    expect(ahead(again)).toEqual(['loop', 'work', 'check', 'last']);
+    expect(ahead([...again, start('loop', 'rounds'), start('work', 'rounds', 'loop')])).toEqual(['check', 'last']);
+    // a retry of the inner loop alone: only its own later step
+    expect(ahead([...once.slice(0, 5), start('work', 'rounds', 'loop')])).toEqual(['check']);
+  });
+
   it('6. a blocked agent waits and is active again after run_resumed', () => {
     const rows = [row('turn_started', { step: 'b' }), row('question', { id: 'q', kind: 'resume' })];
     expect(stepStatus(rows).b).toEqual(info({ state: 'waiting' }));

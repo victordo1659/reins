@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { EngineSession, OpenOptions } from '@reins/core';
 import { AGENT_TOOL_SPECS } from '../src/agent-tools.js';
-import { dueOf, reviewPrompt, transcript } from '../src/review.js';
+import { dueOf, growthRefusal, reviewPrompt, transcript } from '../src/review.js';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import type { Skill } from '../src/skills.js';
 import { openStore, type LogRow } from '../src/store.js';
@@ -26,7 +26,7 @@ function setup(o: Opts = {}) {
   const store = openStore(':memory:');
   const cwd = tmp();
   const home = tmp();
-  for (const [k, v] of Object.entries(o.settings ?? {})) store.putSetting(k, v);
+  for (const [k, v] of Object.entries({ reviewEvery: 10, ...o.settings })) store.putSetting(k, v);
   const made: Array<Parameters<MakeEngine>[0]> = [];
   const opens: OpenOptions[] = [];
   const before: Array<() => Promise<void> | void> = [];
@@ -92,20 +92,14 @@ describe('the background review: when it is due', () => {
     expect(a.made).toHaveLength(2);
   });
 
-  it('a loaded skill and then an error is hard: due with 3 calls. An error before the load, or no skill, is not', async () => {
-    const hard = async (rows: (w: ReturnType<typeof setup>) => void, skills = [X]) => {
-      const w = setup({ skills });
-      await w.say(() => rows(w)); await w.reviewed();
-      return w.made.length === 2;
-    };
-    const load = (w: ReturnType<typeof setup>, id: string) => w.add('engine', { type: 'tool_call', tool: 'reins_load', input: { id } });
-    const err = (w: ReturnType<typeof setup>) => w.add('engine', { type: 'tool_result', tool: 'Bash', output: 'boom', error: true });
-    expect(await hard((w) => { load(w, 'skill:x'); w.calls(2); err(w); })).toBe(true);
-    expect(await hard((w) => { load(w, 'x'); w.calls(2); err(w); })).toBe(true);   // a bare name counts
-    expect(await hard((w) => { err(w); load(w, 'skill:x'); w.calls(2); })).toBe(false);   // the error came first
-    expect(await hard((w) => { load(w, 'skill:x'); w.calls(2); })).toBe(false);   // no error
-    expect(await hard((w) => { w.calls(3); err(w); })).toBe(false);   // an error with no skill loaded
-    expect(await hard((w) => { load(w, 'skill:nope'); w.calls(2); err(w); })).toBe(false);   // not a skill here
+  it('an error after a loaded skill does not make it due by itself (W67)', async () => {
+    const w = setup({ skills: [X] });
+    await w.say(() => {
+      w.add('engine', { type: 'tool_call', tool: 'reins_load', input: { id: 'skill:x' } });
+      w.add('engine', { type: 'tool_result', tool: 'Bash', output: 'boom', error: true });
+    });
+    await w.reviewed();
+    expect(w.made).toHaveLength(1);
   });
 
   it('a memory review needs Knowl on and 10 user turns', async () => {
@@ -235,6 +229,31 @@ describe('the background review: what it gets and what it writes', () => {
     expect(w.result()?.saved).toEqual(['the skill csv-report (create)']);
     const costs = rows.filter((r) => r.type === 'turn_ended').map((r) => (r.data as { cost?: number }).cost);
     expect(costs).toContain(0.02);   // the review's own cost, on the chat
+  });
+
+  it('a review saves one skill change at most, and cannot make a skill much longer (W67)', async () => {
+    const skills: Skill[] = [];
+    const w = setup({ skills });
+    const said: string[] = [];
+    const md = path.join(w.home, 'skills', 'csv-report', 'SKILL.md');
+    const patch = (old_text: string, text: string) => ({ action: 'patch', name: 'csv-report', old_text, text });
+    w.review.run = async (k) => {
+      const save = async (input: unknown) => { said.push(String(await w.opens[k]!.onAgentTool!('reins_skill', input))); };
+      if (k === 1) {
+        await save({ action: 'create', name: 'csv-report', description: 'Make a CSV report.', text: 'Step 1. Read the file.' });
+        await save(patch('Read the file.', 'Read it.'));
+      } else {
+        await save(patch('Read the file.', 'x'.repeat(900)));
+        await save(patch('Read the file.', 'Read it.'));   // a refused save does not use up the one
+      }
+    };
+    await w.say(() => w.calls(10)); await w.reviewed();
+    skills.push({ ...X, name: 'csv-report', dir: path.dirname(md) });   // the server lists it from now on
+    await w.say(() => w.calls(10)); await w.reviewed();
+    expect(said.map((s) => s.slice(0, 9))).toEqual(['Saved the', 'Not saved', 'Not saved', 'Saved the']);
+    expect(fs.readFileSync(md, 'utf8')).toContain('Step 1. Read it.');
+    expect(growthRefusal('x'.repeat(9000), 'old', 'longer')).toMatch(/long already/);
+    expect(growthRefusal('x'.repeat(9000), 'older', 'new')).toBeUndefined();
   });
 
   it('a Knowl save is counted in the row', async () => {
@@ -389,17 +408,16 @@ describe('W52 T4: the review may start inside a long turn', () => {
 
 describe('the review helpers', () => {
   const row = (type: string, data: unknown): LogRow => ({ sessionId: 's', seq: 1, ts: 0, type, data });
-  it('dueOf: calls, turns and the hard flag', () => {
+  it('dueOf: calls and turns', () => {
     const calls = (n: number) => Array.from({ length: n }, () => row('engine', { type: 'tool_call', tool: 'Read' }));
-    expect(dueOf(calls(10), { every: 10, memoryOn: false, hard: false })).toEqual({ skill: true, memory: false });
-    expect(dueOf(calls(9), { every: 10, memoryOn: false, hard: false })).toBeUndefined();
-    expect(dueOf(calls(3), { every: 10, memoryOn: false, hard: true })).toEqual({ skill: true, memory: false });
+    expect(dueOf(calls(10), { every: 10, memoryOn: false })).toEqual({ skill: true, memory: false });
+    expect(dueOf(calls(9), { every: 10, memoryOn: false })).toBeUndefined();
     // a subagent's or helper's calls (a row with a step) are not the chat's own
-    expect(dueOf(Array.from({ length: 12 }, () => row('engine', { type: 'tool_call', tool: 'Read', step: 'helper-1' })), { every: 10, memoryOn: false, hard: false })).toBeUndefined();
+    expect(dueOf(Array.from({ length: 12 }, () => row('engine', { type: 'tool_call', tool: 'Read', step: 'helper-1' })), { every: 10, memoryOn: false })).toBeUndefined();
     const turns = Array.from({ length: 10 }, () => row('message', { role: 'user', text: 'q' }));
-    expect(dueOf(turns, { every: 10, memoryOn: true, hard: false })).toEqual({ skill: false, memory: true });
-    expect(dueOf(turns, { every: 10, memoryOn: false, hard: false })).toBeUndefined();
-    expect(dueOf([...turns.slice(1), row('message', { role: 'user', text: 'q', fromCards: true })], { every: 10, memoryOn: true, hard: false })).toBeUndefined();
+    expect(dueOf(turns, { every: 10, memoryOn: true })).toEqual({ skill: false, memory: true });
+    expect(dueOf(turns, { every: 10, memoryOn: false })).toBeUndefined();
+    expect(dueOf([...turns.slice(1), row('message', { role: 'user', text: 'q', fromCards: true })], { every: 10, memoryOn: true })).toBeUndefined();
   });
 
   it('transcript: redacted, newest kept, bounded', () => {

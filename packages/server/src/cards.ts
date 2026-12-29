@@ -67,8 +67,11 @@ export const CARD_CONTEXT_LIMIT = 10_000;
 /** A text cut by `slice` never ends in half of a surrogate pair. */
 export const noLoneSurrogate = (s: string) => (/[\ud800-\udbff]$/.test(s) ? s.slice(0, -1) : s);
 
+/** Stands beside every card, not in the system prompt: hours into a run a model answered a steer in its reasoning only, and the person saw no reply (W67). */
+const ANSWER = '[Reins: if this asks something, answer it now as normal reply text, before your next tool call. Reasoning is not a reply: the user does not get it as one.]';
+
 export function wrapCard(text: string, nonce: string): string {
-  return `${open(nonce)}\n${text}\n${close(nonce)}`;
+  return `${open(nonce)}\n${text}\n${close(nonce)}\n${ANSWER}`;
 }
 
 /** The note passed with --append-system-prompt-file. */

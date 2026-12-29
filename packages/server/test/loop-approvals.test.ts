@@ -496,6 +496,7 @@ describe.each(WIRES)('cards in the middle of a turn, on %s', (wireId) => {
     const nonce = nonceOf(body);
     expect(nonceOf(r.fake.requests[0]!.body)).toBe(nonce);
     const card = wrapCard('please stop at 5', nonce);
+    expect(card).toMatch(/\[\/REINS CARD \w+\]\n\[Reins: .*Reasoning is not a reply/);   // W67: a steer was answered in the reasoning only
     const tail = after(body);
     if (wireId === 'openai-chat') expect(tail).toEqual([['tool', [`File not found: ${MISSING}`]], ['user', [card]]]);
     else expect(tail).toEqual([['user', ['result', card]]]);

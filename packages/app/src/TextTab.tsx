@@ -24,7 +24,8 @@ import { InspectorGrip } from './Grip.js';
 import { blocked, newErrors, newWarnings } from './safety.js';
 import { flatSteps } from './canvas.js';
 import { Canvas } from './CanvasView.js';
-import { DiscCtx } from './NodeFace.js';
+import { DiscCtx, RoleModelCtx } from './NodeFace.js';
+import { modelWords, useRoleData } from './settings/roles.js';
 import { endedLine, lineStates, scopeGroups } from './playbookShell.js';
 import { Icon } from './icons.js';
 import { ShareButton, shareName } from './ShareWorkflow.js';
@@ -94,6 +95,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   draft?: { id: string; n: number }; // a draft to show in the editor over this tab; `n` changes on every ask
 }) {
   const base = `/api/sessions/${sess.id}`;
+  const roles = useRoleData();
+  const roleModel = useCallback((r: string) => (roles.map[r] ? modelWords(roles.map[r]!, roles.providers) : undefined), [roles.map, roles.providers]);
   const [draftId, setDraftId] = useState<string | undefined>(draft?.id);
   const [tick, setTick] = useState(0); // a draft changed: the rail's suggestions read again
   useEffect(() => { if (draft) setDraftId(draft.id); }, [draft?.id, draft?.n]);
@@ -541,11 +544,13 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
                 <StatusCtx.Provider value={{ status: run.steps, show: showStatus, ended, ...(run.thinking !== undefined ? { thinking: run.thinking } : {}),
                   ...(showStatus && run.live ? { live: { stepOf: run.stepOf, open: run.open, current: run.current, asking: asked(run.open, run.current), sess, answer: act.answer, onChat } } : {}) }}>
                   <DiscCtx.Provider value={sessionModel?.label.replace(/ \(this chat\)$/, '')}>
+                  <RoleModelCtx.Provider value={roleModel}>
                   <TimingCtx.Provider value={{ rows: sess.rows, live: run.live }}>
                   <Canvas key={file} w={prev.workflow} sel={sels} primary={stepId} cam={canvas.current?.[file]?.cam} lay={lay}
                     onEdit={edit} onSel={(keys, primary) => { setSels(keys); setStepId(primary); setTitleSel(false); }} onNote={setMsg} onEditInText={(line) => { pendingLine.current = line; onView('text'); }} onDelete={del} onUndo={() => step(undo)} onRedo={() => step(redo)} reveal={go} ran={ran} onShowInChat={onChat} follow={following ? now : undefined} followTick={run.thinking} went={went} following={following}
                     onFollow={showStatus && run.live ? setFollowing : undefined} onUserCam={onUserCam} onCam={(cam) => { if (restored) setView(file, { cam }); }} />
                   </TimingCtx.Provider>
+                  </RoleModelCtx.Provider>
                   </DiscCtx.Provider>
                 </StatusCtx.Provider>
                 {sels.size > 1 ? (

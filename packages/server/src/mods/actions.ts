@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CARDS, CONDS, NODES, condAtoms, hasHiddenChars, parseWorkflow, type Registry, type Step } from '@reins/core';
 import { beginLogin, endLogin, envHome, loginPath, type PendingLogin } from '../login.js';
+import { catchLogin, type LoginCatch } from '../login-catch.js';
 import { addError, manifestOf, readFound, type Found } from '../mcp/found.js';
 import { MIN_SECRET, clearKey, envGet, keyStatus, readSecrets, secretsFile, setKey, type KeyStatus } from '../secrets.js';
 import { ConsentNeeded, ProviderChanged, ProviderError } from '../send.js';
@@ -1054,8 +1055,10 @@ export function putKey(env: ModEnv, id: unknown, b: Record<string, unknown>): Pr
 
 // ---- POST /api/mods/:id/login
 
-/** What `loginStart` made, kept until the person pastes the code: per Reins folder and provider, replaced by a new start, gone after this long. */
-const pendingLogins = new Map<string, PendingLogin & { at: number }>();
+/** What `loginStart` made, kept until the code comes (caught, or pasted): per Reins folder and provider, replaced by a new start, gone after this long. */
+const pendingLogins = new Map<string, PendingLogin & { at: number; catch?: LoginCatch }>();
+/** The answer of a login that was caught, for the app that asks (`loginCheck`). */
+const caughtLogins = new Map<string, Reply>();
 const LOGIN_WAIT_MS = 10 * 60_000;
 
 /** The provider's login that is made in Reins, and the provider's label. */
@@ -1065,14 +1068,30 @@ function ownLoginOf(env: ModEnv, id: string) {
   return found && spec ? { spec, manifest: found.manifest, label: cap(found.manifest.label || id, 60) } : undefined;
 }
 
-/** `{}`: the address to open in a browser to log in. */
-export function loginStart(env: ModEnv, id: unknown): Promise<Reply> {
-  if (!isModId(id)) return Promise.resolve(fail(400, BAD_ID));
+/** `{}`: the address to open in a browser to log in. `caught`: the browser comes back to Reins by itself, so the app asks `loginCheck` and nothing is pasted. */
+export async function loginStart(env: ModEnv, id: unknown): Promise<Reply> {
+  if (!isModId(id)) return fail(400, BAD_ID);
   const own = ownLoginOf(env, id);
-  if (!own) return Promise.resolve(fail(409, `${id$(id)} has no login to make in Reins.`));
-  const { url, ...pending } = beginLogin(own.spec);
-  pendingLogins.set(`${env.home}|${id}`, { ...pending, at: Date.now() });
-  return Promise.resolve({ status: 200, body: { url } });
+  if (!own) return fail(409, `${id$(id)} has no login to make in Reins.`);
+  const mark = `${env.home}|${id}`;
+  const { url, ...made } = beginLogin(own.spec);
+  const pending: PendingLogin & { at: number; catch?: LoginCatch } = { ...made, at: Date.now() };
+  pendingLogins.get(mark)?.catch?.close();
+  caughtLogins.delete(mark);
+  pendingLogins.set(mark, pending);
+  const caught = await catchLogin(own.spec.authorize!.redirect, async (address) => {
+    const r = await loginFinish(env, id, { code: address });
+    if (r.status === 200) caughtLogins.set(mark, r);
+    const b = r.body as { message?: string; error?: string };
+    return { ok: r.status === 200, message: b.message ?? b.error ?? '' };
+  }, LOGIN_WAIT_MS);
+  if (caught) pending.catch = caught;
+  return { status: 200, body: { url, caught: !!caught } };
+}
+
+/** `{ check: true }`: the answer of `loginFinish` once the browser came back, else `{ waiting: true }`. */
+export function loginCheck(env: ModEnv, id: unknown): Reply {
+  return (isModId(id) ? caughtLogins.get(`${env.home}|${id}`) : undefined) ?? { status: 200, body: { waiting: true } };
 }
 
 /** `{ code }`: the text the page showed. The login is saved in the Reins folder. */
@@ -1095,6 +1114,7 @@ export function loginFinish(env: ModEnv, id: unknown, b: Record<string, unknown>
       return fail(400, env.redact(e instanceof Error ? e.message : 'The login did not work.', 300));
     }
     pendingLogins.delete(mark);
+    pending.catch?.close();
     return { status: 200, body: { ok: true, message: `Logged in to ${own.label}.`, keyStatus: keyStatus(own.manifest, readSecrets(env.home), env.env, process.platform, env.home) } };
   });
 }

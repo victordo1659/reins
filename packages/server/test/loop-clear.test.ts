@@ -225,6 +225,20 @@ describe('clearOldResults unloads stale loads (W30 3)', () => {
     expect(body(out, 'l1')).toBe(unloadedText('mcp:t1', 2000));
   });
 
+  it('a skill or playbook loaded at the start stays whole in a long chat; of two loads of the same one only the newest stays (W67)', () => {
+    info.clear();
+    const again = loadMsgs(1, 'skill', false);
+    info.set('l1', { id: 'skill:t0', load: true, unloadable: false });
+    (again[0]!.blocks[0] as { args: unknown }).args = { id: 'skill:t0' };
+    const reads = (from: number) => Array.from({ length: 10 }, (_, n) => bigRound(from + n)).flat();
+    const m = [ask(), ...loadMsgs(0, 'skill', false), ...loadMsgs(2, 'playbook', false), ...reads(0), ...again, ...reads(10)];
+    const out = clearOldResults(m, 150_000, undefined, false, info);
+    expect(body(out, 'c0')).toBe(clearedText(40_000));
+    expect(whole(out, 'l2')).toBe(true);
+    expect(whole(out, 'l1')).toBe(true);
+    expect(body(out, 'l0')).toBe(clearedText(2000));
+  });
+
   it('a clear where the walk cuts nothing leaves stale loads as they are, and the same array comes back', () => {
     info.clear();
     // A long first message makes the history big; the only big result is inside the protected newest ones.

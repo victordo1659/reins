@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject, type UIEvent } from 'react';
 import type { StepKind } from '@reins/core';
 import { KINDS } from './canvasKinds.js';
 import { Face } from './Face.js';
@@ -7,6 +7,9 @@ import { Tiles } from './toolLook.js';
 import { feed, isOpen, KNOT, knotName, knotParts, workingNow, workingWords, type Feed as FeedData, type Knot, type Piece } from './feed.js';
 import { duration } from './elapsed.js';
 import { useGone } from './link.js';
+import { saidStore } from './live.js';
+import { Md } from './Md.js';
+import { useReveal } from './reveal.js';
 import { cutParts, holdsRow, packPieces, packRows, packWords, turnParts, workedWords, type Item, type Packed } from './feedGroups.js';
 import { isScheduled } from './Rail.js';
 import { phraseFor, useVibe } from './vibe.js';
@@ -38,8 +41,17 @@ function Beads({ rows, ctx, working = false, folded }: { rows: Knot['beads']; ct
   return <>{items.map((it) => 'rows' in it
     ? <Pack p={it} ctx={ctx} key={`pack-${it.rows[0]!.seq}`} />
     : <Bead row={it} ctx={ctx} key={it.seq} />)}
+    {working && <Saying id={ctx.sess.id} />}
     {working && !thinking && <WorkingLine sess={ctx.sess} sentAt={ctx.start} />}
   </>;
+}
+/** W66: the reply as the model writes it; its saved row takes its place. */
+function Saying({ id }: { id: string }) {
+  const held = () => saidStore.get(id);
+  const text = useSyncExternalStore(saidStore.subscribe, held, held);
+  const box = useRef<HTMLDivElement>(null);
+  useReveal(box, text);
+  return text?.trim() ? <li className="sx-bead"><div className="msg agent txt" data-live ref={box}><Md text={text} /></div></li> : null;
 }
 const toolsOf = (rows: Knot['beads']): string[] => rows.map((r) => (r.type === 'engine' ? (r.data as { type?: string; tool?: string }) : {})).flatMap((d) => (d.type === 'tool_call' && d.tool ? [d.tool] : []));
 // Finished steps in one row, closed until the person opens it, so a long turn stays short on screen.
@@ -264,6 +276,7 @@ export function Feed({ show, f, sess, run, act, thinking, calm, sentAt, pending 
         ))}
         {(pending.length > 0 || f.pending || sentAt !== undefined) && <ol className="sx-part">
         {pending.map((p) => <li className="sx-bead" key={`sending-${p.id}`}><div className="msg user sending"><div className="txt">{p.text}</div><span className="hint">Sending</span></div></li>)}
+        {f.pending && <Saying id={sess.id} />}
         {(f.pending || sentAt !== undefined) && <WorkingLine sess={sess} {...(f.pending ? {} : { sentAt: sentAt! })} />}
         </ol>}
       </div>

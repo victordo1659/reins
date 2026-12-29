@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isUnder } from './loop/paths.js';
-import { madeFiles, madePath, pathProblem, shaOf } from './skill-save.js';
+import { followSteps, madeFiles, madePath, pathProblem, shaOf } from './skill-save.js';
 import { homeSkillDir, SKILL_NAME } from './skills.js';
 
 export { shaOf };
@@ -105,6 +105,7 @@ export function undoSkill(home: string, row: SkillRow): { undone: string } | { r
     const tmp = path.join(path.dirname(w.target), `.${path.basename(w.target)}.${process.pid}.${Date.now().toString(36)}.undo`);
     fs.copyFileSync(w.backup, tmp);
     fs.renameSync(tmp, w.target);
+    if (row.file === 'SKILL.md') followSteps(w.dir, row.skill, now.toString('utf8'));   // the run file was made from the text just undone
     return { undone: `Put back the old ${row.file} of the skill ${row.skill}.` };
   }
   if (whole) return removeMade(home, row.skill, w.dir, now);

@@ -1,0 +1,20 @@
+{
+  "reins": 1,
+  "id": "xai",
+  "kind": "provider",
+  "version": "1.0.0",
+  "label": "xAI",
+  "description": "Grok models through xAI's own API.",
+  "icon": "logo.svg",
+  "homepage": "https://console.x.ai/",
+  "protocol": "openai-chat",
+  "baseUrl": "https://api.x.ai/v1",
+  "auth": { "style": "bearer", "keyEnv": ["XAI_API_KEY"] },
+  "catalog": "xai",
+  "defaultModel": "grok-4.7",
+  "models": [
+    { "id": "grok-4.7", "label": "Grok 4.7", "context": 500000, "maxOutput": 500000, "tools": true, "price": { "input": 2, "output": 6, "cacheRead": 0.5 }, "_source": "https://models.dev/api.json#xai" },
+    { "id": "grok-4.3", "label": "Grok 4.3", "context": 1000000, "maxOutput": 30000, "tools": true, "price": { "input": 1.25, "output": 2.5, "cacheRead": 0.2 }, "_source": "https://models.dev/api.json#xai" }
+  ],
+  "untested": true
+}

@@ -6,7 +6,8 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli.js';
 import { startMods } from '../src/engines.js';
-import { loginFinish, loginStart, type ModEnv } from '../src/mods/actions.js';
+import { catchLogin, freePort } from '../src/login-catch.js';
+import { loginCheck, loginFinish, loginStart, type ModEnv } from '../src/mods/actions.js';
 import { loadMods } from '../src/mods/loader.js';
 import { beginLogin, endLogin, freshen, loginPath, readLogin } from '../src/login.js';
 import { Redactor, freshenFor, keyFor } from '../src/secrets.js';
@@ -229,6 +230,41 @@ describe('the login routes (loginStart, loginFinish)', () => {
     } finally {
       mods.dispose();
     }
+  });
+});
+
+describe('a login that comes back to this computer (W67)', () => {
+  it('start listens; the address of another login saves nothing; the right one saves the login, shows a page and stops listening', async () => {
+    const mods = await startMods({ dir: h.home, env: {} });
+    try {
+      const e = endpoint(GOOD);
+      const env = { home: h.home, mods, env: { CODEX_HOME: path.join(h.home, 'nocodex') }, redact: (t: string) => t, loginFetch: e.fetchFn } as unknown as ModEnv;
+      const { url, caught } = (await loginStart(env, 'chatgpt-sub')).body as { url: string; caught: boolean };
+      expect(caught).toBe(true);
+      const back = (state: string) => fetch(`http://localhost:1455/auth/callback?${new URLSearchParams({ code: 'the-code', state })}`);
+      expect((await fetch('http://localhost:1455/other')).status).toBe(404);
+      const bad = await back('another');
+      expect(bad.status).toBe(400);
+      expect(await bad.text()).toContain('from another login');
+      expect(e.calls).toEqual([]);
+      expect(loginCheck(env, 'chatgpt-sub').body).toEqual({ waiting: true });
+      const ok = await back(new URL(url).searchParams.get('state')!);
+      expect(await ok.text()).toContain('You can close this tab');
+      expect(loginCheck(env, 'chatgpt-sub')).toMatchObject({ status: 200, body: { message: 'Logged in to ChatGPT.' } });
+      expect(JSON.parse(fs.readFileSync(path.join(h.home, 'logins', 'chatgpt-sub.json'), 'utf8')).tokens.access_token).toBe('new-acc-0002');
+      await expect(back('x')).rejects.toThrow();
+    } finally {
+      mods.dispose();
+    }
+  });
+
+  it('a page elsewhere, or a port that is taken, is not caught; an error is shown as text', async () => {
+    expect(await catchLogin('https://auth.example.test/cb', async () => ({ ok: true, message: '' }))).toBeUndefined();
+    const at = `http://127.0.0.1:${await freePort()}/cb`;
+    const first = await catchLogin(at, async () => ({ ok: false, message: '<script>x</script>' }));
+    expect(await catchLogin(at, async () => ({ ok: true, message: '' }))).toBeUndefined();
+    expect(await (await fetch(at)).text()).not.toContain('<script>');
+    first!.close();
   });
 });
 

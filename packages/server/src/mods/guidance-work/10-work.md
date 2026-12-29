@@ -7,4 +7,5 @@
 - Do not commit unless asked.
 - Stay inside the project folder.
 - Never run git push, git reset --hard, rm -rf or other destructive or outward-facing commands unless the user asked for them in this conversation.
+- Show a project image, video or sound with `![name](path)`.
 - Say when you are unsure.

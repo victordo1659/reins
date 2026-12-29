@@ -25,7 +25,15 @@ export function gitVersionOk(text: string): boolean {
 interface Ran { code: number | null; out: Buffer; err: string; cut: boolean; timedOut: boolean; aborted: boolean; missing: boolean; nuls: number }
 /** The most bytes of ignored paths a point records (a folder is one line). */
 const HAD_BYTES = 256 * 1024;
-interface Opts { stdin?: Buffer; timeoutMs?: number; signal?: AbortSignal; count?: boolean; limit?: number; cap?: number }
+interface Opts { stdin?: Buffer; timeoutMs?: number; signal?: AbortSignal; count?: boolean; limit?: number; cap?: number; errCap?: number }
+/** Marks, in a point's recorded paths, a file git could not read then. No path in a repo starts with `//`. */
+const UNREAD = '//unread:';
+/** Answers whether `p` is one of the recorded paths, or lies in a recorded folder. */
+function coveredBy(had: string[]): (p: string) => boolean {
+  const names = new Set(had);
+  const folders = had.filter((h) => h.endsWith('/'));
+  return (p) => names.has(p) || folders.some((h) => p.startsWith(h));
+}
 type Result<T> = T | { why: string };
 
 export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; settings: () => RestoreSettings; git?: string; platform?: NodeJS.Platform }): RestoreService {
@@ -44,7 +52,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const env = { ...o.env() };
     const own = plat === 'win32' ? /^git_/i : /^GIT_/;
     for (const k of Object.keys(env)) if (own.test(k)) delete env[k];
-    return { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(dir, 'empty.gitconfig'), GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0' };
+    // LC_ALL: git's words are read below (`unable to index file`, `git version`), so they must be English.
+    return { ...env, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(dir, 'empty.gitconfig'), GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0' };
   }
 
   // cwd is <home>/restore, so a git.exe a job writes into the project is never found first (win32 looks in the child's cwd before PATH).
@@ -83,7 +92,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
         chunks.push(b);
         if (size > (x.cap ?? MAX) && !r.cut) { r.cut = true; child.kill(); }
       });
-      child.stderr!.on('data', (b: Buffer) => { if (r.err.length < 8192) r.err += b.toString('utf8'); });
+      child.stderr!.on('data', (b: Buffer) => { if (r.err.length < (x.errCap ?? 8192)) r.err += b.toString('utf8'); });
       child.stdin!.on('error', () => {});
       child.stdin!.end(x.stdin);
       child.on('error', () => { r.missing = true; finish(); });
@@ -166,7 +175,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if (ls.code !== 0) return { why: FAILED };
     // The ignored paths at the point (a folder is one line): put-back keeps them even when a clock that stepped back makes one look newer than `at`.
     const [add, ign] = await Promise.all([
-      g(['add', '-A', '--ignore-errors'], { timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal }),
+      g(['add', '-A', '--ignore-errors'], { errCap: HAD_BYTES, timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal }),
       g(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cap: HAD_BYTES, timeoutMs: Math.max(1000, at + s.waitMs - Date.now()), signal }),
     ]);
     if (add.timedOut || add.aborted) {
@@ -181,6 +190,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const treeId = tree.out.toString('utf8').trim();
     // ponytail: past HAD_BYTES of ignored paths the list is left out and put-back falls back to birth times alone.
     const had = ign.code === 0 && !ign.cut ? ign.out.toString('utf8').split('\0').filter(Boolean) : [];
+    // The files git could not read are recorded by name: put-back must not take them for new ones (an edit by rename gives a new birth time).
+    for (const m of partial ? add.err.matchAll(/^error: unable to index file '(.+)'\r?$/gm) : []) had.push(UNREAD + m[1]!);
     // On stdin: the list can be longer than a Windows command line.
     const commit = await g(['commit-tree', treeId, '-F', '-'], { stdin: Buffer.from(`reins\n${had.length ? `\n${had.join('\n')}\n` : ''}`) });
     if (commit.code !== 0) return { why: FAILED };
@@ -211,8 +222,9 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
   const split = (cwd: string, added: string[], since: number, had: string[] = []) => {
     const remove: string[] = [];
     const kept: string[] = [];
+    const covered = coveredBy(had);
     for (const p of added) {
-      if (had.some((h) => h === p || (h.endsWith('/') && p.startsWith(h)))) { kept.push(p); continue; }
+      if (covered(p) || covered(UNREAD + p)) { kept.push(p); continue; }
       let born = 0;
       try { born = fs.lstatSync(path.join(cwd, p)).birthtimeMs; } catch { /* gone: kept */ }
       (born > since ? remove : kept).push(p);
@@ -239,7 +251,16 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const diff = await changedIn(shadow, cwd, to, current, BIG, Infinity);
     if ('why' in diff) return diff;
     if (diff.truncated) return { why: 'Too many files changed to put back at once.' };
-    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added').map((f) => f.path), since, await hadIn(g, to));
+    const had = await hadIn(g, to);
+    // A file the undo point (`current`) could not read has no copy of what is on disk now: it is never deleted or written over.
+    const lost = coveredBy(await hadIn(g, current));
+    const noWayBack = new Set(diff.files.filter((f) => lost(UNREAD + f.path)).map((f) => f.path));
+    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added' && !noWayBack.has(f.path)).map((f) => f.path), since, had);
+    // A file the point could not read may still be in its tree, as an earlier point left it: that old text is not put over it.
+    // One deleted since (`removed`) has nothing to be put over, so it comes back.
+    const covered = coveredBy(had);
+    const unread = new Set([...noWayBack, ...diff.files.filter((f) => f.was === 'changed' && covered(UNREAD + f.path)).map((f) => f.path)]);
+    kept.push(...unread);
     const refused = new Set<string>();
     // 1. Delete what is new since the point (only `remove`).
     for (const p of remove) {
@@ -258,7 +279,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const inTarget = new Set(tree.out.toString('utf8').split('\0'));
     const put: string[] = [];
     for (const f of diff.files) {
-      if (f.was === 'added' || !inTarget.has(f.path)) continue;
+      if (f.was === 'added' || !inTarget.has(f.path) || unread.has(f.path)) continue;
       const at = placeOf(cwd, f.path);
       if (!at) { refused.add(f.path); continue; }
       let st: fs.Stats | undefined;

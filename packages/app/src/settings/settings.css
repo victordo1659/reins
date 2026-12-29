@@ -1,4 +1,6 @@
 .ssearch { width: 100%; }
+/* a button that reads as a link inside a sentence */
+.mset .inlink { display: inline; height: auto; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; }
 .lookrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); }
 .lookrow .seg { margin-left: 0; }
 .lookrow + .lookrow { margin-top: var(--s3); }

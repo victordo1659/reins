@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Grip } from './Grip.js';
 import { dropSide, MAX_AT, MAX_PANES, MIN_AT, move, order, paneOf, rects, split, type Layout, type Node, type Rect, type Side } from './layout.js';
 import { at as pointer, rect } from './zoom.js';
@@ -21,7 +21,7 @@ type Over = { pane: string; side: Side };
  * The chat panes: every pane is one flat child keyed by its id and placed by percent, so a split or a close never remounts a pane that did not move.
  * `render` draws the inside of a pane (its tab strip and its chat); `drag` is the strip's way to start a drag of a tab.
  */
-export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne, render, dragRef }: {
+export function Panes({ layout, title, nameOf, onResize, onFocus, onHover, onDrop, onOne, render, dragRef }: {
   layout: Layout;
   /** Whether the window is too small for all panes, so only the focused one shows. */
   onOne: (small: boolean) => void;
@@ -31,6 +31,8 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne,
   nameOf: (id: string) => string;
   onResize: (path: string, at: number) => void;
   onFocus: (pane: string) => void;
+  /** The mouse moved onto a pane, with no button down, while more than one is on screen. False = not now: the next move asks again. */
+  onHover: (pane: string, el: HTMLElement) => boolean;
   /** The layout a drop would give. The caller decides (a refused leave cancels the drop). */
   onDrop: (next: Layout) => void;
   render: (pane: string, n: number, drag: (id: string, e: PointerEvent) => void) => ReactNode;
@@ -56,14 +58,16 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne,
   useEffect(() => () => stop.current(), []);
 
   const hit = (id: string, x: number, y: number): Over | null => {
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.pane');
+    const at = document.elementFromPoint(x, y);
+    const el = at?.closest<HTMLElement>('.pane');
     const pane = el?.dataset.pane;
     if (!el || !pane) return null;
     const l = lay.current;
     const from = paneOf(l, id);
     if (from === pane && l.panes[pane]!.tabs.length < 2) return null;   // its own only tab: nothing to do
     const r = rect(el);
-    const side = dropSide({ x: r.x, y: r.y, w: r.width, h: r.height }, pointer({ clientX: x, clientY: y }), { x: r.width >= 560, y: r.height >= 400 }, order(l).length >= MAX_PANES);
+    // on the tab strip the chat joins the tabs there; the edges below it split
+    const side = at!.closest('.ctabs') ? 'center' : dropSide({ x: r.x, y: r.y, w: r.width, h: r.height }, pointer({ clientX: x, clientY: y }), { x: r.width >= 560, y: r.height >= 400 }, order(l).length >= MAX_PANES);
     return side === 'center' && from === pane ? null : { pane, side };
   };
 
@@ -115,6 +119,28 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne,
   const many = o.length > 1;
   const small = many && (size.w < 640 || size.h < 440);   // one pane at a time; the others stay mounted, only hidden
   useEffect(() => onOne(small), [small]);
+  // The mouse acts only when it really moved: a pane that comes under a resting mouse (the search closing over it) must not take the keyboard.
+  // Its last place and the pane that took the mouse, in a ref: nothing is drawn again for a move.
+  const mouse = useRef({ x: -1, y: -1, pane: '' });
+  const moved = (p: string, e: ReactPointerEvent<HTMLElement>) => {
+    const m = mouse.current;
+    if (e.pointerType !== 'mouse' || (e.clientX === m.x && e.clientY === m.y)) return;
+    m.x = e.clientX;
+    m.y = e.clientY;
+    if (!many || small || e.buttons || m.pane === p) return;
+    if (onHover(p, e.currentTarget)) m.pane = p;
+  };
+  // A press on another pane asks for the focus once. It also gives that pane's text box the keyboard, and after "Cancel" the
+  // focus event would ask again, so it is skipped until the press ends. A dialog may eat the pointerup: a key ends it too.
+  const pressed = useRef('');
+  const press = (p: string) => {
+    if (p === lay.current.focus) return;
+    pressed.current = p;
+    const ends = ['pointerup', 'pointercancel', 'keydown'];
+    const end = () => { pressed.current = ''; for (const t of ends) window.removeEventListener(t, end, true); };
+    for (const t of ends) window.addEventListener(t, end, true);
+    onFocus(p);
+  };
   const over = drag?.over;
   const px = (dir: 'row' | 'col', path: string) => {
     const e = under(nodeAt(layout.root, path)).map((p) => r.panes[p]!);
@@ -129,7 +155,8 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onDrop, onOne,
         return (
           <section key={p} className={on ? 'pane on' : 'pane'} data-pane={p} style={pct(r.panes[p]!)}
             aria-label={`Pane ${n}: ${title(p)}${many && on ? ', focused' : ''}`}
-            onPointerDown={() => { if (p !== lay.current.focus) onFocus(p); }} onFocus={() => { if (p !== lay.current.focus) onFocus(p); }}>
+            onPointerMove={(e) => moved(p, e)} onPointerLeave={() => { if (mouse.current.pane === p) mouse.current.pane = ''; }}
+            onPointerDown={() => press(p)} onFocus={() => { if (p !== lay.current.focus && pressed.current !== p) onFocus(p); }}>
             {render(p, n, start)}
             {small && on && <p className="pane-one" role="status">Showing this pane only. Make the window bigger to see all {o.length}.</p>}
           </section>

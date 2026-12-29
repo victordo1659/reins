@@ -8,6 +8,8 @@ import { httpPipes } from './http.js';
 
 // One process per MCP server per open folder (W24 2.3). The pool takes the enabled, trusted servers as input (`sync`) and reads no registry:
 // the caller turns mod manifests into `McpServer` and keys into `deps.key`. Chats in one folder share a process.
+// Not one process for all folders: a server runs in the chat's folder, and one that works on files would work in the wrong project. What keeps the count
+// low is sleep (W67): a command server whose tool list is cached starts only when one of its tools is loaded or called.
 export interface McpServer {
   id: string;
   label: string;
@@ -48,11 +50,11 @@ export interface PoolDeps {
 /** A tool as the agent sees it. */
 export interface Offered { name: string; server: string; tool: string; description: string; inputSchema: Record<string, unknown>; triggers?: string[] }
 /** What a folder offers now, with no waiting: the ready servers' tools, words for failed ones, labels of those still starting. */
-/** startingIds are the ids of starting, same order. cached are the last-run tools of the starting servers: to find, never to call. */
+/** startingIds are the ids of starting, same order. cached are the last-run tools of the starting and the sleeping servers: to find; `one` or `call` wakes a sleeping one. */
 export interface Seen { tools: Offered[]; notes: string[]; starting: string[]; startingIds?: string[]; cached?: Offered[] }
 export interface NotOffered { tool: string; why: string }
 export interface McpStatus {
-  /** `waiting`: nothing started yet (it starts with a chat). */
+  /** `waiting`: nothing started yet (it starts when a chat needs it). */
   state: 'running' | 'failed' | 'needs-key' | 'waiting';
   words?: string;
   /** W58: a `failed` one that had been running: it stopped, it did not fail to start. */
@@ -66,7 +68,8 @@ export interface McpStatus {
   notOffered: NotOffered[];
 }
 
-type State = 'starting' | 'ready' | 'failed' | 'needs-key';
+/** `asleep`: no process; its tools are listed from the cache. */
+type State = 'asleep' | 'starting' | 'ready' | 'failed' | 'needs-key';
 interface Slot {
   server: McpServer;
   cwd: string;
@@ -86,7 +89,7 @@ interface Slot {
   offered: Offered[];
   notOffered: NotOffered[];
   tokens: number;
-  /** The list of its last run, while it starts. */
+  /** The list of its last run, while it sleeps or starts. */
   cached?: Offered[];
   /** W58: it got ready once. A failed slot with `ran` starts again at the next use. */
   ran?: boolean;
@@ -268,7 +271,7 @@ export function createMcpPool(deps: PoolDeps) {
     }
   }
 
-  function begin(cwd: string, server: McpServer): Slot {
+  function begin(cwd: string, server: McpServer, awake: boolean): Slot {
     const missing = keysOf(server).filter((k) => !k.value).map((k) => k.v);
     const s: Slot = { server, cwd, fp: fingerprint(server), state: 'starting', ac: new AbortController(), stopping: false, offered: [], notOffered: [], tokens: 0 };
     slots.set(keyOf(cwd, server.id), s);
@@ -278,6 +281,8 @@ export function createMcpPool(deps: PoolDeps) {
       return s;
     }
     readCache(s);
+    // ponytail: a tool the server gained since its last run is not found until something wakes it; start one with an old list now and then if that bites
+    if (!awake && !server.url && s.cached?.length) { s.state = 'asleep'; return s; }
     try {
       if (server.url) {
         // The filled headers live in this call only: never on `server`, the slot, a row or the cache.
@@ -306,22 +311,23 @@ export function createMcpPool(deps: PoolDeps) {
     return s;
   }
 
-  /** Starts what is missing in the folder; a failed start is tried again only with `retry` (a chat opening, not every turn). A `url` server is tried again every time: a session that ended is normal for HTTP. */
-  function ensure(cwd: string, retry: boolean): void {
+  /** Starts what is missing in the folder; a failed start is tried again only with `retry` (a chat opening, not every turn). A `url` server is tried again every time: a session that ended is normal for HTTP. `wake` is the server needed now: it does not sleep. */
+  function ensure(cwd: string, retry: boolean, wake?: string): void {
     for (const server of servers) {
       const old = slots.get(keyOf(cwd, server.id));
-      if (old && !((retry || server.url || old.ran) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
+      const now = server.id === wake;
+      if (old && !(now && old.state === 'asleep') && !((retry || server.url || old.ran) && old.state === 'failed') && !(old.state === 'needs-key' && keysOf(server).every((k) => k.value))) continue;
       if (old?.state === 'failed' && gaveUp(old)) continue;
       if (old) void halt(old);
       // The new slot has no `ran` until it is ready, so a server that cannot start is not tried each turn.
-      const s = begin(cwd, server);
+      const s = begin(cwd, server, now || !!old?.ran);
       if (old?.ran && !server.url) s.again = true;
     }
   }
   const inFolder = (cwd: string) => servers.flatMap((sv) => slots.get(keyOf(cwd, sv.id)) ?? []);
   const seen = (mine: Slot[]): Seen => {
     const wait = mine.filter((s) => s.state === 'starting');
-    const cached = wait.flatMap((s) => s.cached ?? []);
+    const cached = mine.filter((s) => s.state === 'starting' || s.state === 'asleep').flatMap((s) => s.cached ?? []);
     return {
       tools: mine.filter((s) => s.state === 'ready').flatMap((s) => s.offered),
       notes: mine.flatMap((s) => (s.state === 'needs-key' ? [s.words!] : s.state === 'failed' ? [`${whyDown(s)} Its tools are not in this chat.`] : [])),
@@ -354,7 +360,7 @@ export function createMcpPool(deps: PoolDeps) {
       await Promise.all(stops);
       dropStale(next);
     },
-    /** A chat opened in the folder: start every server, so the start overlaps the typing. */
+    /** A chat opened in the folder: start every server that cannot sleep, so the start overlaps the typing. */
     open: (cwd: string): void => ensure(cwd, true),
     /** The labels of the servers in the folder that are still starting. */
     starting: (cwd: string): string[] => inFolder(cwd).filter((s) => s.state === 'starting').map((s) => s.server.label),
@@ -363,9 +369,9 @@ export function createMcpPool(deps: PoolDeps) {
       ensure(cwd, false);
       return seen(inFolder(cwd));
     },
-    /** Waits for one server alone; Stop ends the wait. Never throws. */
+    /** Wakes one server if it sleeps and waits for it alone; Stop ends the wait. Never throws. */
     async one(cwd: string, serverId: string, signal: AbortSignal): Promise<Seen> {
-      ensure(cwd, false);
+      ensure(cwd, false, serverId);
       const mine = inFolder(cwd).filter((s) => s.server.id === serverId);
       await settle(mine, signal);
       return seen(mine);
@@ -374,7 +380,12 @@ export function createMcpPool(deps: PoolDeps) {
     async call(cwd: string, name: string, input: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; media: Media[] }> {
       // W58: a server that ran and died is started again, and only such a restart is waited for: one that hangs at its first start answers "not available" at once.
       const mineOf = inFolder(cwd).filter((x) => name.startsWith(toolName(x.server.id, '')));
-      if (mineOf.some((x) => x.again || (x.ran && x.state === 'failed'))) {
+      // A sleeping one is woken and waited for (a pinned tool is called with no load before it).
+      const asleep = mineOf.find((x) => x.state === 'asleep' && x.cached?.some((o) => o.name === name));
+      if (asleep) {
+        ensure(cwd, false, asleep.server.id);
+        await settle(inFolder(cwd).filter((x) => x.server.id === asleep.server.id), signal);
+      } else if (mineOf.some((x) => x.again || (x.ran && x.state === 'failed'))) {
         ensure(cwd, false);
         await settle(inFolder(cwd).filter((x) => x.again && name.startsWith(toolName(x.server.id, ''))), signal);
       }
@@ -411,7 +422,7 @@ export function createMcpPool(deps: PoolDeps) {
       }
     },
     /** What a tool does, for its row and card. */
-    describe: (name: string): string | undefined => [...slots.values()].flatMap((s) => s.offered).find((o) => o.name === name)?.description || undefined,
+    describe: (name: string): string | undefined => [...slots.values()].flatMap((s) => [...s.offered, ...(s.cached ?? [])]).find((o) => o.name === name)?.description || undefined,
     /** The state of one server over every folder. */
     status(id: string): McpStatus {
       const server = servers.find((x) => x.id === id);

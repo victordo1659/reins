@@ -191,7 +191,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     // 3. Providers: the short line shows; the long lines wait in Details; no chooser here: the Mods page has the catalog, and Add puts the fake provider in the list
     await openSettings(page);
     const prov = await openSection(page, 'Providers');
-    await prov.getByText('Keys you type are saved on this computer, not encrypted. More providers: Settings > Mods.', { exact: true }).waitFor();
+    await prov.getByText('Keys you type are saved on this computer, not encrypted. More providers: Mods.', { exact: true }).waitFor();
     const secrets = (await w.api('/api/mods')).secretsPath as string;
     expect(secrets).not.toBe('');
     const keysP = prov.locator('details.sdetails p.hint');

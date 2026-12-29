@@ -12,6 +12,14 @@ import './modstore.css';
 export const sayErr = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 export const modUrl = (id: string) => `/api/mods/${encodeURIComponent(id)}`;
 
+export const DISCARD = 'Discard unsaved changes?';
+/** Tells App about a form's unsaved text, as the playbook editor does. The answer is asked before the form's own way out throws the text away. */
+export function useUnsaved(dirty: boolean, onDirty?: (dirty: boolean) => void): () => boolean {
+  useEffect(() => { onDirty?.(dirty); });
+  useEffect(() => () => onDirty?.(false), []);
+  return () => !dirty || window.confirm(DISCARD);
+}
+
 /** The last answer: a page that opens again shows it at once, and reads it anew behind. */
 let last: Omit<ModsData, 'reload'> = { rows: [], kinds: [], chooser: [], secretsPath: '', served: {}, defaultProvider: '', loaded: false };
 /** What `GET /api/mods` and `/api/state` say, read again after every change. `problem` is the words when a read failed. */

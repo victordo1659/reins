@@ -20,12 +20,22 @@ describe('Live', () => {
     const live = new Live();
     expect(live.take()).toEqual([]);
     live.text('Looking.');
-    live.tool('Read a.txt\nand more');
+    live.tool('Read');
     live.text('Done.');
     live.say('Said.');
     live.note('A note.');
     live.text('');
-    expect(live.take()).toEqual(['Looking.\n-# 🔧 Read a.txt and more\nDone.\nSaid.\n-# Note: A note.']);
+    expect(live.take()).toEqual(['Looking.\n-# 🔧 Worked: 1 read\nDone.\nSaid.\n-# Note: A note.']);
+  });
+
+  it('counts the tool calls between two texts in one line (W67)', () => {
+    const live = new Live();
+    for (const t of ['PowerShell', 'Read', 'Grep', 'Read', 'Glob', 'reins_load']) live.tool(t);
+    expect(live.take()).toEqual(['-# 🔧 Worked: 2 reads, 2 searches, 1 command, 1 other step']);
+    live.text('Found it.');
+    live.tool('Edit');
+    live.tool('Write');
+    expect(live.take()).toEqual(['-# 🔧 Worked: 2 reads, 2 searches, 1 command, 1 other step\nFound it.\n-# 🔧 Worked: 2 edits']);
   });
 
   it('turns a table into a list and keeps a code block whole across parts', () => {

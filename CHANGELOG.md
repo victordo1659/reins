@@ -4,6 +4,49 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
+- Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
+- Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.
+- Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).
+- A job that changed no file shows no Keep card any more, and "Save as playbook" is under "..." on the others (W67).
+- A question you steer into a running turn: the AI is told to answer it as a reply, because it sometimes answered in its reasoning only (W67).
+- The background review saves far less (W67): it runs after 50 tool calls, not 10, an error alone no longer starts it, "nothing to save" is its normal answer, and it makes one skill change at most. A background fix adds at most 500 characters to a skill, and none to one that is over 8,000.
+- Each chat has its own Park button in its title bar, and the one at the bottom says Park all (W67). A message in a parked chat goes on with it; it was refused.
+- xAI (Grok), Groq and Mistral are in the list of providers to add (W67). Untested with a real key.
+- Fixed (W67): a playbook the AI saved was one block with the whole job in it. Each numbered step is a block now, the rules above the list go to every step, "Wait for the user's OK" stops the run until you approve, and "Repeat from step N until ..." is a loop. A playbook saved before stays as it was.
+- A playbook the AI saves can use more than plain steps (W67): a fresh subagent that judges the work, with fixes until it passes, a subagent that does a step, and a command Reins runs that sends the step again while it fails. The AI is told how when it loads a block, and when it saves a playbook where nothing checks the work.
+- Fixed (W67): a `role:` in a playbook the AI saved did nothing, so every step ran in the chat, on the chat's model. A step with a role is a subagent on that role's model now, and so is the one that fixes what a judge refused. The step gets the skills its text names, a judge is not told what the builder said, and each block shows the model it runs on.
+- Fixed (W67): the canvas drew a playbook with a loop inside a loop wrong: a passed check seemed to go back to the first step, and the steps after it were dim and said "never runs" while they ran. The run itself was right.
+- While a playbook runs, its blocks are dim until the run reaches them, and stay lit after (W67). The next round of a loop starts dim again.
+- Fixed (W67): a playbook that waits for your OK shows what to approve on the card: the whole message, formatted, with its pictures. It was a squashed block of raw text with no pictures.
+- Fixed (W67): in a long chat Reins cleared the text of loaded skills and playbooks with the old tool results, so the AI lost the rules it worked by. They stay now, and the summary of a compressed chat keeps the user's rules.
+- Fixed (W67): a picture, video or sound the AI showed by its path was a broken picture in the app and only words in Discord. It shows in both now, when it is in the chat's folder.
+- Formulas are drawn in the chat (W67): `$$ $$`, `\[ \]`, `\( \)` and `$ $`. Prices and code stay as they are.
+- The AI can read and change your skills, playbooks and mods in the Reins folder with its normal tools (W67). Keys, logins, chats and the trust list stay closed, and changed mod code still waits for your trust.
+- Fixed (W67): a fix to the steps of a playbook reached only the text the AI reads, and a run went on with the old steps. Both change together now, and the AI is told when they differ.
+- A playbook that stops for your OK is started as a run, where Reins sends each step with its rules and enforces the stop (W67).
+- A long playbook is folded into lines that fit its pane, so every block shows at a readable size (W67). It was one endless row.
+- Fixed (W67): in Discord a long turn stopped at "The rest is in the Reins app." and its reply never came. It goes on in new messages now, and a reply to a steer or an approval comes below it.
+- Fixed (W67): every MCP server started in every folder with an open chat, used or not (five servers in three folders were about 90 processes). A server Reins has run before now starts when a chat first needs one of its tools.
+- The AI says when a job suits a playbook, saves one after the first round, and offers a run when many items are left (W67).
+- A reply shows while the AI writes it, not only when it is whole (W66). A key in it is hidden before it reaches the page, and a reply that is stopped or lost leaves nothing behind.
+- Quick chat, under New chat, starts a chat at once with no project folder to pick. These chats have a fixed place at the top of the chat list, under the pinned ones (W66).
+- A reply that is being written appears letter by letter, at the same speed. It is off when the system asks for less motion, and it stops by itself in a reply that draws slowly (W66).
+- With more than one chat on screen, the others are a bit dim, and the one under the mouse gets the focus and its text box. A chat dropped on another pane's tabs joins them (W66).
+- Park tells a working agent first and gives it up to a minute to wrap up. Tell the agent to park, or to go on later, and it parks its own chat with a Resume button (W66).
+- Fixed (W66): a resumed chat asked for every tool although auto-approve was on. A command that only names or lists `reins mods` asks nobody now.
+- Helpers can search and save in the project's memory, and chats without a project have a memory of their own (W66).
+- Forms with typed text ask before they drop it, and a new chat name is kept when you click away (W66).
+- Fixed (W66): leaving a page while its pictures loaded could end the whole server. A command that would end Reins itself is refused.
+- Fixed (W66): Clean after a parallel run could empty a folder that a link in a task's copy points to, such as `node_modules`.
+- Fixed (W66): a failed check written in another form counted as passed; Restore could delete a file it had not been able to read; path rules missed dotfiles and new files below a link; a guard could be passed with the shell's `workdir`.
+- Fixed (W66): a message that failed before any reply was missing from the next request. The AI is told of it now.
+- Fixed (W66): Discord gave up after some minutes offline; a one-time job skipped by the day limit was lost; a schedule for 29 February found no next time.
+- Commands an agent runs have a low priority, so a build or a test run does not slow your own programs (W66).
+- Fixed (W66): a mod of yours that fails later, in a timer or a background task, no longer closes Reins and every chat; `server.log` names the mod.
+- Fixed (W66): Restore no longer writes over a file it could not read when it saved the undo point, and unsaved playbook text is asked about when you click the open chat again.
+- Fixed (W66): long notes pushed others off the Memory page's list, so it could show 11 where it has room for 25.
+- Fixed (W66): in the installed desktop app every memory search failed when vector search was on, because the app was packed without the part that runs it.
 - The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.
 - Mods opens as its groups, and each opens on a press; What Reins learned on Memory starts folded. Long lists (Mods, Agents, Inbox and every other page of rows) draw 30 rows and more as you scroll (W65).
 - Fixed (W65): while the chats loaded, Agents asked for each folder's git branch again and again, and every other page waited behind it. It asks once, stops when you leave, and reads the branch without starting git.

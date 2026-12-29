@@ -364,7 +364,7 @@ describe('the native search hook', () => {
 
 describe('cards', () => {
   const defs: ToolDef[] = [];
-  activate({ registerTool: (d: ToolDef) => defs.push(d), env: {} } as never);
+  activate({ registerTool: (d: ToolDef) => defs.push(d), registerRoute: () => () => {}, env: {} } as never);
   const web = defs.find((d) => d.spec.name === 'web_fetch')!;
 
   it('web_fetch is not readOnly and its card key is the host', () => {

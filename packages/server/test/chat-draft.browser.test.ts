@@ -79,6 +79,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
     const w = await world('a');
     const { page, dir, mem } = w;
     // 1. the form opens over the editor on the Playbooks rail: heading, steps, name and task; the rail stays on the left
+    await w.second.locator('.pt-more summary').click();
     await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
     await page.getByRole('dialog', { name: 'Suggested playbook' }).waitFor();
     await page.getByRole('button', { name: 'Playbooks', exact: true }).waitFor();
@@ -121,6 +122,7 @@ describe.skipIf(skip)('chat drafts (W5 9.1, 9.2)', () => {
   it('only the first message starts ticked; ticking the second adds it to the text and Approve writes both', async () => {
     const w = await world('b');
     const { page, dir } = w;
+    await w.second.locator('.pt-more summary').click();
     await w.second.getByRole('button', { name: 'Save as playbook', exact: true }).click();
     await page.getByRole('heading', { name: HEAD }).waitFor();
     const steps = page.getByRole('list', { name: 'Steps' });

@@ -8,7 +8,7 @@ export type StepState = StatusState;
 export const STATE_WORDS: Record<StepState | 'stopped' | 'paused', string> =
   { active: 'running', done: 'done', waiting: 'waiting for you', stuck: 'out of attempts', failed: 'failed', stopped: 'stopped', paused: 'left paused' };
 /** `model` is the model the step's reply ran on, as the provider reported it (turn_ended.model), labelled when the run's own switch rows gave a label (a view's `status` rule with `label`). */
-export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string }
+export interface StepInfo { state?: StepState; attempts?: number; refusals: number; cost: number; why?: string; model?: string; /** The run went back to a step before this one: its state is of the round before. */ ahead?: true }
 export type StepMap = Record<string, StepInfo>;
 
 /** A track's title as the dock and the receipt show it: at most 40 characters, hidden ones written out (the cut comes first, so an escape is never cut). */
@@ -18,7 +18,8 @@ export const trackTitle = (t: string): string => {
 };
 
 // One cursor per track ('' = the main line; a row names its track in `data.track`). v2: the run logged step_started, so steps start there and a turn only confirms its own step.
-interface Cursor { track: string; step?: string; gate?: string; v2?: boolean }
+// `path`: the steps started in this round, in order.
+interface Cursor { track: string; step?: string; gate?: string; v2?: boolean; path?: string[] }
 // What the tracks share: who owns an active step (absent: the main line), the step that started each live group, and the model labels.
 interface Shared { cursors: Map<string, Cursor>; own: Map<string, string>; groups: Map<string, { step?: string; live: number }>; labels: Record<string, string> }
 type Data = Record<string, any>;
@@ -46,6 +47,11 @@ const handlers: Record<string, Handler> = {
     for (const p of parents) if (at(m, p).state !== 'waiting') { at(m, p).state = 'active'; sh.own.set(p, cur.track); }
     const i = at(m, d.step);
     if (i.state !== 'waiting') { i.state = 'active'; delete i.why; sh.own.set(d.step, cur.track); }
+    // started before: a loop or a link went back to it, so what came after it is still to come
+    const path = (cur.path ??= []), back = path.indexOf(d.step);
+    if (back >= 0) for (const id of path.splice(back)) at(m, id).ahead = true;
+    path.push(d.step);
+    delete i.ahead;
     cur.step = d.step;
   },
   track_started: (_m, _cur, d, sh) => {

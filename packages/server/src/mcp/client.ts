@@ -23,6 +23,7 @@ export interface Pipes {
 export interface Words { stopped: string; refused: string }
 
 const MAX_LINE = 256 * 1024 * 1024;
+const MAX_PAGES = 200; // of `tools/list`
 const TAIL = 2048;
 const NEUTRAL: Words = { stopped: 'The server stopped while answering.', refused: 'The server refused the request.' };
 const FIRST_ID = /"id"\s*:\s*(\d+)/;
@@ -100,11 +101,18 @@ export function openClient(io: Pipes, signal: AbortSignal, words: Partial<Words>
     write({ jsonrpc: '2.0', method: 'notifications/initialized' });
     const tools: Tool[] = [];
     let cursor: string | undefined;
+    const seen = new Set<string>();
+    let pages = 0;
     do {
       const page = await rpc('tools/list', cursor ? { cursor } : {}, signal);
       // A broken entry (null, no name) is left out: it must not take the good tools with it.
       if (Array.isArray(page?.tools)) for (const t of page.tools) if (typeof t?.name === 'string') tools.push(t as Tool);
       cursor = typeof page?.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
+      if (!cursor) break;
+      // A server that never ends its list would fill the memory.
+      if (seen.has(cursor)) throw new ToolError('The server\'s tool list does not end: it gave the same next page twice.');
+      if (++pages >= MAX_PAGES) throw new ToolError(`The server's tool list does not end: it has more than ${MAX_PAGES} pages.`);
+      seen.add(cursor);
     } while (cursor);
     return {
       tools,

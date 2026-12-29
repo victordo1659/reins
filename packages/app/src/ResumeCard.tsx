@@ -21,12 +21,15 @@ function stoppedLine({ at, words, about }: NonNullable<ParkView['stopped']>): st
   return `Reins stopped ${day}at ${about ? 'about ' : ''}${clock(at)}: ${words.replace(/\.$/, '')}.`;
 }
 
-/** `name`: the chat's name as the rail shows it. `busy`: the chat works again already, so a Resume would do its work twice. */
-export function ResumeCard({ view, name, busy, onResume, onDismiss, onDismissAll }: { view: ParkView; name?(chat: string): string | undefined; busy?(chat: string): boolean; onResume(key: string): void; onDismiss(key: string): void; onDismissAll(): void }) {
+/** What a chat that is still busy does. `wrapped`: it parked itself (W66), and its turn may still be ending. */
+const busyWord = (parked: boolean, i: ParkItemView, waiting: boolean) => (waiting ? 'Needs you' : parked || i.wrapped ? 'Wrapping up' : 'Working again');
+
+/** `name`: the chat's name as the rail shows it. `busy`: the chat works again already, so a Resume would do its work twice. `waiting`: it is busy because it waits for an answer. */
+export function ResumeCard({ view, name, busy, waiting, onResume, onDismiss, onDismissAll }: { view: ParkView; name?(chat: string): string | undefined; busy?(chat: string): boolean; waiting?(chat: string): boolean; onResume(key: string): void; onDismiss(key: string): void; onDismissAll(): void }) {
   const { items, missed, stopped } = view;
   if (items.length === 0 && missed.length === 0 && !stopped) return null;
   const at = view.at ?? items[0]?.at;
-  const how = (view.how ?? items[0]?.how) === 'sudden' ? 'Reins stopped suddenly' : 'Reins was parked';
+  const how = (view.how ?? items[0]?.how) === 'sudden' ? 'Reins stopped suddenly' : 'Parked';
   return (
     <section aria-label="Resume work" className="resume-card">
       <div className="rc-head">
@@ -40,7 +43,7 @@ export function ResumeCard({ view, name, busy, onResume, onDismiss, onDismissAll
             <li key={i.key} className="rc-item">
               <span className="rc-name">{i.title || name?.(i.sessionId) || 'Untitled chat'}</span>
               <span className="rc-muted">{WHAT[i.what]?.(i) ?? i.what}</span>
-              <span className="rc-muted">{busy?.(i.sessionId) ? 'Working again' : HOW[i.how] ?? i.how}</span>
+              <span className="rc-muted">{busy?.(i.sessionId) ? busyWord(view.parked, i, !!waiting?.(i.sessionId)) : HOW[i.how] ?? i.how}</span>
               <span className="rc-acts">
                 {!busy?.(i.sessionId) && <button onClick={() => onResume(i.key)}>Resume</button>}
                 <button onClick={() => onDismiss(i.key)}>Dismiss</button>
