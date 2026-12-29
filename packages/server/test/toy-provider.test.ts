@@ -235,6 +235,8 @@ describe('a provider is one folder: a toy wire and a toy provider go through eve
   });
 
   it('removing greys the session with the 9.4 words and refuses a reply; adding back restores it', async () => {
+    // the receipt comes before the job's restore point; a message to a chat that still works is a steer, not a refusal
+    await until(() => (rows(a, session, 'status').at(-1)?.data as { status?: string })?.status === 'idle');
     // an old home's off list (a removed mod), read at the next reload: every change route reloads, so an install that finds nothing does
     fs.writeFileSync(path.join(a.dir, 'disabled-mods.json'), '["toy"]');
     await a.call('POST', '/api/mods/install', { ids: ['none-here'] });

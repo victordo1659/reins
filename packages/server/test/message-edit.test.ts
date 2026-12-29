@@ -384,7 +384,7 @@ setInterval(() => { if (fs.existsSync(process.argv[2])) process.exit(0); }, 50);
     await sleep(300);
     expect(wakes(w, id)).toHaveLength(1);
     expect(data(wakes(w, id)[0]!).text).toContain('background job b1 ended');
-    expect(data(wakes(w, id)[0]!).text).not.toContain('b2');
+    expect(data(wakes(w, id)[0]!).text).not.toContain('job b2');   // the text also holds paths with a random id, which may hold "b2"
   });
 
   it('drops a result that waits to wake the chat and belongs to the hidden part', async () => {

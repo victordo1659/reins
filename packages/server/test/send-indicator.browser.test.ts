@@ -39,8 +39,10 @@ describe.skipIf(skip)('send indicator', () => {
     const line = page.locator('.sx-working');
     await line.waitFor({ timeout: 300 });
     const user = page.locator('.msg.user', { hasText: 'hello there' });
-    const ub = (await user.boundingBox())!;
-    const lb = (await line.boundingBox())!;
+    // the message's sending row is swapped for its saved row: a box read during the swap is null, so read until both are there
+    type Box = NonNullable<Awaited<ReturnType<typeof line.boundingBox>>>;
+    let ub!: Box, lb!: Box;
+    await expect.poll(async () => { ub = (await user.boundingBox())!; lb = (await line.boundingBox())!; return !!ub && !!lb; }).toBe(true);
     expect(lb.y).toBeGreaterThan(ub.y);
     const view = page.viewportSize()!;
     expect(lb.y).toBeGreaterThanOrEqual(0);

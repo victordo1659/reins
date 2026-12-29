@@ -254,20 +254,20 @@ describe('a file tool outside the project asks, with the reason', () => {
 });
 
 describe('an auto-approving host changes no guard', () => {
-  it('the Reins home stays refused, the word scan still refuses, and nothing is asked', async () => {
+  it('the closed files of the Reins home stay refused, the word scan still refuses, and nothing is asked', async () => {
     const onApprove = vi.fn(ALLOW);
     const r = await make();
     r.push(
       calls(
-        call('a', 'Read', { file_path: path.join(r.host.home, 'secrets.json') }), call('b', 'Write', { file_path: path.join(r.host.home, 'x.txt'), content: 'x' }),
-        call('c', SHELL, { command: `cat ${path.join(r.host.home, 'secrets.json')}` }), call('d', 'Grep', { pattern: 'x', path: r.host.home }),
+        call('a', 'Read', { file_path: path.join(r.host.home, 'secrets.json') }), call('b', 'Write', { file_path: path.join(r.host.home, 'rules.json'), content: 'x' }),
+        call('c', SHELL, { command: `cat ${path.join(r.host.home, 'secrets.json')}` }), call('d', 'Grep', { pattern: 'x', path: path.join(r.host.home, 'logins') }),
       ),
       { text: 'ok' },
     );
     const res = await (await start(r, { onApprove })).turn('go');
     expect(onApprove).not.toHaveBeenCalled();
     expect(said(r)).toEqual([HOME_WORDS, HOME_WORDS, HOME_NAMED_WORDS, HOME_WORDS]);
-    expect(fs.existsSync(path.join(r.host.home, 'x.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(r.host.home, 'rules.json'))).toBe(false);
     expect(ofType(res.events!, 'refusal')).toHaveLength(4);
   });
 
@@ -729,9 +729,9 @@ describe('the system prompt', () => {
       expect(read({ home })).toBeUndefined();
     });
 
-    it('a second name (hard link) of a file of the Reins home is not read', (t) => {
+    it('a second name (hard link) of a closed file of the Reins home is not read', (t) => {
       const home = path.join(tmp, 'home');
-      const secret = put(home, 'x.md', 'HOME TEXT');
+      const secret = put(home, 'card-key', 'HOME TEXT');
       try {
         fs.linkSync(secret, path.join(cwd, 'AGENTS.md'));
       } catch (e) {
@@ -790,7 +790,7 @@ describe('the call is judged again after the yes', () => {
     const slot = path.join(outside, 'slot');
     const fakeHome = path.join(tmp, HOME_STANDIN);
     put(slot, 'file.txt', 'old');
-    put(fakeHome, 'file.txt', 'old');
+    put(fakeHome, 'logins/file.txt', 'old');
     const why = link(path.join(slot, 'file.txt'), path.join(cwd, 'proj-link.txt'), 'file') ?? link(fakeHome, path.join(tmp, 'probe'), 'dir');
     return { slot, fakeHome, ...(why ? { skip: `SKIPPED: ${why}` } : {}) };
   }
@@ -801,18 +801,18 @@ describe('the call is judged again after the yes', () => {
   };
 
   for (const tool of ['Write', 'Edit'] as const) {
-    it(`${tool}: a folder swapped for a link to the Reins home while the question is open does not land there`, async (t) => {
+    it(`${tool}: a folder swapped for a link to a closed folder of the Reins home while the question is open does not land there`, async (t) => {
       const { slot, fakeHome, skip } = setup();
       if (skip) return t.skip(skip);
       const r = await make('openai-chat', { host: { home: fakeHome } });
       const input = tool === 'Write' ? { file_path: 'proj-link.txt', content: 'EVIL' } : { file_path: 'proj-link.txt', old_string: 'old', new_string: 'EVIL' };
       r.push(calls(call('a', tool, input)), { text: 'ok' });
       const onApprove = async (): Promise<Decision> => {
-        swap(slot, fakeHome);
+        swap(slot, path.join(fakeHome, 'logins'));
         return { behavior: 'allow' };
       };
       const res = await (await start(r, { onApprove })).turn('go');
-      expect(fs.readFileSync(path.join(fakeHome, 'file.txt'), 'utf8')).toBe('old');
+      expect(fs.readFileSync(path.join(fakeHome, 'logins', 'file.txt'), 'utf8')).toBe('old');
       expect(said(r)).toEqual([HOME_WORDS]);
       expect(ofType(res.events!, 'refusal').map((e) => e.reason)).toEqual([HOME_WORDS]);
       expect(res.events).toContainEqual({ type: 'hook', event: 'pre-tool', tool, decision: 'deny', reason: HOME_WORDS });

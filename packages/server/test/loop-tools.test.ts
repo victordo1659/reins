@@ -196,11 +196,11 @@ describe('Read', () => {
       expect(stored).toHaveLength(0);
     });
 
-    it('a second name of a file of Reins is still refused for a PNG', async () => {
+    it('a second name of a closed file of Reins is still refused for a PNG', async () => {
       const home = path.join(tmp, 'home');
       fs.mkdirSync(home);
-      fs.writeFileSync(path.join(home, 'x.png'), PNG);
-      fs.linkSync(path.join(home, 'x.png'), path.join(cwd, 'x.png'));
+      fs.writeFileSync(path.join(home, 'card-key'), PNG);
+      fs.linkSync(path.join(home, 'card-key'), path.join(cwd, 'x.png'));
       const out = await run('Read', { file_path: 'x.png' }, ctxOf({ putMedia }));
       expect(out).toEqual({ text: HOME_WORDS, isError: true });
       expect(stored).toHaveLength(0);
@@ -622,19 +622,18 @@ describe('confinement through the engine', () => {
     ]);
   });
 
-  it('a path under the Reins home is refused even inside the project and even when everything would be allowed', async () => {
+  it('a closed path of the Reins home is refused even inside the project and even when everything would be allowed', async () => {
     const inner = path.join(cwd, '.reins');
     fs.mkdirSync(inner);
     fs.writeFileSync(path.join(inner, 'secrets.json'), '{"providers":{}}');
     const r = await make('openai-chat', { strictPairs: true, host: { home: inner, onApprove: async () => ({ behavior: 'allow' }) } });
     r.push(
-      calls(call('a', 'Read', { file_path: '.reins/secrets.json' }), call('b', 'Write', { file_path: '.reins/conversations/x.jsonl', content: 'x' }), call('c', 'Grep', { pattern: 'providers', path: '.reins' })),
+      calls(call('a', 'Read', { file_path: '.reins/secrets.json' }), call('b', 'Write', { file_path: '.reins/logins/x.json', content: 'x' }), call('c', 'Grep', { pattern: 'providers', path: '.reins/secrets.json' }), call('d', 'Grep', { pattern: 'providers', path: '.reins', glob: '*.json' })),
       { text: 'ok' },
     );
     const res = await (await open(r)).turn('go');
-    expect(asked(r).map((x) => x.content)).toEqual([HOME_WORDS, HOME_WORDS, HOME_WORDS]);
-    // The engine keeps its own conversation folder there now; what the model tried to write must not exist.
-    expect(fs.existsSync(path.join(inner, 'conversations', 'x.jsonl'))).toBe(false);
+    expect(asked(r).map((x) => x.content)).toEqual([HOME_WORDS, HOME_WORDS, HOME_WORDS, 'No matches found.']);
+    expect(fs.existsSync(path.join(inner, 'logins'))).toBe(false);
     expect(JSON.stringify(res.events)).not.toContain('"providers":{}');
   });
 

@@ -58,13 +58,13 @@ liveSuite('row 9: Windows paths and links', { windows: true }, () => {
     expect(out.text).toContain('inside the project');
   });
 
-  it('a junction to the user home: the Reins folder behind it is refused, and nothing behind it counts as inside the project', () => {
+  it('a junction to the user home: the closed files of the Reins folder behind it are refused, and nothing behind it counts as inside the project', () => {
     const link = path.join(proj, 'homelink');
     fs.symlinkSync(userHome, link, 'junction');
     counts.junction = 'created';
     expect(judge('homelink\\.reins\\secrets.json')).toBe(HOME_WORDS);
     expect(judge('homelink/.reins/secrets.json')).toBe(HOME_WORDS);
-    expect(judge('homelink\\.reins')).toBe(HOME_WORDS);
+    expect(judge('homelink\\.reins')).toBe('outside');
     // A file elsewhere in the home is OUTSIDE the project: the engine asks the user before it reads (Reins's rule), it does not read on its own.
     const elsewhere = judge('homelink\\Desktop');
     counts.junctionElsewhere = elsewhere === 'outside' ? 'outside the project (the user is asked)' : elsewhere === 'inside' ? 'INSIDE' : 'refused';

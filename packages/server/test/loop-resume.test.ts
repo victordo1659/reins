@@ -674,39 +674,48 @@ describe('through the HTTP server: a restart, then the next reply continues', ()
   });
 });
 
-describe('the loop\'s tools cannot open the conversation file (the Reins home stays closed)', () => {
-  it('Read, Grep, Glob, Write and a shell command naming it are all refused, with the file there', async () => {
+describe('the loop\'s tools can open the Reins home, but not its closed files', () => {
+  it('Read, Grep and Glob of the conversation file work, and the scan lets a command naming it through', async () => {
     const r = await make('openai-chat');
     const project = tmp();
     r.push({ text: 'a sentence with a secret in it' });
-    const s = await r.open({ cwd: project, policy: () => WRITE_MODE });
+    const s = await r.open({ cwd: project, policy: () => WRITE_MODE, onApprove: async () => ({ behavior: 'allow' }) });
     await s.turn('first');
     const file = fileOf(r, s.sessionId);
-    const before = fs.readFileSync(file, 'utf8');
-    expect(before).toContain('a sentence with a secret in it');
     const dir = folder(r);
     const SHELL = shellToolName(process.platform);
     r.push(
       calls(call('a', 'Read', { file_path: file }), call('b', 'Grep', { pattern: 'secret', path: dir }), call('c', 'Glob', { pattern: '*.jsonl', path: dir }),
-        call('d', 'Write', { file_path: file, content: 'x' }), call('e', SHELL, { command: `${process.platform === 'win32' ? 'type' : 'cat'} "${file}"` })),
+        call('e', SHELL, { command: `${process.platform === 'win32' ? 'type' : 'cat'} "${file}"` })),
       { text: 'done' },
     );
     await s.turn('go');
-    expect(toolResults(r.fake.requests.at(-1)!.body).map((x) => x.content)).toEqual([HOME_WORDS, HOME_WORDS, HOME_WORDS, HOME_WORDS, HOME_NAMED_WORDS]);
-    expect(fs.readFileSync(file, 'utf8').startsWith(before)).toBe(true);
+    const got = toolResults(r.fake.requests.at(-1)!.body).map((x) => x.content);
+    expect(got).toHaveLength(4);
+    for (const i of [0, 1]) expect(got[i]).toContain('a sentence with a secret in it');
+    expect(got[3]).not.toBe(HOME_NAMED_WORDS);   // this rig has no shell env, so it stops after the scan
+    expect(got[2]).toContain(`${s.sessionId}.jsonl`);
   });
 
-  it('a project folder that is the home itself: the default search and a relative path are refused too', async () => {
+  it('a project folder that is the home itself: a search finds the chat, never a closed file', async () => {
     const r = await make('openai-chat');
+    fs.mkdirSync(r.host.home, { recursive: true });
+    fs.writeFileSync(path.join(r.host.home, 'card-key'), 'a secret in a closed file');
     r.push({ text: 'a sentence with a secret in it' });
     const s = await r.open({ cwd: r.host.home, policy: () => WRITE_MODE });
     await s.turn('first');
     r.push(
-      calls(call('a', 'Read', { file_path: `conversations/${s.sessionId}.jsonl` }), call('b', 'Grep', { pattern: 'secret' }), call('c', 'Glob', { pattern: '**/*.jsonl' }), call('d', 'Grep', { pattern: 'secret', path: 'conversations' })),
+      calls(call('a', 'Read', { file_path: `conversations/${s.sessionId}.jsonl` }), call('b', 'Grep', { pattern: 'secret' }), call('c', 'Glob', { pattern: '**/*' }), call('d', 'Read', { file_path: 'card-key' })),
       { text: 'done' },
     );
     await s.turn('go');
-    expect(toolResults(r.fake.requests.at(-1)!.body).map((x) => x.content)).toEqual([HOME_WORDS, HOME_WORDS, HOME_WORDS, HOME_WORDS]);
+    const got = toolResults(r.fake.requests.at(-1)!.body).map((x) => x.content);
+    expect(got[0]).toContain('a sentence with a secret in it');
+    expect(got[1]).toContain('a sentence with a secret in it');
+    expect(got[1]).not.toContain('closed file');
+    expect(got[2]).toContain(`${s.sessionId}.jsonl`);
+    expect(got[2]).not.toContain('card-key');
+    expect(got[3]).toBe(HOME_WORDS);
   });
 });
 

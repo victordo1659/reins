@@ -134,17 +134,19 @@ describe('a real browser', () => {
     const secret = http.createServer((_q, res) => { secretHits++; res.end('<html><body>PRIVATE-PAGE-TEXT</body></html>'); });
     let secretHits = 0;
     servers.push(secret);
-    await new Promise<void>((ok) => secret.listen(0, '127.0.0.2', ok));
-    const to = `http://127.0.0.2:${(secret.address() as AddressInfo).port}/`;
-    const front = http.createServer((_q, res) => res.writeHead(302, { location: to }).end());
+    // one loopback address and two ports (macOS has no 127.0.0.2 to listen on): the allow list names `host:port`
+    await new Promise<void>((ok) => secret.listen(0, '127.0.0.1', ok));
+    const hidden = `127.0.0.1:${(secret.address() as AddressInfo).port}`;
+    const front = http.createServer((_q, res) => res.writeHead(302, { location: `http://${hidden}/` }).end());
     servers.push(front);
     await new Promise<void>((ok) => front.listen(0, '127.0.0.1', ok));
-    const url = `http://127.0.0.1:${(front.address() as AddressInfo).port}/`;
-    const dom = await dumpDom(exe!, url, { allowHosts: ['127.0.0.1'], allowPrivate: false }, undefined, { maxBytes: 10_000_000 });
+    const shown = `127.0.0.1:${(front.address() as AddressInfo).port}`;
+    const url = `http://${shown}/`;
+    const dom = await dumpDom(exe!, url, { allowHosts: [shown], allowPrivate: false }, undefined, { maxBytes: 10_000_000 });
     expect(dom).not.toContain('PRIVATE-PAGE-TEXT');
     expect(secretHits).toBe(0);
     // the control: with the private host allowed the same redirect is followed, so the test can see what it guards against
-    const open = await dumpDom(exe!, url, { allowHosts: ['127.0.0.1', '127.0.0.2'], allowPrivate: false }, undefined, { maxBytes: 10_000_000 });
+    const open = await dumpDom(exe!, url, { allowHosts: [shown, hidden], allowPrivate: false }, undefined, { maxBytes: 10_000_000 });
     expect(open).toContain('PRIVATE-PAGE-TEXT');
   }, 90_000);
 });

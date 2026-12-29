@@ -47,14 +47,16 @@ describe('the server under the window', () => {
   it('a start while it is closing brings it back after the stop', () => expect(run('startedWhileClosing')).toEqual({ stopped: true, relaunches: 1 }));
 });
 
+// Electron has no login item on Linux, so none is set there.
+const item = (v: boolean) => (process.platform === 'linux' ? undefined : v);
 describe('start at login', () => {
-  it('off stays off when it was on before the first desktop start', () => expect(run('loginOffStays')).toEqual({ saved: false, item: false }));
-  it('is not turned on by a first start that nobody asked for', () => expect(run('loginNotAsked')).toEqual({ saved: false, item: false }));
+  it('off stays off when it was on before the first desktop start', () => expect(run('loginOffStays')).toEqual({ saved: false, item: item(false) }));
+  it('is not turned on by a first start that nobody asked for', () => expect(run('loginNotAsked')).toEqual({ saved: false, item: item(false) }));
   it('off holds after Quit, and after leaving the window', () => {
-    expect(run('loginOffThenQuit')).toEqual({ item: false });
-    expect(run('loginOffThenBlur')).toEqual({ item: false });
+    expect(run('loginOffThenQuit')).toEqual({ item: item(false) });
+    expect(run('loginOffThenBlur')).toEqual({ item: item(false) });
   });
-  it('stays on when the server does not answer', () => expect(run('loginKeptWhenServerGone')).toEqual({ item: true }));
+  it('stays on when the server does not answer', () => expect(run('loginKeptWhenServerGone')).toEqual({ item: item(true) }));
 });
 
 describe('links', () => {

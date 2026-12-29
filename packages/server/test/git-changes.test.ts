@@ -218,10 +218,10 @@ describe('changes routes', () => {
     expect((await at('other.txt')).status).toBe(400);
   }, T);
 
-  it('text=1 refuses a hard-linked alias of a file in the Reins home', async () => {
+  it('text=1 refuses a hard-linked alias of a closed file in the Reins home', async () => {
     const d = repo();
     const w = await bootLoop();
-    const secret = path.join(w.dir, 'secret.txt');
+    const secret = path.join(w.dir, 'open.html');
     fs.writeFileSync(secret, 'private\n');
     try {
       fs.linkSync(secret, path.join(d, 'alias.txt'));

@@ -81,8 +81,10 @@ describe.skipIf(skip)('chat actions', () => {
     await idle(page);
     const edit = page.locator('.msg.user', { hasText: 'first words' }).getByRole('button', { name: 'Edit' });
     const bar = page.getByRole('group', { name: 'Editing an earlier message' });
+    // Edit moves the caret to the end a frame later: a fill in that frame would add to the old words instead of replacing them
+    const startEdit = async () => { await edit.click(); await page.evaluate('new Promise(requestAnimationFrame)'); };
     await box.fill('my own draft');
-    await edit.click();
+    await startEdit();
     await bar.waitFor();
     expect(await box.inputValue()).toBe('first words');
     // the edit goes on while the box is away on the Playbook tab
@@ -98,9 +100,13 @@ describe.skipIf(skip)('chat actions', () => {
     expect(await box.inputValue()).toBe('my own draft');
     expect(await page.locator('.msg.user').count()).toBe(1);
 
-    await edit.click();
+    await startEdit();
     await box.fill('/help');
+    // the popup comes when the folder's commands are read: an Escape before that closes nothing, and Enter would pick from it
+    const popup = page.getByRole('listbox', { name: 'Commands and skills' });
+    await popup.waitFor();
     await box.press('Escape');   // closes the command popup
+    await popup.waitFor({ state: 'detached' });
     await box.press('Enter');
     await page.getByRole('alert').filter({ hasText: 'A command cannot replace a message.' }).waitFor();
     expect(await box.inputValue()).toBe('/help');
@@ -111,7 +117,7 @@ describe.skipIf(skip)('chat actions', () => {
     await box.waitFor();
     expect(await box.inputValue()).toBe('my own draft');
 
-    await edit.click();
+    await startEdit();
     await box.fill('second words');
     await box.press('Enter');
     await page.locator('.msg.agent', { hasText: 'TWO' }).waitFor();

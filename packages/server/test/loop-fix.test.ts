@@ -130,13 +130,12 @@ describe('fix 1: hard links and atomic replacement', () => {
     expect(fs.readFileSync(path.join(cwd, 'alias.txt'), 'utf8')).toBe('orig');
   });
 
-  it('a project name for a file of the Reins home is refused by Read, Grep, Write and Edit; the home file is untouched', async (t) => {
+  it('a project name for a closed file of the Reins home is refused by Read, Grep, Write and Edit; the home file is untouched', async (t) => {
     const home = makeHome();
-    const why = hardLink(path.join(home, 'secrets.json'), path.join(cwd, 'alias.json')) ?? hardLink(path.join(home, 'conversations', 's.jsonl'), path.join(cwd, 'convo.txt'));
+    const why = hardLink(path.join(home, 'secrets.json'), path.join(cwd, 'alias.json'));
     if (why) return t.skip(`SKIPPED: ${why}`);
     const ctx = ctxOf({ home });
     expect(await run('Read', { file_path: 'alias.json' }, ctx)).toEqual({ text: HOME_WORDS, isError: true });
-    expect(await run('Read', { file_path: 'convo.txt' }, ctx)).toEqual({ text: HOME_WORDS, isError: true });
     expect(await run('Grep', { pattern: 'HOMESECRET', path: 'alias.json' }, ctx)).toEqual({ text: HOME_WORDS, isError: true });
     expect((await run('Grep', { pattern: 'HOMESECRET' }, ctx)).text).toBe('No matches found.');
     expect(await run('Write', { file_path: 'alias.json', content: 'x' }, ctx)).toEqual({ text: HARD_LINK_WORDS, isError: true });
@@ -154,15 +153,15 @@ describe('fix 1: hard links and atomic replacement', () => {
   });
 });
 
-describe('fix 2: a name under the home is refused before any link is followed', () => {
+describe('fix 2: a closed name of the home is refused before any link is followed', () => {
   it('the home inside the project with a link in it that leads back to the project', async (t) => {
     const inner = path.join(cwd, '.reins');
     fs.mkdirSync(inner);
-    const why = link(cwd, path.join(inner, 'egress'));
+    const why = link(cwd, path.join(inner, 'logins'));
     if (why) return t.skip(`SKIPPED: ${why}`);
-    expect(confine('.reins/egress/new.txt', { cwd, home: inner })).toEqual({ ok: false, reason: HOME_WORDS });
+    expect(confine('.reins/logins/new.txt', { cwd, home: inner })).toEqual({ ok: false, reason: HOME_WORDS });
     const r = await make({ host: { home: inner } });
-    r.push(calls(call('a', 'Write', { file_path: '.reins/egress/new.txt', content: 'x' })), { text: 'ok' });
+    r.push(calls(call('a', 'Write', { file_path: '.reins/logins/new.txt', content: 'x' })), { text: 'ok' });
     await (await open(r)).turn('go');
     expect(asked(r)[0]!.content).toBe(HOME_WORDS);
     expect(fs.existsSync(path.join(cwd, 'new.txt'))).toBe(false);

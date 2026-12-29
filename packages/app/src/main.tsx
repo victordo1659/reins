@@ -20,6 +20,13 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
 });
 
+// Chromium on a Mac makes no contextmenu event from Shift+F10 or the menu key (on Windows and Linux it does), and the menus of rows and tabs hang on that event.
+if (navigator.platform.startsWith('Mac')) document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || !(e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) return;   // the canvas reads the key itself
+  e.preventDefault();
+  e.target?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+});
+
 applyTheme(readTheme(localStorage));
 followSystem();
 applySize(readSize(localStorage));

@@ -169,7 +169,7 @@ await getBrowser(ctx); console.log('READY'); setInterval(() => {}, 1000);`);
     const running = (): number => {
       try {
         if (process.platform === 'win32') return Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', `@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${profile.replace(/'/g, "''")}*' }).Count`], { encoding: 'utf8', windowsHide: true }).trim());
-        return execFileSync('pgrep', ['-fc', profile], { encoding: 'utf8' }).trim() ? Number(execFileSync('pgrep', ['-fc', profile], { encoding: 'utf8' }).trim()) : 0;
+        return execFileSync('pgrep', ['-f', profile], { encoding: 'utf8' }).split('\n').filter(Boolean).length; // macOS pgrep has no -c
       } catch { return 0; }
     };
     await until(() => out.includes('READY'), 40_000);

@@ -15,8 +15,8 @@ import { dropWebPins, WEB_PINS } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import type { RegisteredTool } from '../src/mods/types.js';
 
-/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). W58 dropped the tool names from the first line (48). W60: the three Knowl tools were fakes of 174 each, so the real 2,787 were never seen; they are now the recorded Knowl list as the mod sends it (about 11,151 with Knowl's own field texts, 9,657 with ours and the shorter guidance; budget that plus 40). W66: the name `reins_park` in the list of installed tools (3). The work rule that a path outside the project is allowed after a yes (6). */
-const BUDGET = 9706;
+/** This test's request was 9,194 tokens (chars/4) before T7 and 8,175 after. W52 put every installed name in the system prompt (168 skills, 6 playbooks, the tools and blocks: 778 tokens with the rule) and it is 8,905. The rest is the owner's AGENTS.md and USER.md (about 3,000), the loop tools (about 1,900) and the guidance files. W56 (playbook and names words, the `skills` field on reins_helpers) made it 9,005; its final fixes cut words the tools already say: 8,901, budget that plus 40 (it was 9,005). W58 dropped the tool names from the first line (48). W60: the three Knowl tools were fakes of 174 each, so the real 2,787 were never seen; they are now the recorded Knowl list as the mod sends it (about 11,151 with Knowl's own field texts, 9,657 with ours and the shorter guidance; budget that plus 40). W66: the name `reins_park` in the list of installed tools (3). The work rule that a path outside the project is allowed after a yes (6). The project's folder is no longer counted (it was 17 tokens here and more on a CI runner: 9,706 to 9,689). */
+const BUDGET = 9689;
 
 const rigs: Rig[] = [];
 afterEach(async () => { for (const r of rigs.splice(0)) await r.cleanup(); });
@@ -59,14 +59,14 @@ async function world() {
   };
   const row = store.createSession({ id: 's1', cwd, engine: 'p' });
   const s = openSession(deps, row, true);
-  return { r, s, store };
+  return { r, s, store, cwd };
 }
 
 const toks = (x: unknown) => Math.ceil(JSON.stringify(x).length / 4);
 
 describe('the first request of a plain "yo"', () => {
   it('stays under the budget, and the table of its parts is printed', async () => {
-    const { r, s } = await world();
+    const { r, s, cwd } = await world();
     r.push({ text: 'hi' });
     expect(s.message('yo')).toEqual({ ok: true });
     await s.idle();
@@ -74,7 +74,11 @@ describe('the first request of a plain "yo"', () => {
     const system = body.messages.filter((m: { role: string }) => m.role === 'system').map((m: { content: unknown }) => m.content);
     const tools = body.tools as Array<{ function: { name: string } }>;
     const rows = [['system', toks(system)], ...String(system[0]).split('\n\n').map((p) => [`  system part: ${p.slice(0, 40).replace(/\n/g, ' ')}`, toks(p)] as const).filter(([, t]) => t > 60), ...tools.map((t) => [t.function.name, toks(t)] as const)];
-    const total = toks(body);
+    // The project's folder is in the prompt, and its length differs per machine and user name: counted as one character.
+    const inBody = JSON.stringify(JSON.stringify(cwd).slice(1, -1)).slice(1, -1);
+    const text = JSON.stringify(body);
+    expect(text).toContain(inBody);
+    const total = Math.ceil(text.replaceAll(inBody, '.').length / 4);
     console.log(`prompt tokens (chars/4): total ${total}\n${rows.map(([n, t]) => `${String(t).padStart(6)}  ${n}`).join('\n')}`);
     expect(total).toBeLessThanOrEqual(BUDGET);
   }, 60_000);

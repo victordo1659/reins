@@ -104,7 +104,7 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the shell (W53)',
 
     await page.setViewportSize({ width: 700, height: 760 });
     await expect.poll(() => width('.side')).toBe(56);
-    expect(await chats.count()).toBe(0);
+    await expect.poll(() => chats.count()).toBe(0);   // the width is CSS and changes first: React takes the list out a render later
     for (const name of ['Show side panel', 'New chat', 'Search', ...places]) {
       const b = page.locator('.side').getByRole('button', { name, exact: true });
       expect(await b.getAttribute('title'), name).toBeTruthy();

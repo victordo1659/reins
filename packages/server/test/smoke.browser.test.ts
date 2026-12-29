@@ -437,6 +437,7 @@ describe.skipIf(skip)('Phase 3c smoke test (spec 3c.12)', () => {
     const subPick = panel.getByRole('combobox', { name: 'Model', exact: true });
     expect((await optionTexts(subPick))[0]).toBe('Sonnet 5.5 (this chat)');
     await chooseOption(subPick, 'claude-haiku-5-5');
+    await expect.poll(() => chosen(subPick), { timeout: W }).toBe('claude-haiku-5-5'); // one edit at a time: a title typed before this one landed is refused
     const subTitle = panel.getByRole('textbox', { name: 'Title' });
     await subTitle.fill('research');
     await subTitle.blur();

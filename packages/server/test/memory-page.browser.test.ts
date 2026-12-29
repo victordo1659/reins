@@ -302,7 +302,7 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     await page.getByRole('tab', { name: 'Code', exact: true }).click();
     const editor = page.getByRole('textbox', { name: 'Playbook text' });
     await editor.focus();
-    await page.keyboard.press('Control+End');
+    await editor.evaluate((e: any) => e.setSelectionRange(e.value.length, e.value.length));   // the caret to the end; Control+End does nothing on a Mac
     await page.keyboard.type('Z');
     const typed = await editor.inputValue();
     expect(typed.endsWith('Z')).toBe(true);
@@ -321,7 +321,11 @@ describe.skipIf(skip)('W3 D2 the Memory page by keyboard', () => {
     for (const i of f.items) delete i.hidden;   // the fake keeps the hidden flag itself since W6 A5: show it again here too
     await choose(folder, folderB);
     await choose(folder, folderA);
-    await open('Alpha renamed');
+    // both folders show the same rows here, so nothing says when the new list is in: a row can be replaced between the focus and the key. Press again then
+    await expect.poll(async () => {
+      if (!(await detail('Alpha renamed').count())) { await rowButton('Alpha renamed').focus({ timeout: 2000 }); await page.keyboard.press('Enter'); }
+      return detail('Alpha renamed').count();
+    }, { timeout: W, interval: 1000 }).toBe(1);
     await press(page.getByRole('button', { name: 'Open chat', exact: true }));
     await page.getByRole('textbox', { name: 'Message' }).waitFor();
     await page.getByRole('navigation', { name: 'Chats' }).waitFor();

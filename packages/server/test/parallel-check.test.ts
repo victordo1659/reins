@@ -19,7 +19,7 @@ const q = (f: string) => `"${path.join(dir, f).replace(/\\/g, '/')}"`;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reins-check-'));
   // red.js prints what the env var asks and fails; one.js fails for a file whose name holds `hard`.
-  fs.writeFileSync(path.join(dir, 'red.js'), "for (let i = 0; i < Number(process.env.EXTRA || 0); i++) console.log('line ' + i); console.log(process.env.OUT || ''); process.exit(process.env.GREEN ? 0 : 1);\n");
+  fs.writeFileSync(path.join(dir, 'red.js'), "for (let i = 0; i < Number(process.env.EXTRA || 0); i++) console.log('line ' + i); console.log(process.env.OUT || ''); process.exitCode = process.env.GREEN ? 0 : 1;\n"); // not exit(): it can drop output still on its way
   fs.writeFileSync(path.join(dir, 'one.js'), "console.log('ran ' + process.argv[2]); process.exit(process.argv[2].includes('hard') ? 1 : 0);\n");
 });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));

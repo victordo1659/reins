@@ -115,12 +115,12 @@ The agent in a loop session has file tools (read, write, edit, glob, grep) and a
 **The file tools are confined.**
 - A path is refused before any disk call when it is a network path (`\\` or `//`), a device path, a drive-relative path like `C:foo`, a Windows device name (`CON`, `NUL`, `COM1` and so on), or a short name like `PROGRA~1`. These checks run on every system.
 - Other paths are resolved to their real place (links followed) and compared with the project folder. Inside the project: reads run, and writes run after the usual checks. Outside it: every file tool asks you first.
-- The Reins home is always refused, even if you would say yes.
+- The Reins home is open like any folder outside the project, except what holds keys, logins or the server's token, and what you trust and forbid (`HOME_CLOSED` in `loop/paths.ts`): those are refused, even if you would say yes. A search of a folder above the home does not go into it.
 - Glob and grep do not follow links, stop at depth 20, skip `node_modules` and `.git`, and drop any result outside the project.
 
 **The shell is NOT confined to the project folder.** It is a real shell with your rights. A command can read or write anything you can. Its guards are only these:
 - every shell command asks for your yes (auto-approve answers it for you);
-- a command that names the Reins home (`~/.reins`, `$HOME/.reins`, `%USERPROFILE%\.reins`, its full path) or `secrets.json` is refused by a word scan, which a determined command can get around;
+- a command that names one of those closed files of the Reins home (`~/.reins/card-key`) or `secrets.json` is refused by a word scan, which a determined command can get around;
 - its environment has no provider key variable, no `REINS_*` variable, and no variable whose value holds a known key.
 
 Do not treat the approval as optional. Read the command before you say yes.
