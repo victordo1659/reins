@@ -202,7 +202,7 @@ describe('the Discord bridge in the real server', () => {
     await w.waitContent(THREAD, /Reasoning set to high/i); // a note joins the live message, so this can be an edit
   });
 
-  it('refuses /resume and bound commands while a linked channel privacy check is in flight', async () => {
+  it('refuses /resume and bound commands while a linked channel check is in flight', async () => {
     const fetchDiscord = globalThis.fetch;
     let hold = false;
     let release!: () => void;
@@ -220,7 +220,7 @@ describe('the Discord bridge in the real server', () => {
     const thread = Object.keys(w.bindings())[0]!;
     const spare = await w.session({ title: 'Another chat' });
     const threads = w.fd.requestsFor('POST', /\/threads$/).length;
-    const channel = { id: CHANNEL, type: 0, guild_id: GUILD, permission_overwrites: [] };
+    const channel = { id: CHANNEL, type: 5, guild_id: GUILD, permission_overwrites: [] };
     const before = w.fd.requests.length;
     try {
       hold = true;

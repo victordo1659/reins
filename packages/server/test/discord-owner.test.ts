@@ -329,7 +329,7 @@ describe('T12 typed commands and pickers', () => {
     expect(w.texts()).toEqual(['[ann] /tmp/x is broken']);
   });
 
-  it('drops typed commands while the linked channel is awaiting its privacy check', async () => {
+  it('drops typed commands while the linked channel is awaiting its check', async () => {
     const w = await setup({ bound: true, before: (fd) => fd.channel(CHANNEL, { ...PRIVATE, delayMs: 400 }) });
     w.send('/help', { channel_id: CHANNEL });
     w.send('/goal before check');
@@ -425,16 +425,16 @@ describe('T12 typed commands and pickers', () => {
     expect(w.texts()).toHaveLength(2);
   });
 
-  it('links a private channel that is not linked yet with a typed /project and its picker, and stays quiet in a public one', async () => {
-    const NEW = '300000000000000077', OPEN = '300000000000000078';
-    const w = await setup({ before: (fd) => { fd.channel(NEW, { ...PRIVATE, parent_id: '300000000000000099' } as never); fd.channel(OPEN, { type: 0, guild_id: GUILD, permission_overwrites: [] }); } });
-    w.send('/project', { channel_id: OPEN });
+  it('links a public channel that is not linked yet with a typed /project and its picker, and stays quiet in one that is no text channel', async () => {
+    const NEW = '300000000000000077', NEWS = '300000000000000078';
+    const w = await setup({ before: (fd) => { fd.channel(NEW, { type: 0, guild_id: GUILD, permission_overwrites: [], parent_id: '300000000000000099' }); fd.channel(NEWS, { ...PRIVATE, type: 5 }); } });
+    w.send('/project', { channel_id: NEWS });
     w.send('/project', { channel_id: NEW });
     const card = await picker(w, NEW);
     const picked = await callback(w, press(w, select(card).custom_id, select(card).options[0].value, USER, NEW));
     expect(picked.body).toMatchObject({ type: 7, data: { components: [] } });
     expect(w.links().channels[NEW]?.cwd).toBe(CWD);
-    expect(w.fd.requestsFor('POST', new RegExp(`^/channels/${OPEN}/`))).toEqual([]);
+    expect(w.fd.requestsFor('POST', new RegExp(`^/channels/${NEWS}/`))).toEqual([]);
   });
 
   it('uses a picker to resume in an unbound thread and resolves project names in the linked channel', async () => {

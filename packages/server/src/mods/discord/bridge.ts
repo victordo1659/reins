@@ -34,7 +34,7 @@ const CONFIG_KEYS = ['bot', 'guild', 'users', 'thread', 'cwd']; // the last two 
 
 const CONNECTED = 'Connected to Discord.';
 const NOT_BOT = 'This token is not the bot named in config.json.';
-const NOT_PRIVATE = 'A linked channel is no longer private. Reins stopped posting there.';
+const NOT_TEXT = 'A linked channel is no longer a text channel. Reins stopped posting there.';
 const NOT_REACHED = 'Reins could not reach Discord to check the thread. It checks again on the next connect or restart.';
 const LINK_FIRST = 'Link a channel with /project.';
 const NOTICE = 'Messages sent while Reins was disconnected may not have run. Resend as needed.';
@@ -77,9 +77,8 @@ function parseConfig(c: any): Config | string {
 
 const bits = (s: unknown) => (typeof s === 'string' && SNOWFLAKE.test(s) ? BigInt(s) : 0n);
 const sees = (allow: unknown) => (bits(allow) & VIEW_CHANNEL) !== 0n;
-/** A text channel of the server where @everyone is denied View Channel (D4). */
-const isPrivate = (c: ChannelInfo, guild: string) => c.type === 0 && c.guild_id === guild
-  && !!c.permission_overwrites?.some((o) => o.id === guild && o.type === 0 && sees(o.deny));
+/** A text channel of the server, private or not (the owner dropped the private-only rule). */
+const isText = (c: ChannelInfo, guild: string) => c.type === 0 && c.guild_id === guild;
 
 export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channel & { tools(): DiscordToolAccess | undefined } {
   const id = o.id ?? 'discord';
@@ -101,10 +100,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   let now: Status = 'connecting';
   const halt = new AbortController(); // attachment downloads
 
-  const passed = new Set<string>();             // linked channels whose last privacy check passed: the only ones posted to
+  const passed = new Set<string>();             // linked channels whose last check passed: the only ones posted to
   const failed = new Map<string, string>();     // linked channel -> why it is blocked
   const blockedThreads = new Set<string>();     // a 403 in a thread
-  const checks = new Map<string, Promise<unknown>>(); // a privacy check in flight: messages wait for it
+  const checks = new Map<string, Promise<unknown>>(); // a channel check in flight: messages wait for it
   const held = new Map<string, number>();       // how many wait, per channel
   const chains = new Map<string, Promise<void>>();
   const parents = new Map<string, string>();    // thread or channel -> parent_id ('' none)
@@ -206,8 +205,9 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     return true;
   };
 
-  // ---- the privacy check (D4) ----
+  // ---- the channel check (D4) ----
   const whoSees = (c: ChannelInfo) => {
+    if (!c.permission_overwrites?.some((w) => w.id === cfg.guild && w.type === 0 && sees(w.deny))) return 'everyone in the server';
     const can = (c.permission_overwrites ?? []).filter((w) => w.id !== cfg.guild && sees(w.allow));
     const list = can.filter((w) => w.type === 0).map((w) => roles.get(w.id) ?? 'a role');
     const members = can.filter((w) => w.type === 1).length;
@@ -215,13 +215,13 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     return host.redact(list.length ? `${list.join(', ')} and server admins` : 'server admins');
   };
   const checkNo = new Map<string, number>();
-  function checkPrivate(channel: string): Promise<{ ok: true; who: string } | { ok: false }> {
+  function checkChannel(channel: string): Promise<{ ok: true; who: string } | { ok: false }> {
     const no = (checkNo.get(channel) ?? 0) + 1;
     checkNo.set(channel, no);
     const run = (async (): Promise<{ ok: true; who: string } | { ok: false }> => {
       const r = await sender.getChannel(channel);
       if (dead) return { ok: false };
-      const ok = r.status === 200 && isPrivate(r, cfg.guild);
+      const ok = r.status === 200 && isText(r, cfg.guild);
       if (checkNo.get(channel) === no) { // a newer check decides otherwise
         if (typeof r.name === 'string') names.set(channel, r.name);
         const linked = links.cwdOf(channel) !== undefined;
@@ -233,7 +233,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           }
         } else if (linked && r.code === 10003) unlink(channel);
         else if (linked) {
-          const why = r.status === 200 ? NOT_PRIVATE : NOT_REACHED;
+          const why = r.status === 200 ? NOT_TEXT : NOT_REACHED;
           passed.delete(channel);
           failed.set(channel, why);
           setStatus('blocked', why);
@@ -326,8 +326,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     const at: string = m.channel_id;
     const channel = links.cwdOf(at) !== undefined ? at : links.bindingOf(at)?.channel ?? await parentOf(at);
     if (typed && links.cwdOf(channel ?? '') === undefined && !links.bindingOf(at) && typed.name.toLowerCase() === 'project') {
-      // /project typed in a channel not linked yet (its parent, if any, is a category): only once Discord says it is private
-      if (!(await checkPrivate(at)).ok || dead || taken(m.id) || !mark([m.id])) return;
+      // /project typed in a channel not linked yet (its parent, if any, is a category): only once Discord says it is a text channel
+      if (!(await checkChannel(at)).ok || dead || taken(m.id) || !mark([m.id])) return;
       return handleTypedCommand(ctx, { channel: at, parent: at }, m.author.id, typed);
     }
     if (!channel || links.cwdOf(channel) === undefined) return;                                    // 4
@@ -531,7 +531,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     healthy();
     for (const [channel] of links.channels()) {
       // after the check: the status line and the open cards of each of its threads
-      void checkPrivate(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out?.bound(t); }).catch(() => undefined);
+      void checkChannel(channel).then((r) => { if (r.ok && !dead) for (const [t] of threadsIn(channel)) out?.bound(t); }).catch(() => undefined);
     }
     // ahead of anything that arrives from now on, in each thread's own turn
     for (const [t, b] of links.threads()) chain(t, () => catchUp(t, b.channel));
@@ -574,8 +574,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
       case 'CHANNEL_DELETE': if (links.cwdOf(d.id) !== undefined) unlink(d.id); return;
       case 'CHANNEL_UPDATE':
         if (links.cwdOf(d.id) === undefined) return;
-        if (!isPrivate(d, cfg.guild)) passed.delete(d.id); // shut at once; the check says why
-        void checkPrivate(d.id).catch(() => undefined);
+        if (!isText(d, cfg.guild)) passed.delete(d.id); // shut at once; the check says why
+        void checkChannel(d.id).catch(() => undefined);
         return;
     }
   };
@@ -733,7 +733,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           return !dead && !!home && cleared(home) && !blockedThreads.has(channel);
         },
         parentOf,
-        checkPrivate,
+        checkChannel,
         makeThread,
         bind,
         link: (channel, cwd) => {

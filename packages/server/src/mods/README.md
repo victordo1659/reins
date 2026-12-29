@@ -745,13 +745,13 @@ export default function activate(api) {
 
 ## Channel mods: Discord
 
-The bundled `discord` channel mod links a private Discord text channel to a Reins project folder. A bound thread and its Reins chat share the same conversation. Reins connects once you have set up both the config and the bot token.
+The bundled `discord` channel mod links a Discord text channel to a Reins project folder. A bound thread and its Reins chat share the same conversation. Reins connects once you have set up both the config and the bot token.
 
 ### Set up the bot
 
 1. Create a new bot application for Reins in the Discord Developer Portal and enable the **Message Content Intent** (`MESSAGE_CONTENT`). Never use Hermes' bot or run the same token in two programs.
 2. Invite the bot to your server with the `bot` and `applications.commands` scopes and the **Administrator** permission (tick everything; the bot needs nothing special). The smallest set that works is View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Attach Files, Read Message History and Add Reactions.
-3. Make a private text channel. Deny **View Channel** to `@everyone` in that channel's permissions, then allow it for the bot's role and the roles or members who should see the chat. Threads inherit the channel's visibility. Anyone who can view the channel can read its public threads, including server admins. The Reins user list below controls who can send messages to Reins, run commands, and answer cards.
+3. Make a text channel. It can be public or private. To limit who can read the chats, deny **View Channel** to `@everyone` in that channel's permissions, then allow it for the bot's role and the roles or members who should see them. Threads inherit the channel's visibility. Anyone who can view the channel can read its public threads, including server admins. The Reins user list below controls who can send messages to Reins, run commands, and answer cards.
 4. Write `<Reins home>/discord/config.json`:
 
    ```json
@@ -770,7 +770,7 @@ The bundled `discord` channel mod links a private Discord text channel to a Rein
 
 ### Link a folder and start chatting
 
-- In the private channel, run `/project` and pick a folder that already has a Reins chat. The reply lists the roles, member count when applicable, and server admins who can see the channel. Reins checks privacy again on a fresh connection and when channel permissions change. Running `/project` again changes the folder for new bindings. Existing threads keep their chats.
+- In the channel, run `/project` and pick a folder that already has a Reins chat. The reply says who can see the channel: everyone in the server, or for a private channel the roles, member count when applicable, and server admins. Running `/project` again changes the folder for new bindings. Existing threads keep their chats.
 - To start from Discord, @mention the bot in a message in the linked channel. Reins starts a thread from that message, removes its own mention, and sends the text to a new chat. Reins ignores channel messages that omit the mention. Inside a thread under the linked channel, an allowed user's first message starts a chat if the thread is unbound. You can talk there without mentioning the bot.
 - Use `/new` in the linked channel or one of its threads to create a thread named **New chat**. Its first message starts the chat. Use `/resume` to pick an existing, unbound chat from the linked folder. In the parent channel, it creates a thread. In an unbound thread, it uses that thread.
 - A new app chat or scheduled run in a linked folder gets a thread when it first receives a user message or starts working while the bridge is connected. A new binding shares recent text history, up to 10 Discord messages. Use `/resume` for older app chats.
@@ -789,7 +789,7 @@ The bundled `discord` channel mod links a private Discord text channel to a Rein
 
 - On a fresh connection, Reins fetches up to 50 missed messages from each bound thread. It runs typed commands and sends ordinary messages to the chat as one batch with up to 10 files. If Reins cannot fetch the messages, it posts **Messages sent while Reins was disconnected may not have run. Resend as needed.** Mentions in the parent channel and activity in unbound threads are outside catch-up.
 - Reins also catches up Discord with recent activity from each bound app chat, up to 30 visible log entries, and shows open approval cards. Look in the app for earlier activity. A thread deleted in Discord loses its binding. The chat stays in Reins.
-- Upgrading from W36? Keep `bot`, `guild`, and `users`, then run `/project` in a private text channel. Reins ignores the old `thread` and `cwd` fields. The old thread binding does not carry over. Use `/resume` to bring the old chat into a thread in its linked folder.
+- Upgrading from W36? Keep `bot`, `guild`, and `users`, then run `/project` in a text channel. Reins ignores the old `thread` and `cwd` fields. The old thread binding does not carry over. Use `/resume` to bring the old chat into a thread in its linked folder.
 - Remove the Discord mod in Settings or delete its saved key to disconnect the bot.
 
 ### Agent tools
