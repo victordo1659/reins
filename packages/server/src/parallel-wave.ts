@@ -275,7 +275,7 @@ export function createWave(o: {
         let tip: string | undefined;
         if (c) try { tip = await git(dir, ['rev-parse', 'HEAD'], d, { noSignal: true }); } catch { /* a failed read counts as not before */ }
         if (c && tip !== c.before) throw e; // red or unchecked code is on the tip: no merge may go on top of it
-        if (j && name) d.save({ job: { merged: j.merged.filter((n) => n !== name), notMerged: [...j.notMerged, { name, why: `merge failed: ${String((e as Error).message).split('\n')[0]}` }], checking: undefined } });
+        if (j && name) d.save({ job: { merged: j.merged.filter((n) => n !== name), notMerged: [...j.notMerged, { name, why: `merge failed: ${String((e as Error).message).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6).join(' ')}` }], checking: undefined } }); // more than the first line: the files that changed stand below it
         o.poke();
       }
     }
