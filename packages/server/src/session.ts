@@ -10,6 +10,7 @@ import {
 } from '@reins/core';
 import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
+import { noLoneSurrogate } from './cards.js';
 import { USD_EPSILON } from './loop/cost.js';
 import { STOP_WAIT_MS } from './background.js';
 import { spentOf } from './parallel.js';
@@ -365,6 +366,13 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let helperSeq = 0;
   // Counts the engines opened: a reply after a compaction on a NEW engine already holds the compaction's cost (its base is the old stored total).
   let opened = 0;
+  /**
+   * W66: the person's messages whose turn failed before any reply. They stay on the screen, so the next message tells the model of them, unless it holds
+   * the same text (a retry). Kept here and not in the engine: a failed call ends the engine. Text only and cut short: a message the provider always
+   * refuses (too long, a bad image) must not spoil the next ones. ponytail: in memory, so a restart forgets them; read them from the log if that is missed.
+   */
+  let unanswered: string[] = [];
+  const noReplyTo = (text: string) => { if (text.trim() && !reinsWrote) unanswered = [...unanswered.filter((t) => !text.includes(t)), text].slice(-3); };
   let memFresh = true;
   // W57: the newest `message` row, which the engine writes beside what it saves; and an edit whose cuts no engine has read yet.
   const newest = store.readLog(id).filter((r) => r.type === 'message').at(-1);
@@ -1498,6 +1506,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       for (const k of picked) log('note', { text: `Skill ${k.name} is attached to this message.` }, runId);
     }
     if (hookText) sent = `${hookText}\n\n---\n\n${sent}`;
+    const lost = run ? [] : unanswered.filter((t) => !text.includes(t));
+    if (lost.length) sent = `${lost.map((t) => `[Reins] The user sent this earlier and got no reply, because the call failed:\n${noLoneSurrogate(t.slice(0, 2000))}`).join('\n\n')}\n\n---\n\n${sent}`;
     // The reply is judged with the room that is really left: the compaction's cost is a debit until the Run has it.
     debit = pre?.cost ?? 0;
     let res: TurnResult;
@@ -1666,7 +1676,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     } catch (e) {
       // A Stop that made the turn throw is a stop, not a failure (the cost row of the throw is already logged, `by: 'cost'`).
       if (stopping || intent?.kind === 'stop') log('turn_ended', { text: '', stopped: true });
-      else log('turn_failed', { error: msg(e), ...loginOf(e) });
+      else {
+        log('turn_failed', { error: msg(e), ...loginOf(e) });
+        // `partial`: a call of the turn finished, so the conversation holds the message and what it told of.
+        if (!compact) { if ((e as { partial?: boolean } | null)?.partial) unanswered = []; else noReplyTo(text); }
+      }
       // A compression that was paid and failed (an empty summary): its spend is in the chat's figures. (A reply's is logged where it failed.)
       const paid = compact ? (e as { paid?: Paid } | null)?.paid : undefined;
       if (paid && (paid.cost !== undefined || paid.unknownCost)) log('turn_ended', { text: '', by: 'cost', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknown: true } : {}) });
@@ -1680,6 +1694,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     // No cost on the row already says "not known"; the flag is for a cost that leaves some of the spend out (a priced compaction, an unknown reply).
     // A compression's text is the loop's own words ("Nothing to compress yet..."): the feed draws notes, not a turn's text.
     if (compact && res.text) log('note', { text: res.text });
+    if (!compact && !notSent) {
+      // a USD limit that let no call through (no usage row): the engine took the message back out
+      if (res.budgetStop && !res.events?.some((e) => e.type === 'usage')) noReplyTo(text); else unanswered = [];
+    }
     if (!notSent) {
       // The helpers' spend joins the reply's, as a compaction's does; an unknown cost on either side stays unknown.
       const cost = res.cost === undefined && helpersCost === 0 ? undefined : (res.cost ?? 0) + helpersCost;

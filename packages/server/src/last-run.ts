@@ -4,11 +4,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import v8 from 'node:v8';
+import { pathToFileURL } from 'node:url';
 import { bootTime } from './lock.js';
 import { logLine } from './server-log.js';
 
 const BEAT_MS = 30_000;
 const MB = 1_048_576;
+/** W67, a mod that throws again and again: one log line, then one per mod in this long. */
+const QUIET_MS = 300_000;
+/** More mod errors than this in a minute and the server ends after all: nothing here can stop one mod's timers. */
+const MANY = 100;
+/** Enough stack lines to see who called the mod (Node keeps 10). */
+const FRAMES = 40;
 
 /** `rssMb` (this process), `freeMb` and `totalMb` (the computer) are missing in a file written before they were added. */
 export interface LastRun { pid: number; start: number; alive: number; heapMb: number; limitMb: number; rssMb?: number; freeMb?: number; totalMb?: number; end?: { at: number; why: string; asked: boolean } }
@@ -44,10 +51,30 @@ export function startTrace(dir: string, o: { proc?: NodeJS.EventEmitter; now?: (
     save();
     logLine(dir, `${error ? 'server error' : 'stop'}: ${words}`);
   };
-  const onError = (e: unknown) => finish(`an error${inMod(dir, e)}: ${e instanceof Error ? e.message : String(e)}`, false, true);
+  const textOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const inMod = (id: string | undefined) => (id ? ` in the mod "${id}"` : '');
+  const onError = (e: unknown, more = '') => finish(`an error${inMod(modOf(dir, e)?.id)}${more}: ${textOf(e)}`, false, true);
+  const said = new Map<string, { at: number; more: number }>();
+  let minute = { from: 0, errors: 0 };
+  // Taking the error is all it does: with a listener there, Node does not end the process.
+  const goOn = () => {};
+  // Node asks the monitor first and reads the listeners after it, so a listener added here takes this one error. For every
+  // other error there is none, and Node does what it always did. A lost promise comes through here too.
+  const onUncaught = (e: unknown) => {
+    const mod = modOf(dir, e);
+    if (!mod?.alone) return onError(e);
+    if (now() - minute.from >= 60_000) minute = { from: now(), errors: 0 };
+    if (++minute.errors > MANY) return onError(e, `, more than ${MANY} in a minute`);
+    proc.once('uncaughtException', goOn);
+    const last = said.get(mod.id);
+    if (last && now() - last.at < QUIET_MS) { last.more++; return; }
+    said.set(mod.id, { at: now(), more: 0 });
+    const words = redact(textOf(e)).split('\n')[0]!.slice(0, 300);
+    logLine(dir, `mod error: the mod "${mod.id}" threw, Reins goes on: ${words}${last?.more ? ` (${last.more + 1} times since the last line)` : ''}`);
+  };
   const onExit = (code: number) => finish(`exit code ${code}`, false, false);
-  // The monitor only looks: what Node does with the error stays the same.
-  proc.on('uncaughtExceptionMonitor', onError);
+  Error.stackTraceLimit = Math.max(Error.stackTraceLimit, FRAMES);
+  proc.on('uncaughtExceptionMonitor', onUncaught);
   proc.on('exit', onExit);
   save();
   logLine(dir, `start: pid ${process.pid}`);
@@ -64,18 +91,41 @@ export function startTrace(dir: string, o: { proc?: NodeJS.EventEmitter; now?: (
     error: onError,
     stop() {
       clearInterval(beat);
-      proc.off('uncaughtExceptionMonitor', onError);
+      proc.off('uncaughtExceptionMonitor', onUncaught);
+      proc.off('uncaughtException', goOn);
       proc.off('exit', onExit);
     },
   };
 }
 
-/** ` in the mod "x"` when the stack goes through a user mod's code (`<home>/mod-cache/<hash>/`), so the person knows which one to turn off. */
-function inMod(dir: string, e: unknown): string {
+/**
+ * The user mod whose code the stack goes through (only a user mod's code runs from `<home>/mod-cache/<hash>/`), so the
+ * person knows which one to turn off. `alone`: every line of the stack is mod code or Node's own, and the stack is whole.
+ * Only then may the server go on: no code of Reins was in the middle of anything that the throw cut off. A line of
+ * Reins (or of anything else) under the mod's means it called the mod and never got to finish; one above it means the mod
+ * was inside Reins' code, which may have changed only half of what it meant to. Both end the server.
+ */
+function modOf(dir: string, e: unknown): { id: string; alone: boolean } | undefined {
   try {
-    const hash = /[\\/]mod-cache[\\/]([\w-]+)[\\/]/.exec(String((e as Error).stack))?.[1];
-    return hash ? ` in the mod "${(JSON.parse(fs.readFileSync(path.join(dir, 'mod-cache', hash, 'mod.json'), 'utf8')) as { id: string }).id}"` : '';
-  } catch { return ''; }
+    const { stack, message } = e as Error;
+    // The message may hold anything, a path too: only the lines after it say where the error was thrown.
+    const at = message ? stack!.indexOf(message) : -1;
+    const frames = stack!.slice(at < 0 ? 0 : at + message.length).split('\n').filter((l) => /^\s+at /.test(l));
+    const flat = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s);
+    const roots = [dir, fs.realpathSync(dir)].flatMap((d) => {
+      const cache = path.join(d, 'mod-cache');
+      return [flat(pathToFileURL(cache).href + '/'), flat(cache + path.sep)];
+    });
+    let hash: string | undefined;
+    let alone = frames.length < Error.stackTraceLimit;   // a cut-off stack hides who called
+    for (const frame of frames) {
+      const line = flat(frame);
+      const root = roots.find((r) => line.includes(r));
+      if (root) hash ??= /^([\w-]+)[\\/]/.exec(line.slice(line.indexOf(root) + root.length))?.[1];
+      else if (!/^\s+at (async )?node:|\((node:[^()]*|<anonymous>|native|index \d+)\)\s*$/.test(line)) alone = false;
+    }
+    return hash ? { id: (JSON.parse(fs.readFileSync(path.join(dir, 'mod-cache', hash, 'mod.json'), 'utf8')) as { id: string }).id, alone } : undefined;
+  } catch { return undefined; }
 }
 
 /** How the last server ended, when the person did not ask for it. None: it was asked, or there is no file. */

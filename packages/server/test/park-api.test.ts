@@ -69,6 +69,24 @@ describe('park', () => {
     expect((await parkOf(w)).items).toHaveLength(1);
   });
 
+  it('W66: the person writes on in a cut chat without Resume: its goal is judged again', async () => {
+    const w = await bootLoop([]);
+    w.fake.push(HANG_CALL);
+    w.store.putSetting('autoApprove', true);
+    const id = await w.session();
+    await w.say(id, 'run the long thing');
+    await until(() => hasCall(w, id));
+    await doPark(w, { auto: true });
+    await until(() => statusOf(w, id) === 'idle', 20_000);
+    await w.api('POST', '/api/park/unpark', { body: {} });
+    expect((await parkOf(w)).items).toHaveLength(1);
+    w.store.appendLog(id, { type: 'goal', data: { text: 'finish all steps' } });
+    const before = w.fake.requests.length;
+    w.fake.push({ text: 'moved on' }, { text: 'judged' });
+    await w.say(id, 'go on');
+    await until(() => w.fake.requests.length >= before + 2, 20_000);   // the reply, then the judge
+  });
+
   it('(c) a turn stopped by hand before park gives no item; a second park is fine', async () => {
     const w = await bootLoop([{ tools: [HANG] }]);
     w.store.putSetting('autoApprove', true);

@@ -292,6 +292,7 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
     ['a table alone', table, [/Alpha\s+Beta/, /1111\s+2222/], 0],
     ['a table then a program that exits 3', `${table}; cmd /c exit 3`, [/1111\s+2222/], 3],
     ['a table then a failed cmdlet', `${table}; ${gone}`, [/1111\s+2222/, /reins-nope-x/], 1],
+    ['low priority, also for what the command starts', `(Get-Process -Id $PID).PriorityClass; & $env:NODE -p 'os.getPriority()'`, [/^BelowNormal\r?$/m, /^10\r?$/m], 0],
     ['no such command, and the rest still runs', `reins-no-such-command; 'more-x'`, [/reins-no-such-command/, /^more-x\r?$/m], 0],
     ['a .NET error, and the rest still runs', `[int]'x'; 'more-x'`, [/^more-x\r?$/m], 0],
     ['a throw keeps a long word whole', `throw '${'y'.repeat(100)} ${'Ab1'.repeat(20)}'`, [new RegExp(`y ${'Ab1'.repeat(20)}`)], 1],
@@ -301,6 +302,20 @@ describe('PowerShell runs the whole command as ONE script, in UTF-8 (Windows)', 
     const { text } = await run(command);
     for (const s of shows) expect(text).toMatch(s);
     expect(text).toMatch(new RegExp(`(^|\\n)exit ${code}$`));
+  }, 60_000);
+
+  it('a table of a command that holds a throw is not spread over the wide console', async (t) => {
+    if (!win) return skip(t, 'PowerShell is the Windows shell');
+    for (let k = 0; k < 20; k++) fs.writeFileSync(path.join(cwd, `f${k}.txt`), 'x');
+    const { text } = await run("Get-ChildItem; if ($false) { throw 'no' }");
+    expect(text).toContain('f19.txt');
+    expect(text.length).toBeLessThan(5000);
+  }, 60_000);
+
+  it('the bootstrap leaves none of its own variables to the command', async (t) => {
+    if (!win) return skip(t, 'PowerShell is the Windows shell');
+    const res = await run("$b += 'b'; $u += 'u'; $s += 's'; $r += 'r'; $sb += 'x'; \"$b$u$s$r$sb\"; if ($false) { throw 'no' }");
+    expect(res.text).toBe('busrx\r\nexit 0');
   }, 60_000);
 
   it('non-ASCII text reaches PowerShell as the same code points (checked as numbers, not by echo)', async (t) => {

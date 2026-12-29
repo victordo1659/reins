@@ -65,7 +65,7 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | und
     let was = performance.now();
     const step = (time: number) => {
       if (time - was > SLOW_MS && ++s.slow >= SLOW_MOST) s.left = 0;
-      s.left -= s.rate * Math.max(0, time - was);
+      s.left = Math.max(0, s.left - s.rate * Math.max(0, time - was));   // below 0, the next letters would be eaten by the debt
       was = time;
       if (s.nodes[0] && !s.nodes[0].isConnected) s.left = 0;   // the block was drawn anew (a code block gets its colours): show it
       if (s.range) toLast(s.range, s.nodes, Math.ceil(s.left));

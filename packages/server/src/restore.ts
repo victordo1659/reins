@@ -252,11 +252,14 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if ('why' in diff) return diff;
     if (diff.truncated) return { why: 'Too many files changed to put back at once.' };
     const had = await hadIn(g, to);
-    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added').map((f) => f.path), since, had);
+    // A file the undo point (`current`) could not read has no copy of what is on disk now: it is never deleted or written over.
+    const lost = coveredBy(await hadIn(g, current));
+    const noWayBack = new Set(diff.files.filter((f) => lost(UNREAD + f.path)).map((f) => f.path));
+    const { remove, kept } = split(cwd, diff.files.filter((f) => f.was === 'added' && !noWayBack.has(f.path)).map((f) => f.path), since, had);
     // A file the point could not read may still be in its tree, as an earlier point left it: that old text is not put over it.
     // One deleted since (`removed`) has nothing to be put over, so it comes back.
     const covered = coveredBy(had);
-    const unread = new Set(diff.files.filter((f) => f.was === 'changed' && covered(UNREAD + f.path)).map((f) => f.path));
+    const unread = new Set([...noWayBack, ...diff.files.filter((f) => f.was === 'changed' && covered(UNREAD + f.path)).map((f) => f.path)]);
     kept.push(...unread);
     const refused = new Set<string>();
     // 1. Delete what is new since the point (only `remove`).

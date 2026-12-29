@@ -326,7 +326,7 @@ export function createPark(host: ParkHost) {
     stopped = readStop(host.dir);
     const at = (sudden && stopped?.at) || host.now();
     const how: Park['how'] = sudden ? 'sudden' : state?.how ?? 'parked';
-    const add = rekeyParallel(state?.items ?? [], found).map((c) => ({ ...c, ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
+    const add = rekeyParallel(state?.items ?? [], found).map((c) => ({ ...c, ...(c.what === 'turn' ? { key: turnKey(state?.items ?? [], c.key) } : {}), ...(c.what === 'turn' && host.scheduled(c.sessionId) ? { what: 'scheduled' as const } : {}), how, at }));
     if (!state && !add.length) return;
     state = { how, at: sudden || !state ? at : state.at, items: mergeCuts(state?.items ?? [], add) };
     writePark(host.dir, state);   // before the chats open: a crash in that gap must not lose them (review non-blocking 10)

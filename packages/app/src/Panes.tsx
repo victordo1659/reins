@@ -31,8 +31,8 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onHover, onDro
   nameOf: (id: string) => string;
   onResize: (path: string, at: number) => void;
   onFocus: (pane: string) => void;
-  /** The mouse moved onto a pane, with no button down, while more than one is on screen. */
-  onHover: (pane: string, el: HTMLElement) => void;
+  /** The mouse moved onto a pane, with no button down, while more than one is on screen. False = not now: the next move asks again. */
+  onHover: (pane: string, el: HTMLElement) => boolean;
   /** The layout a drop would give. The caller decides (a refused leave cancels the drop). */
   onDrop: (next: Layout) => void;
   render: (pane: string, n: number, drag: (id: string, e: PointerEvent) => void) => ReactNode;
@@ -120,7 +120,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onHover, onDro
   const small = many && (size.w < 640 || size.h < 440);   // one pane at a time; the others stay mounted, only hidden
   useEffect(() => onOne(small), [small]);
   // The mouse acts only when it really moved: a pane that comes under a resting mouse (the search closing over it) must not take the keyboard.
-  // Its last place and the pane already told about, in a ref: nothing is drawn again for a move.
+  // Its last place and the pane that took the mouse, in a ref: nothing is drawn again for a move.
   const mouse = useRef({ x: -1, y: -1, pane: '' });
   const moved = (p: string, e: ReactPointerEvent<HTMLElement>) => {
     const m = mouse.current;
@@ -128,8 +128,18 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onHover, onDro
     m.x = e.clientX;
     m.y = e.clientY;
     if (!many || small || e.buttons || m.pane === p) return;
-    m.pane = p;
-    onHover(p, e.currentTarget);
+    if (onHover(p, e.currentTarget)) m.pane = p;
+  };
+  // A press on another pane asks for the focus once. It also gives that pane's text box the keyboard, and after "Cancel" the
+  // focus event would ask again, so it is skipped until the press ends. A dialog may eat the pointerup: a key ends it too.
+  const pressed = useRef('');
+  const press = (p: string) => {
+    if (p === lay.current.focus) return;
+    pressed.current = p;
+    const ends = ['pointerup', 'pointercancel', 'keydown'];
+    const end = () => { pressed.current = ''; for (const t of ends) window.removeEventListener(t, end, true); };
+    for (const t of ends) window.addEventListener(t, end, true);
+    onFocus(p);
   };
   const over = drag?.over;
   const px = (dir: 'row' | 'col', path: string) => {
@@ -146,7 +156,7 @@ export function Panes({ layout, title, nameOf, onResize, onFocus, onHover, onDro
           <section key={p} className={on ? 'pane on' : 'pane'} data-pane={p} style={pct(r.panes[p]!)}
             aria-label={`Pane ${n}: ${title(p)}${many && on ? ', focused' : ''}`}
             onPointerMove={(e) => moved(p, e)} onPointerLeave={() => { if (mouse.current.pane === p) mouse.current.pane = ''; }}
-            onPointerDown={() => { if (p !== lay.current.focus) onFocus(p); }} onFocus={() => { if (p !== lay.current.focus) onFocus(p); }}>
+            onPointerDown={() => press(p)} onFocus={() => { if (p !== lay.current.focus && pressed.current !== p) onFocus(p); }}>
             {render(p, n, start)}
             {small && on && <p className="pane-one" role="status">Showing this pane only. Make the window bigger to see all {o.length}.</p>}
           </section>

@@ -108,6 +108,13 @@ export function stopsReins(command: string, me: { pid: number; exec: string } = 
     // A command handed to another shell as text (`cmd /c "..."`, `powershell -Command "..."`) is read the same way.
     if (words.some((w, i) => i > 0 && /\s/.test(w) && /^(\/c|\/k|-c|-command)$/i.test(words[i - 1]!) && statements(w).some(hit))) return true;
     const low = words.map((w) => (/\.kill$/i.test(w) ? '.kill' : baseName(w)));
+    // `docker ps` and `docker compose kill` act on containers, not on this computer's processes.
+    let docker = false;
+    low.forEach((w, i) => {
+      if (words[i] === '|') docker = false;
+      else if (/^(docker|podman)(-compose)?$/.test(w)) docker = true;
+      else if (docker && (w === 'ps' || w === 'kill')) low[i] = '';
+    });
     const kill = low.findIndex((w) => KILLS.test(w));
     if (kill < 0) return false;
     return words.some((word, i) => {

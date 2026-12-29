@@ -89,7 +89,9 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
 
   // ponytail: a shell command is refused when any word in it names a guarded path, reads
   // included. Conservative on purpose; it misses paths built at runtime (variables, globs).
-  const words = String(input?.command ?? '').split(/[\s"'`;|&<>()]+/).filter(Boolean);
+  const command = String(input?.command ?? '');
+  const split = (text: string) => text.split(/[\s"'`;|&<>()]+/).filter(Boolean);
+  const words = split(command);
   // The command runs in its `workdir`, so a relative word names a file there. It may also `cd` away first, so each word is judged both as seen
   // from the project folder and from `workdir`, and either hit refuses.
   const dir = typeof input?.workdir === 'string' && input.workdir ? input.workdir.replace(/\\/g, '/') : undefined;
@@ -101,15 +103,19 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
   }
   if (policy.inside) {
     // Text with spaces inside quotes (a commit message, CSS) is one word, not a list of paths; it counts as a path only when the whole text is one.
-    // ponytail: not for a command that runs a string (`-c`, `-Command`, eval, iex), where the text is code; its words are checked one by one as before.
-    const runs = /(?:^|\s)-(?:c|lc|e|command|encodedcommand)\s|\b(?:eval|iex|invoke-expression|start-process)\b/i.test(String(input?.command ?? ''));
+    // ponytail: not for a command that runs a string (`-c`, `cmd /c`, `-Command`, eval, iex), where the text is code; its words are checked one by one as before.
+    const runs = /(?:^|\s)-(?:c|lc|e|command|encodedcommand)\s|\b(?:bash|sh|zsh|dash)(?:\.exe)?["']?\s+(?:-[a-z]+\s+)*-[a-z]*c\s|\bcmd(?:\.exe)?["']?\s[^|;&]*?\/[ck]\b|\b(?:eval|iex|invoke-expression|start-process)\b/i.test(command);
     const texts: string[] = [];
-    const bare = runs ? String(input?.command ?? '') : String(input?.command ?? '').replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => { const s = (a ?? b) as string; if (!/\s/.test(s)) return m; texts.push(s); return ' '; });
-    const checked = runs ? words : [...bare.split(/[\s"'`;|&<>()]+/).filter(Boolean), ...texts];
+    // Double quotes with `$(...)` in them (in Bash also backticks) run that part, so they stay code.
+    const bare = runs ? command : command.replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => { const s = (a ?? b) as string; if (!/\s/.test(s) || (a !== undefined && (s.includes('$(') || (tool === 'Bash' && s.includes('`'))))) return m; texts.push(s); return ' '; });
+    const checked = runs ? words : [...split(bare), ...texts];
     const hit = checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && (outside(w, cwd) || outside(at(w), cwd)));
     if (hit) return `Blocked by Reins: this command names ${hit}, outside this task's folder, which a parallel run guards.`;
   }
-  for (const w of words) {
+  // The script name in `npm test` or `yarn run build` is not a path, though a folder may have the same name.
+  const paths = split(command.replace(/(^|[;&|\n(]\s*)((?:npm|pnpm|yarn)(?:\.cmd|\.ps1)?[ \t]+(?:run(?:-script)?[ \t]+)?)\w[\w:.-]*(?=$|[\s;&|)])/gi, '$1$2'));
+  // The part after `=` names a file too (`--out=migrations/x`).
+  for (const w of paths.flatMap((w) => (w.includes('=') ? [w, ...w.split('=').slice(1).filter(Boolean)] : [w]))) {
     for (const seen of [at(w), w]) {   // `workdir` first: it names the file the command most likely means
       const g = guardHit(policy, seen, cwd);
       if (g) return `Blocked by Reins: this command touches ${relPath(seen, cwd)}, which is guarded (${g}).`;

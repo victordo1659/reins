@@ -48,12 +48,12 @@ describe('the trace', () => {
     expect(fs.readFileSync(file(dir), 'utf8') + log(dir)).not.toContain('sk-secret');
   });
 
-  it('an error from a mod names the mod (W66)', () => {
+  it('an error that ends the server from a mod and Reins names the mod (W66; a mod alone does not end it, W67)', () => {
     const { dir, proc } = trace();
     fs.mkdirSync(path.join(dir, 'mod-cache', 'abc123'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'mod-cache', 'abc123', 'mod.json'), '{"id":"my-mod"}');
     const e = new Error('late');
-    e.stack = `Error: late\n    at Timeout._onTimeout (${pathToFileURL(path.join(dir, 'mod-cache', 'abc123', 'index.js')).href}:3:9)`;
+    e.stack = `Error: late\n    at Timeout._onTimeout (${pathToFileURL(path.join(dir, 'mod-cache', 'abc123', 'index.js')).href}:3:9)\n    at run (file:///reins/dist/session.js:1:1)`;
     proc.emit('uncaughtExceptionMonitor', e);
     expect(readStop(dir)!.words).toBe('an error in the mod "my-mod": late');
   });
@@ -190,7 +190,7 @@ const t = setInterval(() => {
     const port = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, '.reins', 'serve.lock'))}, 'utf8')).port;
     const res = await fetch('http://127.0.0.1:' + port + '/api/health');
     fs.writeFileSync(${JSON.stringify(lived)}, String(res.status));
-    process.exit(0);
+    process.emit('SIGINT');   // the way a person stops it: process.exit right after a reply makes Node itself abort now and then (0xC0000409, Windows)
   }, 500);
 }, 20);
 `);

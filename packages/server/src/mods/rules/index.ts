@@ -9,7 +9,7 @@ import { checkRules, closedFiles, MAX_RULES, promptBlock, readRules, suggestChec
 // auto-approve on), or the agent could remove this mod and every rule with it. The next word asks when it changes something (add, remove, migrate),
 // is a flag, or holds a mark the shell works on (a quote inside it, a backtick, ^, \, $, %, <, >), and so does `xargs` that hands the words over.
 // A list, a search, or a text that only names the command asks nobody (W66).
-const GUARD = /\breins(\.cmd|\.exe)?\s+mods\s+(["']?(add|remove|migrate)\b|["']?[-({@]|\S*?([`^\\$%<>]|["'](?=[\w-])))|\bxargs\b[^|;&\n]*\breins(\.cmd|\.exe)?\s+mods\b|\/api\/(rules|mods)/i;
+const GUARD = /\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?mods["']?\s+(["']?(add|remove|migrate)\b|["']?[-({@]|\S*?([`^\\$%<>]|["'](?=[\w-])))|\bxargs\b[^|;&\n]*\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?mods\b|\/api\/(rules|mods)/i;
 const GUARD_WORDS = 'Rule: this command changes Reins mods, so a person must say yes.';
 
 const bad = (error: string, status = 400): RouteReply => ({ status, body: { error } });

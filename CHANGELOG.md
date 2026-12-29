@@ -42,6 +42,9 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed (W66): a failed check written in another form counted as passed; Restore could delete a file it had not been able to read; path rules missed dotfiles and new files below a link; a guard could be passed with the shell's `workdir`.
 - Fixed (W66): a message that failed before any reply was missing from the next request. The AI is told of it now.
 - Fixed (W66): Discord gave up after some minutes offline; a one-time job skipped by the day limit was lost; a schedule for 29 February found no next time.
+- Commands an agent runs have a low priority, so a build or a test run does not slow your own programs (W66).
+- Fixed (W66): a mod of yours that fails later, in a timer or a background task, no longer closes Reins and every chat; `server.log` names the mod.
+- Fixed (W66): Restore no longer writes over a file it could not read when it saved the undo point, and unsaved playbook text is asked about when you click the open chat again.
 - Fixed (W66): long notes pushed others off the Memory page's list, so it could show 11 where it has room for 25.
 - Fixed (W66): in the installed desktop app every memory search failed when vector search was on, because the app was packed without the part that runs it.
 - The AI's own task list stands above the text box (W65): how many are done and what it works on now; a press opens the whole list. It goes when the job is done and you go on, and a list an old job left behind goes too.

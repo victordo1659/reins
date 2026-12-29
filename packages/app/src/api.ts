@@ -145,6 +145,8 @@ export const answerJob = (id: string, answer: 'start' | 'wait') => post('/api/jo
 export interface ParkItemView {
   key: string; sessionId: string; what: 'turn' | 'run' | 'parallel' | 'background' | 'scheduled'; title: string; how: 'parked' | 'sudden'; at: number;
   runId?: string; parallelId?: string; bg?: { command: string; cwd: string; name: string }; calls?: string[];
+  /** W66: the agent ended its own turn for the park; that turn may still be ending. */
+  wrapped?: true;
 }
 export interface ParkMissed { job: string; name: string; at: number; done: 'ran once now' | 'skipped' }
 export interface ParkView { parked: boolean; how?: 'parked' | 'sudden'; at?: number; items: ParkItemView[]; missed: ParkMissed[]; stopped?: { at: number; words: string; about: boolean } }

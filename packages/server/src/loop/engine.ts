@@ -809,28 +809,18 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   /** The chat's size after a call; a reply with no usage has none. */
   const sizeOf = (usage: Usage, unknown: boolean) => (unknown ? undefined : usage.input + usage.cacheRead + usage.cacheWrite + usage.output);
 
-  /**
-   * W66: messages whose call failed before any reply. They stay on the person's screen, so the next message tells the model of them, unless it is the
-   * same text again. Text only and cut short: a message the provider always refuses (too long, a bad image) must not spoil the next ones.
-   * ponytail: in memory, so a restart forgets them; write them to the file if that is missed.
-   */
-  let unanswered: string[] = [];
-
   async function runTurn(text: string, media: Media[], ac: AbortController): Promise<TurnResult> {
     const signal = ac.signal;
-    const lost = unanswered.filter((t) => !text.includes(t));
-    const forget = () => { history = history.slice(0, mark); unanswered = [...lost, ...(text.trim() ? [text] : [])].slice(-3); };
     const max = h.settings?.maxCallsPerTurn ?? SETTINGS.maxCallsPerTurn.default;
     // Where this turn began in the history; a compaction in the turn makes the index mean nothing, and then nothing is cut back (Infinity).
     let mark = history.length;
     turnEvents = [];
     // Written to the file with the first reply, not before: a turn that got no reply at all leaves no trace there either.
     // No empty text part next to media (some providers refuse one); the refs ride in the message, never their bytes.
-    const userMsg: Msg = { role: 'user', blocks: [...lost.map((t): Block => ({ type: 'text', text: `[Reins] The user sent this earlier and got no reply, because the call failed:\n${noLoneSurrogate(t.slice(0, 2000))}` })), ...(text === '' && media.length ? [] : [{ type: 'text' as const, text }]), ...media.map((m): Block => ({ type: 'media', media: m }))] };
+    const userMsg: Msg = { role: 'user', blocks: [...(text === '' && media.length ? [] : [{ type: 'text' as const, text }]), ...media.map((m): Block => ({ type: 'media', media: m }))] };
     let userSaved = false;
     let shrunk = false;
     history.push(userMsg);
-    unanswered = [];   // they are in this message now; `forget` puts them back
     let calls = 0;
     let finished = 0;
     let lastUsage: Usage | undefined;
@@ -892,7 +882,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     /** The turn ends here because no call may be sent: answered tool calls stay, a turn with no reply at all leaves no trace (its text is sent again). */
     const stopForBudget = (words: string): TurnResult => {
       stubUnanswered();
-      if (finished === 0) forget();
+      if (finished === 0) history = history.slice(0, mark);
       return finish(words, undefined, true);
     };
 
@@ -1313,8 +1303,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       }
     } catch (e) {
       stubUnanswered(signal);
-      // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it, or told with the next message.
-      if (finished === 0) forget();
+      // A turn that got no reply at all leaves no trace: its text is sent again by whoever retries it, or the session tells it with the next message.
+      if (finished === 0) history = history.slice(0, mark);
       // `partial`: a call of this turn finished, so the host goes on from the history instead of sending the text again (spec D2).
       if (e instanceof Error) Object.assign(e, { partial: finished > 0 });
       // A host that moves to a fallback model retires this engine, and what the turn's finished calls cost goes with it: the error carries it (and the baseline moves, so it is counted once).

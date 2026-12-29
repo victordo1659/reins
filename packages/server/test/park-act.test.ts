@@ -102,6 +102,28 @@ describe('a manual park lets the agent wrap up (W66)', () => {
   });
 });
 
+describe('a turn cut by a sudden stop (W66)', () => {
+  const TURN: Cut = { key: 'turn:a:1', sessionId: 'a', what: 'turn' };
+
+  it('is an open item until the person writes in the chat: then its goal and wakes go on', () => {
+    const park = createPark(hostOf().h);
+    park.boot(true, [TURN]);
+    expect(park.cut('a')).toBe(true);
+    park.wentOn('a');
+    expect(park.cut('a')).toBe(false);
+  });
+
+  it('is not dropped when an older item of the same busy stretch is done', () => {
+    const { h } = hostOf();
+    const first = createPark(h);
+    first.boot(true, [TURN]);
+    expect(first.act(TURN.key, 'resume').ok).toBe(true);
+    const next = createPark(h);
+    next.boot(true, [TURN]);
+    expect(next.view().items).toHaveLength(1);
+  });
+});
+
 describe('one chat alone, and a message that goes on (W67)', () => {
   function two() {
     const s = { a: 'running', b: 'running', stopped: [] as string[], bg: [] as Array<string | undefined>, scheduler: 0 };

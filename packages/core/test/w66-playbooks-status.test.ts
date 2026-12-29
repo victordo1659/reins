@@ -26,6 +26,10 @@ describe('the status line of a check', () => {
     // No clear status line: a fail named anywhere still counts, never a silent pass.
     'Verdict: REINS: fail: tests missing', '❌ REINS: fail: x', '1. REINS: fail', 'Tests are missing. REINS: fail: x\nI can add them.',
     'Answer `REINS: fail` when something is missing. Nothing is missing.',
+    // The last line is a status already: a later mention of one must not cut it off.
+    'REINS: fail: the build broke. REINS: done was written anyway.',
+    // The template copied, and a symbol before the word.
+    'REINS: pass | fail: tests missing', '**REINS: pass | fail: tests missing**', 'REINS: ❌ fail: x', 'REINS: ⚠️ **fail**: x', 'Verdict: REINS: ❌ fail: x',
   ])('%s is a fail', async (line) => { expect(await check(`Tests are missing.\n${line}`)).toBe(false); });
 
   it.each([

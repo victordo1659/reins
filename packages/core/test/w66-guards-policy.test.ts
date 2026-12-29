@@ -29,6 +29,39 @@ describe('a shell command is judged from its workdir', () => {
   });
 });
 
+describe('a shell command that runs quoted text', () => {
+  it.each([
+    'cmd /c "type ..\\other\\x"',
+    'cmd.exe /d /s /c "type ..\\other\\x"',
+    'bash -ec "cat ../other/x"',
+    'echo "$(cat ../other/x)"',
+  ])('is read as code by the parallel fence: %s', (command) => {
+    expect(run(fenced, command)).toContain('outside');
+  });
+  it('a backtick in double quotes is code in Bash', () => {
+    expect(checkTool(fenced, 'Bash', { command: 'echo "`cat ../other/x`"' }, cwd)).toContain('outside');
+  });
+  it('quoted text that runs nothing is still one word', () => {
+    expect(run(fenced, 'git commit -m "see ../other/x"')).toBeNull();
+    expect(run(fenced, "echo '$(cat ../other/x) as text'")).toBeNull();
+  });
+  it('a guard reads the path after =', () => {
+    expect(run(guarded, 'tool --out=migrations/x')).toContain('guarded');
+    expect(run(guarded, 'tool --out=x.sql', 'migrations')).toContain('guarded');
+    expect(run(guarded, 'tool --out=build/x')).toBeNull();
+  });
+});
+
+describe('a script name after npm, pnpm or yarn', () => {
+  const p: Policy = { mode: 'write', guards: ['packages/server/test/**'], allowShell: true };
+  it.each(['npm test', 'npm run test', 'pnpm test', 'yarn run test', 'npm.cmd test', 'cd . && npm test -- a'])('is no path: %s', (command) => {
+    expect(run(p, command, 'packages/server')).toBeNull();
+  });
+  it.each(['rm -r test', 'npm test; rm -r test', 'npm run build -- test/x', 'yarn test/a.js', 'echo yarn; rm -r test'])('other words still are: %s', (command) => {
+    expect(run(p, command, 'packages/server')).toContain('guarded');
+  });
+});
+
 describe('globMatcher', () => {
   it('takes dot files only when asked', () => {
     expect(globMatcher('secret/**')('secret/.env')).toBe(false);

@@ -172,6 +172,28 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
     await expect.poll(chats).toBe(had + 1);
     await toChat(page);
     expect(asked).toEqual([ASK]);
+
+    // Playbook text, then a click on the same chat in the list: asked, and a no keeps the text
+    fs.mkdirSync(path.join(cwd, '.reins', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.reins', 'workflows', 'notes.reins.md'), '---\nreins: 1\nname: notes\n---\n\n## phase plan\n> Write a plan.\n');
+    const same = page.getByRole('navigation', { name: 'Chats' }).locator('button.item', { hasText: 'By a click' });
+    await same.click();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^notes$/ }) }).click();
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
+    const editor = page.getByRole('textbox', { name: 'Playbook text' });
+    await editor.press('End');
+    await editor.pressSequentially('Z');
+    const text = await editor.inputValue();
+    yes = false;
+    asked.length = 0;
+    await same.click();
+    await page.waitForTimeout(300);
+    expect(asked).toEqual([ASK]);
+    expect(await editor.inputValue()).toBe(text);
+    yes = true;
+    await same.click();
+    await editor.waitFor({ state: 'detached' });
     expect(errors).toEqual([]);
   }, T);
 });

@@ -137,6 +137,30 @@ describe.runIf(win)('Restore and a file that could not be read', () => {
     expect(res).toEqual({ left: [], kept: ['locked.txt'] });
   });
 
+  it('keeps a file the undo point could not read: changed or new since the point', async () => {
+    const dir = tmp();
+    put(dir, 'locked.txt', 'OWNER-1');
+    put(dir, 'a.txt', 'OLD');
+    const r = svc();
+    const before = ok(await r.take(dir, 'before'));
+    await sleep(50);
+    put(dir, 'locked.txt', 'AGENT-1');
+    put(dir, 'new.txt', 'NEW-1');
+    put(dir, 'a.txt', 'NEW');
+    ok(await r.take(dir, 'mid'));
+    put(dir, 'locked.txt', 'AGENT-2');
+    put(dir, 'new.txt', 'NEW-2');
+    const free = [await lock(path.join(dir, 'locked.txt')), await lock(path.join(dir, 'new.txt'))];
+    const undo = ok(await r.take(dir, 'undo'));
+    for (const f of free) await f();
+    expect(undo.partial).toBeDefined();
+    const res = ok(await r.put(dir, before.commit, undo.commit, before.at));
+    expect(read(dir, 'locked.txt')).toBe('AGENT-2');
+    expect(read(dir, 'new.txt')).toBe('NEW-2');
+    expect(read(dir, 'a.txt')).toBe('OLD');
+    expect({ left: res.left, kept: [...res.kept].sort() }).toEqual({ left: [], kept: ['locked.txt', 'new.txt'] });
+  });
+
   it('brings it back from the earlier point when it was deleted since', async () => {
     const dir = tmp();
     put(dir, 'locked.txt', 'OWNER-1');

@@ -376,7 +376,7 @@ export function App() {
   setResume(resumeItemNow);
   useEffect(() => { window.addEventListener(PARK_ASK, askPark); return () => window.removeEventListener(PARK_ASK, askPark); }, []);
   // The card sits above the panes; with no open item the main area is as it was (no wrapper in the shell grid).
-  const card = <ResumeCard view={parked} name={(id) => { const s = st.sessions[id]; return s && sessionTitle(s); }} busy={(id) => ['running', 'waiting'].includes(st.sessions[id]?.status ?? '')} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
+  const card = <ResumeCard view={parked} name={(id) => { const s = st.sessions[id]; return s && sessionTitle(s); }} busy={(id) => ['running', 'waiting'].includes(st.sessions[id]?.status ?? '')} waiting={(id) => st.sessions[id]?.status === 'waiting'} onResume={(key) => resumeItemNow(key)} onDismiss={(key) => void parkCall(parkItem(key, 'dismiss'))} onDismissAll={() => void parkCall(dismissAllPark())} />;
   const withCard = (main: ReactElement) => (parked.items.length || parked.missed.length || parked.stopped ?<div className="parkwrap">{card}{main}</div> : main);
   const groupAction = (act: () => Promise<unknown>) => act().catch((e) => say((e as Error).message)).then(() => refreshParallel());
   const resumeAllFlash = (id: string) => groupAction(async () => {
@@ -416,8 +416,9 @@ export function App() {
     setTab('chat');
   };
   showRef.current = show;
+  // Asked for the chat already chosen too: show() puts its chat tab up, which closes the Playbook view and its unsaved text.
   const select = (id: string): boolean => {
-    if ((id !== selected || onPage) && !leave()) return false;
+    if (!leave()) return false;
     show(id);
     return true;
   };
@@ -429,12 +430,14 @@ export function App() {
   // The mouse over a pane focuses it and its text box. Not when that would close something (a file, the changes, the Files panel, a playbook),
   // take the keyboard from a menu, a dialog, a question card or another field, or drop a text selection. An archived chat being read has no tab, so
   // a switch of panes would put it away.
-  const hoverPane = (p: string, el: HTMLElement) => {
+  // False = refused for now, so Panes asks again on the next move. It runs on moves: nothing here may measure the page.
+  const hoverPane = (p: string, el: HTMLElement): boolean => {
     const a = document.activeElement;
-    if (a?.matches('input, select, textarea:not([aria-label="Message"]), [contenteditable]') || a?.closest('.qcard') || document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]') || getSelection()?.isCollapsed === false) return;
+    if (a?.matches('input, select, textarea:not([aria-label="Message"]), [contenteditable]') || a?.closest('.qcard, .rp-dock, .resume-card, .toast') || document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]') || getSelection()?.isCollapsed === false) return false;
     // drawn at once: a click right after (a tab's close button) must see the new focus, or the late one opens the closed tab again
-    if (p !== layoutRef.current.focus && (dirty.current || side !== 'sessions' || tab !== 'chat' || changed || file || (selected && st.sessions[selected]?.archived) || !flushSync(() => focusPane(p)))) return;
+    if (p !== layoutRef.current.focus && (dirty.current || side !== 'sessions' || tab !== 'chat' || changed || file || (selected && st.sessions[selected]?.archived) || !flushSync(() => focusPane(p)))) return false;
     el.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true });
+    return true;
   };
   // A drop gave a new layout: the chat it focuses is shown, and a refused "Discard unsaved changes?" cancels the drop.
   const refocus = (id: string | null | undefined) => { if (id) setTimeout(() => document.getElementById(`ctab-${id}`)?.focus(), 0); };
@@ -470,6 +473,8 @@ export function App() {
       const v = at.v ?? (at.start ? h.side : at.s ? 'sessions' : 'agents');
       if (v === h.side && at.start === h.door && at.c === h.changed && at.f === h.file && (at.t ?? 'chat') === h.tab && at.set === h.settings && (at.d ?? null) === h.detail && (at.s === null || at.s === h.selected)) return;
       if (!leave()) { history.pushState(null, '', hashUrl(h.selected, h.side, moreOf(h))); return; }
+      // a yes over a page's unsaved text empties its form, as the page's side button does: the page may stay mounted
+      if (dirty.current && h.side !== 'sessions' && h.side !== 'playbooks' && h.side !== 'files') { setPageKey((k) => k + 1); dirty.current = false; }
       setSettings(at.set);
       setDetail(at.d ?? null);
       setDoor(at.start);
@@ -489,7 +494,7 @@ export function App() {
     const live = Object.values(st.sessions).filter((s) => s.status !== 'closed');
     const owner = live.find((s) => norm(file).startsWith(`${norm(s.cwd).replace(/\/$/, '')}/`)) ?? live.find((s) => s.id === selected) ?? live[0];
     if (!owner) { say('Open a chat first.'); return; }
-    select(owner.id);
+    if (!select(owner.id)) return;
     setSide('playbooks');
     if (editorRef.current[owner.cwd]) { onState(owner.cwd, { workflow: file, tab: 'text' }); setTab('text'); } else pendingOpen.current = { cwd: owner.cwd, path: file };
   };

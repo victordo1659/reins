@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Locator } from 'playwright';
 import { startServer, type Server } from '../src/server.js';
 import { openStore, type Store } from '../src/store.js';
-import { skipWelcome } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { PROBE, cleanup, idleMachine, tmpDir } from './http-helpers.js';
 import { testEngine, type TestTurn } from './test-engine.js';
 
@@ -28,6 +28,8 @@ describe.skipIf(skip)('panes and the mouse (W66)', () => {
     });
     const post = async (url: string, body: unknown) => (await fetch(new URL(url, srv!.url), { method: 'POST', headers: { Authorization: `Bearer ${srv!.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).text();
     const cwd = tmpDir();
+    fs.mkdirSync(path.join(cwd, '.reins', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.reins', 'workflows', 'notes.reins.md'), '---\nreins: 1\nname: notes\n---\n\n## phase plan\n> Write a plan.\n');
     const ids: Record<string, string> = {};
     for (const title of ['Alpha chat', 'Bravo chat', 'Gamma chat']) {
       const { id } = JSON.parse(await post('/api/sessions', { cwd, engine: 'claude-sub' })) as { id: string };
@@ -118,6 +120,53 @@ describe.skipIf(skip)('panes and the mouse (W66)', () => {
     await page.waitForTimeout(300);
     expect(await page.evaluate('location.hash')).toContain(ids['Gamma chat']);
     await tab('Alpha chat').click();
+
+    // the mouse does not take the keyboard from a button of the Resume card
+    await page.route('**/api/park', (route) => route.fulfill({ json: { parked: false, items: [{ key: 'k', sessionId: ids['Alpha chat'], what: 'turn', title: 'Cut reply', how: 'sudden', at: Date.now() }], missed: [] } }));
+    await page.reload();
+    await expect.poll(() => panes.count()).toBe(2);
+    await tab('Alpha chat').click();
+    const dismiss = page.getByRole('region', { name: 'Resume work' }).getByRole('button', { name: 'Dismiss', exact: true });
+    await dismiss.focus();
+    await over('Bravo chat');
+    expect(await dismiss.evaluate((e) => (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement === e)).toBe(true);
+    await page.unroute('**/api/park');
+    await page.reload();
+    await expect.poll(() => panes.count()).toBe(2);
+
+    // a refused move is tried again: the menu is closed with the mouse already on the other pane
+    await tab('Alpha chat').click();
+    await over('Alpha chat');
+    await tab('Alpha chat').click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await menu.waitFor();
+    await over('Bravo chat');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    const there = (await paneOf('Bravo chat').boundingBox())!;
+    await page.mouse.move(there.x + there.width / 2 + 4, there.y + there.height / 2);
+    await page.keyboard.type('mm');
+    expect(await typesIn('Bravo chat').inputValue()).toContain('mm');
+
+    // unsaved playbook text in one pane, a press on the other's text box, Cancel: asked once
+    await tab('Alpha chat').click();
+    await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
+    await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^notes$/ }) }).click();
+    await page.getByRole('tab', { name: 'Code', exact: true }).click();
+    const editor = page.getByRole('textbox', { name: 'Playbook text' });
+    await editor.press('End');
+    await editor.pressSequentially('Z');
+    const typed = await editor.inputValue();
+    const asked: string[] = [];
+    let yes = false;
+    page.on('dialog', (d) => { asked.push(d.message()); void (yes ? d.accept() : d.dismiss()); });
+    await typesIn('Bravo chat').click();
+    await page.waitForTimeout(300);
+    expect(asked).toEqual(['Discard unsaved changes?']);
+    expect(await editor.inputValue()).toBe(typed);
+    yes = true;
+    await toChat(page);
+    await editor.waitFor({ state: 'detached' });
 
     // the owner's two pictures: from side by side to two tabs, by a drop on the strip, even at its far right end
     await drag(tab('Bravo chat'), paneOf('Alpha chat').locator('.ctabs'), 0.97, 0.5);

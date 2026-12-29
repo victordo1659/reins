@@ -62,6 +62,8 @@ describe('a command that would end Reins itself', () => {
     'kill $(pgrep node)',
     'cd app; cmd /c "taskkill /im node.exe /f"',
     'powershell -NoProfile -Command "Stop-Process -Name node"',
+    'docker ps -q; Stop-Process -Name node',
+    'docker ps -q | ForEach-Object { taskkill /IM node.exe }',
   ])('refuses: %s', (command) => {
     expect(stopsReins(command, me)).toContain('would stop Reins itself');
   });
@@ -80,6 +82,10 @@ describe('a command that would end Reins itself', () => {
     'git commit -m "taskkill /IM node.exe is refused"',
     'echo 4321',
     'docker kill web',
+    'docker ps --filter name=node -q | xargs docker kill',
+    'docker compose -f node.yml ps node; docker compose kill node',
+    'podman ps --filter name=node -q | xargs podman kill',
+    'docker-compose kill node',
   ])('lets through: %s', (command) => {
     expect(stopsReins(command, me)).toBeUndefined();
   });

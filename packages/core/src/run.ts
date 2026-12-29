@@ -404,10 +404,11 @@ function modPause(mod: ModInfo, p: unknown, length: number, cut: (text: string) 
  */
 export const trackSpendKey = (track: string, step: string) => `\u0001${JSON.stringify([track, step])}`;
 
-// A status line starts with `REINS:`, in any case, with spaces or markdown marks around its parts.
-const STATUS_LINE = /^([\s>#*_`~+-]*)REINS[\s*_`~]*:[\s*_`~]*(done|pass|fail|blocked)[a-z]*[\s*_`~]*:?(.*)$/i;
+// A status line starts with `REINS:`, in any case, with spaces or markdown marks around its parts, and symbols (`❌`) before the word.
+// The template copied (`pass | fail: ...`) says the word after the bar.
+const STATUS_LINE = /^([\s>#*_`~+-]*)REINS[\s*_`~]*:[\s*_`~\p{S}\uFE0F]*(done|pass|fail|blocked)[a-z]*(?:[\s*_`~]*\|[\s*_`~]*(fail|blocked)[a-z]*)?[\s*_`~]*:?(.*)$/iu;
 // A fail or a block named anywhere else: it counts only when the reply has no status line at all.
-const NAMED_STATUS = /(?<![a-z0-9])REINS[ \t*_`~]*:[ \t*_`~]*(fail|blocked)[a-z]*[ \t*_`~]*:?(.*)/gi;
+const NAMED_STATUS = /(?<![a-z0-9])REINS[ \t*_`~]*:[ \t*_`~\p{S}\uFE0F]*(fail|blocked)[a-z]*[ \t*_`~]*:?(.*)/giu;
 
 /**
  * A reply's own status: its LAST status line. The last line of the reply may hold its status after a finished sentence
@@ -417,10 +418,11 @@ const NAMED_STATUS = /(?<![a-z0-9])REINS[ \t*_`~]*:[ \t*_`~]*(fail|blocked)[a-z]
 export function reinsStatus(text: string): { word: 'done' | 'pass' | 'fail' | 'blocked'; reason: string } | undefined {
   const lines = text.trimEnd().split(/\r?\n/);
   for (let k = lines.length - 1; k >= 0; k--) {
-    const line = k === lines.length - 1 ? lines[k]!.replace(/^.*[.!?]\s+(?=\**REINS\b)/i, '') : lines[k]!;
+    const line = k === lines.length - 1 && !STATUS_LINE.test(lines[k]!) ? lines[k]!.replace(/^.*[.!?]\s+(?=\**REINS\b)/i, '') : lines[k]!;
     const m = STATUS_LINE.exec(line);
     if (!m) continue;
-    let reason = m[3]!.trim();
+    let reason = m[4]!.trim();
+    if (m[3]) m[2] = m[3];
     // Marks that wrapped the whole line (`**REINS: blocked: x**`) are not part of the reason.
     const marks = m[1]!.trim();
     if (marks && reason.endsWith(marks)) reason = reason.slice(0, -marks.length);
