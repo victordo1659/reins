@@ -15,11 +15,11 @@ export interface InteractionCtx {
   links: Links;
   /** state.json's `commands` sha and its save (false: the bridge stopped). */
   commandsSha(): string | undefined; saveCommandsSha(sha: string): boolean;
-  linkedCwd(channelId: string): string | undefined;              // a linked channel cleared by its privacy check
+  linkedCwd(channelId: string): string | undefined;              // a linked channel cleared by its check
   boundChat(threadId: string): string | undefined;               // a live binding whose thread and channel are cleared
   typedAllowed(channel: string, parent?: string): boolean;      // a cleared linked channel or one of its threads
   parentOf(threadId: string): Promise<string | undefined>;       // cached parent_id
-  checkPrivate(channelId: string): Promise<{ ok: true; who: string } | { ok: false }>;
+  checkChannel(channelId: string): Promise<{ ok: true; who: string } | { ok: false }>;
   makeThread(channelId: string, name: string): Promise<string | undefined>;   // type 11, then joins
   bind(threadId: string, chatId: string, channelId: string): boolean;         // writes links.json, asks outbound for the status line
   link(channelId: string, cwd: string): boolean;                               // writes links.json
@@ -39,7 +39,7 @@ type Reply = string | string[];
 type Picker = { place: Place; user: string; until: number; name: string; text: string; options: Choice[]; option: CommandOption };
 
 const USE = 'Use this in a thread of a linked channel. Link a channel with /project.';
-const PRIVATE = 'Reins links only a private channel: deny View Channel to @everyone, then run /project again.';
+const NOT_TEXT = 'Reins links only a text channel the bot can see. Run /project in one.';
 const UNKNOWN_PROJECT = 'That project is not known to Reins any more. Pick again.';
 const HAS_CHAT = 'This thread already has a chat. Start a new thread for another.';
 const CHAT_GONE = 'This chat is no longer in Reins. Start a new thread for a new chat.';
@@ -121,8 +121,8 @@ async function resume(ctx: InteractionCtx, place: Place, id: string): Promise<st
 async function project(ctx: InteractionCtx, channel: string, key: string): Promise<string> {
   const found = ctx.host.projects().find((p) => projectKey(p.cwd) === key);
   if (!found) return UNKNOWN_PROJECT;
-  const check = await ctx.checkPrivate(channel);
-  if (!check.ok) return PRIVATE;
+  const check = await ctx.checkChannel(channel);
+  if (!check.ok) return NOT_TEXT;
   if (!ctx.link(channel, found.cwd)) return UNWRITTEN;
   return `This channel is linked to ${found.name}. Each new thread here is a new chat in that folder. Who can see it: ${check.who}.`;
 }

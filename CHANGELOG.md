@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
 - Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.

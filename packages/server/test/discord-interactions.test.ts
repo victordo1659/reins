@@ -24,7 +24,7 @@ const CWD = 'C:\\work\\proj';
 const QID = 'cccccccccccc';
 
 const USE = 'Use this in a thread of a linked channel. Link a channel with /project.';
-const PRIVATE = 'Reins links only a private channel: deny View Channel to @everyone, then run /project again.';
+const NOT_TEXT = 'Reins links only a text channel the bot can see. Run /project in one.';
 
 const REGISTRY: Command[] = [
   { name: 'run', line: 'Run a playbook file', category: 'Chat', arg: 'path', argRequired: true, playbook: true },
@@ -90,7 +90,7 @@ beforeEach(async () => {
     boundChat: (t) => links.bindingOf(t)?.chat,
     typedAllowed: (c, parent) => links.cwdOf(parent ?? c) !== undefined,
     parentOf: async (t) => (t === THREAD || t === FREE ? CHANNEL : undefined),
-    checkPrivate: async () => priv,
+    checkChannel: async () => priv,
     makeThread: async (c, name) => { threads.push([c, name]); return `30000000000000000${threads.length}`; },
     bind: (t, id, c) => links.bind(t, id, c),
     link: (c, cwd) => { links.link(c, cwd); return true; },
@@ -171,17 +171,17 @@ describe('commands', () => {
     expect(threads).toEqual([]);
   });
 
-  it('/project links a private channel and names who can see it', async () => {
+  it('/project links a channel and names who can see it', async () => {
     const value = crypto.createHash('sha1').update(CWD).digest('hex').slice(0, 16);
     await run(ELSE, 'project', { folder: value });
     expect(said()).toBe('This channel is linked to proj. Each new thread here is a new chat in that folder. Who can see it: Devs and server admins.');
     expect(links.cwdOf(ELSE)).toBe(CWD);
   });
 
-  it('/project refuses a public channel and a value that is no project', async () => {
+  it('/project refuses a channel that fails its check and a value that is no project', async () => {
     priv = { ok: false };
     await run(ELSE, 'project', { folder: crypto.createHash('sha1').update(CWD).digest('hex').slice(0, 16) });
-    expect(said()).toBe(PRIVATE);
+    expect(said()).toBe(NOT_TEXT);
     priv = { ok: true, who: 'x' };
     await run(ELSE, 'project', { folder: CWD }); // typed, not picked
     expect(said()).toBe('That project is not known to Reins any more. Pick again.');

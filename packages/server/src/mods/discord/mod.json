@@ -4,7 +4,7 @@
   "kind": "channel",
   "version": "1.0.0",
   "label": "Discord",
-  "description": "Links private Discord channels to project folders: each thread is a Reins chat",
+  "description": "Links Discord channels to project folders: each thread is a Reins chat",
   "main": "index.js",
   "order": 100,
   "provides": { "tools": ["discord_read", "discord_send", "discord_thread", "discord_react", "discord_channels"] },

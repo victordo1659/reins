@@ -273,15 +273,15 @@ describe('Discord agent tools', () => {
     expect(w.fd.requests.some((r) => r.path.startsWith(messages(OTHER)) || r.method === 'POST')).toBe(false);
   });
 
-  it('queues reads and writes behind the sender and rechecks privacy before sending', async () => {
+  it('queues reads and writes behind the sender and rechecks the channel before sending', async () => {
     const w = await setup();
     await w.connect();
     w.fd.route('GET', messages(CHANNEL), { body: [], delayMs: 300 });
     const pendingRead = w.call('read', { channel_id: CHANNEL, limit: 1 });
     await w.fd.waitRequest((r) => r.path === `${messages(CHANNEL)}?limit=1`);
     const queued = w.call('send', { channel_id: CHANNEL, text: 'queued' });
-    w.fd.route('GET', `/channels/${CHANNEL}`, { body: { type: 0, guild_id: GUILD, permission_overwrites: [] } });
-    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, type: 0, guild_id: GUILD, permission_overwrites: [] });
+    w.fd.route('GET', `/channels/${CHANNEL}`, { body: { type: 5, guild_id: GUILD, permission_overwrites: [] } });
+    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, type: 5, guild_id: GUILD, permission_overwrites: [] });
     await w.fd.waitRequest((r) => r.path === `/channels/${CHANNEL}` && w.fd.requestsFor('GET', new RegExp(`/channels/${CHANNEL}$`)).length >= 2);
     expect(await queued).toBe(UNLINKED);
     expect(await pendingRead).toBe(UNLINKED);

@@ -32,11 +32,12 @@ const AT = { channel_id: CHANNEL, mentions: [{ id: BOT }] };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PRIVATE = { type: 0, guild_id: GUILD, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024' }, { id: ROLE, type: 0, allow: '1024' }, { id: USER, type: 1, allow: '1024' }] };
 const PUBLIC = { type: 0, guild_id: GUILD, permission_overwrites: [] };
+const NEWS = { ...PRIVATE, type: 5 }; // an announcement channel: not a text channel
 const W = {
   notice: 'Messages sent while Reins was disconnected may not have run. Resend as needed.',
   gone: 'This chat is no longer in Reins. Start a new thread for a new chat.',
   refused: "Discord refused posts to this chat's thread. Fix the bot's access; Reins checks again on its next connect.",
-  notPrivate: 'A linked channel is no longer private. Reins stopped posting there.',
+  notText: 'A linked channel is no longer a text channel. Reins stopped posting there.',
   unwritten: 'links.json could not be written. Check the Reins folder, then restart.',
 };
 
@@ -314,7 +315,7 @@ describe('threads are chats (D4, D6)', () => {
   });
 });
 
-describe('the privacy check and channel events (D3, D4, D13)', () => {
+describe('the channel check and channel events (D3, D4, D13)', () => {
   it('messages wait for the check and interactions do not', async () => {
     const w = await setup({ channel: { ...PRIVATE, delayMs: 600 }, links: bound() });
     w.h.chats.add('c9');
@@ -328,12 +329,12 @@ describe('the privacy check and channel events (D3, D4, D13)', () => {
     expect(w.texts()).toEqual(['[ann] held one', '[ann] held two']);
   });
 
-  it('a public channel drops the held messages, posts nothing and says so; no more than 20 are held', async () => {
-    const w = await setup({ channel: { ...PUBLIC, delayMs: 300 }, links: bound() });
+  it('a channel that is not a text channel drops the held messages, posts nothing and says so', async () => {
+    const w = await setup({ channel: { ...NEWS, delayMs: 300 }, links: bound() });
     w.h.chats.add('c9');
     await until(() => spies.registers.length > 0, 8000);
     w.send('held');
-    await w.waitStatus(W.notPrivate);
+    await w.waitStatus(W.notText);
     w.send('after');
     await sleep(500);
     expect(w.h.acts).toEqual([]);
@@ -354,21 +355,33 @@ describe('the privacy check and channel events (D3, D4, D13)', () => {
     expect(w.h.acts).toHaveLength(20);
   });
 
-  it('checkPrivate names who can see the channel', async () => {
+  it('checkChannel names who can see the channel, private or public', async () => {
     const w = await live();
     w.fd.dispatch('GUILD_CREATE', { id: GUILD, roles: [{ id: ROLE, name: 'Owners' }], threads: [] });
     await sleep(50);
     const ctx = spies.registers[0] as InteractionCtx;
-    expect(await ctx.checkPrivate(CHANNEL)).toEqual({ ok: true, who: 'Owners, 1 member and server admins' });
+    expect(await ctx.checkChannel(CHANNEL)).toEqual({ ok: true, who: 'Owners, 1 member and server admins' });
+    w.fd.channel(CHANNEL, PUBLIC);
+    expect(await ctx.checkChannel(CHANNEL)).toEqual({ ok: true, who: 'everyone in the server' });
   });
 
-  it('CHANNEL_UPDATE that drops the deny blocks the channel; putting it back opens it', async () => {
+  it('CHANNEL_UPDATE that makes the channel public leaves it open', async () => {
     const w = await live({ links: bound() });
     w.h.chats.add('c9');
     w.fd.channel(CHANNEL, PUBLIC);
     w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, ...PUBLIC });
     w.send('now public');
-    await w.waitStatus(W.notPrivate);
+    await w.acts(1);
+    expect(w.texts()).toEqual(['[ann] now public']);
+  });
+
+  it('CHANNEL_UPDATE to another channel type blocks the channel; putting it back opens it', async () => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    w.fd.channel(CHANNEL, NEWS);
+    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, ...NEWS });
+    w.send('now news');
+    await w.waitStatus(W.notText);
     await sleep(150);
     expect(w.h.acts).toEqual([]);
     expect(w.fd.requestsFor('POST', /./)).toEqual([]);
