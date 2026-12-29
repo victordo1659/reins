@@ -30,7 +30,8 @@ import { didNotStart, thinkingHeads, thinkingNow } from './runState.js';
 import { runOf } from './agents.js';
 import type { ParallelView } from './parallel.js';
 import { TextTab } from './TextTab.js';
-import { goalOf, mergeOutput, openQuestions, type Sess } from './state.js';
+import { goalOf, mergeOutput, openQuestions, type Sess, type SessionView } from './state.js';
+import { writeBox, writeUnsent } from './unsent.js';
 import { OptionPicker } from './OptionPicker.js';import { TitleBar } from './TitleBar.js';
 import { problemOf } from './shell.js';
 import { shareName } from './ShareWorkflow.js';
@@ -76,7 +77,7 @@ function FileView({ sess, file, onBack }: { sess: Sess; file: string; onBack: ()
 /** The Edit event: the message goes to the box of chat `id` only. */
 export const editEvent = (id: string, message: EditMessage) => new CustomEvent<EditMessage & { id: string }>(EDIT_MESSAGE, { detail: { id, ...message } });
 
-export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, files, focused = true, jump }: {
+export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefill, tab, onTab, onRename, restore, onState, onDirty, onError, slot = null, problems = null, onOpenDraft, onBranched, onOpenPlaybook, draft, start, changes, onChanges, file: shownFile, onFile, files, focused = true, jump }: {
   /** The title bar's Files button (the folder's tree beside the chat). */
   files?: { open: boolean; toggle: () => void };
   /** A search hit to show: the row `seq` comes into view and takes the focus; `n` changes on every ask, so the same row shows again. */
@@ -88,6 +89,8 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
   slot?: HTMLElement | null; problems?: HTMLElement | null; sess: Sess; autoApprove?: boolean; providers: Provider[]; takeRefill: Parameters<typeof Composer>[0]['takeRefill']; tab: Tab; onTab: (t: Tab) => void; onRename: () => void;
   restore?: EditorState; onState: (patch: Partial<EditorState>) => void;
   onDirty: (dirty: boolean) => void; onError: (message: string) => void;
+  /** A chat was made from a message of this one: show it. */
+  onBranched?: (v: SessionView) => void;
   onOpenDraft?: (id: string) => void; onOpenPlaybook?: (file: string) => void;
   /** A draft the Playbooks side should show in its editor; `n` changes on every ask, so the same id opens again. */
   draft?: { id: string; n: number };
@@ -210,6 +213,15 @@ export function Chat({ sess, runs = [], autoApprove = false,providers, takeRefil
     // Retry posts the newest message before the failed turn again; Resend posts the one it sits on. The same body Composer sends: text, media refs, tags.
     retry: (seq) => again(liveRows(sess.rows).filter((r) => r.type === 'message' && r.seq < seq).at(-1)),
     resend: (seq) => again(sess.rows.find((r) => r.type === 'message' && r.seq === seq)),
+    branch: (seq) => {
+      const at = sess.rows.find((r) => r.seq === seq);
+      const d = at?.type === 'message' ? at.data as EditMessage : undefined;
+      post<SessionView>(`${base}/branch`, { seq }).then((v) => {
+        if (d?.text) writeUnsent(v.id, d.text);
+        if (d?.media?.length) writeBox(v.id, { chips: [], media: d.media });
+        onBranched?.(v);
+      }).catch((e) => onError(e.message));
+    },
     edit: (seq) => {
       const d = sess.rows.find((r) => r.type === 'message' && r.seq === seq)?.data as (EditMessage & { mark?: true }) | undefined;
       if (!d) return;

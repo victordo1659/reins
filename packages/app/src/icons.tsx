@@ -28,6 +28,7 @@ const PATHS = {
   hand: <><rect x="6" y="5" width="4" height="14" rx="1.2" /><rect x="14" y="5" width="4" height="14" rx="1.2" /></>,
   cycle: <><path d="M17 4l3 3-3 3" /><path d="M20 7H9a5 5 0 0 0 0 10h1" /></>,
   split: <path d="M6 4v6a4 4 0 0 0 4 4h8M14 10l4 4-4 4" />,
+  branch: <><circle cx="7" cy="6" r="2" /><circle cx="7" cy="18" r="2" /><circle cx="17" cy="8" r="2" /><path d="M7 8v8M17 10c0 4-10 2-10 6" /></>,
   tick: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   disk: <><ellipse cx="12" cy="6" rx="7" ry="2.5" /><path d="M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6" /></>,
   reins: <><path d="M5 19c2-8 5-13 7-13s5 5 7 13" /><path d="M8.5 13h7" /></>,

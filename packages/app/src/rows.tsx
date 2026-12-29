@@ -5,6 +5,7 @@ import { mayRow } from '../../core/src/viewShape.js';
 import { KINDS } from './canvasKinds.js';
 import { generic } from './generic.js';
 import type { CardState } from './feed.js';
+import { btwAnswer } from './rows/btw.js';
 import { goalSet } from './rows/goal_check.js';
 import { drawable, hidden } from './rows/hidden.js';
 import type { Sess } from './state.js';
@@ -13,7 +14,7 @@ import { fill } from './template.js';
 export interface Actions { answer(questionId: string, answer: string): Promise<void>; resume(runId: string): void; saveRun?(runId: string): void; openDraft?(draftId: string): void; openPlaybook?(file: string): void;
   choose?(point: string, to: 'kept' | 'revised'): void; restore?(point: string, to: 'before' | 'undo'): void; changesOf?(point: string): void;
   saveChat?(upTo: number): void; checkNow?(point: string): void;
-  retry?(seq: number): void; resend?(seq: number): void; edit?(seq: number): void }
+  retry?(seq: number): void; resend?(seq: number): void; edit?(seq: number): void; branch?(seq: number): void }
 export interface Ctx {
   sess: Sess; act: Actions; card?: Map<number, CardState>;
   thinking?: { heads: Set<number>; now?: number }; running?: boolean; seenSeq?: number; asked?: Map<number, string>;
@@ -22,6 +23,7 @@ export interface RowDef { type: string; render(row: LogRow, ctx: Ctx): ReactNode
 
 const defs = new Map(Object.values(import.meta.glob<RowDef>('./rows/*.tsx', { eager: true })).map((m) => [m.type, m]));
 defs.set(goalSet.type, goalSet);
+defs.set(btwAnswer.type, btwAnswer);
 
 type ViewRow ={ text: string; details?: string; className?: string };
 

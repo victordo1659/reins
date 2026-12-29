@@ -2602,10 +2602,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   }
 
   /** As `askQuiet`, but the cost is its own row (no open turn to debit), with a spend cap and no instructions. */
-  async function learnQuiet(prompt: string, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }): Promise<string> {
+  async function learnQuiet(prompt: string, on: Exclude<ReturnType<typeof learnModel>, { skip: string }>, maxUsd: number, spend: { calls: number; usd: number; unknown: boolean }, by: 'learn' | 'btw' = 'learn'): Promise<string> {
     quietCapCheck();
     await allowProvider(on.provider);
-    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => 'learn', false) });
+    const e = deps.makeEngine({ provider: on.provider, ...(on.model ? { model: on.model } : {}), ...(on.effort ? { effort: on.effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => (by === 'btw' ? 'chat' : by), false) });
     const s = await e.open({ cwd, readOnly: true, pendingCards: () => [], policy: () => ({ mode: 'read-only', guards: [], allowShell: false }), instructions: false, ...(on.capped ? { maxUsd } : {}) });
     const stop = () => { void s.interrupt().catch(() => {}); };
     learnAbort.signal.addEventListener('abort', stop, { once: true });
@@ -2631,9 +2631,23 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const unknown = !!paid.unknownCost || paid.cost === undefined;
       spend.usd += paid.cost ?? 0;
       spend.unknown ||= unknown;
-      if (!closed && !learnAbort.signal.aborted) log('turn_ended', { text: '', by: 'learn', ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) });
+      if (by === 'btw') { if (!closed && (unknown || paid.cost)) log('media_spent', { what: by, ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) }); }   // never a turn_ended: the turn beside it goes on
+      else if (!closed && !learnAbort.signal.aborted) log('turn_ended', { text: '', by, ...(paid.cost !== undefined ? { cost: paid.cost } : {}), ...(unknown ? { unknown: true } : {}) });
       await s.close().catch(() => {});
     }
+  }
+
+  /** `/btw`: a side question, answered beside the work by the chat's own model. The turn goes on, and nothing of it reaches the chat's conversation. */
+  function btw(text: string): Ack {
+    if (closed || stopping) return conflict('This chat is closing. Try again in a moment.');
+    const cur = store.getSession(id)!;
+    const past = transcript(liveRows(redactedRows()), redactText);
+    log('btw', { text });
+    const prompt = `Answer a side question about the chat below. Another assistant does the chat's work: do not go on with it, only answer, briefly. You may read files; you cannot change any.\n\n<chat>\n${past}\n</chat>\n\nThe side question:\n${text}`;
+    void learnQuiet(prompt, { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(cur.effort ? { effort: cur.effort } : {}), capped: false }, 0, { calls: 0, usd: 0, unknown: false }, 'btw')
+      .then((answer) => ({ text: answer }), (e: unknown) => ({ error: (e as Error).message }))
+      .then((r) => { if (!closed) log('btw_answer', r); });
+    return { ok: true };
   }
 
   /** The chat's rows with the owner's words and the replies redacted, before anything is cut from them: a cut must not leave half a key. */
@@ -3375,7 +3389,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    runTool, message, setGoal, card, parkStop, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
+    runTool, message, btw, setGoal, card, parkStop, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

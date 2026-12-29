@@ -8,7 +8,7 @@ import { autoMark, cardView } from '../src/rows/point.js';
 const act: Actions = { answer: () => Promise.resolve(), resume: () => undefined };
 let seq = 0;
 const row = (type: string, data: unknown): LogRow => ({ sessionId: 's', seq: ++seq, ts: 1, type, data });
-const point = row('point', { id: 'p1', at: 1000, ended: 2000, files: [], before: 'b' });
+const point = row('point', { id: 'p1', at: 1000, ended: 2000, files: [], truncated: true, before: 'b' });   // a job that changed nothing has no card
 const job = (extra: object = {}) => row('auto_job', { at: 3000, point: 'p1', seq: 4, ...extra });
 const card = (rows: LogRow[]) => renderToStaticMarkup(cardView(point, { sess: { id: 's', cwd: '/w', rows } as unknown as Sess, act } as Ctx) as never);
 

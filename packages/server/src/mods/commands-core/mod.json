@@ -18,6 +18,8 @@
       "call": { "action": "settings", "body": { "effort": "{arg}" } } },
     { "name": "goal", "line": "Set a goal the agent works toward until a judge says done", "category": "Chat", "arg": "goal",
       "call": { "action": "goal", "body": { "text": "{arg}" } } },
+    { "name": "btw", "line": "Ask a side question while the agent works; it stays out of the chat's context", "category": "Chat", "arg": "question", "argRequired": true,
+      "call": { "action": "btw", "body": { "text": "{arg}" } } },
     { "name": "new", "line": "Start a new chat in this folder", "category": "App", "open": "new-chat" },
     { "name": "mods", "line": "Open Mods", "category": "App", "open": "marketplace" },
     { "name": "help", "line": "List every command, skill and playbook", "category": "App", "open": "help" }

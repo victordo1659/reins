@@ -3,7 +3,7 @@ import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +71,7 @@ import { binary } from './edits.js';
 import { HOME_UNKNOWN_WORDS, homeGuard, readBoundedSync } from './loop/fileio.js';
 import { listFolders } from './folders.js';
 import { confine, HOME_WORDS, isNetworkForm } from './loop/paths.js';
+import { cutsOf, liveRows } from './live-rows.js';
 import { runFileDiffers } from './skill-save.js';
 import { AGENT_TOOL_SPECS, TEMPLATE_NAME, hasGate, playbookLookup, savedFiles, skillsIn, stepsIn, type Playbook } from './agent-tools.js';
 import { BUSY_WORDS, openSession, projectFolderWords, rootFolderWords, under, type Ack, type DescribeEffort, type DescribeModel, type MakeEngine, type Session, type SessionDeps } from './session.js';
@@ -85,7 +86,7 @@ import type { PointRow, ProjectCheck } from './safety-types.js';
 import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } from './templates.js';
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
-import { removeConversation } from './loop/store.js';
+import { branchConversation, removeConversation } from './loop/store.js';
 import { TOOLS } from './loop/tools.js';
 import { withCatalog } from './model-fill.js';
 import { startBackfill } from './usage-backfill.js';
@@ -241,6 +242,9 @@ async function mediaTool(s: Session, name: string, input: Record<string, unknown
 }
 /** The transcribe tool answers "Transcribed with <row>. <notes>", a blank line, then the text (the notes are one line: the runner collapses spaces). Voice input wants the text only; a plain answer is kept whole. */
 const plainTranscript = (s: string): string => /^Transcribed with [^\r\n]*\r?\n\r?\n/.exec(s) ? s.replace(/^[^\r\n]*\r?\n\r?\n/, '') : s;
+/** The log rows a branched chat takes along. */
+const BRANCHED = new Set(['message', 'engine', 'card_queued', 'turn_ended', 'turn_failed']);
+
 const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise<Reply>> = {
   // A `/` message is read here, once (W23 3.2): the app and the CLI post the text as typed.
   message: async (s, b, ctx) => {
@@ -365,6 +369,7 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   },
   warm: (s, _b, c) => fromAck(c.warm(s)),
   compress: (s) => fromAck(s.compress()),
+  btw: (s, b) => (str(b.text) && b.text.trim() ? fromAck(s.btw(b.text.trim())) : fail(400, 'text must be a non-empty string.')),
   run: (s, b) => (str(b.path) && b.path ? fromAck(s.runFile(b.path)) : fail(400, 'path must be a non-empty string.')),
   resume: (s, b) => (str(b.runId) && b.runId ? fromAck(s.resume(b.runId)) : fail(400, 'runId must be a non-empty string.')),
   // W42: Close archives. The engine stops as before; the chat is hidden under Archived until a message or Unarchive.
@@ -1177,6 +1182,41 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     memory?.warm(row.cwd);
     mcp.open(row.cwd);
     void drafts.tidy(row.cwd, { auto: true }).catch(() => undefined);
+    return ok(view(s));
+  }
+
+  /** The part of `subs` that is an open page (or the CLI). */
+  const pages = new Set<(row: LogRow) => void>();
+  /** A new chat that starts as this one was: before the message `seq`, or, when `seq` is a reply, after its whole turn. The old chat stays as it is. */
+  function branch(from: Session, seq: unknown): Reply {
+    park.wrote('');
+    if (park.parked()) return fail(409, PARKED_WORDS);
+    const info = o.store.getSession(from.id)!;
+    const all = o.store.readLog(from.id);
+    const rows = liveRows(all);
+    const at = rows.find((r) => r.seq === seq);
+    if (!at) return fail(400, 'seq must be a row of this chat.');
+    const before = at.type === 'message' ? at.seq : rows.find((r) => r.type === 'message' && r.seq > at.seq)?.seq;
+    if (before === undefined && (from.status() === 'running' || from.status() === 'waiting')) return fail(409, 'The agent is still on this turn. Branch when it is done.');
+    const conv = randomUUID();
+    const copied = info.engineSessionId ? branchConversation(o.dir, info.engineSessionId, conv, cutsOf(all), before) : 'empty';
+    if (copied === 'old') return fail(409, 'This part of the chat is from an older Reins that did not save where each message starts. Branch from a newer message.');
+    // an untitled chat goes by its first message in the list, so its branch does too
+    const title = from.info().title || String((rows.find((r) => r.type === 'message')?.data as { text?: unknown } | undefined)?.text ?? '').trim().slice(0, 60).trimEnd();
+    const row = o.store.createSession({ id: randomBytes(6).toString('hex'), cwd: info.cwd, engine: info.engine, ...(info.model ? { model: info.model } : {}), ...(info.effort ? { effort: info.effort } : {}), title: `${title || 'Chat'} (branch)` });
+    // What was said and done, with no cost (the old chat paid) and none of what belongs to the old chat: runs, restore points, open questions, reviews.
+    const kept = rows.filter((r) => r.seq > 1 && (before === undefined || r.seq < before) && !r.runId && BRANCHED.has(r.type) && !(r.type === 'turn_ended' && (r.data as { by?: unknown }).by !== undefined))
+      .map((r) => { if (r.type !== 'turn_ended') return r; const { unknown: _, ...d } = r.data as Record<string, unknown>; return { ...r, data: { ...d, cost: 0 } }; });
+    o.store.copyLog(row.id, [{ sessionId: row.id, seq: 1, ts: Date.now(), type: 'session_created', data: row }, ...kept]);
+    if (copied === 'ok') {
+      o.store.updateSession(row.id, { engineSessionId: conv });
+      o.store.putEngineTotal(conv, 0, {});
+    }
+    const s = openSession(deps, o.store.getSession(row.id)!);
+    sessions.set(row.id, s);
+    for (const r of o.store.readLog(row.id)) for (const f of pages) f(r);   // to the open pages only: nothing of it happened now, so not `onRow`, and no channel (Discord) hears it
+    memory?.warm(row.cwd);
+    mcp.open(row.cwd);
     return ok(view(s));
   }
 
@@ -2338,6 +2378,10 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         const { point } = r.b as { point?: unknown };
         return str(point) && POINT_ID.test(point) ? fromAck(s.checkNow(point)) : fail(400, 'point must be a restore point id.');
       }
+      if (req.method === 'POST' && m[2] === 'branch') {
+        const r = await parse(req);
+        return 'fail' in r ? r.fail : branch(s, (r.b as { seq?: unknown }).seq);
+      }
       if (req.method === 'POST' && m[2] === 'message') beforeMessage(cwd);
       if (req.method === 'POST' && Object.hasOwn(actions, m[2]!)) {
         const r = await parse(req);
@@ -2416,6 +2460,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     const put = (row: LogRow) => { sent.set(row.sessionId, row.seq); return res.write(`data: ${JSON.stringify(row)}\n\n`); };
     const write = (row: LogRow) => { if ((!only || only.has(row.sessionId)) && !waiting.has(row.sessionId) && row.seq > (sent.get(row.sessionId) ?? 0)) put(row); };
     subs.add(write);
+    pages.add(write);
     const breath = (full: boolean) => new Promise<void>((next) => {
       if (!full || gone) return void setImmediate(next);
       const on = () => { res.off('drain', on); res.off('close', on); next(); };
@@ -2457,7 +2502,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     watchers++;
     // A named event, not a comment: the page cannot see comments, and it needs to know the server is still answering (W49 T9).
     const beat = setInterval(() => res.write('event: beat\ndata: {}\n\n'), o.heartbeatMs ?? BEAT_MS);
-    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); saidSubs.delete(words); watchers--; });
+    req.on('close', () => { gone = true; clearInterval(beat); subs.delete(write); pages.delete(write); parkSubs.delete(parkEvent); pinSubs.delete(chatsEvent); modelSubs.delete(modelsEvent); offCalls(); saidSubs.delete(words); watchers--; });
   }
 
   // The one place a JSON reply leaves: whatever a route built (a workflow's text, a thrown error's words, a file name) is run through the

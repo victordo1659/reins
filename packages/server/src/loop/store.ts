@@ -150,6 +150,39 @@ export async function removeConversation(home: string, id: string): Promise<void
   for (const p of [file, path.join(dir, `${id}.out`)]) await nodeFs.promises.rm(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
+/**
+ * Copies a conversation into a new file `to`, up to (not with) the lines written for the message row `before`; none copies it all. The copy costs
+ * nothing: the original holds the spend. `empty`: nothing was said yet, no file is made. `old`: the file does not say which lines are that message's.
+ * ponytail: long tool output stays in the original's `.out` folder, so a deleted original leaves the copy with dead paths; copy the folder if that bites.
+ */
+export function branchConversation(home: string, from: string, to: string, cuts: readonly Cut[], before?: number): 'ok' | 'empty' | 'old' {
+  const src = locate(home, from).file;
+  const st = nodeFs.lstatSync(src, { throwIfNoEntry: false });
+  if (!st) return 'empty';
+  if (!st.isFile()) throw new Error('The conversation file is not a plain file, so Reins will not use it.');
+  if (st.size > MAX_FILE) throw new Error('This conversation is too big to branch.');
+  const out: string[] = [];
+  let mark: number | undefined;
+  let firstMark: number | undefined;
+  let unmarked = false;
+  let said = false;
+  for (const text of nodeFs.readFileSync(src, 'utf8').replace(/^\uFEFF/, '').split('\n')) {
+    let line: unknown;
+    try { line = JSON.parse(text); } catch { continue; }   // an empty line, or a torn one
+    if (!isObj(line)) continue;
+    if (line.t === 'mark' && isCounter(line.seq)) { mark = line.seq; firstMark ??= mark; }
+    if ((before !== undefined && mark !== undefined && mark >= before) || inCut(cuts, mark)) continue;   // what an edit replaced stays behind too
+    if (line.t === 'msg') { said = true; unmarked ||= mark === undefined; }
+    const free = (u: Obj): Obj => ({ ...u, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, at: undefined, reasoning: undefined });
+    out.push(JSON.stringify(line.t === 'usage' ? free(line) : isObj(line.usage) ? { ...line, usage: free(line.usage) } : line));
+  }
+  // Lines from before marks were written: which message they answer is not known, unless the cut is after a mark.
+  if (before !== undefined && unmarked && (firstMark === undefined || firstMark >= before)) return 'old';
+  if (!said) return 'empty';
+  nodeFs.writeFileSync(locate(home, to).file, `${out.join('\n')}\n`, { flag: 'wx', mode: APPEND_MODE });
+  return 'ok';
+}
+
 /** The same value with every string, and every key, redacted. */
 const hide = (v: unknown, f: (t: string) => string): unknown =>
   isStr(v) ? f(v)
