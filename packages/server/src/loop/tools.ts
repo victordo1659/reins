@@ -28,6 +28,8 @@ export interface ToolCtx {
   /** Stores bytes in the media store and answers their ref (the engine's host). Undefined: the host has no store, so a tool answers text only. */
   putMedia?: ((buf: Buffer, name: string) => Promise<Media>) | undefined;
   platform: NodeJS.Platform;
+  /** Windows: the shell of this chat is Git Bash (`shellToolName`). */
+  gitBash?: boolean | undefined;
   /** The host's `holdsSecret`: Write and Edit refuse a file that would hold a known key. Undefined: nothing is checked (a host with no redactor). */
   holdsSecret?: ((text: string) => boolean) | undefined;
   /** Works out the key-free env a shell command gets, once per command (the host's `shellEnv`). Undefined: the shell refuses to run. */
@@ -93,7 +95,7 @@ export interface Tool {
   /** The tool pages its own output (offset, limit), so a long result is not sent to a file. */
   pages?: true;
   /** A refusal that needs only the input (and where the Reins home, the cwd and the platform are). `shellGuard` false: the shell's write check is off. */
-  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; shellGuard?: boolean; keep?: () => string[]; warned?: Set<string> }): string | undefined;
+  refuse?(input: Record<string, unknown>, ctx: { home: string; cwd: string; platform: NodeJS.Platform; gitBash?: boolean | undefined; shellGuard?: boolean; keep?: () => string[]; warned?: Set<string> }): string | undefined;
   /** Absent for a tool that cannot run. */
   run?(input: Record<string, unknown>, ctx: ToolCtx, t: Target): ToolOut | Promise<ToolOut>;
 }
@@ -877,8 +879,8 @@ const shellSchema: Tool['schema'] = {
   required: ['command'],
   additionalProperties: false,
 };
-/** The one shell tool the model is offered on this platform. */
-export const shellToolName = (platform: NodeJS.Platform) => (platform === 'win32' ? 'PowerShell' : 'Bash');
+/** The one shell tool the model is offered on this platform. `gitBash`: Settings chose Git Bash for Windows. */
+export const shellToolName = (platform: NodeJS.Platform, gitBash = false) => (platform === 'win32' && !gitBash ? 'PowerShell' : 'Bash');
 
 const shell = (name: string, what: string): Tool => ({
   name,
@@ -893,11 +895,11 @@ const shell = (name: string, what: string): Tool => ({
     if (c.shellGuard === false) return undefined;
     return (
       fileWriteWords(command) ??
-      keepWords(writeTargets(command, typeof input.workdir === 'string' ? path.resolve(c.cwd, input.workdir) : c.cwd, readScript), c, command)
+      keepWords(writeTargets(command, typeof input.workdir === 'string' ? path.resolve(c.cwd, input.workdir) : c.cwd, readScript, c.platform === 'win32' && c.gitBash), c, command)
     );
   },
   // Belt and braces: the engine only finds the tool this platform offers; a call that gets here for the other one is an unknown tool.
-  run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),
+  run: (input, ctx, t) => (name === shellToolName(ctx.platform, ctx.gitBash) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true, [], ctx.gitBash))),
 });
 
 export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, todoWrite, shell('Bash', 'bash'), shell('PowerShell', 'PowerShell')];
@@ -906,14 +908,15 @@ export const TOOLS: readonly Tool[] = [read, write, edit, glob, grep, todoWrite,
 export const findTool = (name: string): Tool | undefined => TOOLS.find((t) => t.name === name);
 
 /** What the model is offered: the file tools and this platform's shell. */
-export const offered = (platform: NodeJS.Platform): Tool[] => TOOLS.filter((t) => t.class !== 'shell' || t.name === shellToolName(platform));
+export const offered = (platform: NodeJS.Platform, gitBash = false): Tool[] => TOOLS.filter((t) => t.class !== 'shell' || t.name === shellToolName(platform, gitBash));
 
-export const toolSpecs = (platform: NodeJS.Platform): ToolSpec[] => offered(platform).map((t) => ({ name: t.name, description: t.description, schema: t.schema }));
+export const toolSpecs = (platform: NodeJS.Platform, gitBash = false): ToolSpec[] =>
+  offered(platform, gitBash).map((t) => ({ name: t.name, description: platform === 'win32' && t.name === 'Bash' ? t.description.replace('a bash command', 'a Git Bash command') : t.description, schema: t.schema }));
 
 /** `more`: the host's tool names (the loader among them), so a model that calls a found tool by its own name sees the way in. */
-export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean, more: string[] = []) =>
+export const noTool = (name: string, platform: NodeJS.Platform, hasTools: boolean, more: string[] = [], gitBash = false) =>
   hasTools
-    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${[...offered(platform).map((t) => t.name), ...more].join(', ')}.`
+    ? `Reins has no tool ${name.slice(0, 100)}; use one of: ${[...offered(platform, gitBash).map((t) => t.name), ...more].join(', ')}.`
     : `Reins has no tool ${name.slice(0, 100)}; this model works without tools.`;
 
 /** The first thing wrong with `input` for `tool`, naming the field, or undefined. Never throws. */

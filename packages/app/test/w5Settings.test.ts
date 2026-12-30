@@ -125,6 +125,17 @@ describe('RestoreSettings', () => {
       expect(head + details).not.toContain(label);
     }
   });
+  it('the Windows shell: drawn only where the server says so, and it says when Git Bash is not there', () => {
+    const shell = (more: Record<string, unknown>) => html(createElement(RestoreSettingsView, { values: { ...values, ...more }, home: '', save: () => undefined }));
+    expect(out).not.toContain('Shell the agent uses');
+    const here = shell({ 'shell.windows': 'powershell', gitBash: true });
+    expect(here).toContain('Shell the agent uses on Windows');
+    expect(here).toContain('Windows PowerShell');
+    expect(here).toContain('a change shows in new chats');
+    expect(shell({ 'shell.windows': 'bash', gitBash: true })).toContain('>Git Bash<');
+    expect(shell({ 'shell.windows': 'bash', gitBash: false })).toContain('Git Bash (not found on this computer)');
+    expect(shell({ 'shell.windows': 'bash', gitBash: false })).toContain('the agent cannot run commands');
+  });
   it('says what is copied, with the real folder', () => {
     expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. A file over the size limit under More is not copied: Restore leaves it alone. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
     expect(restorePlace('/home/me/.reins')).toBe('/home/me/.reins/restore');

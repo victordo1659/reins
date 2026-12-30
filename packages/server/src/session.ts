@@ -27,7 +27,7 @@ import { taggedWorkflow, type Tag, type Tagged } from './tags.js';
 import { shownStep } from './trackKey.js';
 import { loadWorkflow } from './run-cli.js';
 import { isUnder } from './loop/paths.js';
-import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, denyFor, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOk } from './approve-fence.js';
+import { DENY_CHAT, DENY_AGENT, DENY_OFF, DENY_BRANCH, denyFor, fenceAnswer, fenceTrusts, gitSafe, gitSaveOk, shellOf, shellOk } from './approve-fence.js';
 import {
   AGENT_TOOL_SPECS, BUSY_CHAT_WORDS, DIRTY_WORDS, FIXED_TOOLS, HELPERS_LIMITS, forms, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS,
   capWords as moneyWords, checkTasks, contextOf, copyFilesTo, costLine, filesNote, helperPrompt, playbookLookup, roleSpecs, usableSkills, type Playbook,
@@ -82,7 +82,7 @@ export type MakeEngine = (o: {
   onApprove: (r: ToolRequest) => Promise<Decision>;
   onLive: (e: EngineEvent) => void;
   /** The API agent loop's settings, read live (a getter); none = the defaults. */
-  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean; silenceShowSecs?: number; silenceStopSecs?: number };
+  settings?: { maxCallsPerTurn: number; clearResultsAt?: number; shellWriteGuard?: boolean; windowsShell?: 'powershell' | 'bash'; silenceShowSecs?: number; silenceStopSecs?: number };
   /** W49 T9: the rows of a silence or a death of this chat's calls (`EngineHost.watch`). */
   watch?: (w: WatchRow) => void;
   /** Called just before a tool the agent asked for runs (the engine's `EngineHost.beforeTool`). */
@@ -594,7 +594,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const toolIo = (r: ToolRequest): DriveIo => {
     // Auto-approve on: a fenced run's shell has no list; the core shellCheck (`fence`) holds the git rule, so a request that reaches here is yes.
     const auto = autoOn() && deps.parallel?.approve?.(id) === 'fence' && (r.tool === 'Bash' || r.tool === 'PowerShell') && r.reason === undefined;
-    const a = auto ? 'y' : fenceOn() ? fenceAnswer(r, cwd, dir, fenceExtra()) ?? denyFor((r.input as { command?: unknown } | null)?.command as string, deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT, cwd, dir) : undefined;
+    const a = auto ? 'y' : fenceOn() ? fenceAnswer(r, cwd, dir, fenceExtra()) ?? denyFor((r.input as { command?: unknown } | null)?.command as string, deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT, cwd, dir, shellOf(r.tool)) : undefined;
     return a === undefined ? io : { ...io, ask: (q) => ask(q, a) };
   };
 
@@ -985,6 +985,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (live?.holdsSpend?.() && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: live.sessionId });
   }
 
+  /**
+   * The shell of this chat, stored at its first open: a reopen must not swap the shell tool under a history full of the other one's calls. A chat
+   * from before this was stored is a PowerShell chat when it has a conversation.
+   */
+  function chatShell(): 'powershell' | 'bash' {
+    const row = store.getSession(id)!;
+    if (row.shell) return row.shell;
+    const shell = row.engineSessionId ? 'powershell' : readSetting(store, 'shell.windows');
+    store.setShell(id, shell);
+    return shell;
+  }
+
   /** `cut`: the first open after an edit. */
   async function openEngine(cut = false): Promise<EngineSession | undefined> {
     cancelOpen = false;
@@ -1055,7 +1067,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const text of block?.skipped ?? []) log('note', { text });
     const cuts = sid ? cutsOf(store.readLog(id)) : [];
     const s = await getEngine().open({
-      cwd, ...(sid ? { sessionId: sid } : {}),
+      cwd, ...(sid ? { sessionId: sid } : {}), windowsShell: chatShell(),
       ...(cuts.length ? { cuts } : {}),
       mark: () => lastMessage,
       ...(guidance ? { guidance } : {}),
@@ -1124,8 +1136,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const q = deps.parallel?.fenced(id) ? { ...p, inside: true as const } : p;
     if (!fenceOn()) return q;
     const words = (deps.parallel?.approve?.(id) === 'fence' ? DENY_OFF : DENY_CHAT).slice(2);   // 'n <words>'
-    if (autoOn()) return { ...q, shellCheck: (c: string) => (gitSafe(c, cwd, dir) ? undefined : DENY_BRANCH.slice(2)) };
-    return { ...q, shellCheck: (c: string) => (shellOk(c, cwd, dir, fenceExtra()) || gitSaveOk(c, (p) => shellOk(p, cwd, dir, fenceExtra())) ? undefined : denyFor(c, words, cwd, dir).replace(/^n /, '')) };
+    if (autoOn()) return { ...q, shellCheck: (c: string, tool: string) => (gitSafe(c, cwd, dir, shellOf(tool)) ? undefined : DENY_BRANCH.slice(2)) };
+    return { ...q, shellCheck: (c: string, tool: string) => (shellOk(c, cwd, dir, fenceExtra(), shellOf(tool)) || gitSaveOk(c, (p) => shellOk(p, cwd, dir, fenceExtra(), shellOf(tool)), shellOf(tool)) ? undefined : denyFor(c, words, cwd, dir, shellOf(tool)).replace(/^n /, '')) };
   };
   /** Refuses a new model call once the parallel run's cap is reached (not in `call()`: a refusal after a compaction would drop its cost from the turn's sum). */
   const capCheck = (): Promise<void> | undefined => {
@@ -1283,7 +1295,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
-      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, windowsShell: chatShell(), pendingCards: () => [], policy: () => fence(o.policy()),
       ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs, itemOf } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }

@@ -1621,7 +1621,7 @@
         "export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;"
       ],
       "packages/server/src/loop/tools.ts": [
-        "run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),"
+        "run: (input, ctx, t) => (name === shellToolName(ctx.platform, ctx.gitBash) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true, [], ctx.gitBash))),"
       ],
       "packages/server/src/mods/computer/index.ts": [
         "run: exec,"

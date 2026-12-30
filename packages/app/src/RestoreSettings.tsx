@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Section, useSaved } from './settings/Section.js';
 import { ApiError, get, put } from './api.js';
+import { Dropdown } from './Dropdown.js';
 import { isDesktop } from './notify.js';
 
 export type RestoreValues = Record<string, unknown>;
@@ -85,6 +86,15 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
       {flag('suggest.onMessage', 'Suggest installed items that fit each message')}
       {flag('check.afterJob','Run the check after a job that changed files')}
       {flag('bg.wake', 'Wake the chat when a background job ends')}
+      {typeof values.gitBash === 'boolean' && (
+        <>
+          <div className="ffield">Shell the agent uses on Windows
+            <Dropdown label="Shell the agent uses on Windows" value={String(values['shell.windows'] ?? 'powershell')} onChange={(v) => void save('shell.windows', v)}
+              options={[{ value: 'powershell', label: 'Windows PowerShell' }, { value: 'bash', label: values.gitBash ? 'Git Bash' : 'Git Bash (not found on this computer)' }]} />
+          </div>
+          <p className="hint">A chat keeps the shell it first opened with, so a change shows in new chats. Git Bash comes with Git for Windows. The run and check commands of a playbook stay as they are.{values['shell.windows'] === 'bash' && !values.gitBash ? ' Git Bash was not found, so the agent cannot run commands: install Git for Windows, or choose Windows PowerShell.' : ''}</p>
+        </>
+      )}
       {flag('browser.show', 'Show the browser Reins drives')}
       <label className="ffield">Attach to a browser you started (address)
         <input type="text" aria-label="Attach to a browser you started (address)" placeholder="http://127.0.0.1:9222" value={drafts['browser.cdpUrl'] ?? String(values['browser.cdpUrl'] ?? '')}

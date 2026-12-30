@@ -135,7 +135,8 @@ export function checkRules(rules: Rule[], call: { tool: string; input: Record<st
     try {
       if (clock() > end) throw Object.assign(new Error('budget'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' });
       hit = true;
-      if (c.tool) hit = t(`^(?:${c.tool})$`, call.tool);
+      // On Windows a rule for PowerShell is a rule for the shell: it holds for Git Bash too.
+      if (c.tool) hit = t(`^(?:${c.tool})$`, call.tool) || (process.platform === 'win32' && call.tool === 'Bash' && t(`^(?:${c.tool})$`, 'PowerShell'));
       if (hit && c.command) hit = cmd !== undefined && t(c.command, cmd);
       if (hit && c.path) {
         const match = pathMatcher(c.path, h);

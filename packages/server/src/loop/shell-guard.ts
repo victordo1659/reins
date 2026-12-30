@@ -1,6 +1,7 @@
 // A shell command that writes file content itself (a heredoc into a file, sed -i, a multi-line echo into a file) is refused with the right tool named.
 // The check is a rough read of the command, not a shell parser: it errs toward allowing. A program's own output redirect, a pipe and git are never refused.
 import path from 'node:path';
+import { msysPath } from '@reins/core';
 
 const WRITE_WORDS ='Blocked by Reins: do not write file content through the shell. Use Write for a whole file, or Edit to change part of one.';
 const EDIT_WORDS = 'Blocked by Reins: do not edit a file in place through the shell. Use Edit to change part of a file.';
@@ -162,18 +163,20 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh']);
 /**
  * The absolute paths a command would write or delete (spec D4): stdout redirects, `-o X`, the target of cp/mv/install/ln/tee, every argument of rm,
  * PowerShell's Set-Content, Out-File, Remove-Item, Copy-Item and Move-Item. `read` gives a script's text: a script file the command runs is scanned
- * one level deep. A leading `cd X &&` moves the base. Best effort: `make` and other build tools are not read. ponytail: deeper scripts are not read.
+ * one level deep. `gitBash`: `/c/x` is `c:/x`, and a `\` counts both as a separator (quoted) and as nothing (not quoted). A leading `cd X &&` moves the base. Best effort: `make` and other build tools are not read. ponytail: deeper scripts are not read.
  */
-export function writeTargets(command: string, cwd: string, read?: (file: string) => string | undefined): string[] {
+export function writeTargets(command: string, cwd: string, read?: (file: string) => string | undefined, gitBash = false): string[] {
   const hits: string[] = [];
   let dir = cwd;
+  const at = (w: string) => path.resolve(dir, gitBash ? msysPath(w) : w);
   for (const s of segments(withoutBodies(command))) {
     if (nameOf(s.words[0] ?? '') === 'cd' && s.words.length === 2) {
-      dir = path.resolve(dir, s.words[1]!);
+      dir = at(s.words[1]!);
       continue;
     }
     const add = (w: string | undefined) => {
-      if (w) hits.push(path.resolve(dir, w));
+      if (w) hits.push(at(w));
+      if (w && gitBash && w.includes('\\')) hits.push(at(w.replace(/\\(.)/g, '$1')));
     };
     s.out.forEach(add);
     for (const i of programAt(s.words)) {
@@ -196,8 +199,8 @@ export function writeTargets(command: string, cwd: string, read?: (file: string)
       const word = s.words[i]!;
       const file = SCRIPT.test(word) ? word : SHELLS.has(prog) ? (prog.startsWith('p') ? rest[rest.findIndex((w) => w.toLowerCase() === '-file') + 1] : args[0]) : undefined;
       if (!file || !SCRIPT.test(file)) continue;
-      const text = read(path.resolve(dir, file));
-      if (text !== undefined) hits.push(...writeTargets(text, dir));
+      const text = read(at(file));
+      if (text !== undefined) hits.push(...writeTargets(text, dir, undefined, gitBash));
     }
   }
   return hits;

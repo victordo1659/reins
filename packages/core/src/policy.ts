@@ -6,6 +6,23 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'Multi
 // Windows calls its shell tool PowerShell; treat it exactly like Bash (Phase 0 finding 6).
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell']);
 
+/**
+ * A path as Git Bash on Windows writes it (`/c/x`, `/cygdrive/c/x`) in its Windows spelling. A bare `/c` stays: it is mostly a flag.
+ * `///c/x` and `/./c/x` are `/c/x`, so the path is normalised first; exactly two leading slashes are a UNC path and stay.
+ */
+export function msysPath(p: string): string {
+  if (!p.startsWith('/') || /^\/\/(?!\/)/.test(p) || /^\/[a-z]$/i.test(p)) return p;
+  const n = posix.normalize(p);
+  const drive = /^\/(?:(?:proc\/)?cygdrive\/)?([a-z])(?=[\\/]|$)/i;
+  if (drive.test(n)) return n.replace(drive, '$1:').replace(/^([a-z]:)$/i, '$1/');
+  // `..` led out of the drive (`/c/../tmp/x`): the normalised path is the one meant.
+  return /^\/[a-z][\\/]/i.test(p) ? n : p;
+}
+
+// A one-part root path (`/tmp`, `/c`) is mostly a flag (`cmd /c`), so it counts only where it is clearly a path: a root folder by name, or after cd.
+const ROOT_DIR = /^\/(?:tmp|usr|etc|var|opt|home|root)\/?$/;
+const CD_ROOT = /(?<![\w./$-])(?:cd|pushd|chdir|set-location)[ \t]+(?:--?[\w-]*[ \t]+)*(?!\/d[ \t]+[^\s;&|])["']?(\/[a-z0-9_.-]*)(?=$|[\s;&|)"'])/i;
+
 /** Normalise a tool path: `\` → `/`, `.`/`..` resolved, then relative to cwd when it lies inside it. */
 export function relPath(p: string, cwd: string): string {
   const norm = posix.normalize(p.replace(/\\/g, '/'));
@@ -69,7 +86,7 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
     return 'Blocked by Reins: shell commands are not allowed in this step.';
   }
   if (isShell && policy.shellCheck) {
-    const why = policy.shellCheck(String(input?.command ?? ''));
+    const why = policy.shellCheck(String(input?.command ?? ''), tool);
     if (why) return `Blocked by Reins: ${why}`;
   }
 
@@ -92,6 +109,9 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
   const command = String(input?.command ?? '');
   const split = (text: string) => text.split(/[\s"'`;|&<>()]+/).filter(Boolean);
   const words = split(command);
+  // Git Bash on Windows: `/c/x` is `c:/x`, and an unquoted `\` is dropped (the scan does not know the quotes, so a word is read both ways).
+  const msys = tool === 'Bash' && /^[a-z]:[\\/]/i.test(cwd);
+  const read = (w: string): string[] => (!msys ? [w] : w.includes('\\') ? [msysPath(w), msysPath(w.replace(/\\(.)/g, '$1'))] : [msysPath(w)]);
   // The command runs in its `workdir`, so a relative word names a file there. It may also `cd` away first, so each word is judged both as seen
   // from the project folder and from `workdir`, and either hit refuses.
   const dir = typeof input?.workdir === 'string' && input.workdir ? input.workdir.replace(/\\/g, '/') : undefined;
@@ -109,14 +129,17 @@ export function checkTool(policy: Policy, tool: string, input: any, cwd: string)
     // Double quotes with `$(...)` in them (in Bash also backticks) run that part, so they stay code.
     const bare = runs ? command : command.replace(/"([^"]*)"|'([^']*)'/g, (m, a, b) => { const s = (a ?? b) as string; if (!/\s/.test(s) || (a !== undefined && (s.includes('$(') || (tool === 'Bash' && s.includes('`'))))) return m; texts.push(s); return ' '; });
     const checked = runs ? words : [...split(bare), ...texts];
-    const hit = checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && (outside(w, cwd) || outside(at(w), cwd)));
+    // On Windows `outside` takes a one-part root path for a flag (elsewhere it is outside already).
+    const onDrive = /^[a-z]:[\\/]/i.test(cwd);
+    const hit = (onDrive ? CD_ROOT.exec(runs ? command : bare)?.[1] : undefined)
+      ?? checked.flatMap((w) => w.split('=')).find((w) => (/[\\/]/.test(w) || w.startsWith('~') || w === '..') && ((onDrive && ROOT_DIR.test(w)) || read(w).some((r) => outside(r, cwd) || outside(at(r), cwd))));
     if (hit) return `Blocked by Reins: this command names ${hit}, outside this task's folder, which a parallel run guards.`;
   }
   // The script name in `npm test` or `yarn run build` is not a path, though a folder may have the same name.
   const paths = split(command.replace(/(^|[;&|\n(]\s*)((?:npm|pnpm|yarn)(?:\.cmd|\.ps1)?[ \t]+(?:run(?:-script)?[ \t]+)?)\w[\w:.-]*(?=$|[\s;&|)])/gi, '$1$2'));
   // The part after `=` names a file too (`--out=migrations/x`).
   for (const w of paths.flatMap((w) => (w.includes('=') ? [w, ...w.split('=').slice(1).filter(Boolean)] : [w]))) {
-    for (const seen of [at(w), w]) {   // `workdir` first: it names the file the command most likely means
+    for (const seen of read(w).flatMap((r) => [at(r), r])) {   // `workdir` first: it names the file the command most likely means
       const g = guardHit(policy, seen, cwd);
       if (g) return `Blocked by Reins: this command touches ${relPath(seen, cwd)}, which is guarded (${g}).`;
     }

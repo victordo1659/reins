@@ -58,6 +58,8 @@ export interface OpenOptions {
   /** The per-model running totals Reins last counted for this session; undefined = not known. */
   costBaseByModel?: Record<string, number>;
   readOnly?: boolean;
+  /** Windows: the shell this chat has. None: the engine's own setting. */
+  windowsShell?: 'powershell' | 'bash';
   /**
    * The engine's done point (after the closing notes): the host may answer with a user message and the turn goes on, or undefined to end it.
    * Not asked for an aborted turn, a cut-off reply or a budget stop. A throw counts as undefined.

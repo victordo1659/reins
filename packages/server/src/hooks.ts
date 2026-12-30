@@ -64,7 +64,9 @@ export function matches(h: Hook, event: HookEvent, tool?: string): boolean {
   if (h.event !== event) return false;
   if (!TOOL_EVENTS.includes(event) || h.matcher === undefined || h.matcher === '' || h.matcher === '*') return true;
   try {
-    return new RegExp(`^(?:${h.matcher})$`).test(tool ?? '');
+    const re = new RegExp(`^(?:${h.matcher})$`);
+    // On Windows a hook for PowerShell watches the shell: it must not fall silent because Settings chose Git Bash.
+    return re.test(tool ?? '') || (process.platform === 'win32' && tool === 'Bash' && re.test('PowerShell'));
   } catch {
     return false;
   }

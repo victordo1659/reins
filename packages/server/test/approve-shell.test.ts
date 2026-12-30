@@ -51,7 +51,8 @@ describe('what each shell would run or split', () => {
     expect(gitSaveOk(curly)).toBe(!win); // one plain message in bash
     for (const tool of ['PowerShell', 'Bash']) {
       expect(fenceAnswer({ tool, input: { command: 'git add (ni pwned.txt)' } }, cwd, home)).toBeUndefined();
-      expect(fenceAnswer({ tool, input: { command: curly } }, cwd, home)).toBe(win ? undefined : 'y');
+      // On Windows the tool named Bash is Git Bash, so its commands are read as bash.
+      expect(fenceAnswer({ tool, input: { command: curly } }, cwd, home)).toBe(win && tool === 'PowerShell' ? undefined : 'y');
     }
   });
 });

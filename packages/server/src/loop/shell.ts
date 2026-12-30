@@ -1,5 +1,5 @@
 // The loop's shell tool (spec 4.2, 4.3, 8.3, 8.4): its own spawn, never `runCommand` (cmd.exe, a 200-line tail, no kill of the tree).
-// Windows: a fixed bootstrap reads the command from stdin and runs it as ONE script. POSIX: `bash -c`, else `sh -c`, in its own process group.
+// Windows: a fixed bootstrap (of PowerShell, or of Git Bash when Settings say so) reads the command from stdin and runs it as ONE script. POSIX: `bash -c`, else `sh -c`, in its own process group.
 // The shell is always started by an absolute path. The env comes from the host, worked out once per command; the only `process.env` read here is
 // SystemRoot, to find the Windows folder.
 import fs from 'node:fs';
@@ -18,6 +18,8 @@ export interface ShellCtx {
   /** A new redactor for one output stream. Undefined: the output cannot be made safe, and nothing is run. */
   redactStream?: (() => { push(text: string): string; end(): string }) | undefined;
   platform: NodeJS.Platform;
+  /** Windows only: the command runs in Git Bash, not in PowerShell (the setting `shell.windows` as it was when the chat first opened). */
+  gitBash?: boolean | undefined;
   signal: AbortSignal;
   /** W49 T9: called for every chunk of output (the silence watch of the call). */
   alive?: (() => void) | undefined;
@@ -47,6 +49,8 @@ export const NO_ENV_WORDS = 'Blocked by Reins: Reins has no safe environment to 
 export const NO_REDACT_WORDS = 'Blocked by Reins: Reins cannot hide keys in the output of this command.';
 export const HOME_NAMED_WORDS = 'Blocked by Reins: this command names a file of Reins that holds keys, logins, or what the user trusts and forbids. The rest of its folder is open.';
 export const NO_SHELL_WORDS = 'Cannot start the shell: no shell was found in the places Reins trusts.';
+export const NO_GIT_BASH_WORDS = 'Cannot start the shell: Settings > Safety says Git Bash, but Git for Windows was not found in its usual folders. Nothing was run. Tell the user to install Git for Windows, or to choose PowerShell there and start a new chat.';
+const NUL_WORDS = 'The command holds a NUL character, which would cut it short. Nothing was run.';
 
 const fail = (text: string): ToolOut => ({ text, isError: true });
 
@@ -80,18 +84,23 @@ const HOME_VAR = /\$\{?(?:env:)?REINS_HOME\}?|%REINS_HOME%/gi;
 const CLOSED_NAME = `(?:^|[\\s"'=(;|&>,]|\\.reins\\.?/|\\.\\.?/)(?:${HOME_CLOSED.map((n) => n.replace(/\./g, '\\.')).join('|')})(?![\\w-])`;
 
 /** True when `command` names a closed file of the Reins home by one of the plain spellings. The other names count only next to a mention of the home. */
-export function namesHome(command: string, o: { home: string; platform: NodeJS.Platform }): boolean {
+export function namesHome(command: string, o: { home: string; platform: NodeJS.Platform; gitBash?: boolean | undefined }): boolean {
   const fold = (s: string) => {
     const t = o.platform === 'win32' ? s.replace(/\\/g, '/') : s;
     return (ci(o.platform) ? t.toLowerCase() : t).replace(/\/+/g, '/');
   };
   const homes = [o.home, realOrUndefined(o.home)].filter((h): h is string => !!h).map((h) => fold(h.replace(/[\\/]+$/, ''))).filter((h) => h !== '');
+  const git = o.platform === 'win32' && !!o.gitBash;
+  // `c:/x` is `/c/x` in Git Bash too (longest spelling first, so none is left half replaced).
+  if (git) homes.push(...homes.filter((h) => /^[a-z]:\//.test(h)).flatMap((h) => ['/proc/cygdrive/', '/cygdrive/', '/'].map((pre) => `${pre}${h[0]}${h.slice(2)}`)));
   const flags = ci(o.platform) ? 'i' : '';
   const [wild, home, closed] = ['secrets?[*?]', HOME_NAME, CLOSED_NAME].map((p) => new RegExp(p, flags)) as [RegExp, RegExp, RegExp];
   // Every spelling of the home becomes `.reins`, so one pattern reads them all.
   const seen = (t: string) => homes.reduce((s, h) => s.split(h).join('.reins'), t.replace(HOME_VAR, '.reins'));
   // The command as written, and with the characters a shell drops from a word (quotes, a backtick, a caret): s''ecrets.json is secrets.json.
-  return [command, command.replace(/['"`^]/g, '')].map(fold).map(seen)
+  const bare = command.replace(/['"`^]/g, '');
+  // Git Bash drops an unquoted `\` (and joins the lines at one that ends a line); the other two readings keep it as a separator.
+  return [command, bare, ...(git ? [bare.replace(/\\(?:\r?\n|(.))/g, '$1')] : [])].map(fold).map(seen)
     .some((text) => WORDS_FIXED.some((n) => text.includes(n)) || wild.test(text) || (home.test(text) && closed.test(text)));
 }
 
@@ -185,6 +194,23 @@ export function chooseShell(platform: NodeJS.Platform, exists: (p: string) => bo
 }
 
 /**
+ * Git for Windows' bash, by absolute path in the folders its installer uses. Never a bare name, and never `System32\bash.exe` or WindowsApps: those
+ * are WSL, another computer as far as paths and programs go. `env` is this server's own, not the command's.
+ */
+export function findGitBash(exists: (p: string) => boolean = fs.existsSync, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return [[env.ProgramFiles], [env['ProgramFiles(x86)']], [env.LOCALAPPDATA, 'Programs']]
+    .filter((p): p is string[] => !!p[0] && path.win32.isAbsolute(p[0]))
+    .map((p) => path.win32.join(...p, 'Git', 'bin', 'bash.exe'))
+    .find(exists);
+}
+
+/**
+ * What Git Bash is given with -c. The command comes through stdin, as with PowerShell: on the command line Windows cuts it at 32,000 characters. `read`
+ * is a builtin, so no program has to start for it, and it takes stdin to its end: the command finds its own stdin empty. Nothing read is a failure. With no language set, bash would count and cut text by bytes.
+ */
+const GIT_BASH_BOOTSTRAP = `[ -n "$LC_ALL$LC_CTYPE$LANG" ] || export LANG=C.UTF-8; IFS= read -r -d '' ReinsIn; [ -n "$ReinsIn" ] || exit 1; eval -- "$ReinsIn"`;
+
+/**
  * Runs one command and gives its output (interleaved, head and tail kept) with `exit N` at the end. Never throws. The command runs under a holder
  * (`proc.ts`), so a hard kill of the server ends its tree too. An abort kills the whole tree. A timeout kills it too, unless the chat has a background
  * registry: then the command moves there (`detach`) and keeps running; `background: true` moves it at once. A command that ends in time never does.
@@ -203,7 +229,11 @@ export function runShell(input: { command: string; timeout?: number; background?
     return Promise.resolve(fail(NO_ENV_WORDS));
   }
   const secs = clampTimeout(input.timeout);
-  const sh = chooseShell(ctx.platform, ctx.exists ?? fs.existsSync, process.env.SystemRoot ?? 'C:\\Windows');
+  const exists = ctx.exists ?? fs.existsSync;
+  const gitBash = ctx.platform === 'win32' && ctx.gitBash ? findGitBash(exists) : undefined;
+  if (ctx.platform === 'win32' && ctx.gitBash && !gitBash) return Promise.resolve(fail(NO_GIT_BASH_WORDS));
+  if (gitBash && input.command.includes('\0')) return Promise.resolve(fail(NUL_WORDS));
+  const sh = gitBash ? { file: gitBash, bootstrap: false } : chooseShell(ctx.platform, exists, process.env.SystemRoot ?? 'C:\\Windows');
   if (!sh) return Promise.resolve(fail(NO_SHELL_WORDS));
   const make = ctx.redactStream;
 
@@ -244,7 +274,7 @@ export function runShell(input: { command: string; timeout?: number; background?
     const detach = (): { id: string; log: string; name: string } | undefined => {
       if (finished || !ctx.background || !ctx.outDir) return undefined;
       const name = input.command.trim().split(/\r?\n/)[0]!.slice(0, 80);
-      const started = ctx.background.start({ kind: 'shell', name: ctx.redactAll(name), command: ctx.redactAll(input.command), cwd: ctx.cwd, outDir: ctx.outDir, held: { child, link: held.link, pipes, initial: out.shape(), env: helperEnv } });
+      const started = ctx.background.start({ kind: 'shell', name: ctx.redactAll(name), command: ctx.redactAll(input.command), cwd: ctx.cwd, outDir: ctx.outDir, held: { child, link: held.link, ...(held.graceMs ? { graceMs: held.graceMs } : {}), pipes, initial: out.shape(), env: helperEnv } });
       finished = true;
       for (const t of timers) clearTimeout(t);
       ctx.signal.removeEventListener('abort', onAbort);
@@ -260,7 +290,7 @@ export function runShell(input: { command: string; timeout?: number; background?
     };
 
     try {
-      held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', input.command] }, { cwd: ctx.cwd, env });
+      held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', gitBash ? GIT_BASH_BOOTSTRAP : input.command], ...(gitBash ? { msys: true } : {}) }, { cwd: ctx.cwd, env });
       child = held.child;
       // A build or a test run must not slow the person's own programs. Set on the holder before it starts the shell; what they start inherits it.
       try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already, or the system says no */ }
@@ -288,7 +318,7 @@ export function runShell(input: { command: string; timeout?: number; background?
       });
     }
     child.stdin?.on('error', () => {});
-    child.stdin?.end(sh.bootstrap ? input.command : undefined);
+    child.stdin?.end(sh.bootstrap || gitBash ? input.command : undefined);
     child.on('exit', (code, signal) => {
       if (finished) return;
       exit = { code, signal };

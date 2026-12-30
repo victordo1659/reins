@@ -339,22 +339,25 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
 
   it('Restore during the copy says the folder is being copied', async () => {
     const said = { status: 500, body: { error: 'Reins is still copying this folder, so it cannot look at it yet. Try again in a few minutes.' } };
-    // a folder and a copy for each question: a fast machine is done copying before a second one is asked
-    for (const ask of [
-      (d: FlowDeps, s: FlowSession) => preview(d, s, { point: 'r_00000001', to: 'before' }),
-      (d: FlowDeps, s: FlowSession) => apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) }),
-    ]) {
-      const dir = fill();
-      const x = svc();
-      const p = ok(await x.r.take(dir, 'before'));
-      const store = openStore(':memory:');
-      store.createSession({ id: 's', cwd: dir, engine: 'fake' });
-      store.appendLog('s', { type: 'point', data: { id: 'r_00000001', at: p.at, ms: 1, ended: Date.now(), before: p.commit, files: [] } satisfies PointRow });
-      const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
-      const d: FlowDeps = { restore: x.r, store, keepDays: () => 14 };
+    const dir = fill();
+    const x = svc();
+    const p = ok(await x.r.take(dir, 'before'));
+    const store = openStore(':memory:');
+    store.createSession({ id: 's', cwd: dir, engine: 'fake' });
+    store.appendLog('s', { type: 'point', data: { id: 'r_00000001', at: p.at, ms: 1, ended: Date.now(), before: p.commit, files: [] } satisfies PointRow });
+    const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
+    const d: FlowDeps = { restore: x.r, store, keepDays: () => 14 };
+    // The copy waits at its first look at a file until both are answered: left alone, a fast machine is done with it before Restore asks.
+    let go = () => {};
+    const held = new Promise<void>((r) => { go = r; });
+    const lstat = fs.promises.lstat;
+    const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (f: string) => { await held; return lstat(f); }) as never);
+    try {
       await late(x, dir);
-      expect(await ask(d, s)).toEqual(said);
-    }
+      expect(await preview(d, s, { point: 'r_00000001', to: 'before' })).toEqual(said);
+      expect(await apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) })).toEqual(said);
+    } finally { go(); spy.mockRestore(); }
+    ok(await warm(x.r, dir));
   });
 
   it('a folder still too slow after its copy rests, and Restore looks at it all the same', async () => {
