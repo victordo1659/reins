@@ -8,7 +8,7 @@ import {
 import { runCommand } from './commands.js';
 import { workerRulesIn } from './mods/job-rules/review.js';
 import type { Mods } from './mods/types.js';
-import { readSkill, type Skill } from './skills.js';
+import { readSkill, skillRoom, type Skill } from './skills.js';
 import { shownStep } from './trackKey.js';
 
 export interface Question { id: string; kind: 'gate' | 'budget' | 'resume' | 'tool' | 'judge' | 'trust' | 'switch' | 'usd'; prompt: string; detail?: string;
@@ -279,11 +279,11 @@ export function runOptions(io: DriveIo, o: {
     ...(o.setReasoning ? { setReasoning: o.setReasoning } : {}),
     ...(o.openSubagent ? { openSubagent: o.openSubagent } : {}),
     ...(o.kinds ? { kinds: o.kinds } : {}),
-    skillText: async (name) => {
+    skillText: async (name, used = 0) => {
       // The same skills the chat lists: readable by the agent, no problem, not shadowed.
       const s = skills?.find().find((k) => k.name === name && k.read && !k.problem && !k.shadowedBy);
       if (!s) return undefined;
-      const r = await readSkill(s, undefined, skills?.redact ? { redact: skills.redact } : {});
+      const r = await readSkill(s, undefined, { max: skillRoom(used), ...(skills?.redact ? { redact: skills.redact } : {}) });
       return r.error ? undefined : r.text;
     },
     // ponytail: the rule format is the job-rules mod's; a second rule format would make this a mod hook.

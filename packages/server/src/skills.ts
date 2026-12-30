@@ -7,7 +7,7 @@ import { noLoneSurrogate } from './cards.js';
 import { envHome, loginPath } from './login.js';
 import { readBoundedSync } from './loop/fileio.js';
 import { isUnder, walkFiles } from './loop/paths.js';
-import { AGENTS_BYTES, AGENTS_MAX } from './loop/system.js';
+import { AGENTS_BYTES, AGENTS_MAX, SKILL_MAX } from './loop/system.js';
 import type { LoginSpec } from './mods/types.js';
 
 /** The same rule as `TEMPLATE_NAME` (agent-tools.ts); copied so this file imports no server file that imports it back. A test keeps them equal. */
@@ -52,17 +52,48 @@ const cut = (s: string) => (s.length > DESC_MAX ? `${s.slice(0, DESC_MAX)}...` :
 type Redact = (text: string, max?: number) => string;
 const keep: Redact = (t, max) => (max === undefined ? t : t.slice(0, max));
 
-/** The file as prompt text, bounded as a project file is; a file past the bound or AGENTS_MAX ends with the words that name where the rest is. Undefined when it is not a readable plain file. */
-function load(abs: string, redact: Redact): string | undefined {
+/** The room for one more skill after `used` characters of others went in the same message: together they get about one full skill, and each at least what a project file gets. */
+export const skillRoom = (used: number): number => Math.max(AGENTS_MAX, SKILL_MAX - used);
+
+const LOOK_BYTES = 2 * 1024 * 1024; // the part of a cut file that is looked at for its size and headings
+const HEADINGS_MAX = 40;
+const HEADING_MAX = 100;
+/** The words at the end of a cut text: how much is missing, where it starts, and the headings there with their lines, so the agent can Read the part it needs. */
+function cutNote(abs: string, shown: string, redact: Redact): string {
+  const got = readBoundedSync(abs, LOOK_BYTES);
+  if (typeof got === 'string') return `[cut: the rest is in ${abs}]`;
+  const text = got.buf.toString('utf8');
+  const lines = text.split('\n');
+  const from = shown.split('\n').length;
+  const heads: string[] = [];
+  let fence = '';
+  if (/\.(md|mdx|markdown)$/i.test(abs)) lines.forEach((l, i) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(l)?.[1];
+    if (f) { if (!fence) fence = f; else if (f.startsWith(fence)) fence = ''; return; }
+    if (!fence && i + 1 >= from && /^ {0,3}#{1,6}[ \t]+\S/.test(l)) heads.push(`line ${i + 1}: ${noLoneSurrogate(redact(l.trim(), HEADING_MAX))}`);
+  });
+  const more = got.over ? 'more than' : 'about';
+  const n = (x: number) => x.toLocaleString('en-US');
+  return [
+    `[cut: ${more} ${n(Math.max(1, text.length - shown.length))} more characters, from line ${from} of ${got.over ? 'more than ' : ''}${n(lines.length)}, are in ${abs}. Read that file with offset ${from} before you rely on what is missing.${heads.length ? ' Its headings from there:' : ''}]`,
+    ...heads.slice(0, HEADINGS_MAX),
+    ...(heads.length > HEADINGS_MAX ? [`(and ${heads.length - HEADINGS_MAX} more)`] : []),
+  ].join('\n');
+}
+
+/** The file as prompt text, at most `max` characters; a longer one ends with `cutNote`. Undefined when it is not a readable plain file. */
+function load(abs: string, redact: Redact, max: number): string | undefined {
   try {
-    const got = readBoundedSync(abs, AGENTS_BYTES);
+    const bytes = max * 4; // the most UTF-8 spends on them
+    const got = readBoundedSync(abs, bytes);
     if (typeof got === 'string') return undefined;
-    const raw = got.over ? got.buf.subarray(0, AGENTS_BYTES).toString('utf8').replace(/\uFFFD$/, '') : got.buf.toString('utf8');
+    const raw = got.over ? got.buf.subarray(0, bytes).toString('utf8').replace(/\uFFFD$/, '') : got.buf.toString('utf8');
     if (!got.over) {
       const whole = redact(raw);
-      if (whole.length <= AGENTS_MAX) return whole;
+      if (whole.length <= max) return whole;
     }
-    return `${noLoneSurrogate(redact(raw, AGENTS_MAX))}\n[cut: the rest is in ${abs}; read it with your shell]`;
+    const shown = noLoneSurrogate(redact(raw, max));
+    return `${shown}\n${cutNote(abs, shown, redact)}`;
   } catch { return undefined; }
 }
 
@@ -137,7 +168,7 @@ function headAt(dir: string, quick: boolean): Head {
   let st: { mtime: number; size: number } | undefined;
   try { const s = fs.statSync(md); st = { mtime: s.mtimeMs, size: s.size }; } catch { st = undefined; }
   if (hit && same(hit, st)) return hit.head;
-  const head = headOf(load(md, keep), path.basename(dir));
+  const head = headOf(load(md, keep, AGENTS_MAX), path.basename(dir));
   keepHead(md, st, head);
   return head;
 }
@@ -324,10 +355,11 @@ export const forgetSkills = (): void => { forgot++; for (const r of ROOTS.values
 
 /**
  * The text `reins_load` returns for a skill: with no `file`, the SKILL.md body between begin and end marks, then the folder and its file list; with
- * `file`, that one file. `redact` is the secret filter (text, then an optional cut length). A refusal or miss is `error: true` with words.
+ * `file`, that one file. `max`: the most characters of it (SKILL_MAX). `redact` is the secret filter (text, then an optional cut length). A refusal or miss is `error: true` with words.
  */
-export async function readSkill(skill: Skill, file?: string, opts: { redact?: Redact } = {}): Promise<{ text: string; error?: true }> {
+export async function readSkill(skill: Skill, file?: string, opts: { redact?: Redact; max?: number } = {}): Promise<{ text: string; error?: true }> {
   const redact = opts.redact ?? keep;
+  const max = opts.max ?? SKILL_MAX;
   const fail = (text: string) => ({ text, error: true as const });
   const dir = real(skill.dir);
   if (file !== undefined) {
@@ -335,10 +367,10 @@ export async function readSkill(skill: Skill, file?: string, opts: { redact?: Re
     let abs: string;
     try { abs = fs.realpathSync(path.resolve(dir, file)); } catch { return fail(`There is no file "${file}" in the skill "${skill.name}". Loading the skill lists its files.`); }
     if (!isUnder(abs, dir)) return fail(`Blocked by Reins: "${file}" leads outside the skill "${skill.name}".`);
-    const text = load(abs, redact);
+    const text = load(abs, redact, max);
     return text === undefined ? fail(`There is no file "${file}" in the skill "${skill.name}". Loading the skill lists its files.`) : { text };
   }
-  const whole = load(path.join(dir, 'SKILL.md'), redact);
+  const whole = load(path.join(dir, 'SKILL.md'), redact, max);
   if (whole === undefined) return fail(`The skill "${skill.name}" could not be read.`);
   const files: string[] = [];
   for await (const abs of walkFiles(dir)) {

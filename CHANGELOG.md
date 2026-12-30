@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
 - Fixed: in a folder with large files, each message waited 30 seconds and got no restore point. Files over 20 MB are left out now (Settings > Safety > Largest file to copy), and Restore leaves them alone and says so. A first copy that takes too long goes on in the background, so later messages do not wait and then have restore points.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
+- Fixed: a skill over 20,000 characters lost its end, so the agent followed only the first part. It gets up to 120,000 characters of a skill now, and when one is still cut, the headings of the missing part with their line numbers. A pinned skill keeps the 20,000, because it is sent with every request.
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
 - On Windows the agent can use Git Bash in place of Windows PowerShell: Settings > Safety > "Shell the agent uses on Windows". `&&`, heredocs, `export` and skills written for bash work then. PowerShell stays the default, a change counts for chats opened after it, and it needs Git for Windows.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.

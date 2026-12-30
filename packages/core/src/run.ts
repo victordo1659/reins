@@ -214,8 +214,8 @@ export interface RunOptions {
   now?: () => number;
   judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   recall?: (topics: string[]) => Promise<string[]>;
-  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. */
-  skillText?: (name: string) => Promise<string | undefined>;
+  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. `used`: the characters of the skills already given to this step. */
+  skillText?: (name: string, used?: number) => Promise<string | undefined>;
   /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
   ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
@@ -480,7 +480,7 @@ export class Run {
   private currentPolicy: Policy = { mode: 'write', guards: [], allowShell: true };
   private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
-  private skillText?: (name: string) => Promise<string | undefined>;
+  private skillText?: (name: string, used?: number) => Promise<string | undefined>;
   private ruleText?: RunOptions['ruleText'];
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
@@ -1180,7 +1180,7 @@ export class Run {
     for (const name of skillNames(step)) {
       const key = `${sessionId}\0${name}`;
       if (sessionId !== undefined) { if (this.skillsSent.has(key)) continue; this.skillsSent.add(key); }
-      out.push((await this.skillText?.(name)) ?? `The skill ${name} is not installed here.`);
+      out.push((await this.skillText?.(name, out.join('').length)) ?? `The skill ${name} is not installed here.`);
     }
     return out;
   }

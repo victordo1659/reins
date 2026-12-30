@@ -36,7 +36,8 @@ import {
 import { roleFor, roleModel, rolesLine, rolesOf, type RoleMap } from './roles.js';
 import { Refuse, SOURCES, callOf, countsLine, find, fits, hintOf, items, loadItem, namesBlock, pinOf, resolve, suggest, suggestNote, unloadable, type FindCtx, type Item } from './finder.js';
 import { TOOLS } from './loop/tools.js';
-import { forgetSkills, homeSkillDir, readSkill, type Skill } from './skills.js';
+import { AGENTS_MAX } from './loop/system.js';
+import { forgetSkills, homeSkillDir, readSkill, skillRoom, type Skill } from './skills.js';
 import { saveSkill } from './skill-save.js';
 import { shaOf, type SkillRow } from './skill-undo.js';
 import { appendLine, codeOf, dayCount, listChanges, newId, undoneQuotes, type LearnLine } from './learn-log.js';
@@ -1035,7 +1036,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const pinSpecs: AgentToolSpec[] = [];
     const pinTexts: string[] = [];
     if (tools) {
-      const ctx = findCtx();
+      const ctx = findCtx(undefined, AGENTS_MAX);   // a pinned skill sits in every request, so it gets less room than a loaded one
       for (const pid of readSetting(store, 'loader.pinned')) {
         const r = resolve(ctx, pid, catalog);
         try {
@@ -1283,7 +1284,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
       ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
-      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
+      ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs, itemOf } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
     let memFirst = true;
@@ -1501,7 +1502,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!run && attach.length) {
       const picked = attach;
       attach = [];
-      const texts = await Promise.all(picked.map((k) => skillText(k)));
+      const texts = await skillTexts(picked);
       sent = `${texts.map((t, i) => (t.error ? `The user attached the skill ${picked[i]!.name}, but it could not be read.` : `The user attached the skill ${picked[i]!.name}. Follow it for this message.\n\n${t.text}`)).join('\n\n---\n\n')}\n\n---\n\n${sent}`;
       for (const k of picked) log('note', { text: `Skill ${k.name} is attached to this message.` }, runId);
     }
@@ -2794,20 +2795,31 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
 
   /** The text of a skill for the agent or for an attach: its folder is read as the file tools read the project (bounded, secrets redacted). */
   const redactSkill = (t: string, max?: number) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); };
-  const skillText = (skill: Skill, file?: string) => readSkill(skill, file, { redact: redactSkill });
+  const skillText = (skill: Skill, file?: string, max?: number) => readSkill(skill, file, { redact: redactSkill, ...(max !== undefined ? { max } : {}) });
+  /** The texts of skills that go in one message: they share the room, so a few long ones cannot fill the window. */
+  async function skillTexts(list: Skill[]) {
+    const out: Array<Awaited<ReturnType<typeof readSkill>>> = [];
+    let used = 0;
+    for (const k of list) {
+      const got = await skillText(k, undefined, skillRoom(used));
+      used += got.text.length;
+      out.push(got);
+    }
+    return out;
+  }
 
   // The loader (W26): what a chat can find, read from the registry data through `FindCtx`, built on each call. `loadable`: the Reins tools this chat may load (set at open).
   let loadable: Array<AgentToolSpec & { triggers?: string[] }> = [];
   /** The names of the tools in the tool list of this chat (set at open): the loader and the memory tool. */
   let offered = new Set<string>();
   const NO_MCP: Seen = { tools: [], notes: [], starting: [] };
-  const findCtx = (signal: AbortSignal = new AbortController().signal): FindCtx => {
+  const findCtx = (signal: AbortSignal = new AbortController().signal, max?: number): FindCtx => {
     const skills = () => usableSkills(deps.agentTools?.skills?.(cwd) ?? []);
     const left = chatLeft();
     return {
       skills,
       readSkill: async (name, file) => {
-        const r = await skillText(skills().find((s) => s.name === name)!, file);
+        const r = await skillText(skills().find((s) => s.name === name)!, file, max);
         if (r.error) throw new Refuse(r.text);
         return r.text;
       },
@@ -3094,9 +3106,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         // W56: a helper has no reins_load, so the skills its task names go in front of its prompt. A user-only one is never sent.
         const texts: string[] = [];
         const sent: string[] = [];
+        let used = 0;
         for (const name of t.skills ?? []) {
           const skill = findCtx().skills().find((s) => s.name === name && !s.userOnly);
-          const got = skill && await skillText(skill);
+          const got = skill && await skillText(skill, undefined, skillRoom(used));
+          used += got?.text.length ?? 0;
           texts.push(!got ? `The skill ${name} is not installed here.` : got.text);
           if (got && !got.error) sent.push(name);
         }
