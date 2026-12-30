@@ -338,18 +338,23 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
   });
 
   it('Restore during the copy says the folder is being copied', async () => {
-    const dir = fill();
-    const x = svc();
-    const p = ok(await x.r.take(dir, 'before'));
-    await late(x, dir);
-    const store = openStore(':memory:');
-    store.createSession({ id: 's', cwd: dir, engine: 'fake' });
-    store.appendLog('s', { type: 'point', data: { id: 'r_00000001', at: p.at, ms: 1, ended: Date.now(), before: p.commit, files: [] } satisfies PointRow });
-    const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
-    const d: FlowDeps = { restore: x.r, store, keepDays: () => 14 };
     const said = { status: 500, body: { error: 'Reins is still copying this folder, so it cannot look at it yet. Try again in a few minutes.' } };
-    expect(await preview(d, s, { point: 'r_00000001', to: 'before' })).toEqual(said);
-    expect(await apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) })).toEqual(said);
+    // a folder and a copy for each question: a fast machine is done copying before a second one is asked
+    for (const ask of [
+      (d: FlowDeps, s: FlowSession) => preview(d, s, { point: 'r_00000001', to: 'before' }),
+      (d: FlowDeps, s: FlowSession) => apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) }),
+    ]) {
+      const dir = fill();
+      const x = svc();
+      const p = ok(await x.r.take(dir, 'before'));
+      const store = openStore(':memory:');
+      store.createSession({ id: 's', cwd: dir, engine: 'fake' });
+      store.appendLog('s', { type: 'point', data: { id: 'r_00000001', at: p.at, ms: 1, ended: Date.now(), before: p.commit, files: [] } satisfies PointRow });
+      const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
+      const d: FlowDeps = { restore: x.r, store, keepDays: () => 14 };
+      await late(x, dir);
+      expect(await ask(d, s)).toEqual(said);
+    }
   });
 
   it('a folder still too slow after its copy rests, and Restore looks at it all the same', async () => {
