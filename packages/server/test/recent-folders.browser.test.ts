@@ -100,6 +100,26 @@ describe.skipIf(skip)('recent folders (W46 T4)', () => {
     expect(errors).toEqual([]);
   }, T);
 
+  it('the menu is as wide as its words: every row is one line, and only a very long name is cut', async () => {
+    const { srv, chat } = await boot();
+    const long = path.join(tmpDir(), 'a-project-folder-with-a-name-far-too-long-for-any-menu-to-show'), short = path.join(tmpDir(), 'DuckPrep-server');
+    for (const dir of [long, short]) { fs.mkdirSync(dir); await chat(dir, 'A chat'); }
+    const { page, errors } = await open(srv, 'v=sessions');
+    for (const width of [1280, 1536]) {   // the two text sizes (tokens.css)
+      await page.setViewportSize({ width, height: 800 });
+      await page.getByRole('button', { name: 'Recent folders', exact: true }).click();
+      const rows = await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map((b) => {
+        const name = b.querySelector('span'), line = parseFloat(getComputedStyle(b).lineHeight);
+        return { name: name.textContent, cut: name.scrollWidth > name.clientWidth, oneLine: [...b.children].every((c) => c.getBoundingClientRect().height < line * 1.5), title: b.getAttribute('title') };
+      })`) as Array<{ name: string; cut: boolean; oneLine: boolean; title: string | null }>;
+      expect(rows.map((r) => r.name).sort()).toEqual([path.basename(long), path.basename(short), 'Chat without a project', 'Choose another folder', 'Start page'].sort());
+      expect(rows.filter((r) => !r.oneLine)).toEqual([]);
+      expect(rows.filter((r) => r.cut).map((r) => r.title)).toEqual([long]);   // its whole path is the tooltip
+      await page.keyboard.press('Escape');
+    }
+    expect(errors).toEqual([]);
+  }, T);
+
   it('with no folders Playbooks and Memory say so; Memory picks a folder with no live chat and writes nothing', async () => {
     const { srv, api } = await boot();
     const { page, writes, posts } = await open(srv, 'v=playbooks');

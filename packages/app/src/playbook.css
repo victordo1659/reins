@@ -146,13 +146,15 @@ input.sx-pill:focus, input.sx-code:focus { box-shadow: 0 0 0 2px var(--focus); }
 .sx-view[data-d='compact'] .sx-cbody { margin-left: 16px; padding-left: 12px; }
 .sx-view[data-d='full'] .sx-row { align-items: flex-start; }
 .sx-view[data-d='full'] .sx-k { width: auto; margin-top: 2px; }
-.sx-menu { position: absolute; z-index: 70; min-width: 210px; display: flex; flex-direction: column; padding: 4px; background: var(--pop); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--pop-shadow); cursor: default; }
-.sx-menu button { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex: none; height: var(--row); border: 0; background: transparent; text-align: left; padding: 0 8px; border-radius: var(--r-ctl); }
+/* As wide as its words, up to a limit; a row is one line, and a name that is too long is cut. */
+.sx-menu { position: absolute; z-index: 70; box-sizing: border-box; width: max-content; min-width: 210px; max-width: min(420px, calc(100vw / var(--zoom) - 16px)); display: flex; flex-direction: column; padding: 4px; background: var(--pop); border: 1px solid var(--line2); border-radius: var(--r-card); box-shadow: var(--pop-shadow); cursor: default; }
+.sx-menu button { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex: none; height: var(--row); border: 0; background: transparent; text-align: left; white-space: nowrap; padding: 0 10px; border-radius: var(--r-ctl); }
+.sx-menu button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sx-menu button:hover, .sx-menu button:focus-visible { background: var(--raised); }
 .sx-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.sx-menu kbd { font: inherit; font-size: var(--fs-meta); color: var(--t2); }
+.sx-menu kbd { flex: none; font: inherit; font-size: var(--fs-meta); color: var(--t2); }
 .sx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-.sx-menu.page { position: fixed; }
+.sx-menu.fixed { position: fixed; }   /* not `page`: `.page` is a size container, which made every menu as narrow as its min-width */
 .sx-menu button:disabled { color: var(--t3); }
 .sx-menu .words { margin: 0; padding: 4px 8px 8px; max-width: 280px; overflow-wrap: anywhere; }
 .sx-ghost { position: absolute; box-sizing: border-box; margin: 0; opacity: 0.85; pointer-events: none; z-index: 50; }
