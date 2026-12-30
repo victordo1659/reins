@@ -127,6 +127,32 @@ describe('mentions in a linked channel while Reins was off', () => {
     expect(w.posts()).toEqual([notice]);
   });
 
+  it('a message taken while the files were locked runs once, though Reins ended before they could be written', async () => {
+    const w = await setup({ last: idAgo(20 * MIN) });
+    const real = fs.renameSync;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (/(links|state)\.json$/.test(String(to))) throw Object.assign(new Error('EPERM: locked'), { code: 'EPERM' });
+      return real(from, to);
+    });
+    const [m] = w.missed(said(`<@${BOT}> only once`));
+    try {
+      await w.start();
+      await w.texts(1);
+      await w.stop();
+    } finally { spy.mockRestore(); }
+    // neither file knows of it: Reins ended with the lock still there
+    expect(fs.existsSync(path.join(w.folder, 'state.json'))).toBe(false);
+    expect(w.links().threads).toEqual({});
+    await w.start();
+    await until(() => w.reads() === 2, 8000);
+    await sleep(200);
+    expect(w.h.texts).toHaveLength(1);
+    // the thread still has its chat
+    w.live(said('go on', 0, { channel_id: m!.id }));
+    expect(await w.texts(2)).toHaveLength(2);
+    expect(w.links().threads).toMatchObject({ [m!.id]: { chat: 'c1' } });
+  });
+
   it('a message runs once: handled before a crash, live and missed at the same time, and over quick reconnects', async () => {
     const done = said(`<@${BOT}> handled before the crash`, 10 * MIN);
     // the crash left the id in state.json, and the channel's last id where the start had put it

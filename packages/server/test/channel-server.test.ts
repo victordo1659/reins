@@ -60,6 +60,15 @@ describe('the channel mod in the server', () => {
     expect(fs.readFileSync(path.join(w.dir, 'server.log'), 'utf8')).toContain('no token here');
   });
 
+  it('a running channel says how it is on its Mods row, a stopped or a throwing one says nothing', async () => {
+    const w = await boot([], { main: "export default (api) => api.registerChannel(() => ({ start() {}, async stop() {}, status() { if (globalThis.__toyThrows) throw new Error('x'); return { text: 'Stopped: the token is wrong.', tone: 'warn' }; } }));" });
+    const shown = async () => ((await w.api('GET', '/api/mods')).json.mods as Array<{ id: string; status?: unknown }>).find((m) => m.id === 'toy-channel')!.status;
+    expect(await shown()).toEqual({ text: 'Stopped: the token is wrong.', tone: 'warn' });
+    const g = globalThis as { __toyThrows?: boolean };
+    g.__toyThrows = true;
+    try { expect(await shown()).toBeUndefined(); } finally { delete g.__toyThrows; }
+  });
+
   it('starts after boot, once, with exactly the host of the spec', async () => {
     const w = await boot();
     expect(w.toy().started).toBe(1);

@@ -458,11 +458,14 @@ export interface ChannelHost {
   /** Calls `fn` with each row of every chat; a throw is dropped. Returns the remover. */
   onRow(fn: (row: LogRow) => void): () => void;
 }
-/** What a channel factory returns. `stop` is waited for at most 2 s; `changed` runs after a mod reload. */
+/** How a running channel is, in words for its row on the Mods page. */
+export interface ChannelState { text: string; tone: 'ok' | 'warn' }
+/** What a channel factory returns. `stop` is waited for at most 2 s; `changed` runs after a mod reload; `status` is asked each time the mods are listed (none: nothing to say). */
 export interface Channel {
   start(): void;
   stop(): Promise<void>;
   changed?(): void;
+  status?(): ChannelState | undefined;
 }
 export type ChannelFactory = (host: ChannelHost) => Channel;
 

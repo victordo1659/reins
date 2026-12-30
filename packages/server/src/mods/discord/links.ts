@@ -19,8 +19,19 @@ const LINKS_UNWRITTEN = 'links.json could not be written. Check the Reins folder
 
 const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 
+/** What `write` left beside the file because it could not take its place (the file was locked, and Reins closed before a later try worked). One cut short is not JSON. */
+function unplaced(file: string): unknown {
+  try {
+    const old = fs.statSync(file, { throwIfNoEntry: false });
+    if (old && old.mtimeMs > fs.statSync(`${file}.new`).mtimeMs) return undefined; // written since, by hand or by an older Reins
+    return JSON.parse(fs.readFileSync(`${file}.new`, 'utf8'));
+  } catch { return undefined; }
+}
+
 /** The file's JSON, or undefined when there is no file. Anything else that goes wrong throws `words`. */
 function read(file: string, words: string): unknown {
+  const newer = unplaced(file);
+  if (newer !== undefined) return newer;
   let text: string;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
@@ -29,11 +40,11 @@ function read(file: string, words: string): unknown {
   try { return JSON.parse(text); } catch { throw new Error(words); }
 }
 
-/** Temp file then rename, so a crash leaves the old file whole. */
+/** Temp file then rename, so a crash leaves the old file whole. When only the rename fails, the temp file stays and the next start reads it. */
 function write(file: string, value: unknown, words: string): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp-${process.pid}`;
+    const tmp = `${file}.new`;
     fs.writeFileSync(tmp, JSON.stringify(value));
     fs.renameSync(tmp, file);
   } catch { throw new Error(words); }

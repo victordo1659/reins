@@ -130,6 +130,20 @@ describe('links.json', () => {
     expect(fs.readFileSync(path.join(folder, 'links.json'), 'utf8')).toBe(text);
   });
 
+  it('what could not take its place is read at the next start, unless it was cut short or the file is newer', () => {
+    const file = path.join(folder, 'links.json');
+    const text = (cwd: string) => JSON.stringify({ v: 1, channels: { [C1]: { cwd } }, threads: {} });
+    put('links.json', text('old'));
+    fs.utimesSync(file, 1000, 1000);
+    put('links.json.new', text('new'));
+    expect(Links.load(folder).cwdOf(C1)).toBe('new');
+    put('links.json.new', text('new').slice(0, -5));
+    expect(Links.load(folder).cwdOf(C1)).toBe('old');
+    put('links.json.new', text('new'));
+    fs.utimesSync(`${file}.new`, 500, 500);
+    expect(Links.load(folder).cwdOf(C1)).toBe('old');
+  });
+
   it('a failed write throws with the words', () => {
     const l = Links.load(folder);
     l.link(C1, 'E:\\proj');

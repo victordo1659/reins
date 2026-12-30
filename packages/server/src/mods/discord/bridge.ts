@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { LogRow } from '../../store.js';
-import type { Channel, ChannelHost } from '../types.js';
+import type { Channel, ChannelHost, ChannelState } from '../types.js';
 import { commandsFor, typedCommand } from './commands.js';
 import { connectGateway, type GatewayOpts, type GatewaySocket, type GatewayState, type GatewayUser } from './gateway.js';
 import { handleInteraction, handleTypedCommand, registerCommands, type InteractionCtx } from './interactions.js';
@@ -28,6 +28,9 @@ const PAGE = 50;            // Discord's page of messages, and the most one offl
 const MAX_PAGES = 10;
 const DEBOUNCE_MS = 5000;
 const POLL_MS = 30_000;
+// A file that could not be written (another program holds it for a moment) is tried again after 0.1 s, then twice as long each time up to this.
+const SAVE_MS = 30_000;
+const SAVE_TOLD = 5;        // this many tries later (about 3 s) the Mods page says so
 // Mentions in a linked channel from while Reins was off. Each starts a chat that costs money, with nobody there who just asked for it: only fresh ones, and few.
 const MISSED_MS = 60 * 60_000;
 const MISSED_MAX = 5;
@@ -106,7 +109,8 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   let gatewayReady = false;
   let legacy = false;
   let shown = '';
-  let now: Status = 'connecting';
+  let now: Status | undefined;        // none: not set up
+  let said = '';                      // the words of `now`
   const halt = new AbortController(); // attachment downloads
 
   const passed = new Set<string>();             // linked channels whose last check passed: the only ones posted to
@@ -131,20 +135,22 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
 
   const setStatus = (s: Status, why: string) => {
     now = s;
-    const text = host.redact(why);
+    const text = said = host.redact(why);
     if (shown === s + text) return;
-    shown = s + text;
     try {
       fs.mkdirSync(folder, { recursive: true });
       const tmp = `${file('status.json')}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify({ state: s, why: text, at: host.now() }));
       fs.renameSync(tmp, file('status.json'));
+      shown = s + text;
     } catch { /* a status that cannot be written costs nothing else */ }
   };
   const healthy = () => setStatus('ready', legacy && !links.channels().length ? LINK_FIRST : CONNECTED);
 
   async function shut() {
     halt.abort();
+    clearTimeout(saveTimer);
+    for (const name of unsaved) put(name); // the last chance
     clearTimeout(registerTimer);
     clearInterval(pollTimer);
     offRows?.();
@@ -157,12 +163,34 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
     setStatus('stopped', words);
     void shut().catch(() => undefined);
   }
-  const written = (write: () => void): boolean => {
+  // What the files hold is in memory too, so a failed write costs nothing while Reins runs: the bridge goes on and writes the newest again later.
+  const files = { 'links.json': () => links.save(), 'state.json': () => saveState(folder, state) };
+  type Saved = keyof typeof files;
+  const unsaved = new Set<Saved>();
+  let saveTries = 0;
+  let saveTimer: NodeJS.Timeout | undefined;
+  function put(name: Saved) {
+    try { files[name](); unsaved.delete(name); } catch { unsaved.add(name); }
+    if (!unsaved.size) saveTries = 0;
+  }
+  function saveAgain() {
+    if (dead || saveTimer || !unsaved.size) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      saveTries++;
+      for (const name of unsaved) put(name);
+      saveAgain();
+    }, Math.min(SAVE_MS, 100 * 2 ** saveTries));
+  }
+  /** False only when the bridge stopped. */
+  const written = (name: Saved): boolean => {
     if (dead) return false;
-    try { write(); return true; } catch (e) { die((e as Error).message); return false; }
+    put(name);
+    saveAgain();
+    return true;
   };
-  const saveLinks = () => written(() => links.save());
-  const keep = () => written(() => saveState(folder, state));
+  const saveLinks = () => written('links.json');
+  const keep = () => written('state.json');
 
   const post = (channel: string, text: string) => { if (!dead) void sender.post(channel, { content: host.redact(clip(host.redact(text), 1900)) }); };
 
@@ -319,7 +347,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const idNow = () => String(BigInt(host.now() - EPOCH) << 22n);
   const sentAt = (mid: string) => Number(BigInt(mid) >> 22n) + EPOCH;
   const taken = (mid: string) => state.done.includes(mid) || (state.done.length >= KEEP_DONE && older(mid, state.done[0]!));
-  /** Written before anything runs; false: the bridge stopped. */
+  /** Written before anything runs (a failed write: kept in memory and tried again); false: the bridge stopped. */
   const mark = (mids: string[]) => {
     const done = state.done;
     done.push(...mids);
@@ -759,6 +787,13 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   };
 
   return {
+    status(): ChannelState | undefined {
+      if (now === undefined) return undefined;
+      if (now === 'stopped') return { text: `Stopped: ${said}`, tone: 'warn' };
+      if (now !== 'ready' && now !== 'connecting') return { text: said, tone: 'warn' };
+      if (saveTries >= SAVE_TOLD) return { text: `Cannot save ${[...unsaved].map((name) => `${id}/${name}`).join(' and ')}. The bot goes on and tries again.`, tone: 'warn' };
+      return { text: now === 'ready' ? CONNECTED : said, tone: 'ok' };
+    },
     tools() {
       if (!connected()) return undefined;
       return {
@@ -827,7 +862,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
           return true;
         },
         fromDiscord: (chat, seqs) => out?.fromDiscord(chat, seqs),
-        setStatus: (words) => { if (!dead) setStatus(now, words); },
+        setStatus: (words) => { if (!dead && now) setStatus(now, words); },
       };
       setStatus('connecting', 'Connecting to Discord.');
       gw = connectGateway({ token, url: o.gateway ?? GATEWAY, open, after: o.after, rand: o.rand, onReady, onDispatch, onState });

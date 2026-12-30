@@ -580,6 +580,13 @@ export async function startServer(o: ServerOptions): Promise<Server> {
   function modStatus(m: LoadedMod): { text: string; tone: string; tools?: string[] } | undefined {
     const noStart = channelFailed.get(m.id);
     if (noStart !== undefined) return { text: `The chat channel did not start: ${noStart}.`, tone: 'warn' };
+    if (m.kind === 'channel') {
+      const live = channels.get(m.id);
+      try {
+        const s = live?.running ? live.channel?.status?.() : undefined;
+        return s && { text: redact(s.text), tone: s.tone };
+      } catch { return undefined; }
+    }
     if (m.kind === 'hook') { const h = isObject(m.manifest) ? m.manifest.hooks : undefined; return Array.isArray(h) ? { text: plural(h.length, 'hook'), tone: 'ok' } : undefined; }
     if (m.kind !== 'mcp-server' || (isObject(m.manifest) && m.manifest.paths !== undefined)) return undefined; // a finder (`paths`) is never started
     // A refused manifest (a bad id, no trust yet) never reaches the pool: its row must not say it will start (bench: `davinci_resolve` said "Starts with a chat" and never ran).
