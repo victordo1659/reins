@@ -198,6 +198,13 @@ describe('no retry (4.9)', () => {
     expect(r.slept).toEqual([1000]);
   });
 
+  it('a window end that has passed (this clock runs ahead) is no wait of 0: the normal back-off stays', async () => {
+    const r = await make('anthropic-messages');
+    r.push(fail(429, 'slow down', { 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) - 60) }), { text: 'ok' });
+    expect((await (await r.open()).turn('hi')).text).toBe('ok');
+    expect(r.slept).toEqual([1000]);
+  });
+
   it('a redirect: the words, one request', async () => {
     const r = await make('openai-chat');
     r.push({ redirectTo: 'http://other.example/x' }, { text: 'unused' });

@@ -354,7 +354,7 @@ export function makeSend(o: {
           // A plan window can say its end (epoch seconds) in a header of its own, `<provider>-ratelimit-unified-reset`. While the plan still has room (`allowed`), it is not what refused this call.
           const plan = (what: string) => [...res.headers].find(([name]) => name.endsWith(`-ratelimit-unified-${what}`))?.[1];
           const ends = Number(plan('reset'));
-          if (!retryAfter && status === 429 && ends > 0 && ends < 1e11 && !plan('status')?.startsWith('allowed')) retryAfter = new Date(ends * 1000).toUTCString();
+          if (!retryAfter && status === 429 && ends * 1000 > Date.now() && ends < 1e11 && !plan('status')?.startsWith('allowed')) retryAfter = new Date(ends * 1000).toUTCString();
         } catch { /* none */ }
         throw new Local(token, { kind: 'provider', status, message, cap: sanitize(head).length + 2 + MAX_ERROR_TEXT, ...(retryAfter ? { retryAfter } : {}) });
       }
