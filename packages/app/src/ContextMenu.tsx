@@ -8,7 +8,7 @@ import { at as pointer, page as page_, rect } from './zoom.js';
 
 type Base = { label: string; danger?: boolean };
 /** `run` acts at once. `confirm` swaps the menu's items for its words, a `yes` button and Keep (focused). */
-export type MenuItem = (Base & { go: () => void; hint?: string; disabled?: boolean }) | (Base & { confirm: { words: string; yes: string; go: () => void } }) | '-';
+export type MenuItem = (Base & { go: () => void; hint?: string; title?: string; disabled?: boolean }) | (Base & { confirm: { words: string; yes: string; go: () => void } }) | '-';
 
 // `at` is in the view's coordinates (the page's, with `page`); the menu flips to stay inside. `onClose(true)` asks the caller to refocus the opener.
 export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; at: Pt; page?: boolean; onClose: (refocus: boolean) => void }) {
@@ -39,7 +39,7 @@ export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; a
   };
 
   return (
-    <div ref={el} className={page ? 'sx-menu page' : 'sx-menu'} role="menu" aria-label={asking ? asking.words : 'Actions'} style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
+    <div ref={el} className={page ? 'sx-menu fixed' : 'sx-menu'} role="menu" aria-label={asking ? asking.words : 'Actions'} style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerMove={(e) => e.stopPropagation()}>
       {asking ? (
         <>
           <p className="words">{asking.words}</p>
@@ -49,8 +49,8 @@ export function ContextMenu({ items, at, page, onClose }: { items: MenuItem[]; a
       ) : items.map((it, n) => it === '-'
         ? <hr key={n} role="separator" />
         : 'confirm' in it
-          ? <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} onClick={() => ask(it.confirm)}>{it.label}</button>
-          : <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} disabled={it.disabled} onClick={() => { it.go(); onClose(true); }}>{it.label}{it.hint && <kbd aria-hidden>{it.hint}</kbd>}</button>)}
+          ? <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} onClick={() => ask(it.confirm)}><span>{it.label}</span></button>
+          : <button key={n} role="menuitem" className={it.danger ? 'danger' : undefined} disabled={it.disabled} title={it.title} onClick={() => { it.go(); onClose(true); }}><span>{it.label}</span>{it.hint && <kbd aria-hidden>{it.hint}</kbd>}</button>)}
     </div>
   );
 }

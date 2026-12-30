@@ -1,0 +1,17 @@
+name: Install
+description: npm ci, again when it left out the package memory search needs
+
+# @huggingface/transformers is an optional dependency of Knowl: when npm cannot install it, npm ci leaves it out and still
+# ends green, and the memory tests fail much later. So it is loaded here, and the install runs again when that fails.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        for try in 1 2 3; do
+          if npm ci && node --input-type=module -e "await import('@huggingface/transformers')"; then exit 0; fi
+          echo "::warning::Install try $try failed or left out @huggingface/transformers"
+          sleep 10
+        done
+        echo "::error::npm ci did not install @huggingface/transformers in 3 tries"
+        exit 1
