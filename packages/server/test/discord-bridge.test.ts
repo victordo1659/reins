@@ -38,7 +38,6 @@ const W = {
   gone: 'This chat is no longer in Reins. Start a new thread for a new chat.',
   refused: "Discord refused posts to this chat's thread. Fix the bot's access; Reins checks again on its next connect.",
   notText: 'A linked channel is no longer a text channel. Reins stopped posting there.',
-  unwritten: 'links.json could not be written. Check the Reins folder, then restart.',
 };
 
 let n = 0;
@@ -302,16 +301,56 @@ describe('threads are chats (D4, D6)', () => {
     await w.waitPost('Words from the server.');
   });
 
-  it('a links.json that cannot be written stops the bridge and nothing is rebound', async () => {
+  it('a links.json that cannot be written costs no message: the bridge goes on, says so, and writes it once it can', async () => {
     const w = await live();
-    fs.rmSync(path.join(w.folder, 'links.json'));
-    fs.mkdirSync(path.join(w.folder, 'links.json'));
+    const file = path.join(w.folder, 'links.json');
+    fs.rmSync(file);
+    fs.mkdirSync(file); // a real failure of the rename, on every system
     w.thread('320000000000000003', 'x');
     w.send('hello', { channel_id: '320000000000000003' });
-    await w.waitStatus(W.unwritten);
-    await sleep(100);
-    expect(w.h.acts).toEqual([]);
-    expect(w.h.opens).toHaveLength(1);
+    w.send('and more', { channel_id: '320000000000000003' });
+    await w.acts(2);
+    expect(w.texts()).toEqual(['[ann] hello', '[ann] and more']);
+    expect(w.h.opens).toHaveLength(1); // the second message found the thread's chat
+    await until(() => w.ch.status!()!.tone === 'warn', 10_000);
+    expect(w.ch.status!()!.text).toBe('Cannot save discord/links.json. The bot goes on and tries again.');
+    fs.rmdirSync(file);
+    await until(() => w.links()?.threads['320000000000000003']?.chat === 'c1', 10_000);
+    await until(() => w.ch.status!()!.tone === 'ok', 8000);
+    expect(w.ch.status!()).toEqual({ text: 'Connected to Discord.', tone: 'ok' });
+    expect(fs.readdirSync(w.folder).filter((f) => f.endsWith('.new'))).toEqual([]);
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('both files locked for a moment (%s): the message is taken, and both are written a moment later', async (code) => {
+    const w = await live({ links: bound() });
+    w.h.chats.add('c9');
+    const real = fs.renameSync;
+    let locked = true;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (locked && /(links|state)\.json$/.test(String(to))) throw Object.assign(new Error(`${code}: locked`), { code });
+      return real(from, to);
+    });
+    try {
+      const a = w.send('one');
+      await w.acts(1);
+      const b = w.send('two');
+      await w.acts(2);
+      locked = false;
+      await until(() => !!w.state()?.done.includes(b.id) && (w.links().threads[THREAD] as { last?: string }).last === b.id, 8000);
+      expect(w.state()!.done).toContain(a.id);
+      expect(w.texts()).toEqual(['[ann] one', '[ann] two']);
+      expect(w.status()?.state).toBe('ready');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('a bot that Discord refuses says why it stopped, and one not set up says nothing', async () => {
+    const w = await live();
+    expect(w.ch.status!()).toEqual({ text: 'Connected to Discord.', tone: 'ok' });
+    w.fd.close(4004, 'Authentication failed.');
+    await until(() => w.ch.status!()!.tone === 'warn', 8000);
+    expect(w.ch.status!()!.text).toBe('Stopped: Discord refused the bot token.');
+    const none = await setup({ config: false, token: false });
+    expect(none.ch.status!()).toBeUndefined();
   });
 });
 

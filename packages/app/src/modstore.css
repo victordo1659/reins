@@ -38,6 +38,10 @@
 .mpill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--t3); }
 .mpill.ok::before { background: var(--run); }
 .mpill.warn::before { background: var(--need); }
+/* On a row of the Mods page the reason of a stop can be a whole sentence: it wraps, and leaves the name its room. */
+.rend:has(> .mpill) { flex: 0 1 auto; max-width: 50%; }
+.rend > .mpill { white-space: normal; }
+.rend > .mpill::before { flex: none; }
 
 /* The state word at the right of the Speech and Discord rows. Float for a plain summary, the auto margin for a flex one. */
 .dword { float: right; margin-left: auto; color: var(--t3); font-size: var(--fs-sm); }

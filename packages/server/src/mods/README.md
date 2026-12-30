@@ -760,7 +760,7 @@ The bundled `discord` channel mod links a Discord text channel to a Reins projec
    { "bot": "<bot user id>", "guild": "<server id>", "users": ["<your user id>"] }
    ```
 
-   Use Discord IDs with 17 to 20 digits. List 1 to 20 users. If setup fails, check `<Reins home>/discord/status.json`.
+   Use Discord IDs with 17 to 20 digits. List 1 to 20 users. If setup fails, the Discord row on the Mods page says why (also in `<Reins home>/discord/status.json`).
 5. Save the token through stdin to keep it out of the command line and shell history. In PowerShell:
 
    ```powershell
@@ -794,6 +794,7 @@ The bundled `discord` channel mod links a Discord text channel to a Reins projec
 - Mentions in a linked channel that came in while Reins was off start their chats at the next connection, by the same rules as live ones: the newest 5 of the last hour in each channel, oldest first. The message in the chat says that it came in while Reins was offline. For older or further ones Reins posts one line in the channel with their number, so you can send them again. It reads the newest 100 messages of the channel, never runs a typed command late, and does not go back before the first start of this version or the moment the channel was linked.
 - Reins also catches up Discord with recent activity from each bound app chat, up to 30 visible log entries, and shows open approval cards. Look in the app for earlier activity. A thread deleted in Discord loses its binding. The chat stays in Reins.
 - Upgrading from W36? Keep `bot`, `guild`, and `users`, then run `/project` in a text channel. Reins ignores the old `thread` and `cwd` fields. The old thread binding does not carry over. Use `/resume` to bring the old chat into a thread in its linked folder.
+- If another program locks `links.json` or `state.json`, the bot goes on from memory and tries the write again, at most 30 seconds apart. The newest content waits in `links.json.new` or `state.json.new`, which the next start reads, so a message does not run twice.
 - Remove the Discord mod in Settings or delete its saved key to disconnect the bot.
 
 ### Agent tools

@@ -93,6 +93,26 @@ describe.skipIf(skip)('the Mods page', () => {
   const openRow = (main: Locator, id: string) => rowIn(main, id).locator('.ropen').click();
   const back = (main: Locator) => main.getByRole('button', { name: 'Back', exact: true }).click();
 
+  it('a Discord bot that stopped says why on its row, and the words stay inside a narrow page', async () => {
+    const w = await world((dir) => {
+      fs.mkdirSync(path.join(dir, 'discord'));
+      fs.writeFileSync(path.join(dir, 'discord', 'config.json'), JSON.stringify({ bot: '100000000000000001', guild: '200000000000000002', users: ['400000000000000004'] }));
+      fs.writeFileSync(path.join(dir, 'discord', 'links.json'), '{');   // it stops before it connects: no network
+      setKey(dir, 'discord:DISCORD_BOT_TOKEN', 'made-up-token');
+    });
+    const market = await openMods(w.page);
+    await market.getByRole('searchbox', { name: 'Search mods' }).fill('discord');
+    const row = rowIn(market, 'discord');
+    const pill = row.locator('.mpill.warn', { hasText: 'Stopped: links.json is damaged. Fix or remove it, then restart.' });
+    await pill.waitFor();
+    for (const width of [1280, 700]) {
+      await w.page.setViewportSize({ width, height: 800 });
+      const [r, p, name] = [await row.boundingBox(), await pill.boundingBox(), await row.locator('.rtext').boundingBox()];
+      expect(p!.x + p!.width, `inside the row at ${width}`).toBeLessThanOrEqual(r!.x + r!.width);
+      expect(name!.width, `the name can be read at ${width}`).toBeGreaterThan(120);
+    }
+    expect(w.errors).toEqual([]);
+  }, T);
 
   it('import: the summary as text, the code prompt with its two choices, the built-in confirm, a refusal, and export', async () => {
     const w = await world();
