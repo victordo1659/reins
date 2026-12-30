@@ -65,11 +65,11 @@ describe('create', () => {
     expect(refused(run({ action: 'create', name: 'bare', description: 'd', text: 't' }))).toMatch(/exists/);
   });
 
-  it('refuses bad names, descriptions and a SKILL.md past 20,000 characters, writing nothing', () => {
+  it('refuses bad names, descriptions and a SKILL.md past 120,000 characters, writing nothing', () => {
     for (const name of ['../x', 'C:x', 'a\\b', 'con', 'NUL', 'Bad', '', 'a/b']) expect(refused(run({ action: 'create', name, description: 'd', text: 't' })), name).toMatch(/name must be/);
     expect(refused(run({ action: 'create', name: 'a', description: 'two\nlines', text: 't' }))).toMatch(/one line/);
     expect(refused(run({ action: 'create', name: 'a', description: 'x'.repeat(1025), text: 't' }))).toMatch(/one line/);
-    expect(refused(run({ action: 'create', name: 'a', description: 'd', text: 'x'.repeat(20_000) }))).toMatch(/over 20000/);
+    expect(refused(run({ action: 'create', name: 'a', description: 'd', text: 'x'.repeat(120_000) }))).toMatch(/over 120000/);
     expect(refused(run({ action: 'create', name: 'a', description: 'd', text: '   ' }))).toMatch(/empty/);
     expect(listing(path.join(home, 'skills'))).toEqual([]);
   });
@@ -189,9 +189,9 @@ describe('patch', () => {
     expect(listing(dir('y'))).toEqual(['SKILL.md']);
   });
 
-  it('a patch past 20,000 characters refuses', () => {
+  it('a patch past 120,000 characters refuses', () => {
     seed('big');
-    expect(refused(run({ action: 'patch', name: 'big', old_text: 'Step one.', text: 'x'.repeat(20_000) }))).toMatch(/over 20000/);
+    expect(refused(run({ action: 'patch', name: 'big', old_text: 'Step one.', text: 'x'.repeat(120_000) }))).toMatch(/over 120000/);
   });
 
   it('a patch that breaks playbook.reins.md refuses and the bytes stay equal', () => {

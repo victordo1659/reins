@@ -163,6 +163,7 @@ describe('a page that is not UTF-8', () => {
 
   it('plain text is read in the charset of the header', async () => {
     expect(await read('text/plain; charset=windows-1252', Buffer.from('Caf\xe9 \x80 5', 'latin1'))).toMatch(/Café € 5$/);
+    expect(await read('text/plain; charset=iso-8859-1', Buffer.from('\x93It\x92s\x94 \x96 Caf\xe9', 'latin1'))).toMatch(/“It’s” – Café$/);
   });
 
   it('the header beats the meta tag', async () => {

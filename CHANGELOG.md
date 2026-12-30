@@ -8,12 +8,17 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
 - Fixed: the first parallel run in a project could refuse to merge with "The main tree changed while merging". Memory was making its `.knowl` folder at that moment, and git saw it as changes.
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
+- Fixed: in a folder with large files, each message waited 30 seconds and got no restore point. Files over 20 MB are left out now (Settings > Safety > Largest file to copy), and Restore leaves them alone and says so. A first copy that takes too long goes on in the background, so later messages do not wait and then have restore points.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
+- Fixed: a skill over 20,000 characters lost its end, so the agent followed only the first part. It gets up to 120,000 characters of a skill now (less for a model with a small window), and when one is still cut, the headings of the missing part with their line numbers. A pinned skill keeps the 20,000, because it is sent with every request.
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
+- Playbooks: a check passes only on a clear verdict. A `verify` step that gets no `REINS: pass` or `REINS: fail` asks once more, then the run waits for you. A `by: judge` step is passed by the judge's own last line, never by the agent that fixes the work. In a chat, `llm says` and `reviewer approves` are answered by a model (Settings: the goal judge's model); you are asked only when it gives no clear yes or no. `reins run` in a terminal still asks you.
+- Playbooks: to answer `llm says` and `reviewer approves` yourself, set "Who answers llm says and reviewer approves" to You (Settings). `you approve` is only ever answered by you, never by a model.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
 - A scheduled job can run a script file with no AI and no cost, and any job can send its result to a linked Discord channel (`discord:<id>`). Only you can make or change a script job, not the agent, and a script that changed waits for your OK. `reins import hermes` brings over script jobs, cron lines and Discord deliveries, paused.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
+- Fixed: in Discord, a mention in a linked channel while Reins was off was lost. It starts its chat when Reins is back (up to 5 from the last hour; one line tells of the others). A forwarded message arrives with its text and files, and a reply brings the message it answers, both marked as a quote.
 - Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.
 - Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).
 - A job that changed no file shows no Keep card any more, and "Save as playbook" is under "..." on the others (W67).
@@ -55,6 +60,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed (W66): Restore no longer writes over a file it could not read when it saved the undo point, and unsaved playbook text is asked about when you click the open chat again.
 - Fixed (W66): long notes pushed others off the Memory page's list, so it could show 11 where it has room for 25.
 - Fixed (W66): in the installed desktop app every memory search failed when vector search was on, because the app was packed without the part that runs it.
+- Fixed: on some Node versions the euro sign, curly quotes and dashes of an older web page (windows-1252) were lost when the agent read it.
 - `/btw <question>` asks a side question while the agent works. The chat's own model answers beside the work, and neither the question nor the answer goes into the chat's context.
 - Branch on a message or a reply opens a new chat that remembers everything up to there. The old chat stays as it is, and what it cost is not counted again.
 - Fixed: the agent took the project folder for a hard wall and saved work in the wrong place. The work rules and the file tools now say that a path elsewhere is allowed once the user says yes.

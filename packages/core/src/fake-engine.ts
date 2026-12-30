@@ -146,6 +146,8 @@ export interface EngineSession {
   readonly memory?: string;
   /** True once this session has written an account of its spend that a reopen of `sessionId` reads (even if every call so far failed): the host then keeps the id. */
   holdsSpend?(): boolean;
+  /** The most characters of one skill this session's model gets; none: the host's default. */
+  skillMax?(): number | undefined | Promise<number | undefined>;
   /** A rejection may carry `paid` (`cost`, `total`, `totals`, `models`: what was spent before it failed, e.g. a paid compaction); the Run counts it. */
   turn(text: string, media?: Media[]): Promise<TurnResult>;
   /** Compress the conversation in place, as one turn; a provider without one cannot compress. */
@@ -241,7 +243,7 @@ export class FakeEngine implements Engine {
         this.receivedTexts.push(text);
         this.receivedMedia.push(media);
         const scripted = this.script[this.currentTurnIndex++] || {
-          text: 'REINS: done',
+          text: text.includes('REINS: pass |') ? 'REINS: pass' : 'REINS: done',   // a check is told to say pass or fail
         };
 
         const turnEvents: EngineEvent[] = [];

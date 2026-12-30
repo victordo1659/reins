@@ -86,7 +86,7 @@ describe('ModStore (the Marketplace list)', () => {
   });
 });
 describe('RestoreSettings', () => {
-  const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
+  const values = { 'restore.on': true, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.maxFileMB': 20, 'restore.waitMs': 30000, 'restore.skip': ['node_modules/', 'dist/'], 'check.afterJob': true, 'check.timeoutMs': 600000 };
   const out = html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined }));
   const view = (saved?: boolean) => html(createElement(RestoreSettingsView, { values, home: 'C:\\Users\\me\\.reins', save: () => undefined, saved }));
   it('shows Saved. in a status element while saved is true', () => {
@@ -99,8 +99,8 @@ describe('RestoreSettings', () => {
   it('draws no ssaved element without the prop', () => {
     expect(view()).not.toContain('ssaved');
   });
-  it('shows the 7 controls with their values', () => {
-    for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Most time for a copy (seconds)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (seconds)']) expect(out).toContain(label);
+  it('shows the 8 controls with their values', () => {
+    for (const label of ['Take a restore point before each job', 'Keep points for (days)', 'Most files in a folder', 'Largest file to copy (MB)', 'Most time for a copy (seconds)', 'Leave these out (one per line)', 'Run the check after a job that changed files', 'Most time for the check (seconds)']) expect(out).toContain(label);
     expect(out).toContain('value="14"');
     expect(out).toContain('value="30"');   // 30000 ms
     expect(out).toContain('value="600"');   // 600000 ms
@@ -126,7 +126,7 @@ describe('RestoreSettings', () => {
     }
   });
   it('says what is copied, with the real folder', () => {
-    expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
+    expect(out).toContain('Reins keeps a copy of every file git does not ignore, including files like .env, in C:\\Users\\me\\.reins\\restore. A file over the size limit under More is not copied: Restore leaves it alone. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat&#x27;s folder has its own restore points.');
     expect(restorePlace('/home/me/.reins')).toBe('/home/me/.reins/restore');
     expect(restorePlace('')).toBe('the Reins folder\\restore');
   });

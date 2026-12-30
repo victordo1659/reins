@@ -87,9 +87,9 @@ const SCENARIOS: Array<[string, string, Opts]> = [
   ['repeatBudgetMore', 'repeatBudget', { cmds: [1, 1, 1, 0], allow: 2 }],
   ['repeatNested', 'repeatNested', { cmds: [1, 0, 0, 1, 0] }],
   ['repeatNot', 'repeatNot', { cmds: [0, 1] }],
-  ['verifyFlow', 'verify', { turns: ['plan', 'REINS: fail: nothing', 'plan again', 'REINS: pass', 'no against', 'checked', 'later'] }],
-  ['verifyBudget', 'verify', { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: pass'], allow: 1 }],
-  ['verifyDeep', 'verifyDeep', { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: done'] }],
+  ['verifyFlow', 'verify', { turns: ['plan', 'REINS: fail: nothing', 'plan again', 'REINS: pass', 'no against\nREINS: pass', 'checked\nREINS: pass', 'later'] }],
+  ['verifyBudget', 'verify', { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: pass', 'reply 9\nREINS: pass', 'reply 10\nREINS: pass'], allow: 1 }],
+  ['verifyDeep', 'verifyDeep', { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: pass'] }],
 ];
 
 describe('M3 group Y: Customize copies of run, repeat and verify (ordinary, fenced mods) behave as the pack does', () => {

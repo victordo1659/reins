@@ -168,6 +168,14 @@ describe('checkNow (2)', () => {
 });
 
 describe('what a job logs (3, 4, 4b, 11)', () => {
+  it('tells of files too large to copy once in a chat, beside the words of a partial point', async () => {
+    const x = rig();
+    const big = '3 files over 20 MB are not in this restore point.';
+    x.st.snap = (name) => ({ commit: `c-${name}`, tree: 't', files: 1, at: 1000, partial: 'Some could not be read.', large: big });
+    for (const m of ['one', 'two']) { x.s.message(m); await x.s.idle(); }
+    expect(x.data('point').map((p) => p.why)).toEqual([`Some could not be read. ${big}`, 'Some could not be read.']);
+  });
+
   it('no change, no point row', async () => {
     const x = rig();
     x.st.files = [];

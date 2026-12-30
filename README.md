@@ -2,7 +2,7 @@
 
 **Let the AI code without fear.** Reins lets an AI work in a folder on your computer. You watch each step, see every change, and can put files back.
 
-- **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds, saves older than 14 days, or parallel tasks (they work on copies).
+- **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files over 20 MB (changeable in Settings), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds (Reins goes on copying in the background, so later jobs are covered), saves older than 14 days, or parallel tasks (they work on copies).
 - **Cost.** The cost is always shown. There is no dollar limit unless you set one in Settings > Limits; a chat then stops at it and asks before it spends more. A run can have its own limit. The reply in progress finishes, so the total can go a little over.
 - **Asking.** Reins asks before it runs a shell command. The exceptions: Auto-approve is on; the commands of a playbook you trusted once; the tests of a "run several tasks" job (anything else there is refused); and the check commands of `reins --yes`.
 
@@ -289,7 +289,7 @@ This is a check on the workflow, not a sandbox. It does not stop a shell, a brow
 | **Live cards** | Drop onto a running session: `guard`, `stop`, `now` |
 | **Budgets** | Every loop has a `max`; the run has turns, minutes and dollars. Each run ends with a receipt |
 
-Reins checks a playbook before it runs (unknown steps, bad globs, dead wires, unreachable steps).
+Reins checks a playbook before it runs (unknown steps, bad globs, dead wires, unreachable steps). A `verify` step or a judge passes only on a clear verdict. In a chat a model answers `llm says` and `reviewer approves`, and you are asked when it is not sure; `reins run` always asks you. Settings can give those two back to you; `you approve` is only ever answered by you.
 
 ## Command line
 

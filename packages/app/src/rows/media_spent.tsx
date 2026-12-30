@@ -1,6 +1,6 @@
 import type { LogRow } from '@reins/server/store.js';
 
-const NAMES: Record<string, string> = { speak: 'Read aloud', transcribe: 'Voice input', btw: 'Side question' };
+const NAMES: Record<string, string> = { speak: 'Read aloud', transcribe: 'Voice input', btw: 'Side question', judge: 'AI judge' };
 
 /** What the app's own click (Read aloud, voice input) cost; no turn carries it. */
 export const type = 'media_spent';

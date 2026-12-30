@@ -150,6 +150,7 @@
         "{ words: ['git', 'diff'], paths: true, flags: ['--stat'] },"
       ],
       "packages/server/src/drive.ts": [
+        "ev.startCommit ? gitText(o.cwd, ['diff', '--stat=120', '--no-ext-diff', '--no-textconv', ev.startCommit], o.env) : '',",
         "return git(cwd, ['diff', '--numstat', base], env).split('\\n').reduce((n, l) => {"
       ],
       "packages/server/src/git-changes.ts": [
@@ -787,7 +788,7 @@
         "const taskRole = (role: string | undefined) => { const r = roleRun(role ?? roleFor(roleList(), 'parallel')); return r ? { model: onRole(r), ...(r.effort ? { effort: r.effort } : {}) } : undefined; };",
         "const tasks = checked.tasks.map((x) => ({ name: x.name, prompt: `${x.prompt}\\n\\nThe whole job, for context:\\n${context}`, ...(x.role ? { role: x.role } : {}), ...(x.why ? { why: x.why } : {}), ...(x.model ? { model: x.model } : !taskRole(x.role) && own.model ? { model: `${own.engine}:${own.model}` } : {}), ...(!x.model && taskRole(x.role) ? {} : own.effort ? { effort: own.effort } : {}) }));",
         "...(t.model ? { model: t.model } : {}),",
-        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {",
+        "async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true; /** Takes the cost, in place of the open turn. */ onPaid?: (paid: { cost?: number; unknownCost?: boolean }) => void }, signal: AbortSignal) {",
         "res = await judgeGoal({ goal, reply, calls, facts, pack, ask: (prompt) => askQuiet({ prompt, instructions: false, judge: true, ...(judgeModel ? { model: judgeModel } : {}) }, signal).then((r) => r.text) });",
         "learnPrices?: (provider: string, model: string | undefined) => { catalog: CatalogModel[]; chat?: { input: number; output: number } };",
         "function learnModel(): { provider: string; model?: string; effort?: string; capped: boolean } | { skip: string } {",
@@ -799,7 +800,11 @@
         "void learnQuiet(prompt, { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(cur.effort ? { effort: cur.effort } : {}), capped: false }, 0, { calls: 0, usd: 0, unknown: false }, 'btw')",
         "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => 'chat', true) });"
       ],
+      "packages/app/src/settings/providers.tsx": [
+        "<Dropdown label=\"Who answers llm says and reviewer approves\" value={values['playbook.conditions'] === 'you' ? 'you' : 'model'} options={[{ value: 'model', label: 'A model (the goal judge model)' }, { value: 'you', label: 'You' }]}"
+      ],
       "packages/server/src/settings.ts": [
+        "'playbook.conditions': { default: 'model', valid: (v: unknown) => v === 'model' || v === 'you' },",
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "const d = r.data as { window?: unknown; model?: unknown };",
@@ -1793,6 +1798,7 @@
         "export type SwitchOutcome = { to: 'switched' | 'same' | 'kept'; label: string } | { to: 'stop' } | { to: 'closed' };"
       ],
       "packages/core/src/run.ts": [
+        "const held = [this.main, ...this.tracks.values()].find((x) => x.interruptCard?.kind === 'stop')?.interruptCard;",
         "interruptCard?: { text: string; kind: 'now' | 'stop' };",
         "| 'stop';",
         "export type LiveCardKind = 'steer' | 'now' | 'stop';",

@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type ChannelLink = { cwd: string };
+/** `last`: up to this message, what mentioned the bot while it was off has been taken. `late`: those after it that a catch-up has started on. */
+export type ChannelLink = { cwd: string; last?: string; late?: string[] };
 /** `seq`: the last row of the chat mirrored to the thread; none until the thread has had its history. */
 /** `name`: the thread's name as Discord last had it. `last`: the newest Discord message the bridge handled there. */
 export type Binding = { chat: string; channel: string; gone?: true; seq?: number; name?: string; last?: string };
@@ -56,7 +57,11 @@ export class Links {
     if (!obj(j) || j.v !== 1 || !obj(j.channels) || !obj(j.threads)) throw bad();
     for (const [id, c] of Object.entries(j.channels)) {
       if (!obj(c) || typeof c.cwd !== 'string') throw bad();
+      if (c.last !== undefined && !(typeof c.last === 'string' && /^\d{1,20}$/.test(c.last))) throw bad();
+      if (c.late !== undefined && !(Array.isArray(c.late) && c.late.every((x) => typeof x === 'string' && /^\d{1,20}$/.test(x)))) throw bad();
       links.link(id, c.cwd);
+      if (c.last !== undefined) links.setSeen(id, c.last as string);
+      for (const m of (c.late ?? []) as string[]) links.addLate(id, m);
     }
     for (const [id, t] of Object.entries(j.threads)) {
       if (!obj(t) || typeof t.chat !== 'string' || typeof t.channel !== 'string') throw bad();
@@ -80,7 +85,29 @@ export class Links {
 
   /** Links a channel to a folder, or changes its folder; bound threads keep their chats. */
   link(channel: string, cwd: string): void {
-    this.chans.set(channel, { cwd });
+    this.chans.set(channel, { ...this.chans.get(channel), cwd });
+  }
+
+  /** Only ever forward. */
+  setSeen(channel: string, message: string): void {
+    const c = this.chans.get(channel);
+    if (c && (c.last === undefined || BigInt(message) > BigInt(c.last))) {
+      c.last = message;
+      delete c.late;
+    }
+  }
+
+  addLate(channel: string, message: string): void {
+    const c = this.chans.get(channel);
+    if (c && !c.late?.includes(message)) (c.late ??= []).push(message);
+  }
+
+  lateOf(channel: string): string[] {
+    return this.chans.get(channel)?.late ?? [];
+  }
+
+  seenOf(channel: string): string | undefined {
+    return this.chans.get(channel)?.last;
   }
 
   /** Drops the channel and its threads; returns the dropped thread ids. */

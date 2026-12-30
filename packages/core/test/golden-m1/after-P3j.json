@@ -208,7 +208,7 @@
     {
       "data": {
         "step": "verify-1",
-        "text": "all good"
+        "text": "REINS: pass"
       },
       "type": "turn_ended"
     },

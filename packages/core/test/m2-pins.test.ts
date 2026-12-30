@@ -228,7 +228,7 @@ describe('Q8: the snapshot keys at the end of every scenario of m1-behaviour.tes
       all.S1 = { withFns: keys(withFns), noFns: keys(noFns) };
     }
     {
-      const h = harness('S2', [fin('plan'), { text: 'looks fine' }, { text: 'REINS: fail' }, fin('plan2'), { text: 'looks fine' }, { text: 'REINS: fail' }, fin('plan3'), { text: 'looks fine' }, { text: 'all good' }]);
+      const h = harness('S2', [fin('plan'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: fail' }, fin('plan2'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: fail' }, fin('plan3'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: pass' }]);
       const run = new Run(base(h, wf('## phase plan\n> plan it\n\n## verify\nagainst: plan\n\n## verify\nagainst: plan\non-fail: plan (max 1)')));
       await drive(run);
       run.allowMore(1);
@@ -282,7 +282,7 @@ describe('Q8: the snapshot keys at the end of every scenario of m1-behaviour.tes
       all.S7 = { switched: keys(switched), noHost: keys(noHost), slice: keys(slice) };
     }
     {
-      const h = harness('S8', [fin('found it'), fin('used it'), { text: 'ok' }]);
+      const h = harness('S8', [fin('found it'), fin('used it'), { text: 'REINS: pass' }]);
       const run = new Run({ ...base(h, wf('## subagent research\nmodel: m1\nusd: 0.50\n> Look.\n\n## phase use\n> use it\n\n## verify\nagainst: research', 'turns: 40, minutes: 60, usd: 2')), openSubagent: h.openSubagent });
       await drive(run);
       all.S8 = keys(run);

@@ -83,6 +83,8 @@ export const SETTINGS = {
     default: [] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 10 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 200 && noControl(s)),
   },
+  // Who answers a playbook's `llm says` and `reviewer approves` in a chat: a model, or the person. `you approve` is always the person.
+  'playbook.conditions': { default: 'model', valid: (v: unknown) => v === 'model' || v === 'you' },
   // W34 goal: the judge's model ('' = the judge role, else the provider's small one), checks with no file change before a pause (0 = off), most rounds (0 = no cap).
   'goal.judgeModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
   'goal.stall': { default: 3, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
@@ -134,6 +136,8 @@ export const SETTINGS = {
   'restore.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'restore.keepDays': { default: 14, valid: Number.isInteger },
   'restore.maxFiles': { default: 20_000, valid: Number.isInteger },
+  // A file over this many MB is not copied: Restore leaves it alone.
+  'restore.maxFileMB': { default: 20, valid: Number.isInteger },
   'restore.waitMs': { default: 30_000, valid: Number.isInteger },
   'restore.skip': {
     default: ['node_modules/'] as string[],
@@ -267,14 +271,15 @@ export function readMemory(db: Store): MemoryCore {
     storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
   };
 }
-export interface RestoreSettings { keepDays: number; maxFiles: number; waitMs: number; skip: string[] }
-const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.waitMs', lo: number, hi: number): number =>
+export interface RestoreSettings { keepDays: number; maxFiles: number; maxFileMB: number; waitMs: number; skip: string[] }
+const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.maxFileMB' | 'restore.waitMs', lo: number, hi: number): number =>
   Math.min(Math.max(readSetting(store, key), lo), hi);
 /** The restore settings, each number clamped into its range. */
 export function readRestore(store: Store): RestoreSettings {
   return {
     keepDays: clampRestore(store, 'restore.keepDays', 1, 365),
     maxFiles: clampRestore(store, 'restore.maxFiles', 100, 200_000),
+    maxFileMB: clampRestore(store, 'restore.maxFileMB', 1, 2000),
     waitMs: clampRestore(store, 'restore.waitMs', 2000, 300_000),
     skip: readSetting(store, 'restore.skip'),
   };
