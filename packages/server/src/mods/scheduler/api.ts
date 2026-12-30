@@ -7,6 +7,7 @@ import type { SchedulerHost } from '../../scheduler-host.js';
 import { checkJob, live, problemOf, type Job } from './jobs.js';
 import { scanPrompt } from './scan.js';
 import { nextAfter, parseSchedule } from './schedule.js';
+import { allowScript, scriptProblem, scriptWords } from './scripts.js';
 
 /** The jobs file as the scheduler reads and writes it. Each call reads the file as it is now. */
 export interface JobBook { read(): Job[]; write(jobs: Job[]): void }
@@ -44,8 +45,8 @@ function firstAt(text: string, now: number): { at: number } | { error: string } 
   return at === undefined ? { error: 'That schedule never runs.' } : { at };
 }
 
-/** `runNow(id)`: fires a job now, outside its schedule; the chat id, or the words why not. */
-export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<{ sessionId: string } | { error: string }>): CronHandler {
+/** `runNow(id)`: fires a job now, outside its schedule; the chat id (a script has none), or the words why not. `stopScript(id)`: ends the job's script, if one goes. */
+export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string) => Promise<{ sessionId?: string } | { error: string }>, stopScript: (id: string) => void = () => undefined): CronHandler {
   const { has = () => false, checkModel } = host as SchedulerHost & CronChecks;
   const num = (k: string): number => (typeof host.setting(k) === 'number' ? (host.setting(k) as number) : 0);
 
@@ -54,14 +55,15 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const by = req.by ?? 'user';
     if (by === 'agent' && old && old.by !== 'agent') return bad('Not saved: the agent can change only jobs it made.');
     if (by === 'agent' && old?.autoApprove === true) return bad('Not saved: that job approves everything. Only a person can change it.');
-    // An update starts from what the job has; a new prompt drops the playbook and the other way round. An agent never sees or sets the model fields.
-    const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
+    if (by === 'agent' && old?.script !== undefined) return bad('Not saved: that job runs a script. Only a person can change it.');
+    // An update starts from what the job has; a new prompt drops the playbook or the script, and the other way round. An agent never sees or sets the model fields.
+    const base: Record<string, unknown> = old ? Object.fromEntries(Object.entries(old).filter(([k, v]) => ['name', 'schedule', 'prompt', 'playbook', 'script', 'maxMinutes', 'role', 'cwd', 'capUsd', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', ...(by === 'agent' ? [] : MODEL_KEYS)].includes(k) && v !== undefined)) : {};
     if (base.repeat === 0) base.repeat = 1;   // used up: an edit gives it one more run, not a refusal and not a run for ever
-    if (req.body.prompt !== undefined) delete base.playbook;
-    if (req.body.playbook !== undefined) delete base.prompt;
+    const drops = { prompt: ['playbook', 'script', 'maxMinutes'], playbook: ['prompt', 'script', 'maxMinutes'], script: ['prompt', 'playbook', 'role', 'capUsd', ...MODEL_KEYS] };
+    for (const [k, gone] of Object.entries(drops)) if (req.body[k] !== undefined) for (const g of gone) delete base[g];
     const merged: Record<string, unknown> = { ...base, ...req.body, by };
     // A user clears a field by sending it null or empty. An agent's null stays and is refused, so it cannot clear its cap.
-    if (by !== 'agent') for (const k of ['capUsd', ...MODEL_KEYS]) if (merged[k] === null || merged[k] === '') delete merged[k];
+    if (by !== 'agent') for (const k of ['capUsd', 'maxMinutes', ...MODEL_KEYS]) if (merged[k] === null || merged[k] === '') delete merged[k];
     const checked = checkJob(merged, { has, capMax: num('cron.capUsd') });
     if ('error' in checked) return bad(checked.error);
     const job = checked.job;
@@ -70,16 +72,22 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if ('error' in when) return bad(`Not saved: ${when.error}`);
     const folder = folderWords(job.cwd, host.dir);
     if (folder) return bad(folder);
+    const noScript = job.script === undefined ? undefined : scriptWords(job.script);
+    if (noScript) return bad(`Not saved: ${noScript}`);
     if (by === 'agent' && (job.prompt || job.playbook)) {
       const hit = scanPrompt(job.prompt ?? job.playbook!);
       if (hit) return bad(hit);
     }
     const kept = old && by === 'agent' ? Object.fromEntries(MODEL_KEYS.flatMap((k) => (old[k] === undefined ? [] : [[k, old[k]]]))) : {};
     const withModel = { ...job, ...kept };
-    const words = checkModel?.(withModel, !!(withModel.capUsd ?? (num('cron.capUsd') || undefined)));
+    const words = job.script !== undefined ? undefined : checkModel?.(withModel, !!(withModel.capUsd ?? (num('cron.capUsd') || undefined)));
     if (words) return bad(`Not saved: ${words}`);
     const next: Job = { ...withModel, deliver: job.deliver ?? old?.deliver ?? ((host.setting('cron.deliver') as string[] | undefined) ?? []), paused: job.paused ?? old?.paused ?? false, by: old?.by ?? by, id: old?.id ?? randomBytes(6).toString('hex'), nextAt: when.at, runs: old?.runs ?? [], ...((old ? old.from : req.from) ? { from: old ? old.from : req.from } : {}), ...(old?.lastFire ? { lastFire: old.lastFire } : {}), ...(old?.ended && job.schedule === old.schedule ? { ended: true } : {}) };
     const all = book.read().filter((j) => j.id !== next.id);
+    // The script is allowed as it is now only by a save that names it: an edit of something else must not let a changed file through.
+    const notRead = req.body.script !== undefined && next.script !== undefined ? allowScript(host.dir, next, [...all.map((j) => j.id), next.id]) : undefined;
+    if (notRead) return bad(`Not saved: ${notRead}`);
+    if (next.paused) stopScript(next.id);
     book.write([...all, next].sort((a, b) => a.nextAt - b.nextAt));
     return { status: 200, body: { job: next } };
   }
@@ -101,6 +109,7 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
       if (req.method === 'PUT') return save(req, old);
       if (req.method === 'DELETE') {
         book.write(jobs.filter((j) => j.id !== id));
+        stopScript(id);
         // Nothing watches a run without its job (time limit, result, its own approve-all rule), so it ends here. A run that deletes its own job goes on, without that rule.
         for (const r of old.runs) if (live(r) && r.sessionId) {
           if (r.sessionId !== req.from) host.stop(r.sessionId);
@@ -113,17 +122,23 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (req.method !== 'POST') return bad('Not found.', 404);
     // A job that approves everything starts only when a person says so (Run now or Resume), never the agent.
     if (req.by === 'agent' && old.autoApprove === true && (act === 'run' || act === 'resume')) return bad('Not done: that job approves everything. A person must start it.');
+    if (req.by === 'agent' && old.script !== undefined && act !== 'pause') return bad('Not done: that job runs a script. A person must start it.');
     if (act === 'run') {
       const made = await runNow(id);
-      return 'error' in made ? bad(made.error) : { status: 200, body: { ok: true, sessionId: made.sessionId } };
+      return 'error' in made ? bad(made.error) : { status: 200, body: { ok: true, ...(made.sessionId ? { sessionId: made.sessionId } : {}) } };
     }
-    if (act === 'pause' || act === 'resume') {
-      if (act === 'resume' && old.ended) return bad('This job has ended. Make a new one.');
+    // `allow`: a person has looked at a script that changed, and it may run as it is now.
+    const allow = act === 'allow' && old.script !== undefined;
+    if (act === 'pause' || act === 'resume' || allow) {
+      if (act !== 'pause' && old.ended) return bad('This job has ended. Make a new one.');
+      const no = allow ? scriptWords(old.script!) ?? allowScript(host.dir, old, jobs.map((j) => j.id)) : act === 'resume' && old.script !== undefined ? scriptProblem(host.dir, old)?.why : undefined;
+      if (no) return bad(`Not done: ${no[0]!.toLowerCase()}${no.slice(1)}`);
       // A resumed repeat starts from now, so the time it sat paused is not counted as missed.
-      const s = act === 'resume' ? parseSchedule(old.schedule, host.now(), true) : undefined;
+      const s = act !== 'pause' ? parseSchedule(old.schedule, host.now(), true) : undefined;
       const at = s && !('error' in s) && !('once' in s) ? firstAt(old.schedule, host.now()) : undefined;
       const job: Job = { ...old, paused: act === 'pause', ...(at && 'at' in at ? { nextAt: at.at } : {}) };
       book.write(jobs.map((j) => (j.id === id ? job : j)));
+      if (act === 'pause') stopScript(id);
       return { status: 200, body: { job } };
     }
     return bad('Not found.', 404);

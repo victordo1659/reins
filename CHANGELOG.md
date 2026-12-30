@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
+- A scheduled job can run a script file with no AI and no cost, and any job can send its result to a linked Discord channel (`discord:<id>`). Only you can make or change a script job, not the agent, and a script that changed waits for your OK. `reins import hermes` brings over script jobs, cron lines and Discord deliveries, paused.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
 - Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.
 - Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).

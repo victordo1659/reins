@@ -5,11 +5,12 @@ import type { Job } from '../mods/scheduler/jobs.js';
 import { when } from '../mods/scheduler/tool.js';
 
 const KEEP = 'To keep jobs running, keep `reins serve` running, or use the desktop app\'s tray.';
-const ACTS = ['pause', 'resume', 'remove', 'run'];
+const ACTS = ['pause', 'resume', 'remove', 'run', 'allow'];
 
 const lineOf = (j: Job & { last?: Job['runs'][number] }): string => {
   const cost = j.last?.costUsd === undefined ? '' : `  $${j.last.costUsd.toFixed(4)}`;
-  return `${j.id}  ${j.name}  ${j.schedule}  ${j.paused ? 'paused' : j.ended ? 'ended' : `next ${when(j.nextAt)}`}  last: ${j.last?.status ?? 'none'}${cost}`;
+  const script = j.script === undefined ? '' : `  script: ${path.basename(j.script)}`;
+  return `${j.id}  ${j.name}  ${j.schedule}  ${j.paused ? 'paused' : j.ended ? 'ended' : `next ${when(j.nextAt)}`}  last: ${j.last?.status ?? 'none'}${cost}${script}`;
 };
 
 export const command: CliCommand = {
@@ -18,12 +19,14 @@ export const command: CliCommand = {
     '  reins cron list                  (the scheduled jobs, with the next time and the last status)',
     '  reins cron add "<schedule>" "<prompt>"   (a job: "30m", "every 2h", "0 9 * * 1-5" or a time like 2026-12-25T09:00)',
     '    --name <text>  --folder <path>  --model <id>  --engine <id>  --effort <level>  --cap <usd>  --playbook <id> (instead of the prompt)',
-    '    --deliver <id>[:<target>]   (one more place for the answer; may repeat)',
+    '    --deliver <id>[:<target>]   (one more place for the answer, like discord:<channel id>; may repeat)',
+    '  reins cron add "<schedule>" --script <file> [--minutes <n>]   (runs the file itself, with no AI: .sh .py .js .mjs .cjs .ps1; stopped after 10 minutes, or n)',
     '  reins cron pause|resume|remove|run <id>',
+    '  reins cron allow <id>            (a script that changed since you saved its job may run as it is now)',
     `  ${KEEP}`,
   ],
   order: 45,
-  values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook'],
+  values: ['name', 'folder', 'model', 'engine', 'effort', 'cap', 'playbook', 'script', 'minutes'],
   lists: ['deliver'],
   async run(c) {
     const [sub, ...rest] = c.pos;
@@ -38,7 +41,10 @@ export const command: CliCommand = {
       const [schedule, ...words] = rest;
       const playbook = typeof c.flags.playbook === 'string' ? c.flags.playbook : undefined;
       const prompt = words.join(' ').trim();
-      if (!schedule || (!prompt && !playbook)) return c.usage();
+      if (c.flags.script !== undefined && (typeof c.flags.script !== 'string' || !c.flags.script.trim())) { c.err('--script needs a file.'); return 1; }
+      const script = typeof c.flags.script === 'string' ? path.resolve(c.cwd, c.flags.script) : undefined;
+      if (!schedule || (!prompt && !playbook && !script)) return c.usage();
+      if (script && (prompt || playbook)) { c.err('Give a prompt, a playbook or a script, one of them.'); return 1; }
       const cap = c.flags.cap === undefined ? undefined : Number(c.flags.cap);
       if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) { c.err('--cap needs a dollar amount over 0, like --cap 5.'); return 1; }
       const named: Record<string, string> = {};
@@ -50,8 +56,8 @@ export const command: CliCommand = {
       }
       const folder = c.flags.folder;
       if (folder !== undefined && (typeof folder !== 'string' || !folder.trim())) { c.err('--folder needs a path.'); return 1; }
-      Object.assign(body, named, { schedule, cwd: path.resolve(c.cwd, typeof folder === 'string' ? folder : '.'), ...(playbook ? { playbook } : { prompt }), ...(cap === undefined ? {} : { capUsd: cap }), ...(c.lists?.deliver?.length ? { deliver: c.lists.deliver } : {}) });
-      body.name ??= (prompt || playbook!).replace(/\s+/g, ' ').slice(0, 40).trim();
+      Object.assign(body, named, { schedule, cwd: path.resolve(c.cwd, typeof folder === 'string' ? folder : '.'), ...(script ? { script, ...(c.flags.minutes === undefined ? {} : { maxMinutes: Number(c.flags.minutes) }) } : playbook ? { playbook } : { prompt }), ...(cap === undefined ? {} : { capUsd: cap }), ...(c.lists?.deliver?.length ? { deliver: c.lists.deliver } : {}) });
+      body.name ??= (prompt || playbook || path.basename(script!)).replace(/\s+/g, ' ').slice(0, 40).trim();
       method = 'POST';
     } else if (sub !== 'list') {
       const id = rest[0];

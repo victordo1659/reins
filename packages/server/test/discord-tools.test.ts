@@ -54,6 +54,7 @@ async function setup(bound = false) {
   const defs = new Map<string, ToolDef>();
   let factory!: ChannelFactory;
   activate({
+    registerDelivery: () => () => undefined,
     registerTool: (t: ToolDef) => { defs.set(t.spec.name, t); },
     registerChannel: (f: ChannelFactory) => { factory = f; },
   } as unknown as ModApi, (h) => makeDiscord(h, { gateway: fd.gatewayUrl, api: fd.apiUrl }));

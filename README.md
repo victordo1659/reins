@@ -35,7 +35,7 @@ The **Agents** board lists every chat and task with its state. **Several windows
 
 ## Schedule a job
 
-A scheduled job is a prompt (or a playbook) that Reins runs for you on a timetable, in a folder you pick. Each run is a normal chat, titled `Scheduled: <name>`, so you can open it and read it. Open the **Schedule** view in the activity bar to add, run now, pause and remove jobs, or use `reins cron` in the terminal. You can also ask the agent in a chat ("every morning check the build"): it uses the `reins_cron` tool and asks you once before it saves the job.
+A scheduled job is a prompt (or a playbook, or a script) that Reins runs for you on a timetable, in a folder you pick. Each run is a normal chat, titled `Scheduled: <name>`, so you can open it and read it. Open the **Schedule** view in the activity bar to add, run now, pause and remove jobs, or use `reins cron` in the terminal. You can also ask the agent in a chat ("every morning check the build"): it uses the `reins_cron` tool and asks you once before it saves the job.
 
 A schedule is one of four forms, in this computer's local time:
 
@@ -48,18 +48,21 @@ A schedule is one of four forms, in this computer's local time:
 - **One run at a time.** A job whose last run is still going is skipped, and the page says so.
 - **Asking.** A scheduled run follows the one Auto-approve setting (below). With it off, the run stops at its first question, shows as `needs you`, and the app notifies you; answer it in the chat. With it on, the run has full permission and nobody is asked.
 - **Deliveries.** When a run ends, Reins tells you: a note in the run's chat (the app notifies you), and a file `~/.reins/cron/output/<job>/<time>.md` with the answer. Each is sent at most once, and a skip or a miss is sent once per streak. Files older than 14 days are deleted. A job can add more places as `"<id>"` or `"<id>:<target>"` (`--deliver` or the form); a mod can add one (see `packages/server/src/mods/README.md`).
+- **Discord.** `discord:<channel or thread id>` as a delivery sends each result to that place, for a channel you linked with `/project` or a thread in it. A long result is split, nobody is pinged, and the job's row says so when Discord is off or the channel is not linked.
+- **Scripts.** A job can run a script file (`.sh`, `.py`, `.js`, `.mjs`, `.cjs` or `.ps1`) with no AI, no chat and no cost. It takes no arguments and runs in the job's folder, without the keys Reins knows in its environment, and is stopped with all it started after 10 minutes, or the minutes you set. What it prints is the result; if it prints nothing, nobody is told; an exit code other than 0 is a failure, told with the end of its output. On Windows a `.sh` file runs in Git Bash, never in WSL. A script runs without asking, so only you can make, change or start such a job, not the agent. It runs only as the file was when you saved the job: if the file changes, the job pauses until you save it again or run `reins cron allow <id>`. Files the script itself opens or starts are not checked.
 - **Model and effort** are yours: you set them in the form or with `--model` and `--effort`. The agent cannot choose them, and a job it makes is checked for prompt-injection words before it is saved.
 - **Keep Reins running.** Jobs run only while a Reins server runs. In the desktop app, Settings > Safety > "Keep Reins running in the tray" (on by default) hides the window when you close it, keeps a tray icon (Open and Quit), and starts Reins at login with no window. It starts at login on Windows and macOS only; on Linux the window still hides to the tray. With it off, closing the window stops Reins and jobs stop with it. If you use only the terminal, keep `reins serve` running (or start it at login yourself). A `reins ask` or `reins run` command also runs due jobs while it is up.
 
 ```
 reins cron list
 reins cron add "every 1d" "check the build and say what broke" --name build --folder . --cap 0.5
-reins cron pause|resume|remove|run <id>
+reins cron add "every 1h" --script ./check.sh --minutes 5 --deliver discord:<channel id>
+reins cron pause|resume|remove|run|allow <id>
 ```
 
 `add` also takes `--playbook <id or file>` (instead of the prompt), `--model`, `--engine`, `--effort` and `--deliver`.
 
-Switching from Hermes: `reins import hermes --dry-run`, then without `--dry-run` (run it once).
+Switching from Hermes: `reins import hermes --dry-run`, then without `--dry-run` (run it once). Its jobs arrive paused, each with the reason when it cannot come over. Script jobs keep their file in Hermes' `scripts` folder and get no keys of Hermes. A job that answered in Discord needs that channel linked in Reins first.
 
 ## Web search and pages
 
@@ -300,7 +303,7 @@ reins history                  jobs with changes in this folder
 reins undo [<id>]              put the files of a job back (the newest by default)
 reins parallel <tasks.txt>     one task per line, each on its own copy, merged after its check
 reins status                   what is running and what needs you
-reins cron <list|add|pause|resume|remove|run>   scheduled jobs
+reins cron <list|add|pause|resume|remove|run|allow>   scheduled jobs
 reins run <file>               run a playbook file
   --provider <id>  --model <m>  --effort <e>  --yes
 reins run --resume <runId>     pick a playbook run back up

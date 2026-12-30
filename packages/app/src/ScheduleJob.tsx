@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Card, Facts, ListRow, PageHeader, PageSection } from './parts.js';
 import { whenWords } from './elapsed.js';
 import { spentWords } from './unknown.js';
+import { plural } from './feedGroups.js';
 import { approvalLabel, MissedChoice, scheduleWords, statusWords, took, toneOf, lastWords, type CronJob, type CronRun } from './SchedulePage.js';
 
 type Delivery = { id: string; label: string };
@@ -11,7 +12,7 @@ type Delivery = { id: string; label: string };
 const sendsTo = (deliver: string[], known: Delivery[]): string =>
   deliver.map((e) => {
     const [id = '', ...rest] = e.split(':');
-    const label = known.find((d) => d.id === id)?.label ?? id;
+    const label = known.find((d) => d.id === id)?.label ?? (id === 'discord' ? 'Discord' : id);
     return rest.length ? `${label} (${rest.join(':')})` : label;
   }).join(', ') || 'Nowhere';
 
@@ -22,9 +23,11 @@ export function jobFacts(j: CronJob, deliveries: Delivery[], onMissed: (catchUp:
     ['Next run', j.ended ? 'ended' : j.paused ? 'paused' : whenWords(j.nextAt, Date.now())],
     ['Send results to', sendsTo(j.deliver ?? [], deliveries)],
     ['Folder', j.cwd],
-    ['Model and reasoning', [j.model ?? 'Chat default', j.effort].filter(Boolean).join(', ')],
-    ['Approvals', approvalLabel(j)],
-    ['Most to spend', j.capUsd !== undefined ? `$${j.capUsd.toFixed(2)} per run` : 'No limit'],
+    ...(j.script !== undefined ? [['Stopped after', plural(j.maxMinutes ?? 10, 'minute')]] : [
+      ['Model and reasoning', [j.model ?? 'Chat default', j.effort].filter(Boolean).join(', ')],
+      ['Approvals', approvalLabel(j)],
+      ['Most to spend', j.capUsd !== undefined ? `$${j.capUsd.toFixed(2)} per run` : 'No limit'],
+    ]) as Array<[string, ReactNode]>,
     ['If missed', <MissedChoice j={j} onPick={onMissed} />],
   ];
 }
@@ -36,7 +39,7 @@ export function RunHistory({ runs, onOpen }: { runs: CronRun[]; onOpen: (id: str
       {runs.length === 0 ? <p className="hint">This job has not run yet.</p> : (
         <Card list label="Runs">
           {[...runs].reverse().map((r) => (
-            <ListRow key={r.at} label={whenWords(r.at, Date.now())} line={r.why} tone={toneOf(r.status)}
+            <ListRow key={r.at} label={whenWords(r.at, Date.now())} line={[r.why, r.said].filter(Boolean).join(' ') || undefined} tone={toneOf(r.status)}
               end={[statusWords(r), took(r), r.costUsd !== undefined ? spentWords(r.costUsd) : ''].filter(Boolean).join(', ')}
               actions={r.sessionId ? (r.gone ? <span className="hint">chat deleted</span>
                 : <button type="button" onClick={() => onOpen(r.sessionId!)}>{r.status === 'running' ? 'Watch' : 'Open the chat'}</button>) : undefined} />
@@ -64,8 +67,8 @@ export function ScheduleJob({ j, deliveries, notes, onBack, onAct, onEdit, onRem
       </>} />
       {notes}
       <div className="schp-detail">
-        <PageSection title={j.playbook ? 'Playbook' : 'Instruction'}>
-          <Card><p className="schp-prompt">{j.playbook ?? j.prompt}</p></Card>
+        <PageSection title={j.script !== undefined ? 'Script' : j.playbook ? 'Playbook' : 'Instruction'}>
+          <Card><p className="schp-prompt">{j.script ?? j.playbook ?? j.prompt}</p></Card>
         </PageSection>
         <Facts items={jobFacts(j, deliveries, onMissed)} />
       </div>

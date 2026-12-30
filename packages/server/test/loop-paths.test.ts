@@ -205,7 +205,7 @@ describe('the Reins home (4.3 step 4)', () => {
   it('the home is open as a folder outside the project; keys, logins and what the user trusts stay closed, by any way in', () => {
     fs.mkdirSync(path.join(home, 'skills', 'mine'), { recursive: true });
     for (const p of ['skills/mine/SKILL.md', 'skills', 'workflows/a.reins.md', 'mods/x/mod.json', 'mods/browser/mod.json', 'reins.log', 'conversations/a.lock']) expect(confine(path.join(home, p), { cwd, home }), p).toMatchObject({ ok: true, inside: false });
-    for (const p of ['mod-trust.json', 'secrets.json', '.secrets-12-ab.tmp', 'logins', 'logins/a.json', 'card-key', 'serve.lock', 'serve.lock.12.ab', 'serve.last', 'open.html', 'browser/x', 'mod-cache/x', 'rules.json']) expect(confine(path.join(home, p), { cwd, home }), p).toEqual({ ok: false, reason: HOME_WORDS });
+    for (const p of ['mod-trust.json', 'secrets.json', '.secrets-12-ab.tmp', 'logins', 'logins/a.json', 'card-key', 'serve.lock', 'serve.lock.12.ab', 'serve.last', 'open.html', 'browser/x', 'mod-cache/x', 'rules.json', 'cron-scripts.json']) expect(confine(path.join(home, p), { cwd, home }), p).toEqual({ ok: false, reason: HOME_WORDS });
     expect(confine(`${home}/skills/../secrets.json`, { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
     if (!link(home, path.join(home, 'skills', 'up'))) expect(confine(path.join(home, 'skills', 'up', 'secrets.json'), { cwd, home })).toEqual({ ok: false, reason: HOME_WORDS });
   });

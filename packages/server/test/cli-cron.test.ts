@@ -67,6 +67,31 @@ describe('reins cron', () => {
     });
   }, T);
 
+  it('add --script saves a script job, run runs it, list shows it, and a changed file needs allow', async () => {
+    await served(async ({ home, cwd }) => {
+      fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('fine')`);
+      const add = reins(['cron', 'add', 'every 1h', '--script', 'check.mjs', '--minutes', '5'], { home, cwd });
+      expect(await add.done, add.said.err).toBe(0);
+      const job = () => readJobs(path.join(home, '.reins')).jobs[0]!;
+      expect(job()).toMatchObject({ name: 'check.mjs', script: path.join(cwd, 'check.mjs'), maxMinutes: 5, cwd, by: 'user' });
+      expect(await reins(['cron', 'run', job().id], { home, cwd }).done).toBe(0);
+      await until(() => job().runs[0]?.status === 'done');
+      const list = reins(['cron', 'list'], { home, cwd });
+      expect(await list.done).toBe(0);
+      expect(list.said.out).toMatch(/check\.mjs {2}every 1h {2}next .* {2}last: done {2}script: check\.mjs/);
+      fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('other')`);
+      const no = reins(['cron', 'run', job().id], { home, cwd });
+      expect(await no.done).toBe(1);
+      expect(no.said.err).toContain('changed since this job was saved');
+      expect(job().paused).toBe(true);
+      expect(await reins(['cron', 'allow', job().id], { home, cwd }).done).toBe(0);
+      expect(job().paused).toBe(false);
+      const both = reins(['cron', 'add', 'every 1h', 'words', '--script', 'check.mjs'], { home, cwd });
+      expect(await both.done).toBe(1);
+      expect(both.said.err).toContain('one of them');
+    });
+  }, T);
+
   it('--deliver reaches the server, each one given', async () => {
     await served(async ({ home, cwd }) => {
       const add = reins(['cron', 'add', 'every 1h', 'x', '--deliver', 'discord:1', '--deliver=discord:2'], { home, cwd });
