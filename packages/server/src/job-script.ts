@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { chooseShell, Collector } from './loop/shell.js';
-import { spawnHeld, stopHeld } from './proc.js';
+import { killTree, spawnHeld, stopHeld } from './proc.js';
 import { envGet } from './secrets.js';
 
 export interface JobScript {
@@ -74,7 +74,7 @@ export function runJobScript(o: JobScript): Promise<ScriptEnd> {
       const program = programFor(o.file, env);
       if ('error' in program) return resolve(no(program.error));
       // Python writes to a pipe in the code page of Windows, and stops at the first letter that has none.
-      held = spawnHeld(program, { cwd: o.cwd, env: { ...env, ...(/\.py$/i.test(o.file) ? { PYTHONIOENCODING: 'utf-8' } : {}) } });
+      held = spawnHeld({ ...program, sweep: true }, { cwd: o.cwd, env: { ...env, ...(/\.py$/i.test(o.file) ? { PYTHONIOENCODING: 'utf-8' } : {}) } });
     } catch (e) {
       return resolve(no(`The script could not be started: ${e instanceof Error ? e.message : String(e)}`));
     }
@@ -104,7 +104,11 @@ export function runJobScript(o: JobScript): Promise<ScriptEnd> {
     child.stdin.end();
     const ended = (code: number | null) => done(code === 0 ? undefined : `The script ended with exit code ${code ?? 'unknown'}.`);
     child.on('error', (e) => done(`The script could not be started: ${e.message}`));
-    child.on('exit', (code) => { drain = setTimeout(() => ended(code), DRAIN_MS); });
+    child.on('exit', (code) => {
+      // What the script left running goes now, as at a stop. On Windows the holder did that; elsewhere it is the holder's process group.
+      if (process.platform !== 'win32') killTree(child.pid);
+      drain = setTimeout(() => ended(code), DRAIN_MS);
+    });
     child.on('close', ended);
     if (o.signal.aborted) onAbort(); else o.signal.addEventListener('abort', onAbort, { once: true });
   });

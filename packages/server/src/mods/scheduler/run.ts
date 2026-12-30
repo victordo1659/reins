@@ -5,7 +5,7 @@ import { clip } from '../discord/render.js';
 import type { JobBook } from './api.js';
 import { deliver } from './deliver.js';
 import { addRun, day, decide, live, setTickProblem, waiting, type Job, type Run } from './jobs.js';
-import { scriptProblem } from './scripts.js';
+import { heldBack, scriptProblem, setPaused, useTime } from './scripts.js';
 
 const CLOSED = 'Reins closed during the run';
 const SCRIPT_MINUTES = 10; // a script's time limit when its job gives none
@@ -45,7 +45,8 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     const row = { ...run, ...change, endedAt: host.now() };
     const j = patchRun(job.id, run.at, { ...change, endedAt: row.endedAt });
     if (run.sessionId) host.release?.(run.sessionId); // the job's own approval rule holds for its run only
-    if (j) send(j, row, text);
+    // A script's output goes where it was allowed to go at the start, not where jobs.json says by now.
+    if (j) send(job.script === undefined ? j : { ...j, deliver: job.deliver }, row, text);
   };
   // A row for a run that never got a chat (a skip, a miss, a failure before the start).
   const book1 = (job: Job, move: Partial<Job>, row: Run) => {
@@ -93,7 +94,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   }
 
   // The run row goes to the file before the chat starts: a crash during a fire never fires it twice.
-  async function launch(job: Job, move: Partial<Job>, caughtUp?: boolean): Promise<{ sessionId?: string } | { error: string }> {
+  async function launch(job: Job, move: Partial<Job>, caughtUp?: boolean, scheduled?: boolean): Promise<{ sessionId?: string } | { error: string }> {
     const now = host.now();
     if (!fs.statSync(job.cwd, { throwIfNoEntry: false })?.isDirectory()) {
       const why = 'The folder is gone.';
@@ -102,13 +103,28 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     }
     const no: ReturnType<typeof scriptProblem> = job.script === undefined ? undefined : host.runScript ? scriptProblem(host.dir, job) : { why: 'This Reins cannot run scripts.' };
     if (no) {
-      book1(job, { ...move, ...(no.changed ? { paused: true } : {}) }, { at: now, endedAt: now, status: 'failed', why: no.why });
+      if (no.changed) setPaused(host.dir, job.id, true);
+      // A file that could not be read uses no repeat and ends only a job that has no next time.
+      const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? { paused: true } : {}) };
+      book1(job, held, { at: now, endedAt: now, status: 'failed', why: no.why });
       return { error: no.why };
     }
+    if (scheduled && job.script !== undefined) useTime(host.dir, job.id, move.ended ? null : move.nextAt!, true);
     const row: Run = { at: now, status: 'running', ...(caughtUp ? { caughtUp: true } : {}) };
     const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
     if (!saved) return { error: 'No such job.' };
-    if (saved.script !== undefined) { startScript(saved, row); return {}; }
+    if (saved.script !== undefined) {
+      // Checked again just before the start: the file or the job may have changed since.
+      // ponytail: the program opens the file by its path, so a write in the moment between this and that open is run. Running a private copy would close it, and break a script that looks for its own folder.
+      const late = scriptProblem(host.dir, saved);
+      if (late) {
+        if (late.changed) { setPaused(host.dir, job.id, true); patch(job.id, (x) => ({ ...x, paused: true })); }
+        end(saved, row, { status: 'failed', why: late.why });
+        return { error: late.why };
+      }
+      startScript(saved, row);
+      return {};
+    }
     let made: { sessionId: string } | { error: string };
     try { made = await host.startChat(saved as unknown as Record<string, unknown>); } catch (e) { made = { error: e instanceof Error ? e.message : String(e) }; }
     if ('error' in made) { end(saved, row, { status: 'failed', why: made.error }); return made; }
@@ -140,8 +156,15 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       const now = host.now();
       const d = decide(job, now);
       if (!d.fire && !d.row) continue;
+      // jobs.json says this script is due; what a person allowed has the last word.
+      const back = job.script === undefined ? undefined : heldBack(host.dir, id, now);
+      if (back) { patch(id, (j) => ({ ...j, ...back })); continue; }
       const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };
-      if (d.row) { book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count }); continue; }
+      if (d.row) {
+        if (job.script !== undefined) useTime(host.dir, id, d.ended ? null : d.nextAt, false);
+        book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count });
+        continue;
+      }
       // A skipped time is not a run: it uses no repeat. With no next time (a one-time job) `nextAt` stays where it was.
       const last = d.nextAt === job.nextAt;
       const skip = (why: string, m: Partial<Job> = { nextAt: d.nextAt, lastFire: d.lastFire, ...(last ? { ended: true } : {}) }) => book1(job, m, { at: now, endedAt: now, status: 'skipped', why });
@@ -158,7 +181,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       }
       const most = limit('cron.maxRunning');
       if (most > 0 && book.read().flatMap((j) => j.runs).filter(live).length >= most) continue; // waits for the next tick, still inside its grace
-      await launch(job, move, d.caughtUp);
+      await launch(job, move, d.caughtUp, true);
     }
   }
 

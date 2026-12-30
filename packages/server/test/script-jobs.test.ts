@@ -14,6 +14,7 @@ import type { SchedulerHost } from '../src/scheduler-host.js';
 import { Redactor, setKey, StreamRedactor } from '../src/secrets.js';
 import { startServer } from '../src/server.js';
 import { openStore } from '../src/store.js';
+import { fillWords } from '../src/tool-words.js';
 import { until } from './helpers.js';
 import { testEngine } from './test-engine.js';
 import { cleanup, idleMachine, PROBE, request, tmpDir } from './http-helpers.js';
@@ -125,6 +126,15 @@ describe('running a script', () => {
     expect(thrown.text).toContain('went wrong');
   });
 
+  it('a script that ends by itself takes what it left running with it', async () => {
+    const dir = tmpDir();
+    const file = put(dir, 'x.mjs', `import { spawn } from 'node:child_process'; import fs from 'node:fs';
+const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: ${WIN} });
+c.unref(); fs.writeFileSync('pids.json', JSON.stringify([process.pid, c.pid])); console.log('done');`);
+    expect(await run(file)).toEqual({ ok: true, text: 'done\n' });
+    await allDead(pids(dir));
+  });
+
   it('runs .py with UTF-8 output', async ({ skip }) => {
     if ('error' in programFor('/x.py', process.env)) skip();
     expect(await run(put(tmpDir(), 'x.py', `print('Xin ch\\u00e0o \\u1ea3')\n`))).toMatchObject({ ok: true, text: expect.stringMatching(/^Xin chào ả\r?\n$/) });
@@ -151,7 +161,7 @@ function rig(settings: Record<string, unknown> = {}) {
   const add = async (text: string, o: Record<string, unknown> = {}) => { const r = await call('POST', '', { name: 'probe', schedule: 'every 10m', script: file(text), cwd, deliver: ['delivery-file'], ...o }); expect(r.body.error).toBeUndefined(); return r.body.job.id as string; };
   const over = () => until(() => job().runs.length > 0 && job().runs.every((r) => r.status !== 'running'), 20_000);
   const out = () => { const d = path.join(dir, 'cron', 'output', job().id); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => fs.readFileSync(path.join(d, f), 'utf8')) : []; };
-  return { dir, cwd, h, host, runner, call, job, file, add, over, out, settings };
+  return { dir, cwd, h, host, book, runner, call, job, file, add, over, out, settings };
 }
 
 describe('a script job', () => {
@@ -340,6 +350,110 @@ describe('only a person decides which script runs', () => {
     const list = path.join(x.dir, 'cron-scripts.json');
     expect(fs.existsSync(list)).toBe(true);
     expect(confine(list, { cwd: x.cwd, home: x.dir }).ok).toBe(false);
+  });
+});
+
+describe('jobs.json alone never makes a script run', () => {
+  const quiet = () => { const x = rig(); const ran: Array<{ ms: number }> = []; x.host.runScript = async (s) => { ran.push({ ms: s.ms }); return { ok: true, text: 'out' }; }; return { ...x, ran }; };
+  const edit = (x: ReturnType<typeof rig>, o: Partial<Job>) => writeJobs(x.dir, [{ ...x.job(), ...o }]);
+  const tick = async (x: ReturnType<typeof rig>, minutes: number) => { x.h.t += minutes * MIN; await x.runner.tick(); };
+
+  it('a job a person paused, or saved paused, waits for a person to resume it', async () => {
+    for (const how of ['pause', 'saved paused']) {
+      const x = quiet();
+      const id = await x.add('', how === 'pause' ? {} : { paused: true });
+      if (how === 'pause') await x.call('POST', `${id}/pause`);
+      edit(x, { paused: false });
+      await tick(x, 10);
+      expect(x.ran, how).toEqual([]);
+      expect(x.job(), how).toMatchObject({ paused: true, runs: [] });
+      // an edit of something else does not resume it either
+      edit(x, { paused: false });
+      expect((await x.call('PUT', id, { name: 'other' })).body.job.paused, how).toBe(true);
+      expect((await x.call('POST', `${id}/resume`)).status, how).toBe(200);
+      await tick(x, 10);
+      expect(x.ran, how).toHaveLength(1);
+    }
+  });
+
+  it.each<[string, Partial<Job>]>([['schedule', { schedule: 'every 1m' }], ['maxMinutes', { maxMinutes: 1440 }], ['deliver', { deliver: ['discord:1'] }], ['graceMinutes', { graceMinutes: 99999 }]])('a changed %s is not run until a person allows it', async (_name, change) => {
+    const x = quiet();
+    const id = await x.add('');
+    edit(x, change);
+    await tick(x, 10);
+    expect(x.ran).toEqual([]);
+    expect(x.job()).toMatchObject({ paused: true, runs: [{ status: 'failed', why: expect.stringMatching(/^The job changed since a person saved it/) }] });
+    // a save of another field does not take the change in by the way
+    await x.call('PUT', id, { name: 'other' });
+    expect(await x.runner.runNow(id)).toMatchObject({ error: expect.stringContaining('changed') });
+    expect((await x.call('GET', '')).body.jobs[0].changed).toBe(true);
+    expect((await x.call('POST', `${id}/allow`)).status).toBe(200);
+    expect(await x.runner.runNow(id)).toEqual({});
+    expect(x.ran).toHaveLength(1);
+  });
+
+  it('a next time, an end or a repeat count moved in the file does not run it more often', async () => {
+    const x = quiet();
+    await x.add('', { repeat: 2 });
+    await tick(x, 10);
+    await x.over();
+    edit(x, { nextAt: 0 });
+    await tick(x, 1);
+    expect(x.ran).toHaveLength(1);
+    edit(x, { repeat: 50 });
+    await tick(x, 10);
+    await x.over();
+    expect(x.ran).toHaveLength(2);
+    edit(x, { repeat: undefined, ended: false, nextAt: 0 });
+    await tick(x, 10);
+    expect(x.ran).toHaveLength(2);
+    expect(x.job().ended).toBe(true);
+
+    const y = quiet();
+    await y.add('', { schedule: '5m' });
+    await tick(y, 5);
+    await y.over();
+    edit(y, { ended: false, nextAt: 0 });
+    await tick(y, 1);
+    expect(y.ran).toHaveLength(1);
+  });
+
+  it('a removed job put back with its old id does not run', async () => {
+    const x = quiet();
+    const id = await x.add('');
+    const row = x.job();
+    await x.call('DELETE', id);
+    writeJobs(x.dir, [row]);
+    expect(await x.runner.runNow(id)).toMatchObject({ error: expect.any(String) });
+    expect(x.ran).toEqual([]);
+  });
+
+  it('a script changed between the check and the start does not run', async () => {
+    const x = quiet();
+    const id = await x.add('');
+    const write = x.book.write;
+    x.book.write = (jobs) => { x.book.write = write; write(jobs); fs.writeFileSync(x.job().script!, 'changed'); };
+    expect(await x.runner.runNow(id)).toMatchObject({ error: expect.stringContaining('changed') });
+    expect(x.ran).toEqual([]);
+    expect(x.job()).toMatchObject({ paused: true, runs: [{ status: 'failed' }] });
+  });
+
+  it('a script that cannot be read is said so, does not pause the job, and runs the next time', async () => {
+    const x = quiet();
+    await x.add('');
+    const script = x.job().script!;
+    const open = fs.openSync;
+    const locked = vi.spyOn(fs, 'openSync').mockImplementation((p, ...rest) => { if (p === script) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return open(p, ...rest); });
+    try { await tick(x, 10); } finally { locked.mockRestore(); }
+    expect(x.ran).toEqual([]);
+    expect(x.job()).toMatchObject({ paused: false, runs: [{ status: 'failed', why: expect.stringContaining('could not be read') }] });
+    await tick(x, 10);
+    expect(x.ran).toHaveLength(1);
+  });
+
+  it('the card of an agent job shows where its results go', () => {
+    const words = cronTools(async () => ({ status: 200, body: {} }))[0]!.spec.words!;
+    expect(fillWords(words, { action: 'create', name: 'n', schedule: 'every 1h', deliver: ['discord:42', 'delivery-file'] })).toContain('discord:42, delivery-file');
   });
 });
 

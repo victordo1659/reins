@@ -22,7 +22,8 @@ export const command: CliCommand = {
     '    --deliver <id>[:<target>]   (one more place for the answer, like discord:<channel id>; may repeat)',
     '  reins cron add "<schedule>" --script <file> [--minutes <n>]   (runs the file itself, with no AI: .sh .py .js .mjs .cjs .ps1; stopped after 10 minutes, or n)',
     '  reins cron pause|resume|remove|run <id>',
-    '  reins cron allow <id>            (a script that changed since you saved its job may run as it is now)',
+    '  reins cron allow <id>            (a script or its job that changed since you saved it may run as it is now)',
+    '    Only the script file is checked, not files it opens or starts.',
     `  ${KEEP}`,
   ],
   order: 45,
@@ -75,8 +76,10 @@ export const command: CliCommand = {
         if (!jobs.length) c.out('There are no scheduled jobs.');
         for (const j of jobs) c.out(lineOf(j));
         c.out(KEEP);
-      } else if (sub === 'add') c.out(`Saved ${r.json?.job ? lineOf(r.json.job) : 'the job'}`);
-      else c.out(`Done: ${sub} ${rest[0]}.`);
+      } else if (sub === 'add') {
+        c.out(`Saved ${r.json?.job ? lineOf(r.json.job) : 'the job'}`);
+        if (r.json?.job?.script !== undefined) c.out('Only this file is checked, not files it opens or starts.');
+      } else c.out(`Done: ${sub} ${rest[0]}.`);
       await host.release();
       return 0;
     } finally {

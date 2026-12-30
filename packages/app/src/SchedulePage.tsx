@@ -18,7 +18,8 @@ import './schedule-page.css';
 
 /** `gone`: the server says the run's chat was deleted. */
 export type CronRun = Run & { gone?: boolean };
-export type CronJob = Job & { runs: CronRun[]; last?: CronRun };
+/** `changed`: a script job that does not run until a person allows it. */
+export type CronJob = Job & { runs: CronRun[]; last?: CronRun; changed?: boolean };
 export type CronList = { jobs: CronJob[]; tray: boolean; autoApprove: boolean; /** The jobs file was broken, or the tick fails. */ problem?: string };
 type Delivery = { id: string; label: string };
 
@@ -83,7 +84,7 @@ export function lastWords(j: CronJob): string {
   return `${statusWords(r)}${cost && `, ${cost}`}`;
 }
 
-export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
+export const act = (id: string, what: 'run' | 'pause' | 'resume' | 'allow') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);
 export const remove = (id: string) => del(`/api/cron/${encodeURIComponent(id)}`);
 
 export type FormBody = { name: string; schedule: string; cwd: string; prompt?: string; playbook?: string; script?: string; maxMinutes?: number | string | null; provider?: string | null; model?: string | null; effort?: string | null; capUsd?: number | string | null; autoApprove?: boolean | null; deliver?: string[] };
@@ -158,7 +159,8 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
   const clear = job ? null : undefined;
   const submit = () => onSave({
     name: name.trim(), schedule: schedule.trim(), cwd: cwd.trim(),
-    ...(what === 'script' ? { script: script.trim(), maxMinutes: minutes.trim() ? Number(minutes) : clear } : playbook ? { playbook } : { prompt }),
+    // A save that names the script allows the file as it is now, so it is sent only when this field was changed.
+    ...(what === 'script' ? { ...(script.trim() === job?.script ? {} : { script: script.trim() }), maxMinutes: minutes.trim() ? Number(minutes) : clear } : playbook ? { playbook } : { prompt }),
     ...(what === 'script' ? {} : optionFields(!!job, { provider, model: model ? model.slice(cut + 1) : '', effort, cap, approve })),
     ...(deliver || channel.trim() ? { deliver: withDiscord(deliver ?? [], channel) } : {}),
   });
@@ -173,7 +175,8 @@ export function ScheduleForm({ job, folders, providers, deliveries, workflows, e
         <Dropdown label="What it runs" value={what} onChange={setWhat} options={[{ value: 'chat', label: 'The AI, in a chat' }, { value: 'script', label: 'A script, with no AI' }]} /></div>
       {what === 'script' ? <>
         <label>Script file<input value={script} onChange={(e) => setScript(e.target.value)} placeholder="/home/me/project/check.sh" />
-          <span className="hint">The full path of a .sh, .py, .js, .mjs, .cjs or .ps1 file. It runs without asking, as the file is when you save. If the file changes, the job pauses until you save it again.</span></label>
+          <span className="hint">The full path of a .sh, .py, .js, .mjs, .cjs or .ps1 file. It runs without asking, as the file is when you save. If the file changes, the job pauses until you press Allow on it.</span>
+          <span className="hint">Only this file is checked, not files it opens or starts.</span></label>
         <label>Stop it after, in minutes<input type="number" min={1} max={1440} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} onWheel={(e) => e.currentTarget.blur()} placeholder="10" /></label>
       </> : <>
       <div className="schp-field">Playbook
@@ -235,7 +238,7 @@ export function SchedulePage({ folders, providers, onOpen, detail, onDetail, onD
   const run = (p: Promise<unknown>) => p.then(() => { setNote(''); return reload(); }).catch((e) => setNote(say(e)));
   const [started, setStarted] = useState<Record<string, string>>({});
   // Run now reads the new chat's id, so the row can say "Started." and open it.
-  const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));
+  const doAct = (id: string, what: 'run' | 'pause' | 'resume' | 'allow') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));
   const menu = useRowMenu();
   const go = (id: string | null) => { setError(''); setSaved(false); setEditing(null); onDetail(id); };
   const edit = (j: CronJob) => { go(j.id); setEditing(j.id); folder(j.cwd); };

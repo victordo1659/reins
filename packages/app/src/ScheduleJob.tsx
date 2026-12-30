@@ -54,12 +54,13 @@ export function ScheduleJob({ j, deliveries, notes, onBack, onAct, onEdit, onRem
   j: CronJob; deliveries: Delivery[];
   /** What the page has to say: an error, "Saved.", "Started.". */
   notes: ReactNode;
-  onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void;
+  onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume' | 'allow') => void; onEdit: () => void; onRemove: () => void;
   onMissed: (catchUp: boolean) => void; onOpen: (id: string) => void;
 }) {
   return (
     <>
       <PageHeader title={j.name} back={{ label: 'Schedule', onBack }} actions={<>
+        {j.changed && <button type="button" onClick={() => onAct('allow')}>Allow</button>}
         <button type="button" className="primary" onClick={() => onAct('run')}>Run now</button>
         {!j.ended && <button type="button" onClick={() => onAct(j.paused ? 'resume' : 'pause')}>{j.paused ? 'Resume' : 'Pause'}</button>}
         <button type="button" onClick={onEdit}>Edit</button>

@@ -154,6 +154,18 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await button('Run now').click();
     await main.getByRole('region', { name: 'Run history' }).getByText('disk is fine').waitFor({ timeout: 20_000 });
     if (process.env.REINS_SHOTS) await page.screenshot({ path: path.join(process.env.REINS_SHOTS, 'script-job.png') });
+
+    // 9. the file changes: an edit of the name does not allow it; the Allow button does
+    fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('new words')`);
+    await button('Edit').click();
+    await main.getByText('Only this file is checked, not files it opens or starts.').waitFor();
+    await main.getByLabel('Name').fill('Disk check 2');
+    await button('Save job').click();
+    await main.getByText('Saved.', { exact: true }).waitFor();
+    await button('Allow').click();
+    await button('Allow').waitFor({ state: 'detached' });
+    await button('Run now').click();
+    await main.getByRole('region', { name: 'Run history' }).getByText('new words').waitFor({ timeout: 20_000 });
     await button('Back').click();
 
     // W58: a broken jobs file says so on the page

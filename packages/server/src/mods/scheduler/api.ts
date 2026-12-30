@@ -7,7 +7,7 @@ import type { SchedulerHost } from '../../scheduler-host.js';
 import { checkJob, live, problemOf, type Job } from './jobs.js';
 import { scanPrompt } from './scan.js';
 import { nextAfter, parseSchedule } from './schedule.js';
-import { allowScript, scriptProblem, scriptWords } from './scripts.js';
+import { allowScript, dropAllowed, saveAllowed, scriptProblem, scriptWords, setPaused } from './scripts.js';
 
 /** The jobs file as the scheduler reads and writes it. Each call reads the file as it is now. */
 export interface JobBook { read(): Job[]; write(jobs: Job[]): void }
@@ -84,9 +84,9 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (words) return bad(`Not saved: ${words}`);
     const next: Job = { ...withModel, deliver: job.deliver ?? old?.deliver ?? ((host.setting('cron.deliver') as string[] | undefined) ?? []), paused: job.paused ?? old?.paused ?? false, by: old?.by ?? by, id: old?.id ?? randomBytes(6).toString('hex'), nextAt: when.at, runs: old?.runs ?? [], ...((old ? old.from : req.from) ? { from: old ? old.from : req.from } : {}), ...(old?.lastFire ? { lastFire: old.lastFire } : {}), ...(old?.ended && job.schedule === old.schedule ? { ended: true } : {}) };
     const all = book.read().filter((j) => j.id !== next.id);
-    // The script is allowed as it is now only by a save that names it: an edit of something else must not let a changed file through.
-    const notRead = req.body.script !== undefined && next.script !== undefined ? allowScript(host.dir, next, [...all.map((j) => j.id), next.id]) : undefined;
-    if (notRead) return bad(`Not saved: ${notRead}`);
+    // Only a person's save gets here for a script job; an agent's never touches what was allowed.
+    const notKept = by === 'agent' ? undefined : saveAllowed(host.dir, old, next, req.body, [...all.map((j) => j.id), next.id]);
+    if (notKept) return bad(`Not saved: ${notKept}`);
     if (next.paused) stopScript(next.id);
     book.write([...all, next].sort((a, b) => a.nextAt - b.nextAt));
     return { status: 200, body: { job: next } };
@@ -100,7 +100,9 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
       // `gone`: the run's chat was deleted (the page then says so instead of offering Open or Watch).
       const seen = (r: Job['runs'][number]) => (r.sessionId && !(host.hasChat ? host.hasChat(r.sessionId) : host.chatState(r.sessionId)) ? { ...r, gone: true } : r);
       const problem = problemOf(host.dir);
-      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true, ...(problem ? { problem: host.redact?.(problem) ?? problem } : {}) } };
+      // `changed`: a script job that waits for a person to allow it, so the page shows Allow.
+      const changed = (j: Job) => (j.script !== undefined && scriptProblem(host.dir, j)?.changed ? { changed: true } : {});
+      if (req.method === 'GET') return { status: 200, body: { jobs: jobs.map((j) => { const runs = j.runs.map(seen); return { ...j, runs, last: runs.at(-1), ...changed(j) }; }), tray: host.setting('desktop.tray') !== false, autoApprove: host.setting('autoApprove') === true, ...(problem ? { problem: host.redact?.(problem) ?? problem } : {}) } };
       return req.method === 'POST' ? save(req) : bad('Not found.', 404);
     }
     if (more.length) return bad('Not found.', 404);
@@ -108,6 +110,9 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     if (!act) {
       if (req.method === 'PUT') return save(req, old);
       if (req.method === 'DELETE') {
+        // Or the same row put back in jobs.json would run again.
+        const notDropped = dropAllowed(host.dir, id);
+        if (notDropped && old.script !== undefined) return bad(`Not removed: ${notDropped}`);
         book.write(jobs.filter((j) => j.id !== id));
         stopScript(id);
         // Nothing watches a run without its job (time limit, result, its own approve-all rule), so it ends here. A run that deletes its own job goes on, without that rule.
@@ -131,12 +136,15 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     const allow = act === 'allow' && old.script !== undefined;
     if (act === 'pause' || act === 'resume' || allow) {
       if (act !== 'pause' && old.ended) return bad('This job has ended. Make a new one.');
-      const no = allow ? scriptWords(old.script!) ?? allowScript(host.dir, old, jobs.map((j) => j.id)) : act === 'resume' && old.script !== undefined ? scriptProblem(host.dir, old)?.why : undefined;
-      if (no) return bad(`Not done: ${no[0]!.toLowerCase()}${no.slice(1)}`);
+      const refused = (no: string) => bad(`Not done: ${no[0]!.toLowerCase()}${no.slice(1)}`);
+      const no = allow ? scriptWords(old.script!) : act === 'resume' && old.script !== undefined ? scriptProblem(host.dir, old)?.why : undefined;
+      if (no) return refused(no);
       // A resumed repeat starts from now, so the time it sat paused is not counted as missed.
       const s = act !== 'pause' ? parseSchedule(old.schedule, host.now(), true) : undefined;
       const at = s && !('error' in s) && !('once' in s) ? firstAt(old.schedule, host.now()) : undefined;
       const job: Job = { ...old, paused: act === 'pause', ...(at && 'at' in at ? { nextAt: at.at } : {}) };
+      const notKept = job.script === undefined ? undefined : allow ? allowScript(host.dir, job, jobs.map((j) => j.id)) : setPaused(host.dir, job.id, job.paused, at && 'at' in at ? at.at : undefined);
+      if (notKept) return refused(notKept);
       book.write(jobs.map((j) => (j.id === id ? job : j)));
       if (act === 'pause') stopScript(id);
       return { status: 200, body: { job } };

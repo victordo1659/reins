@@ -72,6 +72,7 @@ describe('reins cron', () => {
       fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('fine')`);
       const add = reins(['cron', 'add', 'every 1h', '--script', 'check.mjs', '--minutes', '5'], { home, cwd });
       expect(await add.done, add.said.err).toBe(0);
+      expect(add.said.out).toContain('Only this file is checked, not files it opens or starts.');
       const job = () => readJobs(path.join(home, '.reins')).jobs[0]!;
       expect(job()).toMatchObject({ name: 'check.mjs', script: path.join(cwd, 'check.mjs'), maxMinutes: 5, cwd, by: 'user' });
       expect(await reins(['cron', 'run', job().id], { home, cwd }).done).toBe(0);
