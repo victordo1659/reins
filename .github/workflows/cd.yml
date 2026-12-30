@@ -22,7 +22,7 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest # trusted publishing needs npm 11.5+
-      - run: npm ci
+      - uses: ./.github/actions/install
       - name: Check the tag, pick the dist-tag
         id: v
         run: |
