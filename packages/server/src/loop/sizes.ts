@@ -3,7 +3,7 @@
 import { AGENT_TOOL_SPECS } from '../agent-tools.js';
 import { SOURCES } from '../finder.js';
 import { systemPrompt, type PromptParts } from './system.js';
-import { toolSpecs } from './tools.js';
+import { TOOLS } from './tools.js';
 import type { ModelRequest, Usage } from './types.js';
 
 const line = (label: string, n: number, more = '') => `size ${label}: ${n} chars, ${Math.ceil(n / 4)} chars/4${more}`;
@@ -61,7 +61,7 @@ export function sizeLines(parts: PromptParts, req: ModelRequest): string[] {
   const pieces = 1 + (parts.workRules ? 1 : 0) + guidance.length + files.length + (parts.skills ? 1 : 0) + (parts.memory ? 1 : 0);
 
   // Our own names are fixed words (a tool mod may not take one, an MCP tool has a prefix); any other name can be the person's.
-  const ours = new Set([...toolSpecs(parts.platform), ...AGENT_TOOL_SPECS].map((t) => t.name));
+  const ours = new Set([...TOOLS, ...AGENT_TOOL_SPECS].map((t) => t.name));
   let other = 0;
   let allTools = 0;
   const tools = (req.tools ?? []).map(({ name, description, schema }) => {

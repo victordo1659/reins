@@ -2,7 +2,7 @@
 // anything else is undefined, which the session leaves as a card for a human. Default deny. Not a sandbox: an approved test or lint run
 // executes code the agent wrote in its own folder.
 import path from 'node:path';
-import type { ToolRequest } from '@reins/core';
+import { msysPath, type ToolRequest } from '@reins/core';
 import { confine } from './loop/paths.js';
 
 export const DENY_AGENT = 'n Reins tools are off in this fenced parallel run; carry on with the plan and the code.';
@@ -15,15 +15,17 @@ export const DENY_CHAT = 'n Not allowed with --yes: only the file tools inside t
 export const DENY_GIT = 'n Not needed: Reins saves your work in git itself when the task is done. Do not run git add or git commit; carry on and stop when your tests pass.';
 export const DENY_BRANCH = DENY_GIT;
 /** The words for a refused command: a refused git part gets the "Reins saves it" words, so the agent never reads "blocked". */
-export const denyFor = (command: string, other: string, cwd: string, home: string): string => {
-  const c = typeof command === 'string' ? read(command, OWN) : null;
+export const denyFor = (command: string, other: string, cwd: string, home: string, shell: Shell = OWN): string => {
+  const c = typeof command === 'string' ? read(command, shell) : null;
   // Only a git part that is itself refused (a read-only `git status` next to a refused `cat` keeps the plain words).
-  return (c ? c.parts.some((p) => !gitPartOk(p, cwd, home, OWN)) : /\bgit\b/i.test(String(command))) ? DENY_GIT : other;
+  return (c ? c.parts.some((p) => !gitPartOk(p, cwd, home, shell)) : /\bgit\b/i.test(String(command))) ? DENY_GIT : other;
 };
 
-/** A command is read as the shell that gets it reads it: Windows PowerShell on Windows (`ps`), bash or sh elsewhere (`sh`). */
+/** A command is read as the shell that gets it reads it: Windows PowerShell (`ps`), or bash or sh (`sh`: other systems, and Git Bash on Windows). */
 type Shell = 'ps' | 'sh';
 const OWN: Shell = process.platform === 'win32' ? 'ps' : 'sh';
+/** The shell behind a tool's name: on Windows a chat can have Git Bash, whose tool is `Bash`, in place of PowerShell. */
+export const shellOf = (tool: string): Shell => (tool === 'Bash' ? 'sh' : OWN);
 /** `words`: split as the shell does, the quotes dropped. `plain` false: something in it is not a plain word (the shell may run, expand or redirect it).
  * `code`: the text with every quoted string that only means itself left out. */
 interface Part { text: string; words: string[]; plain: boolean; code: string }
@@ -250,8 +252,8 @@ function blockSave(p: Part, shell: Shell): boolean {
 function gitPartOk(p: Part, cwd: string, home: string, shell: Shell): boolean {
   if (blockSave(p, shell)) return true;
   const at = p.words.findIndex((w) => !BEFORE.test(w));
-  if (at >= 0 && GIT.test(p.words[at]!) && !savePart(p, shell) && !shellOk(p.words.slice(at).join(' '), cwd, home)) return false;
-  return p.plain || [...p.code.matchAll(INNER_GIT)].every((m) => shellOk(m[1]!.trim(), cwd, home));
+  if (at >= 0 && GIT.test(p.words[at]!) && !savePart(p, shell) && !shellOk(p.words.slice(at).join(' '), cwd, home, undefined, shell)) return false;
+  return p.plain || [...p.code.matchAll(INNER_GIT)].every((m) => shellOk(m[1]!.trim(), cwd, home, undefined, shell));
 }
 /** True when every part of the command whose program is `git` saves work or is one of the read-only shapes. A command with no git part is true. */
 export function gitSafe(command: string, cwd: string, home: string, shell: Shell = OWN): boolean {
@@ -284,7 +286,7 @@ type Rule = (input: Record<string, unknown>, cwd: string, home: string, extra?: 
 const yes = (b: boolean) => (b ? 'y' : undefined);
 const filePath = (key: string): Rule => (i, cwd, home) => yes(inside(i[key], cwd, home));
 const optPath: Rule = (i, cwd, home) => yes(i.path === undefined || inside(i.path, cwd, home));
-const shell: Rule = (i, cwd, home, extra) => yes(typeof i.command === 'string' && (shellOk(i.command, cwd, home, extra) || gitSaveOk(i.command, (p) => shellOk(p, cwd, home, extra))));
+const shell = (sh: Shell): Rule => (i, cwd, home, extra) => yes(typeof i.command === 'string' && (shellOk(i.command, cwd, home, extra, sh) || gitSaveOk(i.command, (p) => shellOk(p, cwd, home, extra, sh), sh)));
 
 const RULES: Record<string, Rule> = {
   Read: filePath('file_path'),
@@ -298,8 +300,8 @@ const RULES: Record<string, Rule> = {
     if (typeof p !== 'string' || p.includes('..') || /^[\\/~]/.test(p) || p.includes(':')) return undefined;
     return optPath(i, cwd, home);
   },
-  Bash: shell,
-  PowerShell: shell,
+  Bash: shell(shellOf('Bash')),
+  PowerShell: shell(shellOf('PowerShell')),
 };
 
 /** 'y', a 'n <reason>' answer, or undefined: leave it a card. `home` = the Reins folder (refused by confine). */
@@ -341,7 +343,11 @@ const SHAPES: Shape[] = [
 ];
 
 /** A path token of a shell command: the file tools' `inside`, no `..` part (`\` counts as `/` on every platform), no leading `~` or `\\`, no leading `/` on Windows (MSYS and UNC spellings; elsewhere an absolute path goes through `inside`), a `:` only as `X:\` or `X:/`. */
-function pathToken(t: string, cwd: string, home: string): boolean {
+function pathToken(raw: string, cwd: string, home: string, shell: Shell): boolean {
+  const gitBash = process.platform === 'win32' && shell === 'sh';
+  // Git Bash drops the `\` of `a\b` and hands on `ab`, while Windows would check the file `a\b`: refused. `/c/x` is `c:/x`.
+  if (gitBash && raw.includes('\\')) return false;
+  const t = gitBash ? msysPath(raw) : raw;
   // bash drops a `\`: `.\./x` is `../x` there. PowerShell puts a variable's words in place of `@name`.
   const bare = t.replace(/\\/g, '');
   if ([t.replace(/\\/g, '/'), bare].some((s) => s.split('/').includes('..')) || /^~|^@\w+$/.test(t) || t.startsWith('\\\\')) return false;
@@ -351,8 +357,8 @@ function pathToken(t: string, cwd: string, home: string): boolean {
   return inside(t, cwd, home);
 }
 
-function matches(s: Shape, tokens: string[], cwd: string, home: string): boolean {
-  const fixed = tokens.map((t) => t.replace(/\\/g, '/'));
+function matches(s: Shape, tokens: string[], cwd: string, home: string, shell: Shell): boolean {
+  const fixed = tokens.map((t) => (shell === 'sh' && process.platform === 'win32' ? t : t.replace(/\\/g, '/')));
   if (tokens.length < s.words.length) return false;
   if (!s.words.every((w, i) => (typeof w === 'string' ? fixed[i] === w : w.test(fixed[i]!)))) return false;
   const rest = tokens.slice(s.words.length);
@@ -361,16 +367,16 @@ function matches(s: Shape, tokens: string[], cwd: string, home: string): boolean
     const t = rest[i]!;
     if (t.startsWith('-')) {
       if (s.flags.includes(t)) {
-        if (t === '-p' && !(i + 1 < rest.length && pathToken(rest[++i]!, cwd, home))) return false;
+        if (t === '-p' && !(i + 1 < rest.length && pathToken(rest[++i]!, cwd, home, shell))) return false;
       } else if (!(s.flags.includes('-N') && /^-\d+$/.test(t))) return false;
-    } else if (!s.paths || !pathToken(t, cwd, home)) return false;
+    } else if (!s.paths || !pathToken(t, cwd, home, shell)) return false;
     else paths++;
   }
   return paths >= (s.min ?? 0);
 }
 
 /** Whole-command shapes, default deny (spec 4A steps 1 to 5). */
-export function shellOk(command: string, cwd: string, home: string, extra?: FenceExtra): boolean {
+export function shellOk(command: string, cwd: string, home: string, extra?: FenceExtra, shell: Shell = OWN): boolean {
   try {
     if (typeof command !== 'string') return false;
     if (extra?.exact?.includes(command.trim())) return true;
@@ -381,8 +387,8 @@ export function shellOk(command: string, cwd: string, home: string, extra?: Fenc
       if (!/^[A-Za-z0-9 _./\\:=,@+-]+$/.test(c)) return false;
       const tokens = c.split(' ');
       if (tokens.includes('')) return false; // two spaces in a row, or a space at either end
-      if (tokens[0] === 'cd') return tokens.length === 2 && pathToken(tokens[1]!, cwd, home);
-      return SHAPES.some((s) => matches(s, tokens, cwd, home));
+      if (tokens[0] === 'cd') return tokens.length === 2 && pathToken(tokens[1]!, cwd, home, shell);
+      return SHAPES.some((s) => matches(s, tokens, cwd, home, shell));
     });
   } catch {
     return false;

@@ -115,7 +115,7 @@
         "const MODS: Record<string, number> = { alt: 1, ctrl: 2, control: 2, meta: 4, cmd: 4, win: 4, shift: 8 };"
       ],
       "packages/server/src/proc.ts": [
-        "export function spawnHeld(cmd: string | { file: string; args: string[] }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+        "export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
       ],
       "packages/server/src/mods/park/login.ts": [
         "export type Cmd = { cmd: string; args: string[] };",
@@ -1605,7 +1605,7 @@
         "export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | undefined, signal: AbortSignal) => Promise<void> | void;"
       ],
       "packages/server/src/loop/tools.ts": [
-        "run: (input, ctx, t) => (name === shellToolName(ctx.platform) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true))),"
+        "run: (input, ctx, t) => (name === shellToolName(ctx.platform, ctx.gitBash) ? runShell(input as { command: string; timeout?: number; background?: boolean }, { ...ctx, cwd: t.abs }) : fail(noTool(name, ctx.platform, true, [], ctx.gitBash))),"
       ],
       "packages/server/src/mods/computer/index.ts": [
         "run: exec,"

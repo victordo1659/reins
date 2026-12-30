@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mark as trace } from '../trace.js';
 import { Readable } from 'node:stream';
-import { checkTool, silenceWatch, USD_UNKNOWN, type WatchRow, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
+import { checkTool, msysPath, silenceWatch, USD_UNKNOWN, type WatchRow, type Accepts, type Decision, type Media, type Engine, type EngineEvent, type EngineProbe, type EngineSession, type OpenOptions, type ToolRequest, type TurnResult } from '@reins/core';
 import { CARD_CONTEXT_LIMIT, noLoneSurrogate, nonceOf, wrapCard } from '../cards.js';
 import { stopsReins } from '../proc.js';
 import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/types.js';
@@ -149,6 +149,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const effort = opts.effort ?? h.effort ?? p.defaultEffort;
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
+  // Taken once: the tool list and the way every guard reads a command must not change under an open chat.
+  const gitBash = platform === 'win32' && h.settings?.windowsShell === 'bash';
   const toolsOn = info?.tools !== false;
   // ponytail: core's OpenOptions has no `native` yet, so it is read through `NativeOpen`; the session's `ask` (K1a) sets it, and the result's `sources` is typed the same way.
   const native = (opts as OpenOptions & NativeOpen).native;
@@ -166,7 +168,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   // What this chat has read (Write and Edit refuse an unread existing file). In memory only: a resumed chat starts empty, so its first Write or Edit of an old file needs one Read.
   const reads = new Map<string, number>();
   // The Reins agent tools the host answers (onAgentTool); a loop tool of the same name wins. None when tools are off or the host cannot answer.
-  const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform).some((t) => t.name === a.name)) : [];
+  const hostTools = toolsOn && opts.onAgentTool ? (opts.agentTools ?? []).filter((a) => !offered(platform, gitBash).some((t) => t.name === a.name)) : [];
   // The memory backend's tools and guidance (`hostConfig('reins')`), asked at each turn. Same rule: a loop name wins, then a Reins agent tool.
   let backend: { tools: ToolSpec[]; guidance?: string } | undefined;
   const listed = () => [...hostTools, ...(backend?.tools ?? [])];
@@ -671,13 +673,13 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     try {
       if (entry.bad !== undefined) return plain(entry.bad);
       // Only what this platform offers: a model that calls the other platform's shell gets "no such tool", as for any invented name.
-      const tool = toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined;
+      const tool = toolsOn ? offered(platform, gitBash).find((t) => t.name === c.name) : undefined;
       // `known`: a found tool called by its real name is answered by the host too (only with onAgentTool, which hostPrep needs).
-      if (!tool) return listed().some((a) => a.name === c.name) || (toolsOn && opts.onAgentTool && opts.known?.(c.name)) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name)), true);
+      if (!tool) return listed().some((a) => a.name === c.name) || (toolsOn && opts.onAgentTool && opts.known?.(c.name)) ? hostPrep(c, entry.input) : plain(noTool(c.name, platform, toolsOn, listed().map((t) => t.name), gitBash), true);
       const wrong = checkInput(tool, entry.input);
       if (wrong) return plain(wrong);
       const args = entry.input as Record<string, unknown>;
-      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default, ...(opts.keep ? { keep: opts.keep } : {}), warned });
+      const refused = tool.refuse?.(args, { home: ctx.home, cwd: ctx.cwd, platform, gitBash, shellGuard: h.settings?.shellWriteGuard ?? SETTINGS.shellWriteGuard.default, ...(opts.keep ? { keep: opts.keep } : {}), warned });
       if (refused) return plain(refused, true);
       // Before any question: a command that would end this server leaves a chat with no result and no trace, with auto-approve on.
       const self = tool.class === 'shell' ? stopsReins(String(args.command)) : undefined;
@@ -834,7 +836,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     backend = { tools: [] };
     if (toolsOn && opts.onAgentTool && h.hostConfig) {
       try {
-        const taken = new Set([...offered(platform).map((t) => t.name), ...hostTools.map((t) => t.name)]);
+        const taken = new Set([...offered(platform, gitBash).map((t) => t.name), ...hostTools.map((t) => t.name)]);
         trace('host tools');
         const cfg = await h.hostConfig('reins');
         trace('host tools done');
@@ -847,7 +849,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     const parts: PromptParts = {
       cwd,
       platform,
-      tools: toolsOn ? [...offered(platform).map((t) => t.name), ...listed().map((t) => t.name)] : [],
+      tools: toolsOn ? [...offered(platform, gitBash).map((t) => t.name), ...listed().map((t) => t.name)] : [],
       nonce,
       workRules: opts.workRules,
       guidance: [opts.guidance ?? '', backend.guidance ?? ''],
@@ -918,7 +920,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           system,
           systemTail: tail,
           messages: history,
-          ...(toolsOn ? { tools: [...toolSpecs(platform), ...listed()] } : {}),
+          ...(toolsOn ? { tools: [...toolSpecs(platform, gitBash), ...listed()] } : {}),
           ...(effort ? { effort } : {}),
           ...(info?.maxOutput !== undefined ? { maxOutput: info.maxOutput } : {}),
           ...(native ? { native } : {}),
@@ -1045,7 +1047,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return finish('');
         }
         const seenLater = new Map<string, number>();
-        const ctx: ToolCtx = { reads, seenLater, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
+        const ctx: ToolCtx = { reads, seenLater, cwd, home: h.home, policy: opts.policy, signal, redact: red, redactAll: redAll, platform, gitBash, holdsSecret: h.holdsSecret, env: h.shellEnv, redactStream: h.redactStream, background: h.background, outDir, putMedia: (buf, name) => putMedia(h.home, Readable.from([buf]), name, redAll), ...(deps.fs ? { fs: deps.fs } : {}) };
         // Settles when the turn is aborted: a tool that does not look at the signal (a stuck read) is no longer waited for, and its late answer is dropped.
         const aborted = new Promise<'aborted'>((ok) => {
           if (signal.aborted) ok('aborted');
@@ -1088,7 +1090,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
          */
         const spill = (c: Call, text: string, out?: ToolOut): string | undefined => {
           const full = redAll(out?.full !== undefined ? out.full + text.slice(out.text.length) : text);
-          if (full.length <= SPILL_AT || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
+          if (full.length <= SPILL_AT || (toolsOn ? offered(platform, gitBash).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
           try {
             const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
             fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -1099,9 +1101,9 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
             const lines = (s: string) => s.split('\n').length;
             const a = lines(head);
             const b = lines(full) - lines(tail) + 1;
-            const command = c.name === shellToolName(platform) ? (c.args as { command?: unknown } | null)?.command : undefined;
+            const command = c.name === shellToolName(platform, gitBash) ? (c.args as { command?: unknown } | null)?.command : undefined;
             const lone = typeof command === 'string' ? loneFile(command) : undefined;
-            const isFile = lone ? ` This is a file: Read ${path.resolve(cwd, ...lone)} shows it in pages without a cut.` : '';
+            const isFile = lone ? ` This is a file: Read ${path.resolve(cwd, ...(gitBash ? lone.map(msysPath) : lone))} shows it in pages without a cut.` : '';
             if (out?.lost) return `${head}\n[Reins: the middle of this output is not shown here. Its start and its end, more than you see here, are in ${file}; Read or Grep that. ${out.lost} more characters from the middle were not saved: run the command again with its output narrowed, or send it to a file, before you rely on what is missing.${isFile}]\n${tail}`;
             return `${head}\n[Reins: ${full.length - SPILL_HEAD - SPILL_TAIL} characters (lines ${a} to ${b} of ${lines(full)}) are not shown here. The whole output is in ${file}; Read it with offset ${a} and limit ${b - a + 1}, or Grep it, before you rely on what is missing.${isFile}]\n${tail}`;
           } catch {

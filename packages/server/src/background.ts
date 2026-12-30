@@ -43,6 +43,8 @@ export interface BgItem {
 export interface HeldShell {
   child: import('node:events').EventEmitter & { stdout?: NodeJS.ReadableStream | null; stderr?: NodeJS.ReadableStream | null; pid?: number };
   link: { destroy(): unknown };
+  /** How long the holder gets to end the command (`spawnHeld`). */
+  graceMs?: number;
   pipes: Array<{ dec: { write(b: Buffer): string; end(): string }; red: { push(t: string): string; end(): string } }>;
   /** Output already seen, redacted: goes first into the log and the buffer. */
   initial: string;

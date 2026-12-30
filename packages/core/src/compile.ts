@@ -18,7 +18,7 @@ export interface Policy {
   owners?: Record<string, string>;
   /** A fenced session (parallel fence, CLI --yes): the refusal words for a shell command off its list, or undefined to pass. Checked in the
    *  guard, not only at the approval card, because an engine may run a command without asking (a CLI engine that auto-accepts file commands does). */
-  shellCheck?: (command: string) => string | undefined;
+  shellCheck?: (command: string, tool: string) => string | undefined;
 }
 
 // The instruction shapes, keyed by op. A kind adds its own by merging into this interface.

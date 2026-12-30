@@ -90,7 +90,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
         if ((command ?? p) === undefined) return reply(400, { error: 'Give a command or a path to try.' });
         if ([command, p].some((t) => t !== undefined && host.has(t))) return reply(400, { error: 'That text holds a saved key. Take it out.' });
         if (read.error) return reply(409, { error: broken(read.error, host.dir) });
-        const tool = command !== undefined ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : 'Read';
+        const tool = command !== undefined ? host.shellTool?.() ?? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : 'Read';
         const input = command !== undefined ? { command } : { file_path: p };
         const v = checkRules(read.rules, { tool, input, cwd: str(r.body.cwd) ?? process.cwd() }, h);
         if (!v) return reply(200, {});

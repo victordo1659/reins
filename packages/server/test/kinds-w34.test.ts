@@ -90,6 +90,10 @@ describe('settings keys', () => {
     expect(ok('fallback.models', ['a\nb'])).toBe(false);
     expect(ok('fallback.models', 'm')).toBe(false);
   });
+  it('shell.windows is powershell or bash', () => {
+    expect(ok('shell.windows', 'powershell') && ok('shell.windows', 'bash')).toBe(true);
+    for (const v of ['cmd', '', true, undefined]) expect(ok('shell.windows', v)).toBe(false);
+  });
   it('goal.judgeModel is a short one-line string', () => {
     expect(ok('goal.judgeModel', '')).toBe(true);
     expect(ok('goal.judgeModel', 'p:m')).toBe(true);

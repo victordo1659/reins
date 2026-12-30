@@ -87,7 +87,8 @@ import { checkModsOf, fillTemplate, guidanceOf, listTemplates, templateText } fr
 import { createAutoJobs } from './auto-jobs.js';
 import { toolWords, type WordSources } from './tool-words.js';
 import { branchConversation, removeConversation } from './loop/store.js';
-import { TOOLS } from './loop/tools.js';
+import { findGitBash } from './loop/shell.js';
+import { TOOLS, shellToolName } from './loop/tools.js';
 import { withCatalog } from './model-fill.js';
 import { startBackfill } from './usage-backfill.js';
 import { createLiveCalls, unknownModel } from './usage-live.js';
@@ -171,7 +172,7 @@ const MAX_BODY = 1024 * 1024;
 const STOPPED_BEFORE = 'Stopped before the tasks started.';
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'shell.windows', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -509,7 +510,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     return { listed: !!found, label: found?.label ?? id };
   };
   // The settings are read when a turn starts, so a change in Settings counts from the next reply.
-  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); }, get silenceShowSecs() { return readSetting(o.store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(o.store, 'silence.stopSecs') as number; } };
+  const settings = { get maxCallsPerTurn() { return readSetting(o.store, 'maxCallsPerTurn'); }, get clearResultsAt() { return readSetting(o.store, 'clearResultsAt'); }, get shellWriteGuard() { return readSetting(o.store, 'shellWriteGuard'); }, get windowsShell() { return readSetting(o.store, 'shell.windows'); }, get silenceShowSecs() { return readSetting(o.store, 'silence.showSecs') as number; }, get silenceStopSecs() { return readSetting(o.store, 'silence.stopSecs') as number; } };
   /** W58: why each chat channel did not start, for its Mods row. */
   const channelFailed = new Map<string, string>();
   // What Settings > Providers acts on. `send` is the one function that attaches a key; Test connection uses nothing else.
@@ -2155,7 +2156,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const rs = readRestore(o.store);
       // The same list the PUT takes, so a page that saves one key on top of this answer never drops another.
       const all = Object.fromEntries(RESTORE_KEYS.map((k) => [k, readSetting(o.store, k)]));
-      return ok({ ...all, 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip });
+      return ok({ ...all, 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip, ...(process.platform === 'win32' ? { gitBash: findGitBash() !== undefined } : {}) });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
       const r = await parse(req);
@@ -2402,6 +2403,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     findText: (q, limit) => o.store.findText(q, limit),
     redact,
     has: (s) => !!o.redactor?.has(s),
+    shellTool: () => shellToolName(process.platform, readSetting(o.store, 'shell.windows') === 'bash'),
   };
   const routeHandlers = new WeakMap<RegisteredRoute, (r: RouteReq) => Promise<RouteReply> | RouteReply>();
   /** The last answer of `dispatch`: a route a tool mod added, only where core has none. The checks of `handle` have run already. */

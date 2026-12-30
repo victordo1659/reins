@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
+- On Windows the agent can use Git Bash in place of Windows PowerShell: Settings > Safety > "Shell the agent uses on Windows". `&&`, heredocs, `export` and skills written for bash work then. PowerShell stays the default, a change counts for chats opened after it, and it needs Git for Windows.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
