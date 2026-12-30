@@ -58,24 +58,21 @@ describe.skipIf(skip)('a draft rule from a correction (W47 T6)', () => {
     expect(saved()).toMatchObject([{ words: WITH, do: 'block', folder: w.store.getSession(id)!.cwd, check: { command: expect.stringContaining('npx vitest run') } }]);
   }, T);
 
-  it('words without backticks offer only Save as rule: a prompt-only rule for all folders', async () => {
+  it('words without backticks are saved already: one line with Undo, no rule button and no second line', async () => {
+    w.store.appendLog(id, { type: 'memory', data: { op: 'file', by: 'learn', changes: [{ target: 'user', op: 'add', text: PLAIN }], learn: 'l_bbbbbbbb' } });
+    w.store.appendLog(id, { type: 'memory', data: { op: 'file', by: 'agent', changes: [{ target: 'user', op: 'add', text: 'Saved by the agent.' }] } });
     const page = await open();
     const line = page.locator('.learnline', { hasText: 'pnpm' });
-    await line.getByRole('button', { name: 'Make it a rule' }).click();
-    await line.getByRole('button', { name: 'Save as rule' }).waitFor();
-    expect(await line.getByRole('button', { name: 'Save and block' }).count()).toBe(0);
-    await line.getByRole('button', { name: 'Save as rule' }).click();
-    await line.getByText('Saved.').waitFor();
-    const rule = saved().find((r) => r.words === PLAIN)!;
-    expect(rule).toMatchObject({ do: 'block' });
-    expect(rule).not.toHaveProperty('folder');
-    expect(rule).not.toHaveProperty('check');
+    await line.getByRole('button', { name: 'Undo' }).waitFor();
+    expect(await line.getByRole('button', { name: 'Make it a rule' }).count()).toBe(0);
+    await page.getByText('Saved to your profile: Saved by the agent.').waitFor();
+    expect(await page.getByText(`Saved to your profile: ${PLAIN}`).count()).toBe(0);
   }, T);
 
   it('a failed save shows the error', async () => {
     fs.writeFileSync(file(), '{ broken');
     const page = await open();
-    const line = page.locator('.learnline', { hasText: 'pnpm' });
+    const line = page.locator('.learnline', { hasText: 'npx vitest run' });
     await line.getByRole('button', { name: 'Make it a rule' }).click();
     await line.getByRole('button', { name: 'Save as rule' }).click();
     await page.getByRole('alert').filter({ hasText: 'rules.json' }).waitFor();
