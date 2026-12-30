@@ -137,11 +137,11 @@ describe('Settings > Safety', () => {
     return flat(wrap.props.children as ReactNode).find((e) => e.type === 'textarea')!;
   };
   it('an emptied number box saves nothing and shows the old number again', async () => {
-    stored = { 'silence.stopSecs': 600, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.waitMs': 30000, 'check.timeoutMs': 600000 };
+    stored = { 'silence.stopSecs': 600, 'restore.keepDays': 14, 'restore.maxFiles': 20000, 'restore.maxFileMB': 20, 'restore.waitMs': 30000, 'check.timeoutMs': 600000 };
     const s = screen(() => RestoreSettings({ home: '' }));
     await s.open();
     const labels = s.all().filter((e) => e.type === 'input' && e.props.type === 'number').map((e) => [e.props['aria-label'], e.props.value]);
-    expect(labels).toHaveLength(5);
+    expect(labels).toHaveLength(6);
     for (const [label, was] of labels) {
       await s.fill(() => s.box(label), '');
       expect(puts, label).toEqual([]);

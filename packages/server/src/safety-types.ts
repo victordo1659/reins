@@ -1,7 +1,7 @@
 import type { FileChange } from './git-changes.js';
 
-/** A snapshot of a folder in its shadow repository. `at`: Date.now() when taking it began. `partial`: words when some files could not be read. */
-export interface Snap { commit: string; tree: string; files: number; at: number; partial?: string }
+/** A snapshot of a folder in its shadow repository. `at`: Date.now() when taking it began. `partial`: words when some files could not be read. `large`: words when some were too large to copy. */
+export interface Snap { commit: string; tree: string; files: number; at: number; partial?: string; large?: string }
 
 /** One file between two snapshots `a` and `b` (in that order). `was`: what happened to it going from `a` to `b`; `added` means it is in `b` only. */
 export interface PointFile extends FileChange { was: 'changed' | 'added' | 'removed' }
@@ -17,6 +17,7 @@ export interface PointRow {
   files: PointFile[];         // a = before, b = after: this job's changes
   truncated?: true;
   why?: string;               // plain words: no point, or a partial one
+  large?: true;               // `why` tells of files too large to copy: said once in a chat
   shared?: true;              // another chat worked in this folder during the job
   check?: CheckResult;
 }
@@ -55,7 +56,8 @@ export interface RestorePreview {
   at: number;                 // Snap.at of the target snapshot
   current: string;
   files: PointFile[];         // a = the target, b = now: `added` files are removed (unless in `kept`), `removed` files come back, `changed` files go back
-  kept: string[];             // `added` paths that existed before the target: they stay
+  kept: string[];             // `added` paths that existed before the target: they stay; the `noCopy` paths too
+  noCopy?: string[];          // paths left as they are because Reins has no copy of them (too large, or not readable)
   truncated?: true;
   /** Later jobs of this chat whose changes this also undoes. */
   later: number;
@@ -74,7 +76,7 @@ export interface MemoryFolder { creates?: string; answer?: FolderAnswer }
 export interface RestoreService {
   /** Counts, adds, writes a ROOT commit (no parent) and keeps it at `refs/reins/<name>` (5.1). */
   take(cwd: string, name: string, signal?: AbortSignal): Promise<Snap | { why: string }>;
-  /** The files that differ from `a` to `b` (commit or tree ids), with line counts. At most 2,000 files, then `truncated`. */
+  /** The files that differ from `a` to `b` (commit ids; a tree id knows nothing of the files left out as too large), with line counts. At most 2,000 files, then `truncated`. */
   changed(cwd: string, a: string, b: string): Promise<{ files: PointFile[]; truncated?: true } | { why: string }>;
   /** One file's patch from `a` to `b`, at most 2 MB (`git-changes.ts` MAX). */
   filePatch(cwd: string, a: string, b: string, file: string): Promise<{ patch: string; truncated?: true } | { why: string }>;
@@ -90,6 +92,8 @@ export interface RestoreService {
   busy(cwd: string): boolean;
   /** Commit time (ms) of a snapshot, or undefined when it is gone (pruned). */
   timeOf(cwd: string, id: string): Promise<number | undefined>;
+  /** Ends the copies that go on in the background and waits for them. `closing`: no new one starts after this. */
+  stop(closing?: boolean): Promise<void>;
   /** In each shadow's queue: deletes refs older than `restore.keepDays`, then `gc --prune=now`; a shadow with no ref left is removed. */
   prune(): Promise<void>;
 }

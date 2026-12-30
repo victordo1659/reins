@@ -2002,7 +2002,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (p.bg && !jobDirty) return;
       const after = await net.restore.take(cwd, `${p.pid}-after`);
       const found = 'why' in after ? after : await net.restore.changed(cwd, before.commit, after.commit);
-      let why = before.partial ?? ('partial' in after ? after.partial : undefined);
+      const large = before.large ?? ('large' in after ? after.large : undefined);
+      // Once in a chat: a folder of videos has them at every message.
+      const tell = large !== undefined && !store.readLog(id).some((r) => r.type === 'point' && (r.data as PointRow).large);
+      let why = [before.partial ?? ('partial' in after ? after.partial : undefined), tell ? large : undefined].filter(Boolean).join(' ') || undefined;
       if ('why' in found) why = `Reins could not look at the folder after the job: ${found.why}`;
       else if (!found.files.length) return;
       const files = 'files' in found ? found.files : [];
@@ -2015,7 +2018,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       log('point', row({
         before: before.commit, ...('why' in after ? {} : { after: after.commit }), files,
         ...('truncated' in found && found.truncated ? { truncated: true as const } : {}),
-        ...(why !== undefined ? { why } : {}), ...(overlap ? { shared: true as const } : {}), ...(check ? { check } : {}),
+        ...(why !== undefined ? { why } : {}), ...(tell && 'files' in found ? { large: true as const } : {}), ...(overlap ? { shared: true as const } : {}), ...(check ? { check } : {}),
       }));
     } catch (e) {
       log('point', row({ ...('commit' in before ? { before: before.commit } : {}), why: `Reins could not finish the restore point: ${msg(e)}` }));

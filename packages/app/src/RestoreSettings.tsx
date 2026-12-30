@@ -16,6 +16,7 @@ export const restorePlace = (home: string): string => (home ? `${home}${home.inc
 const NUMBERS = [
   ['restore.keepDays', 'Keep points for (days)'],
   ['restore.maxFiles', 'Most files in a folder'],
+  ['restore.maxFileMB', 'Largest file to copy (MB)'],
   ['restore.waitMs', 'Most time for a copy (seconds)'],
   ['check.timeoutMs', 'Most time for the check (seconds)'],
   ['silence.stopSecs', 'Stop a tool that prints nothing for (seconds, 0 is never)'],
@@ -48,7 +49,7 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
   );
   return (
     <Section title="Safety" saved={saved} line="Reins copies your files before each job, so you can undo it."
-      details={<p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>}
+      details={<p className="hint">{`Reins keeps a copy of every file git does not ignore, including files like .env, in ${restorePlace(home)}. A file over the size limit under More is not copied: Restore leaves it alone. Git projects inside the folder are kept as a link only, not their files. A chat in a subfolder of another chat's folder has its own restore points.`}</p>}
       more={(
         <>
           <div className="mset-fields rs-fields">

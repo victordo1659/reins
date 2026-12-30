@@ -20,7 +20,7 @@ describe.skipIf(!git)('a point of a folder with many ignored files', () => {
     const logs = Array.from({ length: 1000 }, (_, i) => `${String(i).padStart(4, '0')}-${'x'.repeat(60)}.log`);
     logs.push('# caf\u00e9.log');
     for (const l of logs) fs.writeFileSync(path.join(dir, l), '');
-    const r = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: [] }) });
+    const r = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 30000, skip: [] }) });
     const s = await r.take(dir, 'before');
     expect(s).toMatchObject({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), files: 2 });
     const had = await r.had(dir, (s as { commit: string }).commit);
@@ -31,7 +31,7 @@ describe.skipIf(!git)('a point of a folder with many ignored files', () => {
     const dir = tmp();
     const home = tmp();
     for (const [f, t] of [['.gitignore', '.env\nvenv/\n'], ['.env', 's'], ['a.txt', 'a']]) fs.writeFileSync(path.join(dir, f!), t!);
-    const r = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: [] }) });
+    const r = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 30000, skip: [] }) });
     const body = async () => {
       const s = await r.take(dir, 'before') as { commit: string; tree: string };
       const shadow = path.join(home, 'restore', fs.readdirSync(path.join(home, 'restore')).find((n) => n.endsWith('.git'))!);

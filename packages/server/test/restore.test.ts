@@ -56,7 +56,7 @@ const names = (p: string, rel = ''): string[] =>
 
 function svc(o: { settings?: Partial<RestoreSettings>; env?: () => NodeJS.ProcessEnv; git?: string; platform?: NodeJS.Platform } = {}) {
   const home = tmp('reins-home-');
-  const s: RestoreSettings = { keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: ['node_modules/'], ...o.settings };
+  const s: RestoreSettings = { keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 30000, skip: ['node_modules/'], ...o.settings };
   const r = createRestore({ home, env: o.env ?? (() => ({ ...process.env })), settings: () => s, git: o.git, platform: o.platform });
   const shadow = () => {
     const d = path.join(home, 'restore');

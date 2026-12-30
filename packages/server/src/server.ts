@@ -172,8 +172,8 @@ const MAX_BODY = 1024 * 1024;
 const STOPPED_BEFORE = 'Stopped before the tasks started.';
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'shell.windows', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
-const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.waitMs': [2000, 300_000] };
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.maxFileMB', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'shell.windows', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
+const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.maxFileMB': [1, 2000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
  * The message a chat gets when background items end (spec D3). One item: its line, the last 2,000 characters of a shell item's output (a helpers item: what its set handed back,
@@ -2156,7 +2156,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const rs = readRestore(o.store);
       // The same list the PUT takes, so a page that saves one key on top of this answer never drops another.
       const all = Object.fromEntries(RESTORE_KEYS.map((k) => [k, readSetting(o.store, k)]));
-      return ok({ ...all, 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip, ...(process.platform === 'win32' ? { gitBash: findGitBash() !== undefined } : {}) });
+      return ok({ ...all, 'restore.keepDays': rs.keepDays, 'restore.maxFiles': rs.maxFiles, 'restore.maxFileMB': rs.maxFileMB, 'restore.waitMs': rs.waitMs, 'restore.skip': rs.skip, ...(process.platform === 'win32' ? { gitBash: findGitBash() !== undefined } : {}) });
     }
     if (p === '/api/restore/settings' && req.method === 'PUT') {
       const r = await parse(req);
@@ -2173,6 +2173,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
         if (!done.ok) return fail(409, done.note);
       }
       o.store.putSetting(key, value);
+      if (key === 'restore.on' && value === false) void restore.stop();   // a copy still running in the background
       return ok();
     }
     if (req.method === 'PUT' && p === '/api/providers/default') {
@@ -2862,6 +2863,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     stopLoopWatch();
     clearTimeout(bootPrune);
     scheduler?.stop();
+    await restore.stop(true);
     await Promise.all([...channels.keys()].map(stopChannel));
     subs.clear();
     closingNow = true;   // before `stopAll`: an item stopped here wakes nobody
