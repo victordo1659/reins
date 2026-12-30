@@ -21,6 +21,8 @@ export interface SkillSource {
   id: string;
   label?: string;
   read: boolean;
+  /** False: its skills are found and loaded as any other, but their names are not in the system prompt (`namesBlock`), which every chat pays for. */
+  listed?: boolean;
   paths: Array<{ path: string; dirEnv?: string }>;
   /** The source mod's own folder: what a bundled `@mod/x` path is under. No `dir` skips such a path. */
   dir?: string;
@@ -34,6 +36,8 @@ export interface Skill {
   source: string;
   /** The agent can read it (home and the sources marked `read`). False is a Browse entry. */
   read: boolean;
+  /** From a source that is not `listed`. */
+  unlisted?: true;
   userOnly?: boolean;
   /** Words in a message that bring this skill up (`triggers` in the front matter). */
   triggers?: string[];
@@ -286,9 +290,9 @@ async function warmScan(root: string, links: boolean): Promise<Found[]> {
 export interface SkillsAsk { home: string; cwd: string; sources: SkillSource[]; env?: NodeJS.ProcessEnv; browse?: boolean; ttl?: number }
 
 /** The skills roots of a lookup, in order: `<home>/skills` first, then the sources the agent reads (project folders), then the Browse sources when `browse`. */
-function rootsOf(o: SkillsAsk): Array<{ root: string; links: boolean; source: string; read: boolean }> {
+function rootsOf(o: SkillsAsk): Array<{ root: string; links: boolean; source: string; read: boolean; unlisted?: true }> {
   const env = o.env ?? process.env;
-  const roots = [{ root: path.join(o.home, 'skills'), links: true, source: 'home', read: true }];
+  const roots: ReturnType<typeof rootsOf> = [{ root: path.join(o.home, 'skills'), links: true, source: 'home', read: true }];
   for (const src of [...o.sources.filter((s) => s.read), ...(o.browse ? o.sources.filter((s) => !s.read) : [])]) {
     for (const p of src.paths) {
       const far = p.path.startsWith('~/');
@@ -308,7 +312,7 @@ function rootsOf(o: SkillsAsk): Array<{ root: string; links: boolean; source: st
         root = real(path.resolve(o.cwd, p.path));
         if (!isUnder(root, real(o.cwd))) continue; // a project folder that is a link out of the project is not read
       }
-      roots.push({ root, links: far, source: src.id, read: src.read });
+      roots.push({ root, links: far, source: src.id, read: src.read, ...(src.listed === false ? { unlisted: true } : {}) });
     }
   }
   return roots;
@@ -326,7 +330,7 @@ export function findSkills(o: SkillsAsk): Skill[] {
   for (const r of rootsOf(o)) {
     const { out: list, quick } = scan(r.root, r.links, o.ttl ?? 0);
     for (const f of list) {
-      const s: Skill = { ...headAt(f.dir, quick), dir: f.dir, source: r.source, read: r.read };
+      const s: Skill = { ...headAt(f.dir, quick), dir: f.dir, source: r.source, read: r.read, ...(r.unlisted ? { unlisted: true } : {}) };
       if (f.playbook) s.playbook = f.playbook;
       const by = taken.get(s.name);
       if (by !== undefined) s.shadowedBy = by;

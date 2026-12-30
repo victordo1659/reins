@@ -452,13 +452,14 @@ function chooser(env: ModEnv) {
 const SKILL_GLYPH = 'M4 5a2 2 0 0 1 2-2h12v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h12';
 const PROJECT_WORDS = 'Part of this project. Delete its folder in the project to remove it.';
 
-/** The `skills` mods with `paths` that are on, as `findSkills` reads them. */
+const shipped = (s: SkillSource): boolean => s.paths.some((p) => p.path.startsWith('@mod/'));
+/** The `skills` mods with `paths` that are on, as `findSkills` reads them. The first skill of a name wins, and bundled mods load before the user's, so the skills Reins itself ships (`@mod/`) go last. */
 export function skillSourcesOf(mods: Mods): SkillSource[] {
   return mods.mods.filter((m) => m.kind === 'skills' && m.enabled && isObj(m.manifest) && m.manifest.paths !== undefined).map((m) => {
-    const man = m.manifest as { label?: unknown; read?: unknown; paths?: unknown };
+    const man = m.manifest as { label?: unknown; read?: unknown; listed?: unknown; paths?: unknown };
     const paths = (Array.isArray(man.paths) ? man.paths : []).filter(isObj).map((p) => ({ path: String(p.path), ...(typeof p.dirEnv === 'string' ? { dirEnv: p.dirEnv } : {}) }));
-    return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, paths, dir: m.dir };
-  });
+    return { id: m.id, ...(typeof man.label === 'string' ? { label: man.label } : {}), read: man.read === true, ...(man.listed === false ? { listed: false } : {}), paths, dir: m.dir };
+  }).sort((a, b) => Number(shipped(a)) - Number(shipped(b)));
 }
 
 /** Every skill the store can show. With no `cwd` the project folders are left out (a relative path needs a project). */

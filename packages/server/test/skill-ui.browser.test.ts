@@ -94,10 +94,10 @@ describe.skipIf(skip)('skills in the app (W31 T8)', () => {
     const opts = popup.getByRole('option');
     const names = async () => (await opts.allInnerTexts()).map((t) => t.split(/\s/)[0]);
 
-    // a bare / : the Skills group shows 5 and "34 more" (39 skills: the two bundled media skills count)
+    // a bare / : the Skills group shows 5 and "41 more" (46 skills: the eight bundled ones count)
     await box.fill('/');
     await popup.waitFor();
-    await popup.getByRole('option', { name: /35 more/ }).waitFor();
+    await popup.getByRole('option', { name: /41 more/ }).waitFor();
     await shot(page, 'popup-37-skills');
 
     // arrow keys walk the visible lines; Enter on "more" opens the group

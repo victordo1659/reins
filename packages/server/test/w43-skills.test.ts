@@ -46,7 +46,7 @@ describe('the kinds', () => {
   it('the bundled mods load as skills or mcp-server with no problem', async () => {
     const m = await open();
     const want: Record<string, string> = {
-      'skills-project': 'skills', 'skills-claude-code': 'skills', 'skills-codex': 'skills', 'skills-hermes': 'skills', 'skills-media': 'skills',
+      'skills-project': 'skills', 'skills-claude-code': 'skills', 'skills-codex': 'skills', 'skills-hermes': 'skills', 'skills-media': 'skills', 'skills-build': 'skills',
       'agent-style-default': 'skills', 'vibe-default': 'skills', 'guidance-claude-code': 'skills', 'guidance-work': 'skills',
       'mcp-claude-code': 'mcp-server', 'mcp-hermes': 'mcp-server',
     };
@@ -76,6 +76,8 @@ describe('skills parts', () => {
     expect(check('skills', { style: { ...STYLE, palette: [] } })).not.toEqual([]);
     expect(check('skills', { order: 1, read: true, paths: [{ path: '.agents/skills' }] })).toEqual([]);
     expect(check('skills', { order: 1, read: 'yes', paths: [{ path: '.agents/skills' }] }).join(' ')).toContain('`read` must be true or false');
+    expect(check('skills', { order: 1, read: true, listed: false, paths: [{ path: '.agents/skills' }] })).toEqual([]);
+    expect(check('skills', { order: 1, read: true, listed: 'no', paths: [{ path: '.agents/skills' }] }).join(' ')).toContain('`listed` must be true or false');
     expect(check('skills', { order: 1, read: true, paths: [{ path: '../x' }] }).join(' ')).toContain('`path` must be a folder');
     expect(check('skills', { order: 1, phrases: { working: ['A'] }, everyMs: 4000 })).toEqual([]);
     expect(check('skills', { order: 1, phrases: {} }).join(' ')).toContain('`phrases` must be an object');
