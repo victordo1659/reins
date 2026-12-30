@@ -15,6 +15,8 @@ export function LearnLine({ row, sess }: { row: LogRow; sess: Sess }) {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const undone = done || undoneSeqs(sess.rows).has(row.seq);
+  // The lesson is saved and in use already. Only words with a `command` or `path` can be blocked too; for others a rule would be the same words twice.
+  const canBlock = /`[^`\n]*[^`\s][^`\n]*`/.test(d.rule ?? '');
   const undo = async () => {
     setBusy(true);
     setWords('');
@@ -36,7 +38,7 @@ export function LearnLine({ row, sess }: { row: LogRow; sess: Sess }) {
   return (
     <div className="row skline learnline">
       <div className="muted">{d.text.replace(/\s*\(Undo: \/learned [0-9a-f]+\)$/, '')}{undone ? ' (undone)' : ''}</div>
-      {!undone && <span className="sk-btns"><button type="button" onClick={() => void undo()} disabled={busy}>Undo</button>{d.rule && !draft && <button type="button" onClick={() => void suggest()} disabled={busy}>Make it a rule</button>}</span>}
+      {!undone && <span className="sk-btns"><button type="button" onClick={() => void undo()} disabled={busy}>Undo</button>{canBlock && !draft && <button type="button" onClick={() => void suggest()} disabled={busy}>Make it a rule</button>}</span>}
       {draft && (
         <div className="learn-draft">
           <textarea aria-label="Rule words" value={draft.words} onChange={(e) => setDraft({ ...draft, words: e.target.value })} />
