@@ -49,6 +49,8 @@ const REFUSED = "Discord refused posts to this chat's thread. Fix the bot's acce
 const NO_CHAT = 'Reins could not start a chat in that folder: ';
 const OFFLINE = 'Sent in Discord while Reins was offline:';
 const notRun = (n: number) => `${n} ${n === 1 ? 'message' : 'messages'} to Reins came in while it was off and ${n === 1 ? 'was' : 'were'} not run (only the newest ${MISSED_MAX} of the last hour are). Send ${n === 1 ? 'it' : 'them'} again if you still need ${n === 1 ? 'it' : 'them'}.`;
+/** The same line when not all could be read. `n`: those seen and not run. */
+const tooMuch = (n: number) => `So much was said here while Reins was off that it did not read it all, so there may be more messages to it that were not run${n ? ` (at least ${n})` : ''}. Send them again if you still need them.`;
 
 type Status = 'needs-config' | 'needs-token' | 'connecting' | 'ready' | 'blocked' | 'stopped';
 type Config = { bot: string; guild: string; users: string[] };
@@ -113,6 +115,7 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
   const checks = new Map<string, Promise<unknown>>(); // a channel check in flight: messages wait for it
   const held = new Map<string, number>();       // how many wait, per channel
   const chains = new Map<string, Promise<void>>();
+  const told = new Set<string>();               // linked channels told that their history could not be read
   const parents = new Map<string, string>();    // thread or channel -> parent_id ('' none)
   const names = new Map<string, string>();      // thread -> name
   const roles = new Map<string, string>();      // role -> name
@@ -447,13 +450,10 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
         const name = typeof a?.filename === 'string' && a.filename ? a.filename : 'file';
         const r = media.length < MAX_FILES ? await takeFile(a, name) : { why: `only ${MAX_FILES} files are taken.` };
         if (dead) return;
-        if ('why' in r) {
-          post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
-          text = `${text} (file not taken: ${clip(name, 100)})`.trim();
-        } else {
-          media.push(r);
-          if (i < own) text = `${text} (file: ${clip(name, 100)})`.trim(); // the quote of a forward names its files itself
-        }
+        if ('why' in r) post(thread, `Reins could not take the file ${clip(name, 100)}: ${r.why}`);
+        else media.push(r);
+        // only the person's own files are named here: the quote of a forward names its files itself
+        if (i < own) text = `${text} (file${'why' in r ? ' not taken' : ''}: ${clip(name, 100)})`.trim();
       }
       text = withQuotes(m, clip(text, 4000), last);
       last = m.id;
@@ -469,30 +469,53 @@ export function makeDiscord(host: ChannelHost, o: DiscordOverrides = {}): Channe
 
   /**
    * Mentions in a linked channel that no event told of: Reins was off, or the session was lost. They start their chats as live ones do, one after the other.
-   * `seenOf` moves only after all were taken, so a stop half way takes the rest at the next start; an id taken already, live or before a crash, is in `done`.
-   * What is too old, or one too many, is said in one line in the channel, so that nothing is lost without a word.
+   * `seenOf` moves only after all were taken, so a stop or a blocked channel half way takes the rest later; an id taken already, live or before a crash, is in `done`.
+   * What is too old, one too many, or too much to read is said in one line in the channel, so that nothing is lost without a word.
    */
   const missed = (channel: string) => chain(`missed:${channel}`, async () => {
     while (checks.has(channel)) await checks.get(channel);
     if (dead || !passed.has(channel) || links.cwdOf(channel) === undefined) return;
     const from = links.seenOf(channel);
     if (from === undefined) { links.setSeen(channel, idNow()); saveLinks(); return; } // linked before there was a mark: the old talk is not replayed
-    // ponytail: the newest 100 messages; a mention below them in a very busy channel is not seen
-    const r = await sender.recentMessages(channel, MISSED_READ, () => (dead ? 'Stopped.' : undefined));
-    if (dead || !Array.isArray(r)) return; // asked again at the next connect
-    const found = r.filter((m) => typeof m?.id === 'string' && SNOWFLAKE.test(m.id) && older(from, m.id)).sort((x, y) => (older(x.id, y.id) ? -1 : 1));
+    // asked again at the next connect; said once, not at every one
+    const unread = () => { if (!told.has(channel)) { told.add(channel); post(channel, NOTICE); } };
+    const read = new Map<string, any>(); // by id
+    const keepNewer = (r: any[]) => { for (const m of r) if (typeof m?.id === 'string' && SNOWFLAKE.test(m.id) && older(from, m.id)) read.set(m.id, m); };
+    let more = true;
+    for (let page = 0, after = from; more && page < MAX_PAGES; page++) {
+      const r = await sender.messages(channel, after);
+      if (dead) return;
+      if (!r) return unread();
+      keepNewer(r);
+      after = [...read.keys()].reduce((a, id) => (older(a, id) ? id : a), after);
+      more = r.length >= PAGE;
+    }
+    if (more) { // too busy to read whole: the newest are read too, so that the fresh ones are not left out
+      const r = await sender.recentMessages(channel, MISSED_READ, () => (dead ? 'Stopped.' : undefined));
+      if (dead) return;
+      if (!Array.isArray(r)) return unread();
+      keepNewer(r);
+    }
+    const found = [...read.values()].sort((x, y) => (older(x.id, y.id) ? -1 : 1));
     if (!found.length) return;
     // A typed command is not run late: it was meant for that moment.
     const calls = found.filter((m) => usable(m) && callsBot(m) && !typedCommand(String(m.content ?? '')) && !taken(m.id) && saysSomething(m, unmention(String(m.content ?? ''))));
-    const run = calls.filter((m) => host.now() - sentAt(m.id) <= MISSED_MS).slice(-MISSED_MAX);
+    // those an earlier try took before it stopped count towards the few
+    const left = MISSED_MAX - links.lateOf(channel).filter((mid) => taken(mid) && host.now() - sentAt(mid) <= MISSED_MS).length;
+    const run = left > 0 ? calls.filter((m) => host.now() - sentAt(m.id) <= MISSED_MS).slice(-left) : [];
     for (const m of run) {
       // a message read over REST carries no member
       if (!nicks.has(m.author.id)) nicks.set(m.author.id, (await sender.nickname(cfg.guild, m.author.id)) ?? '');
+      links.addLate(channel, m.id); // before it runs, so that a stop cannot lose the count
+      if (!saveLinks()) return;
       await begin({ ...m, channel_id: channel, member: { nick: nicks.get(m.author.id) } }, m.id, unmention(String(m.content ?? '')), undefined, true);
+      // Not taken: the channel is blocked or gone, or Reins stopped. What can never run is marked as taken before it fails.
+      if (!taken(m.id)) return;
     }
     if (dead) return;
     links.setSeen(channel, found.at(-1)!.id);
-    if (saveLinks() && calls.length > run.length) post(channel, notRun(calls.length - run.length)); // after the save: never said twice
+    const n = calls.length - run.length;
+    if (saveLinks() && (n || more)) post(channel, more ? tooMuch(n) : notRun(n)); // after the save: never said twice
   });
 
   /** One at a time per thread or channel. */

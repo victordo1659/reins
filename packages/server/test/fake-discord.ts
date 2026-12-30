@@ -177,7 +177,9 @@ export async function startFakeDiscord(opts: FakeDiscordOpts = {}) {
       const after = BigInt(query.get('after') ?? '0');
       const limit = Number(query.get('limit') ?? 50);
       const newer = (history.get(m[1]) ?? []).filter((message) => BigInt(message.id) > after);
-      return { body: newer.sort((a, b) => (BigInt(a.id) > BigInt(b.id) ? -1 : 1)).slice(0, limit) };
+      newer.sort((a, b) => (BigInt(a.id) > BigInt(b.id) ? -1 : 1));
+      // newest first; with `after`, Discord gives the ones right after it, so that a client can page forward
+      return { body: query.has('after') ? newer.slice(-limit) : newer.slice(0, limit) };
     }
     if (method === 'PUT' && /^\/channels\/\d+\/thread-members\/@me$/.test(path)) return { status: 204 };
     if (method === 'PUT' && /^\/applications\/\d+\/guilds\/\d+\/commands$/.test(path)) return { body };

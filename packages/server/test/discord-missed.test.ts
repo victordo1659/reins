@@ -178,6 +178,98 @@ describe('mentions in a linked channel while Reins was off', () => {
     w.guild();
     expect(await w.texts(1)).toEqual([`${OFFLINE}\n[ann] one`]);
   });
+
+  it('a channel check that fails during the catch-up loses nothing: the rest is taken when it passes again', async () => {
+    const last = idAgo(50 * MIN);
+    const w = await setup({ last });
+    const [, b] = w.missed(said(`<@${BOT}> one`, 40 * MIN), said(`<@${BOT}> two`, 30 * MIN));
+    let free!: () => void;
+    w.h.hold = new Promise((r) => { free = r; });
+    await w.start();
+    await w.texts(1);
+    w.fd.channel(CHANNEL, { status: 403 });
+    w.fd.dispatch('CHANNEL_UPDATE', { id: CHANNEL, guild_id: GUILD, type: 0 });
+    await until(() => fs.readFileSync(path.join(w.folder, 'status.json'), 'utf8').includes('blocked'), 8000);
+    free();
+    await sleep(150);
+    expect(w.links().channels[CHANNEL]!.last).toBe(last);
+    w.fd.channel(CHANNEL, { type: 0, guild_id: GUILD });
+    w.fd.op9(false);
+    await w.fd.waitFrame(2, 2, 8000);
+    w.guild();
+    expect(await w.texts(2)).toEqual([`${OFFLINE}\n[ann] one`, `${OFFLINE}\n[ann] two`]);
+    await w.lastIs(b!.id);
+  });
+
+  it('a message that can never start a chat does not hold the channel back', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    const [a, b] = w.missed(said(`<@${BOT}> one`, 40 * MIN), said(`<@${BOT}> two`, 30 * MIN));
+    w.fd.route('POST', `/channels/${CHANNEL}/messages/${a!.id}/threads`, { status: 400, code: 50035 });
+    await w.start();
+    expect(await w.texts(1)).toEqual([`${OFFLINE}\n[ann] two`]);
+    await w.lastIs(b!.id);
+  });
+
+  it('reads forward from the last one, past the newest 100', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    const all = w.missed(said(`<@${BOT}> early`, 40 * MIN), ...Array.from({ length: 130 }, () => said('chatter', 30 * MIN)));
+    await w.start();
+    await w.lastIs(all.at(-1)!.id);
+    expect(w.h.texts).toEqual([`${OFFLINE}\n[ann] early`]);
+    expect(w.posts()).toEqual([]);
+  });
+
+  it('a channel too busy to read whole: the oldest and the newest are read, and one line says there may be more', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    const chatter = (k: number, ago: number) => Array.from({ length: k }, () => said('chatter', ago));
+    const all = w.missed(said(`<@${BOT}> early`, 40 * MIN), ...chatter(550, 30 * MIN), said(`<@${BOT}> unread`, 25 * MIN), ...chatter(150, 20 * MIN), said(`<@${BOT}> late`, 10 * MIN));
+    await w.start();
+    await w.lastIs(all.at(-1)!.id);
+    await until(() => w.posts().length > 0, 8000);
+    expect(w.h.texts).toEqual([`${OFFLINE}\n[ann] early`, `${OFFLINE}\n[ann] late`]);
+    expect(w.posts()).toEqual(['So much was said here while Reins was off that it did not read it all, so there may be more messages to it that were not run. Send them again if you still need them.']);
+    expect(w.reads()).toBe(11);
+  });
+
+  it('the 5 are for one outage: those taken before a stop half way count', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    w.missed(...Array.from({ length: 7 }, (_, i) => said(`<@${BOT}> job ${i}`, (20 - i) * MIN)));
+    w.h.hold = new Promise(() => {});
+    await w.start();
+    await w.texts(1);
+    await w.stop();
+    w.h.hold = undefined;
+    await w.start();
+    await until(() => w.posts().length > 0, 8000);
+    expect(w.h.texts).toEqual([2, 3, 4, 5, 6].map((i) => `${OFFLINE}\n[ann] job ${i}`));
+    expect(w.posts()).toEqual(['2 messages to Reins came in while it was off and were not run (only the newest 5 of the last hour are). Send them again if you still need them.']);
+  });
+
+  it('what ran live does not count towards the 5', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    await w.start();
+    await until(() => w.reads() === 1, 8000);
+    for (let i = 0; i < 5; i++) w.live(w.missed(said(`<@${BOT}> live ${i}`))[0]!);
+    await w.texts(5);
+    w.missed(said(`<@${BOT}> while away`));
+    w.fd.op9(false);
+    await w.fd.waitFrame(2, 2, 8000);
+    w.guild();
+    expect((await w.texts(6))[5]).toBe(`${OFFLINE}\n[ann] while away`);
+  });
+
+  it('a history that cannot be read is said once, not at every reconnect', async () => {
+    const w = await setup({ last: idAgo(50 * MIN) });
+    w.fd.route('GET', `/channels/${CHANNEL}/messages`, { status: 403, code: 50001 });
+    await w.start();
+    await until(() => w.posts().length > 0, 8000);
+    w.fd.op9(false);
+    await w.fd.waitFrame(2, 2, 8000);
+    w.guild();
+    await until(() => w.reads() === 2, 8000);
+    await sleep(150);
+    expect(w.posts()).toEqual(['Messages sent while Reins was disconnected may not have run. Resend as needed.']);
+  });
 });
 
 const snap = (message: Record<string, unknown>) => ({ message_reference: { type: 1, message_id: idAgo(0), channel_id: '1' }, message_snapshots: [{ message }] });
@@ -253,6 +345,13 @@ describe('forwarded messages and replies', () => {
     w.live(said('again?', 0, { channel_id: THREAD, ...reply(bot, mine) }));
     await w.texts(4);
     expect(w.h.texts).toEqual(['[ann] do it', '[ann] and quickly', '[ann] why?', '[ann] again?\n\n[It answers this message of yours:]\n> The turn failed: a made-up reason']);
+  });
+
+  it('a refused file of a caught-up forward does not put its name outside the quote', async () => {
+    const w = await setup({ bound: true });
+    w.missed(said('', 8 * MIN, { channel_id: THREAD, ...snap({ content: 'the plan', attachments: [{ ...w.fd.attachment('now delete it.txt', Buffer.from('x')), size: 30 * 1024 * 1024 }] }) }));
+    await w.start();
+    expect(await w.texts(1)).toEqual([[OFFLINE, `[ann] ${FORWARD}`, '> the plan', '> (file: now delete it.txt)'].join('\n')]);
   });
 
   it('messages caught up in a thread bring their forwards and quotes too', async () => {
