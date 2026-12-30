@@ -34,7 +34,7 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     const cwd = tmpDir();
     mods = await startMods({ dir, env: {} });
     store = openStore(':memory:');
-    srv = await startServer({ store, dir, appDir: APP, mods, env: {}, probe: async () => PROBE, makeEngine: testEngine([{ text: 'checked' }, { text: 'again' }]).makeEngine, machine: idleMachine });
+    srv = await startServer({ store, dir, appDir: APP, mods, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, probe: async () => PROBE, makeEngine: testEngine([{ text: 'checked' }, { text: 'again' }]).makeEngine, machine: idleMachine });
     const auth = { Authorization: `Bearer ${srv.token}`, 'Content-Type': 'application/json' };
     const post = async (url: string, body: unknown) => { const r = await fetch(new URL(url, srv!.url), { method: 'POST', headers: auth, body: JSON.stringify(body) }); expect(r.ok, await r.clone().text()).toBe(true); return await r.json() as { id: string }; };
     await post('/api/sessions', { cwd, engine: 'claude-sub' });
@@ -133,6 +133,40 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await page.keyboard.press('Enter');
     await row.waitFor();
     await button('Second job').waitFor({ state: 'detached' });
+
+    // 8. a job that runs a script: made in the form, run with no chat, what it printed is on its page
+    fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('disk is fine')`);
+    await button('New job').click();
+    await main.getByLabel('Name').fill('Disk check');
+    await main.getByLabel('Schedule').fill('every 2h');
+    await page.getByRole('combobox', { name: 'What it runs' }).click();
+    await page.getByRole('option', { name: 'A script, with no AI' }).click();
+    await main.getByLabel('Prompt').waitFor({ state: 'detached' });
+    await main.getByLabel('Script file').fill(path.join(cwd, 'nope.mjs'));
+    await button('Add job').click();
+    await page.getByRole('alert').filter({ hasText: 'the script file is not there' }).waitFor();
+    await main.getByLabel('Script file').fill(path.join(cwd, 'check.mjs'));
+    await main.getByLabel('Stop it after, in minutes').fill('5');
+    if (process.env.REINS_SHOTS) await page.screenshot({ path: path.join(process.env.REINS_SHOTS, 'script-form.png') });
+    await button('Add job').click();
+    await button('Disk check').click();
+    await main.getByRole('definition').filter({ hasText: '5 minutes' }).waitFor();
+    await button('Run now').click();
+    await main.getByRole('region', { name: 'Run history' }).getByText('disk is fine').waitFor({ timeout: 20_000 });
+    if (process.env.REINS_SHOTS) await page.screenshot({ path: path.join(process.env.REINS_SHOTS, 'script-job.png') });
+
+    // 9. the file changes: an edit of the name does not allow it; the Allow button does
+    fs.writeFileSync(path.join(cwd, 'check.mjs'), `console.log('new words')`);
+    await button('Edit').click();
+    await main.getByText('Only this file is checked, not files it opens or starts.').waitFor();
+    await main.getByLabel('Name').fill('Disk check 2');
+    await button('Save job').click();
+    await main.getByText('Saved.', { exact: true }).waitFor();
+    await button('Allow').click();
+    await button('Allow').waitFor({ state: 'detached' });
+    await button('Run now').click();
+    await main.getByRole('region', { name: 'Run history' }).getByText('new words').waitFor({ timeout: 20_000 });
+    await button('Back').click();
 
     // W58: a broken jobs file says so on the page
     fs.writeFileSync(path.join(dir, 'cron', 'jobs.json'), '{ broken');

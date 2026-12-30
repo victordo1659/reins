@@ -227,8 +227,6 @@ describe('Task 1.9: End-to-End Workflow Runs against FakeEngine', () => {
       { text: 'Move billing.ts to modules/billing\nREINS: done' },
       // refactor
       { text: 'Moved billing code\nREINS: done' },
-      // fix
-      { text: 'Restored types\nREINS: done' },
       // verify
       { text: 'Verified split\nREINS: pass' },
     ];

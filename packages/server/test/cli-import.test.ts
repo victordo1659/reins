@@ -37,6 +37,7 @@ async function served(o: { home: string; cwd: string; hermes: string }, fn: () =
 }
 
 /** A temp Reins home, a project folder, and a temp copy of the Hermes fixture with canary files, one job that is on, and enough entries to be over 500 tokens. */
+const LINKED = '100000000000000001'; // a made-up Discord channel
 function setup() {
   const home = tmpDir();
   const cwd = tmpDir();
@@ -45,6 +46,11 @@ function setup() {
   for (const f of ['.env', 'auth.json', 'config.yaml']) fs.writeFileSync(path.join(hermes, f), CANARY);
   const file = path.join(hermes, 'cron', 'jobs.json');
   const all = JSON.parse(fs.readFileSync(file, 'utf8')) as { jobs: Array<Record<string, unknown>> };
+  all.jobs.push({ id: 'fx0000000008', name: 'fixture script alone', prompt: '', no_agent: true, script: 'check.mjs', schedule: { kind: 'cron', expr: '15 8 * * *' }, enabled: true, deliver: 'origin', origin: { platform: 'discord', chat_id: LINKED, thread_id: null } });
+  fs.mkdirSync(path.join(hermes, 'scripts'));
+  fs.writeFileSync(path.join(hermes, 'scripts', 'check.mjs'), '');
+  fs.mkdirSync(path.join(home, '.reins', 'discord'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.reins', 'discord', 'links.json'), JSON.stringify({ v: 1, channels: { [LINKED]: { cwd } }, threads: {} }));
   all.jobs.push({ ...all.jobs[0], id: 'fx0000000009', name: 'fixture job on', prompt: 'Made-up check, then stop.', enabled: true, state: 'scheduled' });
   fs.writeFileSync(file, JSON.stringify(all, null, 2));
   fs.appendFileSync(path.join(hermes, 'memories', 'USER.md'), `\n§\n${'The user likes long made-up notes. '.repeat(70)}\n`);
@@ -105,8 +111,11 @@ describe('reins import hermes', () => {
       const user = fs.readFileSync(path.join(s.reins, 'USER.md'), 'utf8');
       for (const e of ENTRIES) expect(count(user, `- ${e}\n`) + count(user, `- ${e}\r\n`), e).toBe(1);
       const jobs = readJobs(s.reins).jobs;
-      expect(jobs).toHaveLength(1);
-      expect(jobs[0]).toMatchObject({ name: 'fixture job on', paused: true, schedule: 'every 10m', cwd: s.cwd });
+      expect(jobs).toHaveLength(3);
+      const named = (name: string) => jobs.find((j) => j.name === name);
+      expect(named('fixture job on')).toMatchObject({ paused: true, schedule: 'every 10m', cwd: s.cwd });
+      expect(named('fixture cron-kind job')).toMatchObject({ paused: true, schedule: '0 9 * * *', cwd: s.cwd });
+      expect(named('fixture script alone')).toMatchObject({ paused: true, by: 'user', schedule: '15 8 * * *', script: path.join(s.hermes, 'scripts', 'check.mjs'), deliver: [`discord:${LINKED}`, 'delivery-file'] });
       expect(first.said.out).toContain('skip: off in Hermes');
       expect(first.said.out).toContain('Imported jobs are paused. Resume one with reins cron resume <id>.');
       expect(first.said.out).not.toContain('Next:');   // under the 2,000 default
@@ -118,6 +127,7 @@ describe('reins import hermes', () => {
       expect(second.said.out).toContain('Skills: already on.');
       expect(count(second.said.out, 'already there: ')).toBe(7);
       expect(second.said.out).toContain('fixture job on: already');
+      expect(second.said.out).toContain('fixture script alone: already');
       expect(second.said.out).not.toContain('Imported jobs are paused');
       expect(fs.readFileSync(path.join(s.reins, 'cron', 'jobs.json'))).toEqual(jobsFile);
       expect(fs.readFileSync(path.join(s.reins, 'USER.md'))).toEqual(userBytes);
@@ -192,7 +202,7 @@ describe('reins import hermes', () => {
       const r = reins(['import', 'hermes', '--folder', s.home], s);
       expect(await r.done).toBe(1);
       expect(r.said.out).toMatch(/fixture job on: skip: \S/);
-      expect(readJobs(s.reins).jobs).toHaveLength(0);
+      expect(readJobs(s.reins).jobs.map((j) => j.name)).toEqual(['fixture script alone']);   // it has its own folder
     });
   }, T);
 

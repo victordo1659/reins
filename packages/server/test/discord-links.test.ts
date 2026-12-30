@@ -99,7 +99,25 @@ describe('links.json', () => {
     expect(l.bindingOf(T1)?.chat).toBe('aaaaaaaaaaaa');
   });
 
+  it('a channel keeps the last message seen in it: only forward, over a save and a new folder, and gone with the link', () => {
+    const l = Links.load(folder);
+    l.setSeen(C1, '5'); // not linked: nothing to keep it on
+    l.link(C1, 'E:\\one');
+    expect(l.seenOf(C1)).toBeUndefined();
+    l.setSeen(C1, '900');
+    l.setSeen(C1, '1000');
+    l.setSeen(C1, '999');
+    l.link(C1, 'E:\\two');
+    l.save();
+    const b = Links.load(folder);
+    expect(b.channels()).toEqual([[C1, { cwd: 'E:\\two', last: '1000' }]]);
+    b.unlink(C1);
+    b.link(C1, 'E:\\one');
+    expect(b.seenOf(C1)).toBeUndefined();
+  });
+
   it.each([
+    ['a channel with a bad last id', JSON.stringify({ v: 1, channels: { [C1]: { cwd: 'E:/proj', last: 'x' } }, threads: {} })],
     ['not JSON', '{'],
     ['another version', JSON.stringify({ v: 2, channels: {}, threads: {} })],
     ['no threads', JSON.stringify({ v: 1, channels: {} })],

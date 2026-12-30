@@ -126,8 +126,8 @@ describe('m1 boundaries: snapshots taken inside onEvent are restored from a reco
   it('B3 VERIFY turn_started (in flight), drive', async () => {
     const { recorded, back } = await freeze('B3', {
       workflow: wf('## phase plan\n> plan\n\n## verify\nagainst: plan'),
-      script: [done('plan'), { text: 'all good' }],
-      after: [{ text: 'all good' }],
+      script: [done('plan'), { text: 'REINS: pass' }],
+      after: [{ text: 'REINS: pass' }],
       at: () => nth('turn_started', 2),
     }, drive);
     expect(recorded.status).toBe('running');
@@ -138,7 +138,7 @@ describe('m1 boundaries: snapshots taken inside onEvent are restored from a reco
     const { recorded, g } = await freeze('B4', {
       workflow: wf(`${SUB}## verify\nagainst: subagent-1`, USD),
       script: [{ text: 'found it', cost: 0.06 }],
-      after: [{ text: 'all good' }],
+      after: [{ text: 'REINS: pass' }],
       opts: subOpts,
     }, async (r, h) => {
       await r.step();

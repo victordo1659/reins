@@ -52,8 +52,8 @@ const cut = (s: string) => (s.length > DESC_MAX ? `${s.slice(0, DESC_MAX)}...` :
 type Redact = (text: string, max?: number) => string;
 const keep: Redact = (t, max) => (max === undefined ? t : t.slice(0, max));
 
-/** The room for one more skill after `used` characters of others went in the same message: together they get about one full skill, and each at least what a project file gets. */
-export const skillRoom = (used: number): number => Math.max(AGENTS_MAX, SKILL_MAX - used);
+/** The room for one more skill after `used` characters of others went in the same message, where `max` is the most one skill gets (`skillLimit`): each gets at least what a project file gets, until all together reach one and a half skills. */
+export const skillRoom = (used: number, max = SKILL_MAX): number => Math.max(0, Math.min(Math.max(AGENTS_MAX, max - used), max, Math.floor(max * 1.5) - used));
 
 const LOOK_BYTES = 2 * 1024 * 1024; // the part of a cut file that is looked at for its size and headings
 const HEADINGS_MAX = 40;
@@ -67,9 +67,13 @@ function cutNote(abs: string, shown: string, redact: Redact): string {
   const from = shown.split('\n').length;
   const heads: string[] = [];
   let fence = '';
-  if (/\.(md|mdx|markdown)$/i.test(abs)) lines.forEach((l, i) => {
-    const f = /^ {0,3}(`{3,}|~{3,})/.exec(l)?.[1];
-    if (f) { if (!fence) fence = f; else if (f.startsWith(fence)) fence = ''; return; }
+  if (shown && /\.(md|mdx|markdown)$/i.test(abs)) lines.forEach((l, i) => {
+    // CommonMark fences: a closing one has nothing after it; an opening backtick one has no backtick after it.
+    const [, f, rest = ''] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l.trimEnd()) ?? [];
+    if (f) {
+      if (!fence) { if (f[0] === '~' || !rest.includes('`')) { fence = f; return; } }
+      else { if (!rest && f.startsWith(fence)) fence = ''; return; }
+    }
     if (!fence && i + 1 >= from && /^ {0,3}#{1,6}[ \t]+\S/.test(l)) heads.push(`line ${i + 1}: ${noLoneSurrogate(redact(l.trim(), HEADING_MAX))}`);
   });
   const more = got.over ? 'more than' : 'about';

@@ -8,7 +8,7 @@ import {
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
   type Receipt, type WatchRow, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
-import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
+import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type ModelJudge, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
 import { noLoneSurrogate } from './cards.js';
 import { USD_EPSILON } from './loop/cost.js';
@@ -1315,6 +1315,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         try { return await s.turn(sent); } finally { turnEnded(o.step); }
       },
       interrupt: () => s.interrupt(),
+      skillMax: () => s.skillMax?.(),
       events: s.events,
       close: () => s.close(),
     };
@@ -1514,7 +1515,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (!run && attach.length) {
       const picked = attach;
       attach = [];
-      const texts = await skillTexts(picked);
+      const texts = await skillTexts(picked, await s.skillMax?.());
       sent = `${texts.map((t, i) => (t.error ? `The user attached the skill ${picked[i]!.name}, but it could not be read.` : `The user attached the skill ${picked[i]!.name}. Follow it for this message.\n\n${t.text}`)).join('\n\n---\n\n')}\n\n---\n\n${sent}`;
       for (const k of picked) log('note', { text: `Skill ${k.name} is attached to this message.` }, runId);
     }
@@ -1625,6 +1626,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     async interrupt() {
       if (turnsOpen.has('') && live) await live.interrupt();   // the run's own line only: a track's turn is interrupted through its own session
     },
+    // A run's first step asks before any turn opened the engine. A failed open is told by the turn that follows.
+    async skillMax() { return (live ?? await ensureEngine().catch(() => undefined))?.skillMax?.(); },
     events: { async *[Symbol.asyncIterator]() {} },
     async close() {},
   };
@@ -1794,6 +1797,26 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.env ? { env: deps.env } : {}),
       ...(deps.kinds ? { kinds: deps.kinds() } : {}),
       skills: { find: () => deps.agentTools?.skills?.(cwd) ?? [], redact: redactSkill },
+      // The person may keep `llm says` and `reviewer approves` for themselves (Settings): then there is no model judge.
+      ...(readSetting(store, 'playbook.conditions') === 'you' ? {} : { judge: {
+        task: () => store.readLog(id).filter((x) => x.type === 'message' && (x.data as { role?: unknown } | null)?.role === 'user').map((x) => String((x.data as { text?: unknown }).text ?? '')).at(-1),
+        ask: (prompt, charge) => stoppable(async (signal) => {
+          const asker = run;
+          const left = asker?.usdLeft();
+          if (left !== undefined && left <= USD_EPSILON) throw new Error("the playbook's budget is used up");
+          const model = readSetting(store, 'goal.judgeModel') || undefined;
+          // Between two turns there is no open turn to carry the cost: it goes to the run's budget, and to the chat's spend on a row of its own.
+          const onPaid = (p: { cost?: number; unknownCost?: boolean }) => {
+            if (closed || (!p.cost && !p.unknownCost)) return;
+            if (run === asker) charge?.(p);   // a cost that comes after a Stop is not the next run's
+            log('media_spent', { what: 'judge', ...(p.cost ? { cost: p.cost } : {}), ...(p.unknownCost ? { unknown: true } : {}) }, rid);
+          };
+          const asked = askQuiet({ prompt, instructions: false, judge: true, ...(model ? { model } : {}), onPaid }, signal).then((a) => a.text);
+          asked.catch(() => {});   // after a Stop nobody waits for it
+          const stopped = new Promise<undefined>((ok) => { signal.addEventListener('abort', () => ok(undefined), { once: true }); });
+          try { return await Promise.race([asked, stopped]); } catch (e) { if (signal.aborted) return undefined; throw e; }
+        }),
+      } satisfies ModelJudge }),
       onEvent: (ev) => {
         store.appendEvent(rid, ev);
         if (run) store.saveSnapshot(rid, withChose(run.snapshot()));
@@ -2340,7 +2363,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
    * The model: the caller's, else for `native` the provider's `nativeSearch.model`, else `fetch.askModel`, else the provider's `small`, else the chat's own.
    * It runs inside a tool call, so its cost is a debit of the open turn, like a helper's.
    */
-  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true }, signal: AbortSignal) {
+  async function askQuiet(o: { prompt: string; model?: string; native?: 'search' | 'image'; media?: Media[]; effort?: string; instructions?: false; judge?: true; /** Takes the cost, in place of the open turn. */ onPaid?: (paid: { cost?: number; unknownCost?: boolean }) => void }, signal: AbortSignal) {
     quietCapCheck();
     const cur = store.getSession(id)!;
     const man = deps.agentTools?.loaded?.('provider').find((m) => m.id === cur.engine)?.manifest as { small?: string; nativeSearch?: { model?: string } } | undefined;
@@ -2370,8 +2393,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       throw err;
     } finally {
       signal.removeEventListener('abort', stop);
-      if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
-      if (paid.unknownCost) helpersUnknown = true;
+      if (o.onPaid) o.onPaid(paid);
+      else {
+        if (paid.cost !== undefined) { debit += paid.cost; helpersCost += paid.cost; }
+        if (paid.unknownCost) helpersUnknown = true;
+      }
       await s.close().catch(() => {});
     }
   }
@@ -2809,11 +2835,11 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   const redactSkill = (t: string, max?: number) => { const r = redactText(t); return max === undefined ? r : r.slice(0, max); };
   const skillText = (skill: Skill, file?: string, max?: number) => readSkill(skill, file, { redact: redactSkill, ...(max !== undefined ? { max } : {}) });
   /** The texts of skills that go in one message: they share the room, so a few long ones cannot fill the window. */
-  async function skillTexts(list: Skill[]) {
+  async function skillTexts(list: Skill[], max: number | undefined) {
     const out: Array<Awaited<ReturnType<typeof readSkill>>> = [];
     let used = 0;
     for (const k of list) {
-      const got = await skillText(k, undefined, skillRoom(used));
+      const got = await skillText(k, undefined, skillRoom(used, max));
       used += got.text.length;
       out.push(got);
     }
@@ -2831,7 +2857,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     return {
       skills,
       readSkill: async (name, file) => {
-        const r = await skillText(skills().find((s) => s.name === name)!, file, max);
+        const r = await skillText(skills().find((s) => s.name === name)!, file, max ?? await live?.skillMax?.());
         if (r.error) throw new Refuse(r.text);
         return r.text;
       },
@@ -2893,7 +2919,9 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       const r = resolve(findCtx(), id);
       item = 'item' in r ? r.item : undefined;
     } else item = knownItem(name);
-    return item ? { id: item.id, load: name === 'reins_load', unloadable: unloadable(item) } : undefined;
+    // A support file of a skill is data, not its rules: a long one is cut like any result.
+    const file = item?.id.startsWith('skill:') && typeof (args as { file?: unknown }).file === 'string';
+    return item ? { id: item.id, load: name === 'reins_load' && !file, unloadable: unloadable(item) } : undefined;
   }
   /** The tool a call really is (for the hooks): the inner one for reins_call, else the call itself. */
   const innerOf = (name: string, args: unknown): { name: string; input: unknown } => {
@@ -3121,7 +3149,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
         let used = 0;
         for (const name of t.skills ?? []) {
           const skill = findCtx().skills().find((s) => s.name === name && !s.userOnly);
-          const got = skill && await skillText(skill, undefined, skillRoom(used));
+          const got = skill && await skillText(skill, undefined, skillRoom(used, await child.session.skillMax?.()));
           used += got?.text.length ?? 0;
           texts.push(!got ? `The skill ${name} is not installed here.` : got.text);
           if (got && !got.error) sent.push(name);

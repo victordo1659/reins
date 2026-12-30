@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runOptions } from '../src/drive.js';
-import { clearOldResults, lostRulesText, tokensOf, type LoadInfo } from '../src/loop/compact.js';
+import { clearOldResults, lostRulesText, skillLimit, tokensOf, type LoadInfo } from '../src/loop/compact.js';
+import { SKILL_MAX } from '../src/loop/system.js';
 import type { Msg } from '../src/loop/types.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { findSkills, readSkill } from '../src/skills.js';
@@ -43,10 +44,10 @@ const save = (home: string, name: string, body: string) => {
 const get = (home: string, name: string) => findSkills({ home, cwd: home, sources: [] }).find((s) => s.name === name)!;
 
 /** A real session on the real loop engine; only the provider is a fake one, so `requests` holds what a model would get. */
-async function chat(skills: Record<string, number>, pinned: string[] = []) {
+async function chat(skills: Record<string, number>, pinned: string[] = [], context = 1_000_000) {
   const home = tmp();
   for (const [n, chars] of Object.entries(skills)) save(home, n, long(n, chars));
-  const r = await rig('anthropic-messages', { strictPairs: true, manifest: { models: [{ id: 'm', context: 1_000_000, maxOutput: 100 }] } });
+  const r = await rig('anthropic-messages', { strictPairs: true, manifest: { models: [{ id: 'm', context, maxOutput: 100 }] } });
   rigs.push(r);
   const store = openStore(':memory:');
   const agentTools: NonNullable<SessionDeps['agentTools']> = {
@@ -118,7 +119,81 @@ describe('a skill of 100,000 characters', () => {
   });
 });
 
+describe('a model with a small window', () => {
+  it('loaded by the agent: the skill is cut to what the window bears', async () => {
+    const x = await chat({ big: 100_000 }, [], 32_000);
+    x.r.push(load('skill:big'), { text: 'done' });
+    x.s.message('go');
+    await x.s.idle();
+    const got = toolResults(x.r.fake.requests[1]!.body)[0]!.content;
+    expect(got).toContain('[cut: ');
+    expect(got).not.toContain(LAST('big'));
+    expect(got.length).toBeGreaterThan(20_000);
+    expect(got.length).toBeLessThan(28_000);
+  });
+
+  it('attached to a message: the same limit', async () => {
+    const x = await chat({ big: 100_000 }, [], 32_000);
+    x.r.push({ text: 'done' });
+    x.s.message('go', [], undefined, ['big']);
+    await x.s.idle();
+    const sent = JSON.stringify(x.r.fake.requests[0]!.body);
+    expect(sent).not.toContain(LAST('big'));
+    expect(sent.length).toBeLessThan(50_000);
+  });
+
+  it('named by a step: the same limit', async () => {
+    const home = tmp();
+    save(home, 'big', long('big', 100_000));
+    const o = runOptions({ say: () => {} } as never, { workflow: {} as never, engine: {} as never, cwd: home, resolveBlock: () => undefined, onEvent: () => {}, skills: { find: () => findSkills({ home, cwd: home, sources: [] }) } });
+    const got = (await o.skillText!('big', 0, 20_000))!;
+    expect(got).toContain('[cut: ');
+    expect(got.length).toBeLessThan(28_000);
+  });
+
+  it('the limit follows the clear point, from 20,000 up to 120,000', () => {
+    expect(skillLimit(150_000)).toBe(120_000);
+    expect(skillLimit(400_000)).toBe(120_000);
+    expect(skillLimit(50_000)).toBe(40_000);
+    expect(skillLimit(24_000)).toBe(20_000);
+    expect(skillLimit(6_000)).toBe(7_200);
+  });
+});
+
+describe('the files and the total', () => {
+  it('a long support file of a skill is cut like any result, not sent whole', async () => {
+    const x = await chat({ big: 100 });
+    fs.writeFileSync(path.join(x.home, 'skills', 'big', 'data.txt'), 'row of data\n'.repeat(8_000));
+    x.r.push({ toolCalls: [{ id: 'a', name: 'reins_load', args: JSON.stringify({ id: 'skill:big', file: 'data.txt' }) }] }, { text: 'done' });
+    x.s.message('go');
+    await x.s.idle();
+    const got = toolResults(x.r.fake.requests[1]!.body)[0]!.content;
+    expect(got).toContain('are not shown here');
+    expect(got.length).toBeLessThan(21_000);
+  });
+
+  it('ten long skills attached to one message share a total', async () => {
+    const names = Array.from({ length: 10 }, (_, i) => `s${i}`);
+    const x = await chat(Object.fromEntries(names.map((n) => [n, 100_000])));
+    x.r.push({ text: 'done' });
+    x.s.message('go', [], undefined, names);
+    await x.s.idle();
+    const sent = JSON.stringify(x.r.fake.requests[0]!.body);
+    expect(sent.length).toBeLessThan(215_000);
+    expect(sent.match(/\[cut: /g)).toHaveLength(9);
+    expect(sent).toContain('[skill s9 begins]');
+    expect(sent).toContain('from line 1 of ');
+  });
+});
+
 describe('a skill over its limit', () => {
+  it('reads code fences as CommonMark does when it lists headings', async () => {
+    const home = tmp();
+    save(home, 'fence', ['x'.repeat(121_000), '```', '```js', '## inside', '```', '## after-one', '```x```', '## after-two', '~~~~', '~~~', '## still inside', '~~~~~', '## after-three'].join('\n'));
+    const got = (await readSkill(get(home, 'fence'))).text;
+    expect([...got.matchAll(/^line \d+: (.+)$/gm)].map((m) => m[1])).toEqual(['## after-one', '## after-two', '## after-three']);
+  });
+
   it('ends with how much is missing and where: the headings of that part with the line each stands on', async () => {
     const home = tmp();
     const body = long('huge', 150_000).replace('## Part 22\n', '## Part 22\n```sh\n## not a heading\n```\n');
@@ -157,6 +232,12 @@ describe('a long chat', () => {
   ];
   const history = (reads: number): Msg[] => [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...round('l', 'reins_load', { id: 'skill:big' }, 100_000), ...Array.from({ length: reads }, (_, n) => round(`c${n}`, 'Read', { file_path: `f${n}` }, 40_000)).flat()];
   const of = (m: Msg[], id: string) => m.flatMap((x) => x.blocks).find((b) => b.type === 'tool_result' && b.id === id) as { content: string };
+
+  it('a skill at the full limit, with its notes, stays at the default trigger', () => {
+    const full = SKILL_MAX + 15_000;   // the cut note and the file list come with the text
+    const msgs: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'Q' }] }, ...round('l', 'reins_load', { id: 'skill:big' }, full), ...Array.from({ length: 16 }, (_, n) => round(`c${n}`, 'Read', { file_path: `f${n}` }, 40_000)).flat()];
+    expect(of(clearOldResults(msgs, 150_000, undefined, false, info), 'l').content).toHaveLength(full);
+  });
 
   it('a long loaded skill stays when old results are cleared', () => {
     expect(of(clearOldResults(history(16), 150_000, undefined, false, info), 'l').content).toHaveLength(100_000);

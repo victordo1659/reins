@@ -19,7 +19,7 @@ export interface DiscordToolAccess {
 
 export const DISCONNECTED = 'Discord is not connected.';
 export const UNLINKED = 'That channel is not linked to Reins.';
-const ID = /^\d{17,20}$/;
+export const ID = /^\d{17,20}$/;
 const EMOJI = new RegExp('^\\p{RGI_Emoji}$', 'v');
 const MAX_THREADS = 20;
 const MAX_FILES = 10;

@@ -22,6 +22,15 @@ export interface Scanner {
   quoted(): { val?: string; diag?: Diagnostic };
 }
 
+/** What a judge gets: the last reply, and what the run itself recorded (the host cannot take a claim of the agent for these two). */
+export interface JudgeEvidence {
+  lastText: string; results?: CommandResult[]; startCommit?: string;
+  /** Takes what answering cost, for the track that asked. */
+  charge?(paid: { cost?: number; unknownCost?: boolean }): void;
+  /** Call it when a Stop ended the wait: the condition stays unanswered and is asked again. */
+  stopped?(): void;
+}
+
 /** What an atom may read while it is judged. Run builds a fresh one for each top-level judge call. */
 export interface EvalCtx {
   lastTurnText: string | undefined;
@@ -38,7 +47,7 @@ export interface EvalCtx {
   testCmd: string;
   /** The instruction being run brings a command (its op has `ranCommand`; its command just ran). */
   atRun: boolean;
-  judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
+  judge?: (cond: Cond, evidence: JudgeEvidence) => Promise<boolean>;
   logEvent(type: RunEventRecord['type'], data: any): void;
   diffLines?: () => Promise<number>;
 }

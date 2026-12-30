@@ -142,12 +142,12 @@ export class Collector {
     return this.whole !== undefined ? { full: end(this.whole) } : { lost: this.cut().lost };
   }
 
-  /** Over 30,000 characters: the head, the cut said, the tail. The tail is only trimmed past double its size, so up to 30,000 it holds everything. */
-  shape(): string {
+  /** Over 30,000 characters: the head, the cut said (`note`), the tail. The tail is only trimmed past double its size, so up to 30,000 it holds everything. */
+  shape(note = (lost: number) => `[Reins: ${lost} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]`): string {
     if (this.total <= LIMIT) return this.tail;
     const { head, tail, lost } = this.cut();
     // This text is what is seen when no file could be written, so the note says how to get at the cut part.
-    return `${head}\n[Reins: ${lost} characters are not shown here and are not saved. Run the command again with its output narrowed (grep, head, sed -n), or send it to a file and Read that, before you rely on what is missing.]\n${tail}`;
+    return `${head}\n${note(lost)}\n${tail}`;
   }
 }
 

@@ -121,9 +121,9 @@ describe('checkJob', () => {
   it('a job with no cap is valid', () => {
     expect(good(base).capUsd).toBeUndefined();
   });
-  it('wants exactly one of prompt or playbook', () => {
-    expect(err({ ...base, prompt: undefined })).toContain('prompt or a playbook');
-    expect(err({ ...base, playbook: 'p' })).toContain('prompt or a playbook');
+  it('wants exactly one of prompt, playbook or script', () => {
+    expect(err({ ...base, prompt: undefined })).toContain('a prompt, a playbook or a script');
+    expect(err({ ...base, playbook: 'p' })).toContain('a prompt, a playbook or a script');
     expect(good({ ...base, prompt: undefined, playbook: 'p' }).playbook).toBe('p');
   });
   it('checks the cap', () => {

@@ -1,6 +1,7 @@
 // Compaction (spec 4.8, 4.12c): which part of the history is kept as it is (the tail), what the rest is shown as to the model that summarises it
 // (the head, with old long tool results cut), and the history that follows. Pure; the engine makes the call and writes the file.
 import { flattenRounds } from './pairs.js';
+import { AGENTS_MAX, SKILL_MAX } from './system.js';
 import type { Block, Msg } from './types.js';
 
 /** One estimate for every size in this file: characters / 4, rounded up. Not exact (no tokenizer); the figures it gives are said to be estimates. */
@@ -79,6 +80,14 @@ export const CLEAR_KEEP_TOKENS = 30_000;
 export const CLEAR_TARGET_SHARE = 0.55;
 /** The protected newest results are at most this share of the trigger, so a small window can reach its target. */
 export const CLEAR_KEEP_SHARE = 0.2;
+/** The loaded skills and playbooks kept are at most this share of the trigger: at the default it holds a skill of SKILL_MAX with its cut note and file list. */
+export const CLEAR_RULES_SHARE = 0.3;
+
+/** The most characters of one skill the model gets, from its clear point (`clearPoint`): SKILL_MAX at most, under the share that clearing keeps, and AGENTS_MAX where the window can bear it. */
+export function skillLimit(point: number): number {
+  const chars = (share: number) => Math.floor(point * share) * CHARS_PER_TOKEN;
+  return Math.min(SKILL_MAX, Math.max(chars(CLEAR_KEEP_SHARE), Math.min(AGENTS_MAX, chars(CLEAR_RULES_SHARE))));
+}
 
 /** What replaces a tool result cleared in the middle of a turn. It is told once, here, that the agent may run the tool again. */
 export const clearedText = (chars: number): string => `[old tool result cleared by Reins to keep the context small, was ${chars} characters; run the tool again if you need it]`;
@@ -140,12 +149,12 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
     const id = loadOf(b);
     return id !== undefined && !used.has(id) ? id : undefined;
   };
-  // A skill or a playbook that was loaded is rules to follow, not data that was read once: the newest copy of each stays (W67), up to the same share as the newest results.
+  // A skill or a playbook that was loaded is rules to follow, not data that was read once: the newest copy of each stays (W67), up to CLEAR_RULES_SHARE of the trigger.
   const rules = new Set<string>();
   const argsOf = new Map(msgs.flatMap((m) => m.blocks.flatMap((b) => (b.type === 'tool_call' ? [[b.id, JSON.stringify(b.args)] as const] : []))));
   const copies = new Set<string>();
   const tooLong = new Map<string, string>();
-  let room = Math.floor(trigger * CLEAR_KEEP_SHARE) * CHARS_PER_TOKEN;
+  let room = Math.floor(trigger * CLEAR_RULES_SHARE) * CHARS_PER_TOKEN;
   for (let i = msgs.length - 1; i >= 0; i--) for (const b of msgs[i]!.blocks) {
     const x = b.type === 'tool_result' ? items?.get(b.id) : undefined;
     if (b.type !== 'tool_result' || !x?.load || x.unloadable) continue;

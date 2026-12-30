@@ -42,6 +42,7 @@ import { activeChannels, type Channel, type ChannelAck, type ChannelChat, type C
 import type { Question } from './drive.js';
 import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
 import { pruneOutput } from './mods/scheduler/run.js';
+import { runJobScript } from './job-script.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
@@ -172,7 +173,7 @@ const MAX_BODY = 1024 * 1024;
 const STOPPED_BEFORE = 'Stopped before the tasks started.';
 const NETWORK_WORDS = 'Reins does not open network folders typed here. Use Open a project folder.';
 const POINT_ID = /^r_[0-9a-f]{8}$/;
-const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.maxFileMB', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'shell.windows', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
+const RESTORE_KEYS = ['restore.on', 'restore.keepDays', 'restore.maxFiles', 'restore.maxFileMB', 'restore.waitMs', 'restore.skip', 'loader.pinned', 'suggest.onMessage', 'shell.windows', 'start.atLogin', 'check.afterJob', 'check.timeoutMs', 'silence.stopSecs', 'chatCapUsd', 'desktop.tray', 'bg.wake', 'browser.show', 'browser.cdpUrl', 'computer.cursor', 'fallback.models', 'playbook.conditions', 'goal.judgeModel', 'goal.stall', 'goal.rounds', 'parallel.fixRounds', 'roles.map', 'media.order', 'media.rows', 'media.speed', 'discord.showReasoning', 'discord.statusReactions', 'learn.on', 'learn.dayMax', 'learn.dayPasses', 'learn.dayUsd', 'maxCallsPerTurn', 'bg.maxMinutes', 'cron.capUsd', 'cron.dayUsd', 'cron.maxMinutes', 'cron.maxRunning', 'jobs.fixTries', 'jobs.redirects'] as const;
 const RESTORE_RANGES: Record<string, [number, number]> = { 'restore.keepDays': [1, 365], 'restore.maxFiles': [100, 200_000], 'restore.maxFileMB': [1, 2000], 'restore.waitMs': [2000, 300_000] };
 const spanOf = (secs: number) => (secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`);
 /**
@@ -2615,6 +2616,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const sent = file !== undefined ? s.runFile(file) : s.message(job.prompt!);
       return sent.ok ? { sessionId: id } : { error: sent.error };
     },
+    runScript: (s) => runJobScript({ ...s, env: children, redactStream: sender.redactStream! }),
     hasChat: (id) => sessions.has(id),
     chatState: (id) => {
       const s = sessions.get(id);
@@ -2954,6 +2956,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : st !== 'closed' && background.count(s.id) > 0 ? [{ id: s.id, title: s.info().title ?? '', status: 'running' as const }] : []; }),
       // A run in setup has no session yet: it counts, so release waits for it and stopJobs does not cut it.
       ...o.store.listParallel().filter((r) => r.phase === 'setup').map((r) => ({ id: r.id, title: r.title, status: 'running' as const })),
+      // A job's script has no session either.
+      ...jobsNow().filter((j) => j.script !== undefined && j.runs.some((r) => r.status === 'running')).map((j) => ({ id: j.id, title: j.name, status: 'running' as const })),
     ],
     watchers,
   });

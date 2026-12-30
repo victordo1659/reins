@@ -482,7 +482,7 @@ An `mcp-server` mod with `paths` is a finder: it says which files of other tools
 
 ### Big tool output goes to a file
 
-A tool result over 20,000 characters (not Read, which pages itself, and not a loaded skill or playbook, which comes whole up to 120,000) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
+A tool result over 20,000 characters (not Read, which pages itself, and not a loaded skill or playbook, which comes whole up to 120,000, less for a model with a small window; a support file of a skill is a result like any other) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
 
 ### Pinned items
 
@@ -721,7 +721,7 @@ export default function activate(api) {
 }
 ```
 
-The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting, unless the job carries its own `autoApprove` (true or false). That rule holds in that chat only, never changes the setting, and ends when a person acts in the chat or the run ends. The host may also have `release(id)`, called when a run ends. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
+The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting, unless the job carries its own `autoApprove` (true or false). That rule holds in that chat only, never changes the setting, and ends when a person acts in the chat or the run ends. The host may also have `release(id)`, called when a run ends, and `runScript({ file, cwd, ms, signal })`, which runs a job's script and answers `{ ok, text, why }`. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
 
 A `delivery` mod says where the end of a scheduled run goes. A job lists `deliver` entries: `"<id>"` or `"<id>:<target>"`. The id is the text before the first colon, and the target is passed on as written, so one delivery can serve many channels. Two forms:
 
@@ -741,6 +741,8 @@ export default function activate(api) {
 - `job` is `{ id, name, schedule, cwd }`. `run` is `{ status, text, costUsd, sessionId, at, endedAt, why, count }`; `text` is the last answer, redacted.
 - Delivery is at most once. Before each send the entry is written to the run's `delivered` list, so a restart never sends it again. Each send is cut at 30 seconds. A delivery that throws or hangs costs only itself and is named in the run's `why`; the next entry still runs.
 - Sends happen when a run ends (`done`, `failed`, `stopped`, `needs-you`) and on a `skipped` or `missed` row. A `skipped`, `missed` or `failed` row is sent once per streak.
+- A channel mod can take results too: it calls `api.registerDelivery(fn)` next to `api.registerChannel`. The bundled `discord` mod does, as `discord:<channel or thread id>`.
+- `run.text` of a script job is what the script printed. A script that went well and printed nothing is not delivered, and it has no `sessionId`.
 - Bundled: `delivery-app` and `delivery-file`. The default list is the setting `cron.deliver`.
 
 ## Channel mods: Discord
@@ -783,11 +785,13 @@ The bundled `discord` channel mod links a Discord text channel to a Reins projec
 - `/approval` with `ask` or `auto` changes the same global auto-approve switch as the app. It applies to every Reins chat. Pending tool approvals and supported questions show buttons in the thread. Answering in Discord or Reins updates the same question and removes the Discord buttons. Answer spending limit cards and bound approvals in Reins. Use the app for **Request changes**.
 - Ordinary Discord messages enter the chat as `[name] text`, using the server nickname when available. A message sent while Reins is working is queued as a steer. App messages and steers appear in Discord as `App:` and `App (steer):`. Replies update as model rounds finish. The thread also shows tool summaries, notes, goals, failure messages, and background wakes. Thinking and raw tool results stay in Reins, apart from files marked for display. Reins redacts outgoing text and suppresses mentions in its posts.
 - The thread gets one short line with the model and reasoning level when the chat first appears there and whenever either changes. Long replies use up to 10 messages of 1,900 characters each. If more remains, the thread says **The rest is in the Reins app.**
+- A forwarded message brings its text, embeds and files. A reply brings the text it answers, unless that is the last message in the thread. Both reach the chat as a marked quote that is not the sender's own words, and a mention or a `/command` inside one does nothing. In a project channel a forward still starts no chat, because it holds no mention.
 - Discord messages can bring up to 10 attachments into Reins, at most 25 MiB each. Reins sends app attachments and files marked for display by tools to Discord, one file per upload, up to 20 MiB per file. Larger outbound files stay in the app.
 
 ### Reconnect, migrate, or disconnect
 
-- On a fresh connection, Reins fetches up to 50 missed messages from each bound thread. It runs typed commands and sends ordinary messages to the chat as one batch with up to 10 files. If Reins cannot fetch the messages, it posts **Messages sent while Reins was disconnected may not have run. Resend as needed.** Mentions in the parent channel and activity in unbound threads are outside catch-up.
+- On a fresh connection, Reins fetches up to 50 missed messages from each bound thread. It runs typed commands and sends ordinary messages to the chat as one batch with up to 10 files. If Reins cannot fetch the messages, it posts **Messages sent while Reins was disconnected may not have run. Resend as needed.** Activity in unbound threads is outside catch-up.
+- Mentions in a linked channel that came in while Reins was off start their chats at the next connection, by the same rules as live ones: the newest 5 of the last hour in each channel, oldest first. The message in the chat says that it came in while Reins was offline. For older or further ones Reins posts one line in the channel with their number, so you can send them again. It reads the newest 100 messages of the channel, never runs a typed command late, and does not go back before the first start of this version or the moment the channel was linked.
 - Reins also catches up Discord with recent activity from each bound app chat, up to 30 visible log entries, and shows open approval cards. Look in the app for earlier activity. A thread deleted in Discord loses its binding. The chat stays in Reins.
 - Upgrading from W36? Keep `bot`, `guild`, and `users`, then run `/project` in a text channel. Reins ignores the old `thread` and `cwd` fields. The old thread binding does not carry over. Use `/resume` to bring the old chat into a thread in its linked folder.
 - Remove the Discord mod in Settings or delete its saved key to disconnect the bot.

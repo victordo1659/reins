@@ -16,7 +16,7 @@ export default function activate(api: ModApi): void {
   api.registerScheduler((host) => {
     const book: JobBook = { read: () => readJobs(host.dir, host.now()).jobs, write: (jobs) => writeJobs(host.dir, jobs) };
     const runner = createRunner(host, book);
-    handler = cronApi(host, book, runner.runNow);
+    handler = cronApi(host, book, runner.runNow, runner.stopScript);
     const stops: Array<() => void> = [];
     return {
       api: handler,
@@ -27,7 +27,7 @@ export default function activate(api: ModApi): void {
         // ponytail: reads jobs.json each second; an idle event from the session would save that.
         stops.push(first, host.every(TICK_MS, runner.tick), host.every(WATCH_MS, runner.watch));
       },
-      stop() { for (const s of stops.splice(0)) s(); },
+      stop() { for (const s of stops.splice(0)) s(); runner.stop(); },
     };
   });
 }

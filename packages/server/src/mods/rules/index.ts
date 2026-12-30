@@ -11,6 +11,10 @@ import { checkRules, closedFiles, MAX_RULES, promptBlock, readRules, suggestChec
 // A list, a search, or a text that only names the command asks nobody (W66).
 const GUARD = /\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?mods["']?\s+(["']?(add|remove|migrate)\b|["']?[-({@]|\S*?([`^\\$%<>]|["'](?=[\w-])))|\bxargs\b[^|;&\n]*\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?mods\b|\/api\/(rules|mods)/i;
 const GUARD_WORDS = 'Rule: this command changes Reins mods, so a person must say yes.';
+// The same for scheduled jobs, or the agent could make or start a script job (it runs with nobody asked) from its shell: the verbs of `reins cron`
+// that start something or allow it, `reins import` (it makes jobs) and the cron route. `list`, `pause` and `remove` ask nobody.
+const CRON_GUARD = /\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?(import\b|cron["']?\s+(["']?(add|edit|allow|resume|run)\b|["']?[-({@]|\S*?([`^\\$%<>]|["'](?=[\w-]))))|\bxargs\b[^|;&\n]*\breins(-ai(@[\w.-]+)?)?(\.cmd|\.exe|\.ps1)?["']?\s+["']?(cron|import)\b|\/api\/cron/i;
+const CRON_WORDS = 'Rule: this command can start a scheduled job or change which script runs, so a person must say yes.';
 
 const bad = (error: string, status = 400): RouteReply => ({ status, body: { error } });
 const NOT_FOUND = bad('Not found.', 404);
@@ -34,6 +38,7 @@ export default function activate(api: Pick<ModApi, 'core' | 'registerHook' | 're
       const closed = closedFiles(rules, { tool: o.tool ?? '', cwd: o.cwd }, helpers());
       if (o.input === input) Object.defineProperty(input, Symbol.for('reins.closed'), { value: closed, configurable: true });
       if (typeof input.command === 'string' && GUARD.test(input.command)) return { ask: GUARD_WORDS };
+      if (typeof input.command === 'string' && CRON_GUARD.test(input.command)) return { ask: CRON_WORDS };
       return v && 'ask' in v ? { ask: host.redact(`Rule: ${v.ask}`) } : undefined;
     },
   });

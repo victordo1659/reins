@@ -9,6 +9,8 @@ import path from 'node:path';
 // `msys`: the file is Git for Windows' bash. For Windows, a program it starts is a child of a process that has ended already, so `taskkill /T` does not find
 // it. The holder marks the command's env, which all it starts inherits, and at the end asks that same bash which of its processes (`/proc`) carry the mark, or are children of one that does (`env -i` drops the mark), before anything is
 // killed: a child whose parent has ended can no longer be told apart. All searches together stay under `MSYS_FIND_MS`, so the holder is done before its grace ends.
+// `sweep`: when the command ends by itself, what it left running goes too. Windows keeps the ended parent's id on each, so they are looked up by it.
+// ponytail: one whose own parent in between has ended as well is not found (Git Bash's mark finds its own). A Windows job object would get all.
 export const MSYS_FIND_MS = 12_000;
 export const HOLDER = `
 const { spawn, spawnSync } = require('child_process');
@@ -19,31 +21,40 @@ if (process.versions.electron) delete env.ELECTRON_RUN_AS_NODE;
 const a = process.argv[2] ? JSON.parse(process.argv[2]) : undefined;
 const mark = require('crypto').randomUUID();
 if (a && a.msys) env.REINS_COMMAND = mark;
+const since = Date.now() - 1000;
 const c = a ? spawn(a.file, a.args, { env, windowsHide: true, stdio: 'inherit' }) : spawn(process.argv[1], { env, shell: true, windowsHide: true, stdio: 'inherit' });
 c.on('error', (e) => { console.error(String(e.message)); process.exit(127); });
+const sys = path.win32.join(process.env.SystemRoot ?? 'C:\\\\Windows', 'System32');
+const kill = (pids) => spawnSync(path.win32.join(sys, 'taskkill.exe'), [...pids.flatMap((p) => ['/pid', p]), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: sys });
+const pidsOf = (file, args, env, timeout) => (spawnSync(file, args, { env, encoding: 'utf8', windowsHide: true, cwd: sys, timeout }).stdout || '').split(/\\s+/).filter((p) => /^\\d+$/.test(p));
+// Ends the marked processes. first: killed together with what the first search finds, never before it.
+const marked = (first) => {
+  const find = 'k=" "; for f in $(grep -lzxF REINS_COMMAND=' + mark + ' /proc/[0-9]*/environ 2>/dev/null); do f=\${f#/proc/}; k+="\${f%/environ} "; done; '
+    + 'n=1; while [ $n ]; do n=; for d in /proc/[0-9]*; do p=\${d#/proc/}; [[ $k != *" $p "* ]] && read -r q 2>/dev/null < $d/ppid && [[ $k == *" $q "* ]] && k+="$p " && n=1; done; done; '
+    + 'for p in $k; do read -r w 2>/dev/null < /proc/$p/winpid && echo "$w"; done';
+  const until = Date.now() + ${MSYS_FIND_MS};
+  // Again until none is left: one may have been starting another just then.
+  for (let i = 0; i < 5; i++) {
+    const ms = until - Date.now();
+    const left = ms > 0 ? pidsOf(a.file, ['-c', find], { SystemRoot: process.env.SystemRoot }, ms) : [];
+    const pids = i ? left : [...first, ...left];
+    if (pids.length) kill(pids);
+    if (!left.length) break;
+  }
+};
+const orphans = () => {
+  const ask = "$all=@(([wmisearcher]'SELECT ProcessId,ParentProcessId,CreationDate FROM Win32_Process').Get());$t=[DateTimeOffset]::FromUnixTimeMilliseconds(" + since + ").UtcDateTime;$q=@(" + c.pid + ");"
+    + "for($i=0;$i -lt $q.Count;$i++){foreach($p in $all){if($p.ParentProcessId -eq $q[$i] -and [Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate).ToUniversalTime() -ge $t){$q+=$p.ProcessId}}};for($i=1;$i -lt $q.Count;$i++){$q[$i]}";
+  const left = pidsOf(path.win32.join(sys, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', ask], process.env, 10000);
+  if (left.length) kill(left);
+};
 const end = () => {
-  const sys = path.win32.join(process.env.SystemRoot ?? 'C:\\\\Windows', 'System32');
-  const kill = (pids) => spawnSync(path.win32.join(sys, 'taskkill.exe'), [...pids.flatMap((p) => ['/pid', p]), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: sys });
   if (process.platform === 'win32') {
-    if (!(a && a.msys)) kill([String(c.pid)]);
-    else {
-      const find = 'k=" "; for f in $(grep -lzxF REINS_COMMAND=' + mark + ' /proc/[0-9]*/environ 2>/dev/null); do f=\${f#/proc/}; k+="\${f%/environ} "; done; '
-        + 'n=1; while [ $n ]; do n=; for d in /proc/[0-9]*; do p=\${d#/proc/}; [[ $k != *" $p "* ]] && read -r q 2>/dev/null < $d/ppid && [[ $k == *" $q "* ]] && k+="$p " && n=1; done; done; '
-        + 'for p in $k; do read -r w 2>/dev/null < /proc/$p/winpid && echo "$w"; done';
-      const until = Date.now() + ${MSYS_FIND_MS};
-      // Again until none is left: one may have been starting another just then.
-      for (let i = 0; i < 5; i++) {
-        const ms = until - Date.now();
-        const left = ms > 0 ? (spawnSync(a.file, ['-c', find], { env: { SystemRoot: process.env.SystemRoot }, encoding: 'utf8', windowsHide: true, cwd: sys, timeout: ms }).stdout || '').split(/\\s+/).filter((p) => /^\\d+$/.test(p)) : [];
-        const pids = i ? left : [String(c.pid), ...left];
-        if (pids.length) kill(pids);
-        if (!left.length) break;
-      }
-    }
+    if (a && a.msys) marked([String(c.pid)]); else kill([String(c.pid)]);
   } else process.kill(0, 'SIGKILL');
   process.exit(1);
 };
-c.on('exit', (code) => process.exit(code ?? 1));
+c.on('exit', (code) => { if (a && a.sweep && process.platform === 'win32') { orphans(); if (a.msys) marked([]); } process.exit(code ?? 1); });
 new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('error', end).resume();
 `;
 
@@ -51,7 +62,7 @@ new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('er
  * Runs a command line under the holder, in the folder. The child's stdin, stdout and stderr are the command's own; `link` is the life link:
  * ending or destroying it makes the holder end the command's tree (the server dying does the same). Spawn errors arrive on `child`.
  */
-export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {
+export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {
   const argv = typeof cmd === 'string' ? [cmd] : ['', JSON.stringify(cmd)];
   // Inside the desktop app `execPath` is the app, so the holder runs as Node (it drops the variable again before it starts the command).
   const env = process.versions.electron ? { ...(o.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : o.env;

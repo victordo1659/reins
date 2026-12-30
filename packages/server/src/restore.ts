@@ -15,6 +15,9 @@ const FAILED = 'Restore points did not work on this computer. This chat runs wit
 const PARTIAL = 'Some files could not be read when this point was taken. Restore leaves them as they are.';
 const STILL = 'Reins is still making its first copy of this folder, so this job has no restore point.';
 const TOO_SLOW = 'Copying this folder takes too long, so this job has no restore point. Leave its large folders out in Settings.';
+const UNREADABLE = 'Reins could not read what this restore point recorded, so nothing was changed.';
+/** The words for a Restore or its preview, which the two above would answer falsely: the point is there. */
+const COPYING = 'Reins is still copying this folder, so it cannot look at it yet. Try again in a few minutes.';
 const UNCHECKED = 'Files were put back, but Reins could not check the result.';
 const LIST_MAX = 2000;
 const BIG = 64 * 1024 * 1024;
@@ -71,6 +74,10 @@ export function notCopied(files: PointFile[], had: string[], cur: string[]): str
 const largeWords = (n: number, mb: number) => n === 1
   ? `1 file over ${mb} MB is not in this restore point. Restore leaves it as it is, and cannot bring it back if it is deleted.`
   : `${n.toLocaleString('en-US')} files over ${mb} MB are not in this restore point. Restore leaves them as they are, and cannot bring them back if they are deleted.`;
+/** Something other than a folder stands at `p`. */
+export const isThere = (cwd: string, p: string): boolean => {
+  try { return !fs.lstatSync(path.join(cwd, p)).isDirectory(); } catch { return false; }
+};
 /** Over `restore.maxFileMB`: Reins makes no copy of it. */
 const tooBig = (st: fs.Stats, s: RestoreSettings) => st.isFile() && st.size > s.maxFileMB * 1024 * 1024;
 type Result<T> = T | { why: string };
@@ -242,7 +249,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if (add.timedOut) return 'slow';
     // A file git cannot read, or a nested repo with no commit, fails the add after the rest is staged: still a point, with words.
     const partial = add.code !== 0 && /^error:/m.test(add.err);
-    if (add.code !== 0 && !partial) return { why: FAILED };
+    // Git also ends with 1 when a large file left out is one it now ignores: the rest is staged all the same.
+    if (add.code !== 0 && !partial && !/^The following paths are ignored by/m.test(add.err)) return { why: FAILED };
     // ponytail: past HAD_BYTES of ignored paths the list is left out and put-back falls back to birth times alone.
     const had = ign.code === 0 && !ign.cut ? ign.out.toString('utf8').split('\0').filter(Boolean) : [];
     // The files git could not read are recorded by name: put-back must not take them for new ones (an edit by rename gives a new birth time).
@@ -268,6 +276,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
   const copies = new Map<string, { key: string; ac: AbortController; ended: Promise<void> }>();
   /** Folders whose copy ran out of its own time: not tried again for a while, or until what is left out changes. */
   const gaveUp = new Map<string, { key: string; at: number }>();
+  /** Folders whose copy ended well: a take that is still too slow after it will not get quicker by copying again. */
+  const warmed = new Map<string, string>();
   let closed = false;
   const copyKey = (s: RestoreSettings) => JSON.stringify([s.skip, s.maxFiles, s.maxFileMB]);
 
@@ -287,6 +297,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
           fs.renameSync(index, real);
           // The ref keeps the copy from the prune when no job has had a point yet.
           await commitIn(inShadow(shadow, cwd), 'first-copy', []);
+          warmed.set(shadow, me.key);
         }, undefined);
       } catch { /* the next take starts over */ } finally {
         for (const f of [index, `${index}.lock`]) try { fs.rmSync(f, { force: true }); } catch { /* clearLocks takes it later */ }
@@ -297,16 +308,16 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     me.ended = run();
   }
 
-  async function takeIn(shadow: string, cwd: string, name: string, signal?: AbortSignal): Promise<Result<Snap>> {
+  /** `restoring`: the person waits for a Restore or its preview, so the rest after a give-up does not count. */
+  async function takeIn(shadow: string, cwd: string, name: string, signal?: AbortSignal, restoring?: boolean): Promise<Result<Snap>> {
     const at = Date.now();
     const s = o.settings();
     const copy = copies.get(shadow);
-    if (copy?.key === copyKey(s)) return { why: STILL };
+    if (copy?.key === copyKey(s)) return { why: restoring ? COPYING : STILL };
     // What is left out was changed: that copy is of no use, and this take may well be quick now.
     if (copy) { copy.ac.abort(); copies.delete(shadow); } // not waited for: its end may stand in this queue, behind this take
     const gave = gaveUp.get(shadow);
-    if (gave?.key === copyKey(s) && at - gave.at < REST_MS) return { why: TOO_SLOW };
-    gaveUp.delete(shadow);
+    if (!restoring && gave?.key === copyKey(s) && at - gave.at < REST_MS) return { why: TOO_SLOW };
     const bad = await prepare(shadow, cwd);
     if (bad) return { why: bad };
     const g = inShadow(shadow, cwd);
@@ -314,8 +325,16 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if (got === 'slow') {
       const why = `Taking a restore point took longer than ${Math.round(s.waitMs / 1000)} s, so this job has none.`;
       clearLocks(shadow);
-      if (closed) return { why };
+      const secs = `Looking through this folder takes longer than ${Math.round(s.waitMs / 1000)} s`;
+      // Slow even after a whole copy: no more copies, and no wait for each message, until the rest is over.
+      if (warmed.get(shadow) === copyKey(s)) {
+        warmed.delete(shadow);
+        gaveUp.set(shadow, { key: copyKey(s), at: Date.now() });
+        return { why: restoring ? `${secs}, so Reins cannot compare it. Leave its large folders out in Settings, or raise the most time for a copy.` : TOO_SLOW };
+      }
+      if (closed) return { why: restoring ? `${secs}. Try again.` : why };
       copyOn(shadow, cwd, s);
+      if (restoring) return { why: `${secs}. Reins goes on copying it in the background. Try again in a few minutes.` };
       return { why: `${why} Reins goes on copying in the background, so a later job can have one.` };
     }
     if ('why' in got) {
@@ -324,6 +343,8 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     }
     const c = await commitIn(g, name, got.had);
     if ('why' in c) return c;
+    gaveUp.delete(shadow);
+    warmed.delete(shadow);
     return { ...c, files: got.files, at, ...(got.partial ? { partial: PARTIAL } : {}), ...(got.large ? { large: largeWords(got.large, s.maxFileMB) } : {}) };
   }
 
@@ -351,6 +372,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if ('why' in r) return r;
     const g = inShadow(shadow, cwd);
     const [ha, hb] = [await hadIn(g, a), await hadIn(g, b)];
+    if (!ha || !hb) return { why: UNREADABLE };
     const [la, lb] = [largeIn(ha), largeIn(hb)];
     const [wasOut, isOut] = [uncopied(ha), uncopied(hb)];
     const odd = (p: string, was: PointFile['was']): PointFile => ({ path: p, add: null, del: null, was });
@@ -387,10 +409,10 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     return parent.ok && parent.inside ? path.join(parent.abs, path.posix.basename(rel)) : undefined;
   }
 
-  /** The ignored paths recorded with a point (the commit message after its first line); none for an older point. */
-  async function hadIn(g: ReturnType<typeof inShadow>, commit: string): Promise<string[]> {
+  /** The ignored paths recorded with a point (the commit message after its first line); none for an older point, undefined when git could not read it. */
+  async function hadIn(g: ReturnType<typeof inShadow>, commit: string): Promise<string[] | undefined> {
     const r = await g(['log', '-1', '--format=%b', commit, '--'], { cap: BIG });
-    return r.code === 0 ? r.out.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean) : [];
+    return r.code === 0 ? r.out.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean) : undefined;
   }
 
   async function putIn(shadow: string, cwd: string, to: string, current: string, since: number): Promise<Result<{ left: string[]; kept: string[] }>> {
@@ -405,6 +427,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     const had = await hadIn(g, to);
     // A file the undo point (`current`) has no copy of is never deleted or written over.
     const now = await hadIn(g, current);
+    if (!had || !now) return { why: UNREADABLE };
     const lost = uncopied(now);
     // A file the point could not read may still be in its tree, as an earlier point left it: that old text is not put over it.
     // One deleted since (`removed`) has nothing to be put over, so it comes back.
@@ -429,12 +452,14 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
     if (tree.code !== 0) return { why: FAILED };
     const inTarget = new Set(tree.out.toString('utf8').split('\0'));
     const put: string[] = [];
+    /** New since the point: the only files in the way that the undo point is known to hold. */
+    const added = new Set(diff.files.filter((f) => f.was === 'added').map((f) => f.path));
     // A checkout of `d/a.txt` would delete a file named `d`: one with no copy is not taken away for it.
     const blocked = (p: string): boolean => {
       const up = path.posix.dirname(p);
       if (up === '.') return false;
       const st = fs.lstatSync(path.join(cwd, up), { throwIfNoEntry: false });
-      return st?.isDirectory() ? false : (!!st && (lost(up) || tooBig(st, s))) || blocked(up);
+      return st?.isDirectory() ? false : (!!st && (!added.has(up) || lost(up) || tooBig(st, s))) || blocked(up);
     };
     for (const f of diff.files) {
       if (f.was === 'added' || !inTarget.has(f.path) || alone.has(f.path)) continue;
@@ -447,17 +472,21 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
         try { fs.rmdirSync(at); } catch { refused.add(f.path); continue; }
       }
       if (st && tooBig(st, s)) { kept.push(f.path); continue; } // as above: no copy of it is anywhere
+      // Not in the undo point's tree, yet something is there (ignored by now, or under another case): there is no copy of it.
+      if (st && !st.isDirectory() && f.was === 'removed') { kept.push(f.path); continue; }
       put.push(f.path);
     }
     // A non-zero exit means maybe partial: what is still different is read from the next snapshot, never from this exit.
     if (put.length) await g(['checkout', to, '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: Buffer.from(put.join('\0') + '\0'), timeoutMs: 60_000 });
     // 3. What still differs from the target and is not kept is `left`.
-    const cur = await takeIn(shadow, cwd, 'preview');
+    const cur = await takeIn(shadow, cwd, 'preview', undefined, true);
     if ('why' in cur) return { why: UNCHECKED };
     const rest = await changedIn(shadow, cwd, to, cur.tree, BIG, Infinity);
     if ('why' in rest) return { why: UNCHECKED };
     // One a lower limit leaves out now was put back all the same.
-    const over = largeIn(await hadIn(g, cur.commit));
+    const after = await hadIn(g, cur.commit);
+    if (!after) return { why: UNCHECKED };
+    const over = largeIn(after);
     const keep = new Set([...kept, ...rest.files.filter((f) => f.was === 'removed' && over.has(f.path) && put.includes(f.path)).map((f) => f.path)]);
     return { left: [...new Set([...refused, ...rest.files.map((f) => f.path).filter((p) => !keep.has(p))])], kept };
   }
@@ -481,7 +510,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
   }
 
   return {
-    take: (cwd, name, signal) => queue(shadowOf(cwd), () => takeIn(shadowOf(cwd), path.resolve(cwd), name, signal), { why: FAILED }),
+    take: (cwd, name, signal, restoring) => queue(shadowOf(cwd), () => takeIn(shadowOf(cwd), path.resolve(cwd), name, signal, restoring), { why: FAILED }),
     changed: (cwd, a, b) => queue<Result<{ files: PointFile[]; truncated?: true }>>(shadowOf(cwd), async () => (await usable() ? { why: (await usable())! } : toldIn(shadowOf(cwd), path.resolve(cwd), a, b)), { why: FAILED }),
     filePatch: (cwd, a, b, file) => queue<Result<{ patch: string; truncated?: true }>>(shadowOf(cwd), async () => {
       const bad = await usable();
@@ -491,7 +520,7 @@ export function createRestore(o: { home: string; env: () => NodeJS.ProcessEnv; s
       return { patch: r.out.toString('utf8'), ...(r.cut ? { truncated: true as const } : {}) };
     }, { why: FAILED }),
     split,
-    had: (cwd, commit) => queue<string[]>(shadowOf(cwd), async () => (await usable() ? [] : hadIn(inShadow(shadowOf(cwd), path.resolve(cwd)), commit)), []),
+    had: (cwd, commit) => queue<string[] | undefined>(shadowOf(cwd), async () => (await usable() ? undefined : hadIn(inShadow(shadowOf(cwd), path.resolve(cwd)), commit)), undefined),
     put: (cwd, to, current, since) => queue<Result<{ left: string[]; kept: string[] }>>(shadowOf(cwd), () => putIn(shadowOf(cwd), path.resolve(cwd), to, current, since), { why: FAILED }),
     begin(cwd, sid) {
       const key = keyOf(cwd);

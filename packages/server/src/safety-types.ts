@@ -56,7 +56,7 @@ export interface RestorePreview {
   at: number;                 // Snap.at of the target snapshot
   current: string;
   files: PointFile[];         // a = the target, b = now: `added` files are removed (unless in `kept`), `removed` files come back, `changed` files go back
-  kept: string[];             // `added` paths that existed before the target: they stay; the `noCopy` paths too
+  kept: string[];             // `added` paths that existed before the target: they stay; the `noCopy` paths too, and `removed` ones where something is there now that Reins has no copy of
   noCopy?: string[];          // paths left as they are because Reins has no copy of them (too large, or not readable)
   truncated?: true;
   /** Later jobs of this chat whose changes this also undoes. */
@@ -75,15 +75,16 @@ export interface MemoryFolder { creates?: string; answer?: FolderAnswer }
 /** `restore.ts` (A2). Never throws: a failure is `{ why }` in words. Every call for one folder runs in that folder's queue. */
 export interface RestoreService {
   /** Counts, adds, writes a ROOT commit (no parent) and keeps it at `refs/reins/<name>` (5.1). */
-  take(cwd: string, name: string, signal?: AbortSignal): Promise<Snap | { why: string }>;
+  /** `restoring`: for a Restore or its preview: the words fit that, and the rest after a slow copy does not count. */
+  take(cwd: string, name: string, signal?: AbortSignal, restoring?: boolean): Promise<Snap | { why: string }>;
   /** The files that differ from `a` to `b` (commit ids; a tree id knows nothing of the files left out as too large), with line counts. At most 2,000 files, then `truncated`. */
   changed(cwd: string, a: string, b: string): Promise<{ files: PointFile[]; truncated?: true } | { why: string }>;
   /** One file's patch from `a` to `b`, at most 2 MB (`git-changes.ts` MAX). */
   filePatch(cwd: string, a: string, b: string, file: string): Promise<{ patch: string; truncated?: true } | { why: string }>;
   /** The `added` paths of changed(to, current) split by birth time against `since` (5.4). Used by the preview and by `put`. */
   split(cwd: string, added: string[], since: number, had?: string[]): { remove: string[]; kept: string[] };
-  /** The git-ignored paths that existed at point `commit` (a folder ends in /); split keeps them whatever the birth times say. Empty for older points. */
-  had(cwd: string, commit: string): Promise<string[]>;
+  /** The git-ignored paths that existed at point `commit` (a folder ends in /); split keeps them whatever the birth times say. Empty for older points; undefined when they could not be read. */
+  had(cwd: string, commit: string): Promise<string[] | undefined>;
   /** Makes the folder match `to` for every file that differs from `to` to `current`: deletes first (only `split(...).remove`), then checks out changed and removed files. */
   put(cwd: string, to: string, current: string, since: number): Promise<{ left: string[]; kept: string[] } | { why: string }>;
   /** Marks a job of `sessionId` in this folder as begun; the function ends it and says whether another session's job overlapped. */

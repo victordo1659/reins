@@ -164,7 +164,7 @@ const engine: Engine = {
   probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
   open: async () => ({
     sessionId: 'sess',
-    turn: async () => ({ text: 'ok\nREINS: done', events: [], cost: 0.01 }),
+    turn: async (t) => ({ text: String(t).includes('REINS: pass |') ? 'REINS: pass' : 'ok\nREINS: done', events: [], cost: 0.01 }),
     interrupt: async () => {},
     events: { async *[Symbol.asyncIterator]() {} },
     close: async () => {},

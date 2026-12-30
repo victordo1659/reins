@@ -18,7 +18,7 @@ export function cronTools(call: CronHandler): ToolDef[] {
   return [{
     spec: {
       name: 'reins_cron',
-      words: 'Scheduled job: {action} {name} {id} {schedule}',
+      words: 'Scheduled job: {action} {name} {id} {schedule} {deliver}', // a person sees where the results will go
       description: 'Make and manage scheduled jobs: a prompt or a playbook that Reins runs by itself on a schedule. action: create, list, update, pause, resume, remove or run. Schedule forms: "30m", "every 2h", a cron line like "0 9 * * 1-5", or a time like "2026-12-25T09:00". The job runs in this folder unless you give folder. It uses the user\'s model and settings.',
       schema: {
         type: 'object',

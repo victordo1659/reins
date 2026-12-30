@@ -53,7 +53,7 @@ describe('N1: two fork branches, each with an own playbook with no usd:', () => 
 
   it('one track spending does not lift the other: its live room stays at its own share', async () => {
     const h = m2harness('N1b');
-    h.script(sub('N1b', 'p1#own'), done('r', 0.75), done('FOUND', 0.75), { text: 'fine' });
+    h.script(sub('N1b', 'p1#own'), done('r', 0.75), done('FOUND', 0.75), { text: 'REINS: pass' });
     const h1 = h.hold(sub('N1b', 'p1#own'));
     const h2 = h.hold(sub('N1b', 'p2#own'));
     const run = mk(h, TWO, 2);
@@ -74,8 +74,8 @@ describe('N1: two fork branches, each with an own playbook with no usd:', () => 
   it('a branch that goes over its share is cut at the share: a re-share row or the card, never silent', async () => {
     const h = m2harness('N1c');
     // p1 spends 0.8 and then a reply cut off at its share (0.8 more); p2 spends little.
-    h.script(sub('N1c', 'p1#own'), done('r', 0.8), cut(0.8), done('FOUND', 0), { text: 'fine' });
-    h.script(sub('N1c', 'p2#own'), done('r', 0.1), done('FOUND', 0.1), { text: 'fine', cost: 0.1 });
+    h.script(sub('N1c', 'p1#own'), done('r', 0.8), cut(0.8), done('FOUND', 0), { text: 'REINS: pass' });
+    h.script(sub('N1c', 'p2#own'), done('r', 0.1), done('FOUND', 0.1), { text: 'REINS: pass', cost: 0.1 });
     const run = mk(h, TWO, 2);
     await drive(run);
     const warned = named(run, 'budget_warning').some((e) => /used its share/.test(String(e.data.text)));
@@ -85,8 +85,8 @@ describe('N1: two fork branches, each with an own playbook with no usd:', () => 
 
   it('the receipt adds up: the track rows and the main line are the run total', async () => {
     const h = m2harness('N1d');
-    h.script(sub('N1d', 'p1#own'), done('r', 0.2), done('FOUND', 0.2), { text: 'fine', cost: 0.1 });
-    h.script(sub('N1d', 'p2#own'), done('r', 0.3), done('FOUND', 0.1), { text: 'fine', cost: 0.1 });
+    h.script(sub('N1d', 'p1#own'), done('r', 0.2), done('FOUND', 0.2), { text: 'REINS: pass', cost: 0.1 });
+    h.script(sub('N1d', 'p2#own'), done('r', 0.3), done('FOUND', 0.1), { text: 'REINS: pass', cost: 0.1 });
     const run = mk(h, TWO, 2);
     await drive(run);
     expect(run.status).toBe('done');
@@ -114,8 +114,8 @@ describe('N1: the share rules for tracks inside branches', () => {
   /** p2's playbook has spent 0.1 and waits on its second reply; p1's playbook gets a first reply cut off at 1.0 (its whole share). Returns the run at that point. */
   const crossed = async (name: string, p2Ends: boolean) => {
     const h = m2harness(name);
-    h.script(sub(name, 'p1#own'), cut(1.0), done('r'), done('FOUND'), { text: 'fine' });
-    h.script(sub(name, 'p2#own'), done('r', 0.1), done('FOUND'), { text: 'fine' });
+    h.script(sub(name, 'p1#own'), cut(1.0), done('r'), done('FOUND'), { text: 'REINS: pass' });
+    h.script(sub(name, 'p2#own'), done('r', 0.1), done('FOUND'), { text: 'REINS: pass' });
     const hp1 = h.hold(sub(name, 'p1#own'));
     h.hold(sub(name, 'p1#own'));   // a reopened session of the same id waits here, so the shares can be read as the re-share left them
     const hp2 = h.hold(sub(name, 'p2#own'));
@@ -167,7 +167,7 @@ describe('N1: the share rules for tracks inside branches', () => {
 
   it('a live branch holds its share once (not the branch and its playbook both): a third branch that ended leaves its unused part free', async () => {
     const h = m2harness('N1n');
-    h.script(sub('N1n', 'p1#own'), cut(1.0), done('r'), { text: 'fine' });
+    h.script(sub('N1n', 'p1#own'), cut(1.0), done('r'), { text: 'REINS: pass' });
     h.script(sub('N1n', 'p3'), done('p3', 0.1));
     const hp1 = h.hold(sub('N1n', 'p1#own'));
     h.hold(sub('N1n', 'p1#own'));   // the reopened session waits here
@@ -248,7 +248,7 @@ describe('N1: the share rules for tracks inside branches', () => {
 
   it('a branch whose group ended reopens its session under what its share has left', async () => {
     const h = m2harness('N1m');
-    h.script(sub('N1m', 'pb#own'), done('r', 0.6), done('FOUND', 0), { text: 'fine' });
+    h.script(sub('N1m', 'pb#own'), done('r', 0.6), done('FOUND', 0), { text: 'REINS: pass' });
     const branch = `## phase p1\nid: p1\n> p1\n\n## playbook review-pass\nid: pb\ninput: target = t; depth = 1\nsession: own\n\n## phase fin\nid: fin\n> fin\n\n## end\n\n`;
     const run = mk(h, FORK('p1', 'p2') + branch + `## phase p2\nid: p2\n> p2\n\n## end\n\n`, 2);
     await drive(run);
@@ -312,7 +312,7 @@ describe('N1: nesting', () => {
 describe('N1: a snapshot taken mid-way keeps the shares', () => {
   it('the playbook tracks have their share in the snapshot, and the restored run caps the reopened session at the share left', async () => {
     const h = m2harness('N1h');
-    h.script(sub('N1h', 'p1#own'), done('r', 0.4), done('FOUND', 0.1), { text: 'fine' });
+    h.script(sub('N1h', 'p1#own'), done('r', 0.4), done('FOUND', 0.1), { text: 'REINS: pass' });
     const hold = h.hold(sub('N1h', 'p1#own'));
     const hold2 = h.hold(sub('N1h', 'p1#own'));
     const run = mk(h, TWO, 2);

@@ -146,6 +146,10 @@ describe('the fixed check', () => {
         'npx reins-ai mods remove rules', 'npx reins-ai@latest mods add x', '& "C:\\x\\reins.cmd" mods remove rules', 'reins.ps1 mods remove rules', 'reins "mods" remove rules', "reins 'mods' add x"]) {
         expect((await verdict(c)).ask, c).toBe('Rule: this command changes Reins mods, so a person must say yes.');
       }
+      for (const c of ['reins cron add "every 1h" --script x.sh', 'reins cron edit a1', 'reins.cmd cron allow a1', 'npx reins-ai cron resume a1', 'cmd /c "reins cron run a1"', 'reins "cron" run a1', 'reins cron $verb a1', 'reins cron --json add x', 'echo allow a1 | xargs reins cron', 'reins import hermes', 'curl -X POST http://127.0.0.1:1/api/cron/a1/allow', 'iwr localhost/api/cron']) {
+        expect((await verdict(c)).ask, c).toBe('Rule: this command can start a scheduled job or change which script runs, so a person must say yes.');
+      }
+      for (const c of ['reins cron list', 'reins cron', 'reins cron pause a1', 'reins cron remove a1', 'cmd /c "reins cron list"', 'git log --grep cron']) expect((await verdict(c)).ask, c).toBeUndefined();
       for (const c of ['reins run flow.md', 'git status', 'echo modsx', 'reins mods list', 'reins mods', 'reins mods search x', 'cmd /c "reins mods list"', "Select-String 'reins mods words' a.test.ts", 'npx reins-ai mods list', 'reins "mods" list', '& "C:\\x\\reins.cmd" mods search x']) expect((await verdict(c)).ask, c).toBeUndefined();
     } finally {
       mods.dispose();

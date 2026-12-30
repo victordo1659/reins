@@ -35,7 +35,6 @@ describe('the status line of a check', () => {
   it.each([
     'The step says to answer `REINS: fail` when something is missing. Nothing is missing.\nREINS: pass',
     'REINS: fail: old\nFixed now.\n**REINS: PASS**',
-    'all good',
   ])('%s is a pass', async (text) => { expect(await check(text)).toBe(true); });
 });
 

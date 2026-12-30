@@ -95,6 +95,9 @@ function FallbackSettings() {
         onChange={(v) => change((now) => (now.includes(v) ? now : [...now, v]))} />
       <Dropdown label="Goal judge model" value={judge as string} options={[{ value: '', label: 'Automatic (the judge role, else the small model)' }, ...(judge && !options.some((o) => o.value === judge) ? [{ value: judge as string, label: judge as string }] : []), ...options]}
         onChange={(v) => void save('goal.judgeModel', v)} />
+      <Dropdown label="Who answers llm says and reviewer approves" value={values['playbook.conditions'] === 'you' ? 'you' : 'model'} options={[{ value: 'model', label: 'A model (the goal judge model)' }, { value: 'you', label: 'You' }]}
+        onChange={(v) => void save('playbook.conditions', v)} />
+      <p className="hint">These are playbook conditions. You approve always asks you.</p>
       {number('goal.stall', 'Checks with no change before a pause')}
       <p className="hint">0 means off for the pause.</p>
     </fieldset>

@@ -7,7 +7,7 @@ import type { Media } from './media.js';
 import { NODES, opOf, type ExecCtx, type ModInfo, type OpType, type SwitchOutcome, type TrackResult, type TrackSpec, type VmCtx } from './nodes/index.js';
 import { policyOf, skillNames } from './nodes/turn.js';
 import { CARDS } from './cards/index.js';
-import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx } from './cond.js';
+import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx, type JudgeEvidence } from './cond.js';
 import { CONDS } from './conds/index.js';
 import { usdText } from './format/print.js';
 import { USD_UNKNOWN } from './display.js';
@@ -212,10 +212,10 @@ export interface RunOptions {
   resolveBlock?: (name: string) => Workflow | undefined;
   commandRunner?: (cmd: string) => Promise<CommandOutcome>;
   now?: () => number;
-  judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
+  judge?: (cond: Cond, evidence: JudgeEvidence) => Promise<boolean>;
   recall?: (topics: string[]) => Promise<string[]>;
-  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. `used`: the characters of the skills already given to this step. */
-  skillText?: (name: string, used?: number) => Promise<string | undefined>;
+  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. `used`: the characters of the skills already given to this step; `max`: the session's `skillMax`. */
+  skillText?: (name: string, used?: number, max?: number) => Promise<string | undefined>;
   /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
   ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
@@ -478,9 +478,9 @@ export class Run {
   private commandRunner: (cmd: string) => Promise<CommandOutcome>;
   private now: () => number;
   private currentPolicy: Policy = { mode: 'write', guards: [], allowShell: true };
-  private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
+  private judge?: (cond: Cond, evidence: JudgeEvidence) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
-  private skillText?: (name: string, used?: number) => Promise<string | undefined>;
+  private skillText?: (name: string, used?: number, max?: number) => Promise<string | undefined>;
   private ruleText?: RunOptions['ruleText'];
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
@@ -1118,7 +1118,11 @@ export class Run {
       get program() { return program(); },
       get services() { return { recall: recall(), store: store() }; },
       ensureSession: () => this.ensureSession(t),
-      turn: (session, stepId, compile) => this.handedTurn(t, session, stepId, compile),
+      turn: async (session, stepId, compile, addsTo) => {
+        const result = await this.handedTurn(t, session, stepId, compile);
+        if (result && addsTo?.trim()) t.lastTurnText = `${addsTo.trim()}\n\n${result.text}`;
+        return result;
+      },
       get outputs() { return outputs(); },
       takeLink: (key, to, max) => this.takeLink(key, to, max, t),
       command: async (cmd) => {
@@ -1156,10 +1160,13 @@ export class Run {
         // A turn after that "no" may have changed it (`agent says done`). Asked again only where that is free: no command, no model.
         if (known?.no && !condAtoms(c).every((a) => judgeOf(a) === 'agent' || judgeOf(a) === 'deterministic')) return false;
         const yes = await this.judgeCond(c, false, t, known?.failed);
+        // The judge was stopped before it answered (the run is paused now): the pass keeps what it knew and the question is asked again.
+        if (!this.alive(t)) { if (known) t.answered!.set(at + 1, known); return false; }
         if (!yes && exit !== undefined) pass(exit).no = true;
         return yes;
       },
       pause: (p) => this.pauseTrack(t, p),
+      usdOver: () => this.usdOver(t.openSlice, t),
       setRecall: (ctx) => { t.recall = ctx; },
       tracks: { start: (group, list) => this.startTracks(t, group, list), take: (group) => this.takeTracks(group) },
       handBack: (text) => { t.handback.push(text); },
@@ -1175,12 +1182,14 @@ export class Run {
 
   // ponytail: steer cards typed while a subagent works wait for the parent's next turn (or go with a Resume); now and stop cards interrupt the subagent; a now card typed while it is still opening goes to the parent. An interrupt kill reports no total: that spend is counted only if the subagent is resumed, and a reply cut off by a kill or a crash is not counted (the provider drops it); after Stop it is never counted.
   /** The texts of the skills a step names. With `sessionId`, only those that session was not sent yet (and they are marked sent). */
-  private async skillTexts(step: Step, sessionId?: string): Promise<string[]> {
+  private async skillTexts(step: Step, session: EngineSession, sessionId?: string): Promise<string[]> {
     const out: string[] = [];
-    for (const name of skillNames(step)) {
+    const names = skillNames(step);
+    const max = names.length ? await session.skillMax?.() : undefined;
+    for (const name of names) {
       const key = `${sessionId}\0${name}`;
       if (sessionId !== undefined) { if (this.skillsSent.has(key)) continue; this.skillsSent.add(key); }
-      out.push((await this.skillText?.(name, out.join('').length)) ?? `The skill ${name} is not installed here.`);
+      out.push((await this.skillText?.(name, out.join('').length, max)) ?? `The skill ${name} is not installed here.`);
     }
     return out;
   }
@@ -1236,7 +1245,7 @@ export class Run {
     try {
       const top = this.program[t.pc]?.top ?? 0;
       // A fresh session each turn (a resumed one holds the text already): every named skill.
-      const skills = resumed ? [] : [...await this.skillTexts(step), ...(rules?.text ? [rules.text] : [])];
+      const skills = resumed ? [] : [...await this.skillTexts(step, s), ...(rules?.text ? [rules.text] : [])];
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
           ...(skills.length > 0 ? { skills } : {}),
@@ -1263,7 +1272,7 @@ export class Run {
     const quoted = handbackText(title, id, text);
     this.turnOutputs.set(id, quoted);   // a later verify against this subagent pastes it: quoted as data too
     t.handback.push(quoted);   // before the row: the snapshot it saves has the result
-    this.logEvent('subagent_result', { step: id, title, text, cost: rec.cost, ...(rec.unknown ? { unknown: true } : {}) }, t);
+    this.logEvent('subagent_result', { step: id, title, text, ...(step.attrs.blind && /\bVERDICT:/.test(step.prompt ?? '') ? { judge: true } : {}), cost: rec.cost, ...(rec.unknown ? { unknown: true } : {}) }, t);
     return true;
   }
 
@@ -1404,6 +1413,14 @@ export class Run {
     // A capped turn is run again with its full text, so the results stay for that re-run (a stop card still takes them).
     if (!t.capped) t.handback.splice(0, handed.length);
     return result;
+  }
+
+  /** Money the host spent for this run outside its turns (a model that judged a condition): it counts like a turn of the track that asked, and the limits are checked before the next step. */
+  charge(paid: { cost?: number; unknownCost?: boolean }, t: Track = this.main) {
+    if (!paid.cost && !paid.unknownCost) return;
+    this.countCost({ text: '', ...(paid.cost ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknownCost: true as const } : {}) }, undefined, t);
+    if (paid.cost) this.logEvent('engine_cost', { usd: paid.cost }, t);
+    if (paid.unknownCost) this.logEvent('engine_cost', { unknown: true }, t);
   }
 
   /** What a turn spent counts against the run, the subagent's record or the engine totals, and the open slice (or the subagent's); returns that slice. */
@@ -1644,6 +1661,21 @@ export class Run {
   private evalCtx(t: Track, known?: Map<string, CommandOutcome>): EvalCtx {
     const results = () => this.commandResults, logged = () => this.events;
     const mine = t === this.main ? undefined : t.key;   // a track reads only what it recorded and logged; the main line, only what carries no track
+    let cut = false;   // a Stop ended a judge before it answered: nothing more is asked, and no answer is logged
+    const judge = async (cond: Cond, ev: JudgeEvidence): Promise<boolean> => {
+      if (cut) return false;
+      const yes = await this.judge!(cond, {
+        ...ev, results: results().filter((c) => c.track === mine), ...(this.startCommit ? { startCommit: this.startCommit } : {}),
+        charge: (paid) => this.charge(paid, t),
+        stopped: () => { cut = true; },
+      });
+      if (cut && this.status === 'running') {
+        // A stop card held by another branch's turn is the pause that turn would write: written now, once.
+        const held = [this.main, ...this.tracks.values()].find((x) => x.interruptCard?.kind === 'stop')?.interruptCard;
+        this.pauseForStop(this.main, held?.text ?? 'stopped before the judge answered; Resume asks again');
+      }
+      return yes;
+    };
     return {
       lastTurnText: t.lastTurnText,
       // Getters: a condition that records a command result while it is judged (`not tests pass and same error twice`) reads it in its next operand.
@@ -1660,8 +1692,8 @@ export class Run {
       cwd: this.cwd ?? '',
       testCmd: this.workflow.test ?? 'npm test',
       atRun: opOf(this.program[t.pc]?.op)?.ranCommand === true,
-      judge: this.judge,
-      logEvent: (type, data) => this.logEvent(type, data, t),
+      ...(this.judge ? { judge } : {}),
+      logEvent: (type, data) => { if (!(cut && type === 'judge')) this.logEvent(type, data, t); },
       diffLines: this.diffLines && (() => this.diffLines!(this.startCommit)),
     };
   }
@@ -2181,7 +2213,7 @@ export class Run {
         const recallCtx = [...t.recall];
         t.recall = [];
 
-        const skills = await this.skillTexts(stepModel, session.sessionId);
+        const skills = await this.skillTexts(stepModel, session, session.sessionId);
 
         const result = await this.handedTurn(t, session, instr.step, (handed) => compileTurn(stepModel, {
           workflowName: this.workflow.name,

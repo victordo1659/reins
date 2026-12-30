@@ -176,6 +176,86 @@ describe.skipIf(!git)('files over the size limit', () => {
     expect(done.body).toMatchObject({ choice: { to: 'restored' } satisfies Partial<PointChoice>, words: 'Put back 1 of 2 files. Reins had no copy of gone.mp4: it was too large.' });
     expect([head(dir, 'a.txt'), head(dir, 'grew.txt')]).toEqual(['OLD', 'GGGGG']);
   });
+
+  /** A chat with one restore point, taken as `before`. */
+  function chat(r: RestoreService, dir: string, before: { commit: string; at: number }) {
+    const store = openStore(':memory:');
+    store.createSession({ id: 's', cwd: dir, engine: 'fake' });
+    const row: PointRow = { id: 'r_00000001', at: before.at, ms: 1, ended: Date.now(), before: before.commit, files: [] };
+    store.appendLog('s', { type: 'point', data: row });
+    const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
+    const d: FlowDeps = { restore: r, store, keepDays: () => 14 };
+    return { s, d, point: row.id };
+  }
+
+  it('a file the undo point has no copy of is never written over: grown, ignored, then small again', async () => {
+    const dir = tmp();
+    put(dir, 'x.db', 'OLD');
+    put(dir, 'notes.env', 'OLD');
+    const { r } = svc();
+    const p = ok(await r.take(dir, 'r_00000001-before'));
+    await sleep(40);
+    fs.rmSync(path.join(dir, 'notes.env'));
+    put(dir, '.gitignore', '*.db\n*.env\n');
+    put(dir, 'x.db', big('G', 2));
+    ok(await r.take(dir, 'second'));
+    put(dir, 'x.db', 'NEW WORK');
+    put(dir, 'notes.env', 'NEW WORK');
+    const c = chat(r, dir, p);
+    const look = (await preview(c.d, c.s, { point: c.point, to: 'before' })).body as RestorePreview;
+    expect([...look.kept].sort()).toEqual(['notes.env', 'x.db']);
+    for (const f of look.files.filter((x) => x.path !== '.gitignore')) expect(fileWords(f, look)).toBe('stays as it is now (Reins has no copy of what is there)');
+    const undo = ok(await r.take(dir, 'undo'));
+    const res = ok(await r.put(dir, p.commit, undo.commit, p.at));
+    expect([head(dir, 'x.db'), head(dir, 'notes.env')]).toEqual(['NEW W', 'NEW W']);
+    expect({ left: res.left, kept: [...res.kept].sort() }).toEqual({ left: [], kept: ['notes.env', 'x.db'] });
+  });
+
+  it('an ignored file in the way of a folder is not removed for it', async () => {
+    const dir = tmp();
+    put(dir, 'd/a.txt', 'A');
+    const { r } = svc();
+    const p = ok(await r.take(dir, 'before'));
+    fs.rmSync(path.join(dir, 'd'), { recursive: true });
+    put(dir, '.gitignore', 'd\n');
+    put(dir, 'd', 'mine');
+    const undo = ok(await r.take(dir, 'undo'));
+    const res = ok(await r.put(dir, p.commit, undo.commit, p.at));
+    expect(head(dir, 'd')).toBe('mine');
+    expect(res.left).toContain('d/a.txt');
+  });
+
+  it('a large file edited since the point is not counted as put back', async () => {
+    const dir = tmp();
+    put(dir, 'a.txt', 'OLD');
+    put(dir, 'gone.mp4', big('1'));
+    put(dir, 'edited.mp4', big('1'));
+    const { r } = svc();
+    const p = ok(await r.take(dir, 'before'));
+    await sleep(40);
+    put(dir, 'a.txt', 'NEW');
+    put(dir, 'edited.mp4', big('2', 2));
+    fs.rmSync(path.join(dir, 'gone.mp4'));
+    const c = chat(r, dir, p);
+    const look = (await preview(c.d, c.s, { point: c.point, to: 'before' })).body as RestorePreview;
+    const done = await apply(c.d, c.s, { point: c.point, to: 'before', current: look.current });
+    expect((done.body as { words: string }).words).toBe('Put back 1 of 2 files. Reins had no copy of gone.mp4: it was too large.');
+  });
+
+  it('when what a point recorded cannot be read, nothing is put back', async () => {
+    const dir = tmp();
+    put(dir, 'a.txt', 'OLD');
+    const { r, shadows } = svc();
+    const p = ok(await r.take(dir, 'before'));
+    put(dir, 'a.txt', 'NEW');
+    const undo = ok(await r.take(dir, 'undo'));
+    fs.appendFileSync(path.join(shadows()[0]!, 'config'), '[log]\n\tdate = bogus\n'); // makes `git log` fail, and only it
+    const why = 'Reins could not read what this restore point recorded, so nothing was changed.';
+    expect(await r.put(dir, p.commit, undo.commit, p.at)).toEqual({ why });
+    expect(await r.had(dir, p.commit)).toBeUndefined();
+    expect(await r.changed(dir, p.commit, undo.commit)).toEqual({ why });
+    expect(head(dir, 'a.txt')).toBe('NEW');
+  });
 });
 
 describe.skipIf(!git)('a first copy that takes too long', () => {
@@ -255,6 +335,38 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
     await x.r.stop();
     expect(await late(x, dir)).toEqual({ why: expect.stringContaining('in the background') });
     ok(await warm(x.r, dir));
+  });
+
+  it('Restore during the copy says the folder is being copied', async () => {
+    const said = { status: 500, body: { error: 'Reins is still copying this folder, so it cannot look at it yet. Try again in a few minutes.' } };
+    // a folder and a copy for each question: a fast machine is done copying before a second one is asked
+    for (const ask of [
+      (d: FlowDeps, s: FlowSession) => preview(d, s, { point: 'r_00000001', to: 'before' }),
+      (d: FlowDeps, s: FlowSession) => apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) }),
+    ]) {
+      const dir = fill();
+      const x = svc();
+      const p = ok(await x.r.take(dir, 'before'));
+      const store = openStore(':memory:');
+      store.createSession({ id: 's', cwd: dir, engine: 'fake' });
+      store.appendLog('s', { type: 'point', data: { id: 'r_00000001', at: p.at, ms: 1, ended: Date.now(), before: p.commit, files: [] } satisfies PointRow });
+      const s: FlowSession = { id: 's', info: () => ({ cwd: dir }), status: () => 'idle', choose: () => ({ ok: true }) };
+      const d: FlowDeps = { restore: x.r, store, keepDays: () => 14 };
+      await late(x, dir);
+      expect(await ask(d, s)).toEqual(said);
+    }
+  });
+
+  it('a folder still too slow after its copy rests, and Restore looks at it all the same', async () => {
+    const dir = fill();
+    const x = svc();
+    await late(x, dir);
+    let again = await late(x, dir);
+    while ('why' in again && again.why === STILL) { await sleep(30); again = await late(x, dir); }
+    const rest = 'Copying this folder takes too long, so this job has no restore point. Leave its large folders out in Settings.';
+    expect(again).toEqual({ why: rest });
+    expect(await x.r.take(dir, 'next')).toEqual({ why: rest });
+    expect(ok(await x.r.take(dir, 'preview', undefined, true)).files).toBe(30);
   });
 
   it('a folder left out in Settings meanwhile counts at once', async () => {
