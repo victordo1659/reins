@@ -54,9 +54,9 @@ describe('m1 behaviour: scripted runs', () => {
 
   it('S2 verify passes, a failing verify jumps back until the link budget is used, allowMore(1)', async () => {
     const h = harness('S2', [
-      done('plan'), { text: 'looks fine' }, { text: 'REINS: fail' },
-      done('plan2'), { text: 'looks fine' }, { text: 'REINS: fail' },
-      done('plan3'), { text: 'looks fine' }, { text: 'all good' },
+      done('plan'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: fail' },
+      done('plan2'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: fail' },
+      done('plan3'), { text: 'looks fine\nREINS: pass' }, { text: 'REINS: pass' },
     ]);
     const run = new Run(base(h, wf('## phase plan\n> plan it\n\n## verify\nagainst: plan\n\n## verify\nagainst: plan\non-fail: plan (max 1)')));
     await drive(run);
@@ -130,7 +130,7 @@ describe('m1 behaviour: scripted runs', () => {
   });
 
   it('S8 subagent, phase, verify against the subagent', async () => {
-    const h = harness('S8', [done('found it'), done('used it'), { text: 'ok' }]);
+    const h = harness('S8', [done('found it'), done('used it'), { text: 'REINS: pass' }]);
     const run = new Run({ ...base(h, wf('## subagent research\nmodel: m1\nusd: 0.50\n> Look.\n\n## phase use\n> use it\n\n## verify\nagainst: research', true)), openSubagent: h.openSubagent });
     await drive(run);
     rec('S8', shape(run, h));

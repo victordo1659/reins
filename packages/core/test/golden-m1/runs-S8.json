@@ -100,7 +100,7 @@
     {
       "data": {
         "step": "verify-1",
-        "text": "ok"
+        "text": "REINS: pass"
       },
       "type": "turn_ended"
     },

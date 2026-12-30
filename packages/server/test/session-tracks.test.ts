@@ -138,7 +138,7 @@ describe('a Stop settles every question of a run with branches', () => {
     expect(x.open()).toEqual([]);
     expect(x.rows('question_closed').map((r) => (r.data as { questionId: string }).questionId)).toContain(judge.id);
     expect(x.rows('run_stopped')).toHaveLength(1);
-    expect(x.l.sessions).toHaveLength(2);
+    expect(x.l.sessions).toHaveLength(3);   // the two branches, and the model that was asked first and gave no clear answer
     expect(x.l.sessions.every((s) => s.closed > 0)).toBe(true);
   });
 

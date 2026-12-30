@@ -82,7 +82,7 @@ describe('m1 snapshots: every pause type is restored from a recorded file', () =
     const { run, back } = await freeze('P3v', {
       workflow: wf('## phase plan\n> plan\n\n## verify\nagainst: plan\non-fail: plan (max 1)'),
       script: [done('plan'), { text: 'REINS: fail' }, done('plan2'), { text: 'REINS: fail' }],
-      after: [done('plan3'), { text: 'all good' }],
+      after: [done('plan3'), { text: 'REINS: pass' }],
     }, drive, (r) => r.allowMore(1));
     expect(run.pauseReason).toMatchObject({ type: 'link-budget-used', linkKey: expect.stringContaining('->') });
     expect(back.status).toBe('done');
@@ -103,7 +103,7 @@ describe('m1 snapshots: every pause type is restored from a recorded file', () =
     const { run, back } = await freeze('P3j', {
       workflow: wf('## phase a\n> a\n\n## phase b\nnext: d (max 1)\n> b\n\n## phase c\n> c\n\n## phase d\n> d\n\n## verify\nagainst: d\non-fail: a'),
       script: [done('a'), done('b'), done('d'), { text: 'REINS: fail' }, done('a2'), done('b2')],
-      after: [done('d2'), { text: 'all good' }],
+      after: [done('d2'), { text: 'REINS: pass' }],
     }, drive, (r) => r.allowMore(1));
     expect(run.pauseReason).toMatchObject({ type: 'link-budget-used', linkKey: expect.stringContaining('~next->') });
     expect(back.status).toBe('done');

@@ -347,7 +347,7 @@ const named = (run: Run, type: string) => run.getEvents().filter((e) => e.type =
 
 describe('an inline playbook runs in the main conversation', () => {
   it('no track, no new session; started and done; the inner steps\' turns go to the one session; the receipt counts it', async () => {
-    const h = harness('PB1', [done('one'), done('rev'), done('find'), { text: 'fine' }, done('two')]);
+    const h = harness('PB1', [done('one'), done('rev'), done('find'), { text: 'REINS: pass' }, done('two')]);
     const run = new Run(base(h, wf(INLINE)));
     await drive(run);
     expect(run.status).toBe('done');
@@ -364,7 +364,7 @@ describe('an inline playbook runs in the main conversation', () => {
   });
 
   it('an inner verify against findings reads the reply of <step>/findings', async () => {
-    const h = harness('PB2', [done('one'), done('rev'), { text: 'THE FINDINGS TEXT\nREINS: done' }, { text: 'fine' }, done('two')]);
+    const h = harness('PB2', [done('one'), done('rev'), { text: 'THE FINDINGS TEXT\nREINS: done' }, { text: 'REINS: pass' }, done('two')]);
     const run = new Run(base(h, wf(INLINE)));
     await drive(run);
     expect(h.engine.receivedTexts[3]).toContain('THE FINDINGS TEXT');
@@ -400,7 +400,7 @@ describe('an own playbook is a track', () => {
 
   it('opens one session with the card title and the usd cap; the output goes to the next turn quoted; the main session never sees the inner turns', async () => {
     const h = m2harness('PO1');
-    h.script('PO1-sub-playbook-1#own', done('reviewed'), { text: 'THE FINDINGS\nREINS: done' }, { text: 'fine' });
+    h.script('PO1-sub-playbook-1#own', done('reviewed'), { text: 'THE FINDINGS\nREINS: done' }, { text: 'REINS: pass' });
     const run = mk(h, OWN);
     await drive(run);
     expect(run.status).toBe('done');
@@ -423,13 +423,13 @@ describe('an own playbook is a track', () => {
 
   it('a reply with a code fence in it is quoted in a longer fence; a reply over 8,000 characters keeps its end and says what was cut', async () => {
     const h = m2harness('PO6');
-    h.script('PO6-sub-playbook-1#own', done('r'), { text: 'FOUND\n```js\nx\n```\nREINS: done' }, { text: 'fine' });
+    h.script('PO6-sub-playbook-1#own', done('r'), { text: 'FOUND\n```js\nx\n```\nREINS: done' }, { text: 'REINS: pass' });
     const run = mk(h, OWN);
     await drive(run);
     expect(h.stats('PO6-main-1').texts[1]).toContain('````\nFOUND\n```js\nx\n```\nREINS: done\n````');
     await run.close();
     const g = m2harness('PO7');
-    g.script('PO7-sub-playbook-1#own', done('r'), { text: `${'a'.repeat(9000)}END\nREINS: done` }, { text: 'fine' });
+    g.script('PO7-sub-playbook-1#own', done('r'), { text: `${'a'.repeat(9000)}END\nREINS: done` }, { text: 'REINS: pass' });
     const big = mk(g, OWN);
     await drive(big);
     const text = g.stats('PO7-main-1').texts[1]!;
@@ -463,7 +463,7 @@ describe('an own playbook is a track', () => {
 
   it('the usd cap is the track\'s own slice: spending it pauses the run on the USD card at the playbook', async () => {
     const h = m2harness('PO4');
-    h.script('PO4-sub-playbook-1#own', { text: 'rev\nREINS: done', cost: 0.6 }, { text: 'found\nREINS: done', cost: 0.6 }, { text: 'fine' });
+    h.script('PO4-sub-playbook-1#own', { text: 'rev\nREINS: done', cost: 0.6 }, { text: 'found\nREINS: done', cost: 0.6 }, { text: 'REINS: pass' });
     const run = mk(h, OWN);
     await drive(run);
     expect(run.status).toBe('paused');
@@ -477,7 +477,7 @@ describe('an own playbook is a track', () => {
 
   it('a snapshot taken while the track works restores: the track goes on, the playbook is not started twice, and the usd slice is still its own', async () => {
     const h = m2harness('PR1');
-    h.script('PR1-sub-playbook-1#own', done('r'), { text: 'FOUND\nREINS: done' }, { text: 'fine' });
+    h.script('PR1-sub-playbook-1#own', done('r'), { text: 'FOUND\nREINS: done' }, { text: 'REINS: pass' });
     const hold = h.hold('PR1-sub-playbook-1#own');
     const run = mk(h, OWN);
     const driven = drive(run);
@@ -501,7 +501,7 @@ describe('an own playbook is a track', () => {
   it('an own playbook in an own playbook: two sessions, the outer one gets the inner one\'s output', async () => {
     const outer = blockText('## playbook review-pass\ninput: target = {{target}}; depth = 1\noutput: findings\nsession: own\n\n## phase tail\n> tail');
     const h = m2harness('PO5');
-    h.script('PO5-sub-playbook-1/playbook-1#own', done('r'), { text: 'INNER FINDINGS\nREINS: done' }, { text: 'fine' });
+    h.script('PO5-sub-playbook-1/playbook-1#own', done('r'), { text: 'INNER FINDINGS\nREINS: done' }, { text: 'REINS: pass' });
     const run = mk(h, '## playbook outer\ninput: target = x.ts\nsession: own\n\n## phase after\n> after', { resolveBlock: resolver({ outer }) });
     await drive(run);
     expect(run.status).toBe('done');
@@ -524,7 +524,7 @@ describe('a playbook inside a branch (the toy ssplit shares the USD room)', () =
   it('an own playbook: its cap is the smaller of its usd and the branch share left, and its spend counts toward the branch', async () => {
     const h = m2harness('PN1');
     h.script('PN1-sub-b', { text: 'b\nREINS: done', cost: 0.2 });
-    h.script('PN1-sub-pb#own', { text: 'rev\nREINS: done', cost: 0.2 }, { text: 'found\nREINS: done', cost: 0.1 }, { text: 'fine', cost: 0.1 });
+    h.script('PN1-sub-pb#own', { text: 'rev\nREINS: done', cost: 0.2 }, { text: 'found\nREINS: done', cost: 0.1 }, { text: 'REINS: pass', cost: 0.1 });
     const run = mk(h, stack('b') + '## phase b\nid: b\n> b\n\n## playbook review-pass\nid: pb\ninput: target = t; depth = 1\nsession: own\nusd: 1.50\n\n## end', 2);
     expect(validate(run.workflow, resolver()).filter((d) => d.severity === 'error')).toEqual([]);
     await drive(run);
