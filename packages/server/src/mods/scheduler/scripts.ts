@@ -63,7 +63,7 @@ export function allowScript(dir: string, job: Job, ids: string[]): string | unde
   if (!mark) return NO_FILE;
   const list = readList(dir);
   if (!list) return NO_LIST;
-  keep(dir, list, job.id, { file: mark, set: setOf(job), paused: false, due: job.nextAt, left: list[job.id]?.left ?? job.repeat }, ids);
+  keep(dir, list, job.id, { file: mark, set: setOf(job), paused: false, due: job.ended ? null : job.nextAt, left: list[job.id]?.left ?? job.repeat }, ids);
   return undefined;
 }
 
@@ -114,11 +114,11 @@ export function heldBack(dir: string, id: string, now: number): Partial<Job> | u
   return now < a.due ? { nextAt: a.due } : undefined;
 }
 
-/** A scheduled time is used: the next one (null: none), and with `ran` one run less of a repeat. */
-export function useTime(dir: string, id: string, due: number | null, ran: boolean): void {
+/** A scheduled time is used: the next one (null: none), and `runs` less of a repeat. -1 gives back a run that did not start. */
+export function useTime(dir: string, id: string, due: number | null, runs: 1 | 0 | -1): void {
   const list = readList(dir);
   const a = list?.[id];
-  if (a) keep(dir, list, id, { ...a, due, ...(ran && a.left !== undefined ? { left: a.left - 1 } : {}) });
+  if (a) keep(dir, list, id, { ...a, due, ...(a.left !== undefined ? { left: a.left - runs } : {}) });
 }
 
 /** Why the job's script must not run now, or undefined. `changed`: only a person can put that right. `unread`: it may work the next time. */

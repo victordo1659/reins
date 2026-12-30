@@ -1371,7 +1371,8 @@
         "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'script', 'maxMinutes', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);"
       ],
       "packages/server/src/mods/scheduler/run.ts": [
-        "const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? { paused: true } : {}) };",
+        "const unused: Partial<Job> = { paused: true, repeat: job.repeat, ended: job.ended };",
+        "const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? unused : {}) };",
         "const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };"
       ]
     }
@@ -1609,8 +1610,8 @@
         "export async function deliver(job: Job, run: Run, host: SchedulerHost, env: DeliverEnv = {}, output?: string): Promise<void> {"
       ],
       "packages/server/src/mods/scheduler/run.ts": [
-        "const send = (job: Job, run: Run, text?: string) => { void deliver(job, run, host, { mods: host.mods, redact: host.redact }, text).catch(() => undefined); }; // a delivery costs only itself",
-        "const end = (job: Job, run: Run, change: Partial<Run>, text?: string) => {"
+        "const send = (job: Job, run: Run, text?: string): void => {",
+        "const end = (job: Job, run: Run, change: Partial<Run>, text?: string, move: Partial<Job> = {}) => {"
       ],
       "packages/server/src/mods/scheduler/tool.ts": [
         "const ACTIONS = ['create', 'list', 'update', 'pause', 'resume', 'remove', 'run'];",

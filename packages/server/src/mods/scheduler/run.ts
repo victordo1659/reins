@@ -40,13 +40,26 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     return out;
   };
   const patchRun = (id: string, at: number, change: Partial<Run>) => patch(id, (j) => ({ ...j, runs: j.runs.map((r) => (r.at === at ? { ...r, ...change } : r)) }));
-  const send = (job: Job, run: Run, text?: string) => { void deliver(job, run, host, { mods: host.mods, redact: host.redact }, text).catch(() => undefined); }; // a delivery costs only itself
-  const end = (job: Job, run: Run, change: Partial<Run>, text?: string) => {
+  // What a run with no chat still has to write: nothing else looks at such a run again, so a write that failed (jobs.json was locked) is tried at each look.
+  const owed = new Map<string, () => void>();
+  const keyOf = (job: Job, row: Run) => `${job.id}:${row.at}`;
+  const write = (key: string, fn: () => void): void => { try { fn(); owed.delete(key); } catch (e) { owed.set(key, fn); failed(e); } };
+  const settle = (): void => { for (const [key, fn] of [...owed]) write(key, fn); };
+  // A delivery costs only itself. It throws only when jobs.json cannot be read or written: a script's is tried again then, and `delivered` on the row keeps it to one send.
+  const send = (job: Job, run: Run, text?: string): void => {
+    void deliver(job, run, host, { mods: host.mods, redact: host.redact }, text).catch(() => { if (job.script !== undefined) owed.set(`${keyOf(job, run)}:send`, () => send({ ...job, from: undefined }, run, text)); }); // the chat that made it was told the first time
+  };
+  const end = (job: Job, run: Run, change: Partial<Run>, text?: string, move: Partial<Job> = {}) => {
     const row = { ...run, ...change, endedAt: host.now() };
-    const j = patchRun(job.id, run.at, { ...change, endedAt: row.endedAt });
-    if (run.sessionId) host.release?.(run.sessionId); // the job's own approval rule holds for its run only
-    // A script's output goes where it was allowed to go at the start, not where jobs.json says by now.
-    if (j) send(job.script === undefined ? j : { ...j, deliver: job.deliver }, row, text);
+    const save = () => {
+      const j = patch(job.id, (x) => ({ ...x, ...move, runs: x.runs.map((r) => (r.at === run.at ? { ...r, ...change, endedAt: row.endedAt } : r)) }));
+      if (run.sessionId) host.release?.(run.sessionId); // the job's own approval rule holds for its run only
+      // A script's output goes where it was allowed to go at the start, not where jobs.json says by now.
+      if (j) send(job.script === undefined ? j : { ...j, deliver: job.deliver }, row, text);
+    };
+    if (run.sessionId) return save(); // the watch looks at a chat again
+    const key = keyOf(job, run);
+    if (!owed.has(key)) write(key, save); // else its real end is kept already
   };
   // A row for a run that never got a chat (a skip, a miss, a failure before the start).
   const book1 = (job: Job, move: Partial<Job>, row: Run) => {
@@ -55,6 +68,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
   };
 
   function watch(): void {
+    settle();
     const now = host.now();
     const maxMs = limit('cron.maxMinutes') * 60_000;
     if (beat !== undefined && now - beat > ASLEEP) { // time asleep is not run time
@@ -102,14 +116,16 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       return { error: why };
     }
     const no: ReturnType<typeof scriptProblem> = job.script === undefined ? undefined : host.runScript ? scriptProblem(host.dir, job) : { why: 'This Reins cannot run scripts.' };
+    // A changed script waits for a person. The run it did not get is still to come, so it uses no repeat and does not end the job.
+    const unused: Partial<Job> = { paused: true, repeat: job.repeat, ended: job.ended };
     if (no) {
       if (no.changed) setPaused(host.dir, job.id, true);
       // A file that could not be read uses no repeat and ends only a job that has no next time.
-      const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? { paused: true } : {}) };
+      const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? unused : {}) };
       book1(job, held, { at: now, endedAt: now, status: 'failed', why: no.why });
       return { error: no.why };
     }
-    if (scheduled && job.script !== undefined) useTime(host.dir, job.id, move.ended ? null : move.nextAt!, true);
+    if (scheduled && job.script !== undefined) useTime(host.dir, job.id, move.ended ? null : move.nextAt!, 1);
     const row: Run = { at: now, status: 'running', ...(caughtUp ? { caughtUp: true } : {}) };
     const saved = patch(job.id, (x) => addRun({ ...x, ...move }, row));
     if (!saved) return { error: 'No such job.' };
@@ -118,8 +134,11 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       // ponytail: the program opens the file by its path, so a write in the moment between this and that open is run. Running a private copy would close it, and break a script that looks for its own folder.
       const late = scriptProblem(host.dir, saved);
       if (late) {
-        if (late.changed) { setPaused(host.dir, job.id, true); patch(job.id, (x) => ({ ...x, paused: true })); }
-        end(saved, row, { status: 'failed', why: late.why });
+        end(saved, row, { status: 'failed', why: late.why }, undefined, late.changed ? unused : {});
+        if (late.changed) {
+          setPaused(host.dir, job.id, true);
+          if (scheduled) useTime(host.dir, job.id, job.nextAt, -1);
+        }
         return { error: late.why };
       }
       startScript(saved, row);
@@ -144,7 +163,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       const text = r.text.trim();
       const said = text ? { said: r.ok ? clip(text, SAID) : text.slice(-SAID).replace(/^[\udc00-\udfff]/, '') } : {};
       // The person paused it, so nobody has to be told.
-      if (ac.signal.aborted) return void patchRun(job.id, row.at, { status: 'stopped', why: 'The job was paused.', endedAt: host.now(), ...said });
+      if (ac.signal.aborted) { const endedAt = host.now(); return write(keyOf(job, row), () => void patchRun(job.id, row.at, { status: 'stopped', why: 'The job was paused.', endedAt, ...said })); }
       end(job, row, { status: r.ok ? 'done' : 'failed', ...(r.why ? { why: r.why } : {}), ...said }, r.text);
     }).catch(failed);
   }
@@ -161,7 +180,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
       if (back) { patch(id, (j) => ({ ...j, ...back })); continue; }
       const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };
       if (d.row) {
-        if (job.script !== undefined) useTime(host.dir, id, d.ended ? null : d.nextAt, false);
+        if (job.script !== undefined) useTime(host.dir, id, d.ended ? null : d.nextAt, 0);
         book1(job, move, { at: now, endedAt: now, status: 'missed', count: d.row.count });
         continue;
       }
@@ -200,6 +219,7 @@ export function createRunner(host: SchedulerHost, book: JobBook) {
     watch: said(() => { watch(); beat = host.now(); }),
     /** At start: a run still going whose chat is idle or gone was cut by a close. */
     recover: said(() => {
+      settle();
       for (const job of book.read()) for (const run of job.runs) {
         if (!live(run)) continue;
         const st = run.sessionId ? host.chatState(run.sessionId) : undefined;

@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed: a script job whose end could not be written, because the jobs file was locked at that moment, stayed "running" until a restart, skipped its next times and never sent its result. The end is written a moment later now, and the result is sent once. A one-time job, or the last run of a repeat, whose script changed runs after you press Allow; it answered "This job has ended".
 - Fixed: the menu beside New chat drew its rows over each other, because no menu could grow past its smallest width. Menus are as wide as their words now, a row is one line, and a folder's full path shows when you point at it.
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
 - Fixed: the first parallel run in a project could refuse to merge with "The main tree changed while merging". Memory was making its `.knowl` folder at that moment, and git saw it as changes.

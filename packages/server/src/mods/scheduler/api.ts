@@ -135,13 +135,14 @@ export function cronApi(host: SchedulerHost, book: JobBook, runNow: (id: string)
     // `allow`: a person has looked at a script that changed, and it may run as it is now.
     const allow = act === 'allow' && old.script !== undefined;
     if (act === 'pause' || act === 'resume' || allow) {
-      if (act !== 'pause' && old.ended) return bad('This job has ended. Make a new one.');
+      if (act === 'resume' && old.ended) return bad('This job has ended. Make a new one.');
       const refused = (no: string) => bad(`Not done: ${no[0]!.toLowerCase()}${no.slice(1)}`);
       const no = allow ? scriptWords(old.script!) : act === 'resume' && old.script !== undefined ? scriptProblem(host.dir, old)?.why : undefined;
       if (no) return refused(no);
-      // A resumed repeat starts from now, so the time it sat paused is not counted as missed.
-      const s = act !== 'pause' ? parseSchedule(old.schedule, host.now(), true) : undefined;
-      const at = s && !('error' in s) && !('once' in s) ? firstAt(old.schedule, host.now()) : undefined;
+      // A resumed repeat starts from now, so the time it sat paused is not counted as missed. Allow does the same for a one-time job whose time passed.
+      // A job that has ended stays so: Allow is for its Run now.
+      const s = act !== 'pause' && !old.ended ? parseSchedule(old.schedule, host.now(), true) : undefined;
+      const at = !s || 'error' in s ? undefined : !('once' in s) ? firstAt(old.schedule, host.now()) : allow && old.nextAt < host.now() ? { at: host.now() } : undefined;
       const job: Job = { ...old, paused: act === 'pause', ...(at && 'at' in at ? { nextAt: at.at } : {}) };
       const notKept = job.script === undefined ? undefined : allow ? allowScript(host.dir, job, jobs.map((j) => j.id)) : setPaused(host.dir, job.id, job.paused, at && 'at' in at ? at.at : undefined);
       if (notKept) return refused(notKept);
