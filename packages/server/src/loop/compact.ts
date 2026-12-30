@@ -96,6 +96,9 @@ export const STALE_MESSAGES = 8;
 /** What replaces the result of a stale load: it names the item, so the agent knows what went and how to get it back. */
 export const unloadedText = (id: string, chars: number): string => `[Reins unloaded ${id} to keep the context small (was ${chars.toLocaleString('en-US')} characters). Load it again with reins_load before you call it.]`;
 
+/** What replaces the newest copy of a loaded skill or playbook that is too long to keep: its rules are not over because its text went. */
+export const lostRulesText = (id: string, chars: number): string => `[Reins cleared the text of ${id} to keep the context small (was ${chars.toLocaleString('en-US')} characters). You still have to follow it: load it again with reins_load before you go on with its work.]`;
+
 /**
  * When `tokensOf(msgs)` is over `trigger`, the same messages with the bodies of the OLDEST tool results (over STUB_OVER characters, media dropped) replaced
  * by `clearedText` until the size is at or under trigger * CLEAR_TARGET_SHARE (`seen`: the size the provider reported for the last call, and the estimate of the history it was sent); the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
@@ -141,13 +144,15 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
   const rules = new Set<string>();
   const argsOf = new Map(msgs.flatMap((m) => m.blocks.flatMap((b) => (b.type === 'tool_call' ? [[b.id, JSON.stringify(b.args)] as const] : []))));
   const copies = new Set<string>();
+  const tooLong = new Map<string, string>();
   let room = Math.floor(trigger * CLEAR_KEEP_SHARE) * CHARS_PER_TOKEN;
   for (let i = msgs.length - 1; i >= 0; i--) for (const b of msgs[i]!.blocks) {
     const x = b.type === 'tool_result' ? items?.get(b.id) : undefined;
     if (b.type !== 'tool_result' || !x?.load || x.unloadable) continue;
     const key = argsOf.get(b.id) ?? x.id;
-    if (copies.has(key) || b.content.length > room) continue;
+    if (copies.has(key)) continue;
     copies.add(key);
+    if (b.content.length > room) { tooLong.set(b.id, x.id); continue; }
     rules.add(b.id);
     room -= b.content.length;
   }
@@ -172,7 +177,7 @@ export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: num
           if (rules.has(b.id)) return [b];
           const gone = stale(b);
           if (gone === undefined && loadOf(b) !== undefined) return [b]; // a load in use keeps its text
-          next = { type: 'tool_result', id: b.id, content: gone !== undefined ? unloadedText(gone, b.content.length) : clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
+          next = { type: 'tool_result', id: b.id, content: gone !== undefined ? unloadedText(gone, b.content.length) : tooLong.has(b.id) ? lostRulesText(tooLong.get(b.id)!, b.content.length) : clearedText(b.content.length), ...(b.isError ? { isError: true } : {}) };
         } else if (b.type === 'tool_call' && bigArg(b)) next = { ...b, args: Object.fromEntries(Object.entries(b.args as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' && v.length > STUB_OVER ? clearedArg(v) : v])) };
         else return [b];
         need -= Math.ceil((blockChars(b) - blockChars(next)) / CHARS_PER_TOKEN);

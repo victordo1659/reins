@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: the first parallel run in a project could refuse to merge with "The main tree changed while merging". Memory was making its `.knowl` folder at that moment, and git saw it as changes.
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
+- Fixed: a skill over 20,000 characters lost its end, so the agent followed only the first part. It gets up to 120,000 characters of a skill now, and when one is still cut, the headings of the missing part with their line numbers. A pinned skill keeps the 20,000, because it is sent with every request.
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
