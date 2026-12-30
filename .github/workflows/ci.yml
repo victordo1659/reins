@@ -6,13 +6,19 @@ on:
   pull_request:
     branches: [main]
 
+# a new push to a pull request ends the run of the old one; every push to main keeps its own run
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub often has no free Mac, so pull requests do not wait for one: Macs run after the merge, on main
+        os: ${{ fromJSON(github.ref == 'refs/heads/main' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         shard: [1, 2, 3, 4]   # the test files run one at a time, so each system splits them over 4 machines; the other checks run on the first
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
