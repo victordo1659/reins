@@ -91,7 +91,7 @@ function Choices({ label, items, at, onPick, onClose }: { label: string; items: 
   };
   return (
     <div ref={el} className="sx-menu" role="menu" aria-label={label} style={{ left: at.x, top: at.y }} onKeyDown={key} onPointerDown={(e) => e.stopPropagation()}>
-      {items.map((it) => <button key={it.id} role="menuitem" onClick={() => { onClose(false); onPick(it.id); }}>{it.label}</button>)}
+      {items.map((it) => <button key={it.id} role="menuitem" onClick={() => { onClose(false); onPick(it.id); }}><span>{it.label}</span></button>)}
     </div>
   );
 }
