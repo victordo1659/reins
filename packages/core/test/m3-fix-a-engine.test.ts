@@ -48,7 +48,7 @@ const FORK = (a: string, b: string) => `## fork\nnext: ${a}\nnext: ${b}\n\n## ph
 const PHASE = (id: string) => `## phase ${id}\nid: ${id}\nmode: read-only\n> ${id}\n\n## end\n\n`;
 const OWN = (id: string, extra = '') => `## playbook review-pass\nid: ${id}\ninput: target = t; depth = 1\nsession: own\n${extra}\n## end\n\n`;
 /** The playbook file's three turns (review, findings, the verify). */
-const pbTurns = (h: Harness, sid: string, cost = 0) => h.script(sid, done('r', cost), done('FOUND', cost), { text: 'fine', cost });
+const pbTurns = (h: Harness, sid: string, cost = 0) => h.script(sid, done('r', cost), done('FOUND', cost), { text: 'fine\nREINS: pass', cost });
 
 describe('item 1: an own playbook first in a fork branch', () => {
   it('the review reproduction: validate says nothing, and the run now goes to its end (the playbook track has its own key)', async () => {

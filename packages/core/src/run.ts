@@ -7,7 +7,7 @@ import type { Media } from './media.js';
 import { NODES, opOf, type ExecCtx, type ModInfo, type OpType, type SwitchOutcome, type TrackResult, type TrackSpec, type VmCtx } from './nodes/index.js';
 import { policyOf, skillNames } from './nodes/turn.js';
 import { CARDS } from './cards/index.js';
-import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx } from './cond.js';
+import { condAtoms, evalCond, evalCondSync, judgeOf, printCond, type EvalCtx, type JudgeEvidence } from './cond.js';
 import { CONDS } from './conds/index.js';
 import { usdText } from './format/print.js';
 import { USD_UNKNOWN } from './display.js';
@@ -212,7 +212,7 @@ export interface RunOptions {
   resolveBlock?: (name: string) => Workflow | undefined;
   commandRunner?: (cmd: string) => Promise<CommandOutcome>;
   now?: () => number;
-  judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
+  judge?: (cond: Cond, evidence: JudgeEvidence) => Promise<boolean>;
   recall?: (topics: string[]) => Promise<string[]>;
   /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. */
   skillText?: (name: string) => Promise<string | undefined>;
@@ -478,7 +478,7 @@ export class Run {
   private commandRunner: (cmd: string) => Promise<CommandOutcome>;
   private now: () => number;
   private currentPolicy: Policy = { mode: 'write', guards: [], allowShell: true };
-  private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
+  private judge?: (cond: Cond, evidence: JudgeEvidence) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
   private skillText?: (name: string) => Promise<string | undefined>;
   private ruleText?: RunOptions['ruleText'];
@@ -1118,7 +1118,11 @@ export class Run {
       get program() { return program(); },
       get services() { return { recall: recall(), store: store() }; },
       ensureSession: () => this.ensureSession(t),
-      turn: (session, stepId, compile) => this.handedTurn(t, session, stepId, compile),
+      turn: async (session, stepId, compile, addsTo) => {
+        const result = await this.handedTurn(t, session, stepId, compile);
+        if (result && addsTo?.trim()) t.lastTurnText = `${addsTo.trim()}\n\n${result.text}`;
+        return result;
+      },
       get outputs() { return outputs(); },
       takeLink: (key, to, max) => this.takeLink(key, to, max, t),
       command: async (cmd) => {
@@ -1263,7 +1267,7 @@ export class Run {
     const quoted = handbackText(title, id, text);
     this.turnOutputs.set(id, quoted);   // a later verify against this subagent pastes it: quoted as data too
     t.handback.push(quoted);   // before the row: the snapshot it saves has the result
-    this.logEvent('subagent_result', { step: id, title, text, cost: rec.cost, ...(rec.unknown ? { unknown: true } : {}) }, t);
+    this.logEvent('subagent_result', { step: id, title, text, ...(step.attrs.blind && /\bVERDICT:/.test(step.prompt ?? '') ? { judge: true } : {}), cost: rec.cost, ...(rec.unknown ? { unknown: true } : {}) }, t);
     return true;
   }
 
@@ -1404,6 +1408,12 @@ export class Run {
     // A capped turn is run again with its full text, so the results stay for that re-run (a stop card still takes them).
     if (!t.capped) t.handback.splice(0, handed.length);
     return result;
+  }
+
+  /** Money the host spent for this run outside its turns (a model that judged a condition): it counts against the playbook's budget, which is checked before the next step. */
+  charge(paid: { cost?: number; unknownCost?: boolean }) {
+    if (paid.cost) { this.runCost += paid.cost; this.logEvent('engine_cost', { usd: paid.cost }, this.main); }
+    if (paid.unknownCost) { this.runUnknown = true; this.logEvent('engine_cost', { unknown: true }, this.main); }
   }
 
   /** What a turn spent counts against the run, the subagent's record or the engine totals, and the open slice (or the subagent's); returns that slice. */
@@ -1660,7 +1670,7 @@ export class Run {
       cwd: this.cwd ?? '',
       testCmd: this.workflow.test ?? 'npm test',
       atRun: opOf(this.program[t.pc]?.op)?.ranCommand === true,
-      judge: this.judge,
+      ...(this.judge ? { judge: (cond, ev) => this.judge!(cond, { ...ev, results: results().filter((c) => c.track === mine), ...(this.startCommit ? { startCommit: this.startCommit } : {}) }) } : {}),
       logEvent: (type, data) => this.logEvent(type, data, t),
       diffLines: this.diffLines && (() => this.diffLines!(this.startCommit)),
     };

@@ -56,10 +56,10 @@ async function record() {
         repeatNested: await drive(WF.repeatNested!, { cmds: [1, 0, 0, 1, 0] }),
         repeatNot: await drive(WF.repeatNot!, { cmds: [0, 1] }),
         repeatEmpty: await drive(WF.repeatEmpty!, {}),
-        verifyFlow: await drive(WF.verify!, { turns: ['plan', 'REINS: fail: nothing', 'plan again', 'REINS: pass', 'no against', 'checked', 'later'] }),
-        verifyBudget: await drive(WF.verify!, { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: pass'], allow: 1 }),
+        verifyFlow: await drive(WF.verify!, { turns: ['plan', 'REINS: fail: nothing', 'plan again', 'REINS: pass', 'no against\nREINS: pass', 'checked\nREINS: pass', 'later'] }),
+        verifyBudget: await drive(WF.verify!, { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: pass', 'reply 9\nREINS: pass', 'reply 10\nREINS: pass'], allow: 1 }),
         verifyHeld: await drive(WF.verify!, { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail'] }),
-        verifyDeep: await drive(WF.verifyDeep!, { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: done'] }),
+        verifyDeep: await drive(WF.verifyDeep!, { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: pass'] }),
       },
       stops: {
         runStopThenSettle: await stopDuring(WF.runFix!, false),

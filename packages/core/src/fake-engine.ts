@@ -241,7 +241,7 @@ export class FakeEngine implements Engine {
         this.receivedTexts.push(text);
         this.receivedMedia.push(media);
         const scripted = this.script[this.currentTurnIndex++] || {
-          text: 'REINS: done',
+          text: text.includes('REINS: pass |') ? 'REINS: pass' : 'REINS: done',   // a check is told to say pass or fail
         };
 
         const turnEvents: EngineEvent[] = [];

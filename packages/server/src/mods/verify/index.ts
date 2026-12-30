@@ -9,6 +9,19 @@ declare module '@reins/core' {
   interface RunEvents { verify_result: unknown }
 }
 
+const ASK_AGAIN = '[Reins] Your check has no clear result. Do not check again and change nothing. Answer with this one line only:\nREINS: pass | fail: <what is missing>';
+
+/**
+ * What a check says for sure. A fail or a block counts wherever it stands. A pass counts only as the last line of the reply and with no "but" behind it:
+ * one higher up can be quoted from another step.
+ */
+function verdictOf(text: string, reinsStatus: ModApi['core']['reinsStatus']): { word: 'pass' | 'fail' | 'blocked'; reason: string } | undefined {
+  const all = reinsStatus(text);
+  if (all?.word === 'fail' || all?.word === 'blocked') return { word: all.word, reason: all.reason };
+  const last = reinsStatus(text.replace(/[\s`]+$/, '').split(/\r?\n/).at(-1)!);
+  return last?.word === 'pass' && !/\b(?:fail\w*|but|not|missing|except|however)\b|n't\b/i.test(last.reason) ? { word: 'pass', reason: last.reason } : undefined;
+}
+
 const verifyOp = (reinsStatus: ModApi['core']['reinsStatus']): OpType<Extract<Instr, { op: 'VERIFY' }>> => ({
   async exec(i, vm) {
     const session = await vm.ensureSession();
@@ -32,13 +45,23 @@ const verifyOp = (reinsStatus: ModApi['core']['reinsStatus']): OpType<Extract<In
     if (!result) return;
 
     // Blocked is no answer: it pauses, as for a phase. Only the last status line counts, since a check may quote another step's.
-    const status = reinsStatus(result.text);
-    if (status?.word === 'blocked') {
+    let status = verdictOf(result.text, reinsStatus);
+    if (!status) {
+      // No clear verdict is never a pass: the same checker is asked once more, for the line only, then the person decides.
+      const again = await vm.turn(session, i.step, (handed) => [...handed, ASK_AGAIN].join('\n\n'), result.text);
+      if (!again) return;
+      status = verdictOf(again.text, reinsStatus);
+    }
+    if (!status) {
+      vm.pause({ type: 'stop', stepId: i.step, text: 'the check did not say pass or fail, also when asked again, so it does not count as passed. Read its answer; Resume runs the check again' });
+      return;
+    }
+    if (status.word === 'blocked') {
       vm.pause({ type: 'agent-blocked', reason: status.reason || 'blocked' });
       return;
     }
 
-    const isFail = status?.word === 'fail';
+    const isFail = status.word === 'fail';
     vm.log('verify_result', { pass: !isFail });
 
     if (isFail && i.onFailJump !== undefined) {

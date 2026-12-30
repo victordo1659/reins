@@ -138,8 +138,9 @@ export interface VmCtx {
   readonly services: { recall?: (topics: string[]) => Promise<string[]>; store?: (what: string, summary: string) => Promise<void> };
   /** The run's session, opened on the first call. */
   ensureSession(): Promise<EngineSession>;
-  /** A turn of the parent: the handed-back results are copied for `compile` and taken off the queue only after the turn returns. Opens no session. */
-  turn(session: EngineSession, stepId: string, compile: (handed: string[]) => string): Promise<TurnResult | undefined>;
+  /** A turn of the parent: the handed-back results are copied for `compile` and taken off the queue only after the turn returns. Opens no session.
+   * `addsTo`: an earlier reply of this step that the new one only completes; the track's last reply is then both. */
+  turn(session: EngineSession, stepId: string, compile: (handed: string[]) => string, addsTo?: string): Promise<TurnResult | undefined>;
   /** What each step answered, by step id: the run's own map, live; read it, do not change it. */
   readonly outputs: ReadonlyMap<string, string>;
   /** Spends one pass through the link `key` (from a step to `to`); false when its budget `max` is used up and the run paused. */

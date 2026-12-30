@@ -6396,7 +6396,7 @@
      "type": "turn_ended",
      "data": {
       "step": "verify-2",
-      "text": "no against",
+      "text": "no against\nREINS: pass",
       "cost": 0.01
      }
     },
@@ -6439,7 +6439,7 @@
      "type": "turn_ended",
      "data": {
       "step": "verify-3",
-      "text": "checked",
+      "text": "checked\nREINS: pass",
       "cost": 0.01
      }
     },
@@ -6937,7 +6937,7 @@
      "type": "turn_ended",
      "data": {
       "step": "verify-2",
-      "text": "reply 9\nREINS: done",
+      "text": "reply 9\nREINS: pass",
       "cost": 0.01
      }
     },
@@ -6980,7 +6980,7 @@
      "type": "turn_ended",
      "data": {
       "step": "verify-3",
-      "text": "reply 10\nREINS: done",
+      "text": "reply 10\nREINS: pass",
       "cost": 0.01
      }
     },
@@ -7380,9 +7380,15 @@
    "counter": 1
   },
   "verifyDeep": {
-   "status": "done",
+   "status": "paused",
    "pauses": [
-    []
+    [
+     {
+      "type": "budget-used",
+      "stepId": "repeat-1",
+      "limit": 2
+     }
+    ]
    ],
    "commands": [],
    "texts": [
@@ -7636,7 +7642,7 @@
      "type": "turn_ended",
      "data": {
       "step": "verify-1",
-      "text": "ok\nREINS: done",
+      "text": "ok\nREINS: pass",
       "cost": 0.01
      }
     },
@@ -7651,21 +7657,34 @@
     {
      "id": "ev-28",
      "timestamp": 28000,
-     "type": "run_finished",
-     "data": {}
+     "type": "loop_iteration",
+     "data": {
+      "step": "repeat-1",
+      "attempts": 2
+     }
+    },
+    {
+     "id": "ev-29",
+     "timestamp": 29000,
+     "type": "loop_budget_exceeded",
+     "data": {
+      "step": "repeat-1",
+      "attempts": 2,
+      "max": 2
+     }
     }
    ],
    "receipt": {
     "workflow": "verify-deep",
-    "status": "done",
+    "status": "running",
     "totalTurns": 5,
-    "totalTimeMs": 27000,
+    "totalTimeMs": 28000,
     "totalCostUsd": 0.05,
     "gatesHeld": 0,
     "guardRefusals": 0,
     "readOnlyRefusals": 0,
     "totalRefusals": 0,
-    "loopAttempts": 1,
+    "loopAttempts": 2,
     "autoCardsFired": 0,
     "liveCardsDelivered": 0,
     "verifyResults": {
@@ -7676,7 +7695,7 @@
     "knowlStores": 0,
     "knowlSkipped": 0
    },
-   "counter": 4
+   "counter": 3
   }
  },
  "stops": {

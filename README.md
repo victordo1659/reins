@@ -286,7 +286,7 @@ This is a check on the workflow, not a sandbox. It does not stop a shell, a brow
 | **Live cards** | Drop onto a running session: `guard`, `stop`, `now` |
 | **Budgets** | Every loop has a `max`; the run has turns, minutes and dollars. Each run ends with a receipt |
 
-Reins checks a playbook before it runs (unknown steps, bad globs, dead wires, unreachable steps).
+Reins checks a playbook before it runs (unknown steps, bad globs, dead wires, unreachable steps). A `verify` step or a judge passes only on a clear verdict. In a chat a model answers `llm says` and `reviewer approves`, and you are asked when it is not sure; `reins run` always asks you.
 
 ## Command line
 

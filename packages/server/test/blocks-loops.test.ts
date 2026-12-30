@@ -195,9 +195,9 @@ describe('a verify that is blocked', () => {
     const r = await play(text, { turns: ['plan', 'The plan said:\n> REINS: blocked: no key\nREINS: blocked: old\nThat is solved now.\nREINS: pass'] });
     expect(r.run.status).toBe('done');
   });
-  it('a reply with no REINS line still goes on', async () => {
-    const r = await play(text, { turns: ['plan', 'looks fine'] });
-    expect(r.run.status).toBe('done');
+  it('a reply with no REINS line does not go on: asked once more, then it waits', async () => {
+    const r = await play(text, { turns: ['plan', 'looks fine', 'looks fine'] });
+    expect(r.run.pauseReason).toMatchObject({ type: 'stop', stepId: 'verify-1' });
   });
 });
 
