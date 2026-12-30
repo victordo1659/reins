@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
 - Fixed (W67): the ChatGPT login ended on "This site can't be reached", because nothing listened at the address the login page sends the browser back to. Reins catches the login there now, in the app and in `reins login`. Pasting the address still works when the port is taken.
 - Links are clickable in your own messages and in code marks too, and show a card with the page's title and picture (W67). A link the AI wrote waits for a press while Auto-approve is off, because opening an address tells its site what is in it.
+- Fixed: in Discord, a mention in a linked channel while Reins was off was lost. It starts its chat when Reins is back (up to 5 from the last hour; one line tells of the others). A forwarded message arrives with its text and files, and a reply brings the message it answers, both marked as a quote.
 - Fixed (W67): the first reply after Reins started had no memory tools when Knowl was slow to start. It gets the list of the last start now, and a call waits for Knowl.
 - Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).
 - A job that changed no file shows no Keep card any more, and "Save as playbook" is under "..." on the others (W67).
