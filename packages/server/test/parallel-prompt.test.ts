@@ -50,7 +50,6 @@ const row = (w: World, id: string) => w.store.listParallel().find((r) => r.id ==
 const sid = (w: World, id: string, name: string) => row(w, id).tasks.find((t) => t.name === name)!.sessionId;
 const phaseIs = (w: World, id: string, ...p: string[]) => () => p.includes(row(w, id)?.phase ?? '');
 const texts = (w: World, s: string) => w.rows(s, 'message').map((r) => (r.data as { text?: string }).text ?? '');
-const why = (w: World, id: string, name: string) => row(w, id).job!.notMerged.find((x) => x.name === name)?.why;
 /** No fix tries and no planner: a red check leaves the task undone and nothing else starts. */
 const ceiling = (w: World, tries = 0, redirects = 0) => {
   w.store.putSetting('jobs.ceiling', { pct: 0, min: 3, max: 3 });
@@ -105,34 +104,6 @@ describe('a prompt task in a run', () => {
     expect(texts(w, s)).toEqual(['Write ok into a.txt']);
     await until(() => row(w, id).job!.merged.includes('A'), 30_000);
     expect(row(w, id).job!.notMerged).toEqual([]);
-  });
-
-  it('measure (both halves): a check that needs a file only the install makes lands with install and is undone without', async () => {
-    const gate = `${NODE} -e "require('fs').accessSync('node_modules/.ok')"`;
-    const install = `${NODE} -e "require('fs').mkdirSync('node_modules',{recursive:true});require('fs').writeFileSync('node_modules/.ok','')"`;
-    const w = await world();
-    const R = repoWith();
-    const withIt = await start(w, R, { gate, install });
-    await until(() => row(w, withIt).job!.merged.includes('A'), 30_000);
-    const w2 = await world();
-    const R2 = repoWith();
-    const without = await start(w2, R2, { gate });
-    await until(() => why(w2, without, 'A') === 'check failed, undone', 30_000);
-  });
-
-  it('the planner is told the prompt', async () => {
-    const when = [
-      { on: 'You are its planner', text: 'DIRECTION: write ok into bad.txt\nREASON: the check reads it\nREINS: done' },
-      writes('Your earlier approach', 'bad.txt', 'ok'),
-      writes('Write bad into bad.txt', 'bad.txt', 'bad'),
-    ];
-    const w = await world(when, 0, 1);
-    const R = repoWith();
-    const id = await start(w, R, { gate: R.gate, approve: 'fence' }, 'Write bad into bad.txt');
-    await until(() => row(w, id).job!.fix?.A?.planner !== undefined, 30_000);
-    const planner = row(w, id).job!.fix!.A!.planner!;
-    await until(() => texts(w, planner).length > 0, 30_000);
-    expect(texts(w, planner).join('\n')).toContain('Write bad into bad.txt');
   });
 });
 

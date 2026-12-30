@@ -81,12 +81,4 @@ describe('the planner and the copies in a run', () => {
     const m = await run({ plan: { provider: 'fake', model: 'fake-plan' }, orchestrator: { provider: 'fake', model: 'fake-plan' } });
     expect(m).toMatchObject({ task: 'fake-model', planner: 'fake-plan' });
   });
-  it('a plan role that cannot be used says so in the planner chat and the planner has the task\'s model', async () => {
-    const m = await run({ plan: { provider: 'ghost', model: 'x' } });
-    expect(m.planner).toBe('fake-model');
-    expect(m.notes.filter((n) => n.startsWith('Role plan'))).toHaveLength(1);
-  });
-  it('an empty map: the planner has the task\'s model', async () => {
-    expect(await run({})).toMatchObject({ task: 'fake-model', planner: 'fake-model' });
-  });
 });

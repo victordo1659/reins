@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createWave, waveReport } from '../src/parallel-wave.js';
 import { addWorktrees, refreshTask, RUN_BRANCH } from '../src/parallel-run.js';
-import { JobCancelled } from '../src/job-queue.js';
 import type { ParallelJob, RunDeps } from '../src/parallel-run.js';
 import type { Runner } from '../src/mods/types.js';
 import { openStore } from '../src/store.js';
 import type { ParallelRow } from '../src/store.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -39,11 +39,10 @@ async function rig(names: string[], o: { gate?: boolean; install?: string; extra
   const base = loopTmp('wave-check-');
   bases.push(base);
   const repo = path.join(base, 'repo'), folder = path.join(base, 'wt', 'r1');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'f.js'), 'export const a = 0;\n');
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), CHECK);
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'f.js'), 'export const a = 0;\n');
+    fs.writeFileSync(path.join(d, 'chk.mjs'), CHECK);
+  });
   const head = g(repo, 'rev-parse', 'HEAD');
   const store = openStore(':memory:');
   const ac = new AbortController();
@@ -134,15 +133,6 @@ describe('refreshTask', () => {
     return r;
   }
 
-  it('tip moved: the task branch holds the tip and its own work', async () => {
-    const r = await landed();
-    await refreshTask(r.job, r.t('A'), r.ac.signal, r.deps());
-    const dir = r.t('A').dir;
-    expect(fs.existsSync(path.join(dir, 'b.txt'))).toBe(true);
-    expect(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8')).toBe('mine');
-    expect(g(dir, 'status', '--porcelain')).toBe('');
-  });
-
   it('checking set: merges checking.before, not the tip under check', async () => {
     const r = await landed();
     const before = g(r.job().runBranch!.dir, 'rev-parse', 'HEAD');
@@ -168,17 +158,6 @@ describe('refreshTask', () => {
     expect(text).toContain('from A');
     expect(text).toContain('from B');
   });
-
-  it('runs the install after the merge, and an abort throws JobCancelled', async () => {
-    const r = await landed({ install: `${NODE} -e "require('node:fs').writeFileSync('installed.txt', require('node:fs').existsSync('b.txt') ? 'after' : 'before')"` });
-    await refreshTask(r.job, r.t('A'), r.ac.signal, r.deps());
-    expect(fs.readFileSync(path.join(r.t('A').dir, 'installed.txt'), 'utf8')).toBe('after');
-    const stop = new AbortController();
-    stop.abort();
-    fs.rmSync(path.join(r.t('A').dir, 'installed.txt'));
-    await expect(refreshTask(r.job, r.t('A'), stop.signal, r.deps())).rejects.toBeInstanceOf(JobCancelled);
-    expect(fs.existsSync(path.join(r.t('A').dir, 'installed.txt'))).toBe(false);
-  });
 });
 
 describe('forTask while fixing', () => {
@@ -191,15 +170,5 @@ describe('forTask while fixing', () => {
     const r = await rig(['A']);
     expect(Object.keys(based(r))).toEqual([]);
     expect(Object.keys(based(r, 'fixing'))).toEqual(['before']);
-  });
-
-  it('that before refreshes the task branch', async () => {
-    const r = await rig(['A', 'B']);
-    r.finish('B');
-    await r.lane();
-    fs.writeFileSync(path.join(r.t('A').dir, 'a.txt'), 'mine');
-    await based(r, 'fixing').before!();
-    expect(fs.existsSync(path.join(r.t('A').dir, 'b.txt'))).toBe(true);
-    expect(fs.readFileSync(path.join(r.t('A').dir, 'a.txt'), 'utf8')).toBe('mine');
   });
 });

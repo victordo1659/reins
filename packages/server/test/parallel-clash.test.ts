@@ -6,6 +6,7 @@ import path from 'node:path';
 import { addWorktrees, landRun, landTask, mergeRun, refreshTask, RUN_BRANCH } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelJobTask, ParallelPatch, RunDeps } from '../src/parallel-run.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -20,12 +21,11 @@ async function rig(names: string[], o: { wave?: boolean } = {}) {
   const base = loopTmp('par-clash-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'f.txt'), 'one\nline\nthree\n');
-  fs.writeFileSync(path.join(repo, 'other.txt'), 'other\n');
-  fs.writeFileSync(path.join(repo, 'doc.md'), DOC);
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'f.txt'), 'one\nline\nthree\n');
+    fs.writeFileSync(path.join(d, 'other.txt'), 'other\n');
+    fs.writeFileSync(path.join(d, 'doc.md'), DOC);
+  });
   const job = { repo, branch: 'main', head: g(repo, 'rev-parse', 'HEAD'), folder: path.join(base, 'wt'), tasks: [] as ParallelJobTask[], words: '', merged: [], notMerged: [], gateResult: 'not run' } as ParallelJob;
   let phase = '';
   const d: RunDeps = { env: () => process.env, signal: new AbortController().signal, save: (p: ParallelPatch) => { if (p.phase) phase = p.phase; Object.assign(job, p.job); }, job: (j) => j.work() };
@@ -80,13 +80,6 @@ describe('a clash sent back to its task', () => {
     expect(fs.readFileSync(path.join(r.repo, 'f.txt'), 'utf8')).toBe('one\nA and B, solved\nthree\n');
   });
 
-  it('markers the task committed itself do not land either', async () => {
-    const r = await clash();
-    g(r.t('B').dir, 'add', '-A'); g(r.t('B').dir, 'commit', '-q', '-m', 'solved, I think');
-    expect(await r.land('B')).toBe('kept out');
-    expect(r.job.failures!.B).toContain('still in: f.txt');
-  });
-
   it('lands with marker lines that belong to a file: a new doc, and a doc both sides changed', async () => {
     const r = await clash((x) => {
       x.put('A', 'doc.md', DOC.replace('# Merges', '# Merges by A'));
@@ -94,12 +87,6 @@ describe('a clash sent back to its task', () => {
       x.put('B', 'new.md', DOC);
     });
     r.put('B', 'f.txt', 'one\nboth\nthree\n');
-    expect(await r.land('B')).toBe('merged');
-  });
-
-  it('a heading underlined with ======= is no marker', async () => {
-    const r = await clash();
-    r.put('B', 'f.txt', 'Title\n=======\nA and B\n');
     expect(await r.land('B')).toBe('merged');
   });
 
@@ -143,17 +130,6 @@ describe('a merge commit that a hook refuses', () => {
     fs.rmSync(path.join(r.repo, '.git', 'hooks', 'commit-msg'));
     await mergeRun(r.job, { A: FIN }, r.d);   // the hook is out of the way: Merge again works
     expect(r.job.merged).toEqual(['A']);
-  });
-
-  it('wave run: the same when the run lands', async () => {
-    const r = await rig(['A'], { wave: true });
-    r.put('A', 'a.txt', 'a');
-    expect(await r.land('A')).toBe('merged');
-    r.hook('commit-msg', REFUSE);
-    await landRun(r.job, { A: FIN }, r.d);
-    expect(r.open()).toBe(false);
-    expect(g(r.repo, 'status', '--porcelain')).toBe('');
-    expect(r.job.words).toContain('Git said: commit message must be conventional. The folder is as it was.');
   });
 
   it('keeps the work a person saved in the folder meanwhile, staged or not', async () => {

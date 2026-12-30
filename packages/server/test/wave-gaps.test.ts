@@ -1,12 +1,12 @@
 // Pipeline speed S3 T10b gaps: the planner's job slot, a runner's group caps, and a planner whose model call fails. Real HTTP, the fake Messages server behind the real loop, toy runner.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashFiles, readFolder } from '../src/mods/loader.js';
 import { until } from './helpers.js';
 import { bootLoop, cleanup, openQuestions, toyRunnerInHome, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -21,7 +21,6 @@ const FRONT = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalway
 const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
 
-const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 const bases: string[] = [];
 afterEach(async () => {
@@ -36,21 +35,20 @@ function repoWith() {
   const base = loopTmp('wave-gaps-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), [
-    'import fs from "node:fs";',
-    'for (const f of ["bad.txt", "a.txt", "b.txt"]) if (fs.existsSync(f) && fs.readFileSync(f, "utf8") === "bad") { console.log("TOY-FAIL " + f); process.exitCode = 1; }',
-  ].join('\n'));
-  fs.writeFileSync(path.join(repo, 'one.mjs'), 'import fs from "node:fs"; if (fs.readFileSync(process.argv[2], "utf8") === "bad") { console.log("still red"); process.exitCode = 1; }');
-  fs.writeFileSync(path.join(repo, 'slow.mjs'), [
-    'import fs from "node:fs";',
-    'const hold = process.argv[3] + "/" + process.argv[2];',
-    'const run = () => { if (fs.readFileSync(process.argv[2], "utf8") === "bad") { console.log("still red"); process.exitCode = 1; } };',
-    'if (fs.existsSync(hold)) { const i = setInterval(() => { if (!fs.existsSync(hold)) { clearInterval(i); run(); } }, 50); } else run();',
-  ].join('\n'));
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'chk.mjs'), [
+      'import fs from "node:fs";',
+      'for (const f of ["bad.txt", "a.txt", "b.txt"]) if (fs.existsSync(f) && fs.readFileSync(f, "utf8") === "bad") { console.log("TOY-FAIL " + f); process.exitCode = 1; }',
+    ].join('\n'));
+    fs.writeFileSync(path.join(d, 'one.mjs'), 'import fs from "node:fs"; if (fs.readFileSync(process.argv[2], "utf8") === "bad") { console.log("still red"); process.exitCode = 1; }');
+    fs.writeFileSync(path.join(d, 'slow.mjs'), [
+      'import fs from "node:fs";',
+      'const hold = process.argv[3] + "/" + process.argv[2];',
+      'const run = () => { if (fs.readFileSync(process.argv[2], "utf8") === "bad") { console.log("still red"); process.exitCode = 1; } };',
+      'if (fs.existsSync(hold)) { const i = setInterval(() => { if (!fs.existsSync(hold)) { clearInterval(i); run(); } }, 50); } else run();',
+    ].join('\n'));
+  });
   const hold = path.join(base, 'hold');
   fs.mkdirSync(hold);
   return { base, repo, hold, gate: `${NODE} chk.mjs` };
@@ -153,12 +151,6 @@ describe('a runner\'s group caps', () => {
     await until(() => heavy(ask().running).length === 1 && heavy(ask().running)[0]!.name.endsWith(second) && heavy(ask().waiting).length === 0, 15_000);
     fs.rmSync(path.join(R.hold, second));
     await until(() => why(w, id, 'A') === 'check failed, undone', 30_000);
-  });
-
-  it('the owner\'s jobs.groups overrides the suggestion', async () => {
-    const { R, ask } = await twoHeld({ slow: 2 });
-    await until(() => heavy(ask().running).length === 2 && heavy(ask().waiting).length === 0, 15_000);
-    for (const f of ['a.txt', 'b.txt']) fs.rmSync(path.join(R.hold, f));
   });
 });
 

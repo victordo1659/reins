@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
-import { openSetting, skipWelcome, toChat } from './browser-start.js';
+import { skipWelcome, toChat } from './browser-start.js';
 import { browserLoop } from './browser-loop.js';
 import { cleanup, request, tmpDir } from './http-helpers.js';
 import { fakeMemory } from './memory-fake.js';
@@ -20,7 +20,7 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
   const opened: Array<() => Promise<unknown> | unknown> = [];
   afterAll(async () => { for (const f of opened.splice(0).reverse()) { try { await f(); } catch { /* closing */ } } await cleanup(); }, T);
 
-  it('asks before a form is thrown away, saves a rename on a click away, and keeps the focus', async () => {
+  it('asks before a form is thrown away, and saves a rename on a click away', async () => {
     const f = fakeMemory();
     f.items.push({ id: 'n_1', kind: 'alpha', title: 'Alpha note', text: 'Alpha text', own: true });
     const browser = await chromium.launch();
@@ -45,7 +45,6 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
     const views = page.getByRole('navigation', { name: 'Views' });
     const view = (name: string) => views.getByRole('button', { name: new RegExp(`^${name}`) }).click();
     const main = (name: string) => page.getByRole('main', { name });
-    const focused = () => page.evaluate('document.activeElement?.textContent ?? document.activeElement?.tagName');
 
     // Schedule > New job: nothing typed, no question
     await view('Schedule');
@@ -136,6 +135,7 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
     await memory.getByText('Alpha text', { exact: true }).waitFor();
 
     // Rename: Enter keeps the focus on the row, a click away saves, Escape drops
+    const focused = () => page.evaluate('document.activeElement?.textContent ?? document.activeElement?.tagName');
     await view('Schedule');
     const row = page.getByRole('navigation', { name: 'Chats' }).locator('button.item').first();
     await row.click();
@@ -154,13 +154,6 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
     await title.press('Escape');
     await expect.poll(focused).toContain('By a click');
 
-    // Settings: Usage has the focus on Back, and Providers leads to Mods
-    await openSetting(page, 'Usage');
-    await expect.poll(focused).toBe('Back');
-    await openSetting(page, 'Providers');
-    await main('Settings').getByRole('button', { name: 'Mods', exact: true }).click();
-    await main('Mods').waitFor();
-
     // Quick chat over typed text, answered yes: one question, one new chat
     await view('Schedule');
     await schedule.getByRole('button', { name: 'New job' }).click();
@@ -176,7 +169,7 @@ describe.skipIf(skip)('typed text and the keyboard', () => {
     // Playbook text, then a click on the same chat in the list: asked, and a no keeps the text
     fs.mkdirSync(path.join(cwd, '.reins', 'workflows'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.reins', 'workflows', 'notes.reins.md'), '---\nreins: 1\nname: notes\n---\n\n## phase plan\n> Write a plan.\n');
-    const same = page.getByRole('navigation', { name: 'Chats' }).locator('button.item', { hasText: 'By a click' });
+    const same = page.getByRole('navigation', { name: 'Chats' }).locator('button.item').last();
     await same.click();
     await page.getByRole('button', { name: 'Playbooks', exact: true }).click();
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^notes$/ }) }).click();

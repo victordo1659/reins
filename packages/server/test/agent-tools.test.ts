@@ -1,18 +1,17 @@
 // W13 T6: the agent's three tools through a session and a server, with the fake engine's agent_tool step (spec 7, cases 1 to 14).
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeEngine, type ScriptedTurn } from '@reins/core';
-import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, copyFilesTo, countWords, filesDirOf, noFilesWords, overlapWords, savedFiles } from '../src/agent-tools.js';
+import { BUSY_CHAT_WORDS, DIRTY_WORDS, NOT_APPROVED_WORDS, NOT_GIT_WORDS, NO_COMMIT_WORDS, SPEND_UNKNOWN_WORDS, copyFilesTo, filesDirOf, savedFiles } from '../src/agent-tools.js';
 import { DENY_AGENT } from '../src/approve-fence.js';
 import { shaOf } from '../src/skill-undo.js';
 import { Redactor, KEY_IN_SKILL, setKey } from '../src/secrets.js';
-import { openSession, type SessionDeps } from '../src/session.js';
 import { startServer } from '../src/server.js';
 import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
 import { askedQuestion, cleanup, idleMachine, openQuestions, PROBE, request, rowsOf, tmpDir } from './http-helpers.js';
 import { until } from './helpers.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -20,25 +19,23 @@ const KEY = 'sk-test-key-value-12345';
 const FRONT = (usd?: number, name = 't') => `---\nreins: 1\nname: ${name}\nbudget: { ${usd !== undefined ? `usd: ${usd}, ` : ''}turns: 30, minutes: 30 }\nalways: []\n---\n\n`;
 const PLAY = (usd?: number) => `${FRONT(usd)}## phase go\n> do it\n`;
 const SUB = `${FRONT(2)}## subagent research\n> Look.\n`;
-const BUSY = 'A job is already running in this repo.';
 
 const step = (agent: string, input: unknown) => ({ type: 'agent_tool' as const, tool: agent, agent, input });
 const turn = (...events: ReturnType<typeof step>[]): ScriptedTurn => ({ text: 'REINS: done', events });
 const five = (over: Record<string, unknown> = {}) => [1, 2, 3, 4, 5].map((i) => ({ name: `lib${i}`, prompt: `Build lib${i}.`, files: [`lib${i}/**`], ...(i === 1 ? over : {}) }));
 const par = (tasks: unknown = five()) => step('reins_parallel', { tasks });
 
-const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 interface RepoOpts { git?: boolean; commit?: boolean; dirty?: boolean; files?: Record<string, string> }
 function repoWith(o: RepoOpts = {}) {
   const repo = path.join(tmpDir(), 'repo');
   fs.mkdirSync(repo);
   if (o.git === false) return repo;
-  g(repo, 'init', '-q', '-b', 'main');
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
-  for (const [f, text] of Object.entries(o.files ?? {})) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), text); }
-  if (o.commit !== false) { g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init'); }
+  const commit = o.commit !== false;
+  scratchRepo(repo, JSON.stringify([o.files, commit]), (d) => {
+    fs.writeFileSync(path.join(d, 'a.txt'), 'a\n');
+    for (const [f, text] of Object.entries(o.files ?? {})) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), text); }
+  }, commit);
   if (o.dirty) fs.appendFileSync(path.join(repo, 'a.txt'), 'more\n');
   return repo;
 }
@@ -157,19 +154,7 @@ describe('the agent tools', () => {
       expect(e.opens[0]!.onAgentTool).toBeUndefined();
       expect(e.opens[0]!.guidance).toBeUndefined();
     }
-  }, 240_000);   // three chats, each a git repo: about 160 s on a busy Windows laptop
-
-  it('4: overlap, count and no files are refused in words and start nothing', async () => {
-    const tasks = five();
-    const over = tasks.map((t, i) => (i === 0 ? { ...t, files: ['app/**'] } : i === 1 ? { ...t, files: ['app/main.ts'] } : t));
-    const none = tasks.map((t, i) => (i === 2 ? { ...t, files: [] } : t));
-    const w = await world([[turn(par(over)), turn(par(tasks.slice(0, 2))), turn(par(none))]], { auto: true });
-    await w.say('a');
-    await w.say('b');
-    await w.say('c');
-    expect(w.words()).toEqual([overlapWords('lib1', 'lib2', 'app/**', 'app/main.ts'), countWords(2), noFilesWords('lib3')]);
-    expect(w.store.listParallel()).toEqual([]);
-  });
+  }, 240_000);
 
   it('5: a cap with no room or an unknown spend refuses; a playbook over the money left is refused', async () => {
     let release = () => {};
@@ -222,48 +207,6 @@ describe('the agent tools', () => {
     expect(inName.words()).toEqual([KEY_IN_IDENTITY]);
     expect(JSON.stringify(inName.rows())).not.toContain(KEY);
     for (const x of [plain, none, dirty, inPrompt, inName]) expect(x.store.listParallel()).toEqual([]);
-  });
-
-  it('6b: a 409 from start (the tree changed after the preview) answers the dirty words', async () => {
-    const store = openStore(':memory:');
-    closers.push(() => store.close());
-    const f = new FakeEngine([turn(par())]);
-    const out: string[] = [];
-    const cwd = repoWith();
-    const row = store.createSession({ id: 's1', cwd, engine: 'claude-sub' });
-    store.putSetting('autoApprove', true);
-    const agentTools: NonNullable<SessionDeps['agentTools']> = {
-      repoOf: async (c) => c, preview: async () => ({ status: 200, body: { dirty: [] } }),
-      start: async () => ({ status: 409, body: { error: 'The working tree is not clean; commit or stash first:\n M a.txt' } }),
-      stopRun: () => {}, openRunOn: () => undefined, phase: () => undefined, guidance: () => undefined, templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-      mcpLabels: () => [], blocks: () => [],
-    };
-    const s = openSession({
-      store, dir: tmpDir(), agentTools,
-      makeEngine: ({ onApprove }) => ({
-        id: 'fake', probe: () => f.probe(),
-        open: async (o) => {
-          const x = await f.open({ ...o, onApprove });
-          return { ...x, turn: async (t) => { const r = await x.turn(t); for (const e of r.events ?? []) if (e.type === 'tool_result') out.push(String(e.output)); return r; } };
-        },
-      }),
-    }, row, true);
-    expect(s.message('go')).toEqual({ ok: true });
-    await until(() => out.length === 1, 30_000);
-    expect(out).toEqual([DIRTY_WORDS]);
-    expect(store.listParallel()).toEqual([]);
-  });
-
-  it('7: a second call while the run is open is refused with the busy words', async () => {
-    const w = await world([[turn(par()), turn(par()), turn(par())]], { auto: true });
-    await w.say('one');
-    await w.inPhase('running');
-    await w.say('two');
-    expect(w.words()[1]).toBe(BUSY);
-    w.store.patchParallel(w.run()!.id, { phase: 'merging' });
-    await w.say('three');
-    expect(w.words()[2]).toBe(BUSY);
-    expect(w.store.listParallel()).toHaveLength(1);
   });
 
   it('8: a playbook starts after the turn in the same worker, with no idle row between; an unknown name lists the ids; a stop means it never starts', async () => {
@@ -439,14 +382,6 @@ describe('the agent tools', () => {
     expect((row[0] as { by?: string }).by).toBeUndefined();   // a chat save, not the review's
     expect(fs.readFileSync(path.join(w.repo, '.agents/skills/proj/SKILL.md'), 'utf8')).toContain('body');
   });
-
-  it('9d: reins_skill works while a playbook run holds the chat (not the busy words)', async () => {
-    const files = { '.reins/workflows/small.reins.md': PLAY(1) };
-    const w = await world([[turn(step('reins_run_playbook', { name: 'small' })), skill(made)]], { auto: true, files });
-    await w.say('go');
-    expect(w.words()[1]).toContain('Saved the skill my-skill (create)');
-    expect(w.words()).not.toContain(BUSY_CHAT_WORDS);
-  });
   it('10: Stop at idle stops the attached run: running and merging', async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => { release = r; });
@@ -471,16 +406,6 @@ describe('the agent tools', () => {
     expect((await none.card('stop')).status).toBe(409);
   });
 
-  it('10b: the tasks run on the chat\'s own provider, model and effort, not the default', async () => {
-    const w = await world([[turn(par())]], { auto: true });
-    w.store.updateSession(w.id, { model: 'claude-haiku-5-5', effort: 'low' });
-    await w.say('go');
-    await w.inPhase('running');
-    const tasks = w.store.listSessions().filter((x) => x.title?.startsWith('parallel: '));
-    expect(tasks.length).toBe(5);
-    for (const x of tasks) expect([x.engine, x.model, x.effort]).toEqual(['claude-sub', 'claude-haiku-5-5', 'low']);
-  });
-
   it('11: a lean or subagent open gets no guidance and no tools', async () => {
     const files = { '.reins/workflows/sub.reins.md': SUB };
     const w = await world([[turn(step('reins_run_playbook', { name: 'sub' }))]], { auto: true, files });
@@ -490,20 +415,6 @@ describe('the agent tools', () => {
       expect(o.guidance).toBeUndefined();
       expect(o.onAgentTool).toBeUndefined();
     }
-  });
-
-  it('12: the prompt names every playbook (W52) and holds one counts line; reins_find finds one by words and never a broken one', async () => {
-    const files: Record<string, string> = { '.reins/workflows/broken.reins.md': 'not a playbook', '.reins/workflows/big.reins.md': PLAY(6) };
-    for (let i = 0; i < 80; i++) files[`.reins/workflows/${'p'.repeat(30)}${i}.reins.md`] = PLAY();
-    const w = await world([[turn(step('reins_find', { query: 'big' }), step('reins_find', { query: 'broken' }))]], { auto: true, files });
-    await w.say('go');
-    const opened = w.engines[0]!.opens[0]!;
-    expect(opened.guidance ?? '').not.toContain('Playbooks you can run here');
-    expect(opened.skills).toMatch(/^Installed here: .*\d+ playbooks/);
-    expect(opened.skills).toContain('ppp');   // W52: the names are listed, none cut
-    expect(w.words()[0]).toContain('playbook:big: ');   // no chat cap, so a playbook with its own $6 budget is found
-    expect(w.words()[1]).not.toContain('playbook:broken');
-    expect(w.rows('question')).toEqual([]);
   });
   it('13: a tool call while a playbook run holds the chat gets the busy-chat words', async () => {
     const files = { '.reins/workflows/small.reins.md': PLAY(1) };

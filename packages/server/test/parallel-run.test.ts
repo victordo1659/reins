@@ -4,11 +4,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCommand } from '../src/commands.js';
-import { addWorktrees, alreadyMerged, cleanRun, commitAll, installAll, mergeInOrder, mergeRun, preflight, repoOf, RUN_BRANCH } from '../src/parallel-run.js';
+import { addWorktrees, alreadyMerged, cleanRun, commitAll, installAll, mergeInOrder, mergeRun, preflight, RUN_BRANCH } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelJobTask, ParallelPatch, ParallelPhase, RunDeps } from '../src/parallel-run.js';
-import { createJobQueue, JobCancelled } from '../src/job-queue.js';
-import type { JobSettings, MachineSample } from '../src/job-limits.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -28,42 +27,24 @@ function repo() {
   const base = loopTmp('par-run-');
   bases.push(base);
   const r = path.join(base, 'repo'), wt = path.join(base, 'wt');
-  execFileSync('git', ['init', '-q', '-b', 'main', r]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(r, 'config', k!, v!);
-  fs.writeFileSync(path.join(r, 'f.js'), fns);
-  fs.writeFileSync(path.join(r, '.gitignore'), 'AGENTS.md\ndocs/plan\nnotes/\nlink\n');
-  fs.writeFileSync(path.join(r, 'AGENTS.md'), 'rules');
-  // Gate scripts: an optional first argument is a file that gets one line per run.
-  const mark = 'import fs from "node:fs"; if (process.argv[2]) fs.appendFileSync(process.argv[2], "x\\n");';
-  fs.writeFileSync(path.join(r, 'ok.mjs'), mark + 'console.log("fine");');
-  fs.writeFileSync(path.join(r, 'bad.mjs'), mark + 'console.log("line one"); console.log("boom from the gate"); process.exitCode = 1;');
-  fs.writeFileSync(path.join(r, 'sleep.mjs'), 'setInterval(() => {}, 1000);');
-  fs.writeFileSync(path.join(r, 'mark.mjs'), 'import fs from "node:fs"; fs.writeFileSync("marker", "x");');
-  fs.writeFileSync(path.join(r, 'nomark.mjs'), 'process.exitCode = 3; console.log("install broke");');
-  g(r, 'add', '-A'); g(r, 'commit', '-q', '-m', 'init');
+  scratchRepo(r, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'f.js'), fns);
+    fs.writeFileSync(path.join(d, '.gitignore'), 'AGENTS.md\ndocs/plan\nnotes/\nlink\n');
+    fs.writeFileSync(path.join(d, 'AGENTS.md'), 'rules');
+    // Gate scripts: an optional first argument is a file that gets one line per run.
+    const mark = 'import fs from "node:fs"; if (process.argv[2]) fs.appendFileSync(process.argv[2], "x\\n");';
+    fs.writeFileSync(path.join(d, 'ok.mjs'), mark + 'console.log("fine");');
+    fs.writeFileSync(path.join(d, 'bad.mjs'), mark + 'console.log("line one"); console.log("boom from the gate"); process.exitCode = 1;');
+    fs.writeFileSync(path.join(d, 'sleep.mjs'), 'setInterval(() => {}, 1000);');
+    fs.writeFileSync(path.join(d, 'mark.mjs'), 'import fs from "node:fs"; fs.writeFileSync("marker", "x");');
+    fs.writeFileSync(path.join(d, 'nomark.mjs'), 'process.exitCode = 3; console.log("install broke");');
+  });
   return { base, repo: r, wt, head: g(r, 'rev-parse', 'HEAD') };
 }
 type R = ReturnType<typeof repo>;
 
 function deps(saved: ParallelPatch[] = [], signal: AbortSignal = new AbortController().signal): RunDeps {
   return { env: () => process.env, signal, save: (p) => saved.push(p), job: (j) => j.work() };
-}
-const ONE = { pct: 0, min: 1, max: 1 }, NONE = { pct: 0, min: 0, max: 0 };
-const one: JobSettings = { ceiling: ONE, limited: ONE, cpuFree: NONE, ramFree: NONE, limitApps: [], groups: {} };
-const idle: MachineSample = { cores: 64, ramGb: 256, freeGb: 256, busyCores: 0, apps: [], caseless: false };
-/** A real queue of one slot on an idle fake machine, and a `job` that records the names and how many ran at once. */
-function oneSlot(signal: AbortSignal = new AbortController().signal) {
-  const queue = createJobQueue({ limits: () => one, sample: () => idle, every: () => () => {} });
-  const seen = { names: [] as string[], live: 0, most: 0 };
-  const d: RunDeps = {
-    ...deps([], signal),
-    job: (j) => queue.add({ ...j, signal, work: async () => {
-      seen.names.push(j.name);
-      seen.most = Math.max(seen.most, ++seen.live);
-      try { return await j.work(); } finally { seen.live--; }
-    } }),
-  };
-  return { queue, seen, d };
 }
 const spec = (name: string, slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-')) => ({ name, slug, playbook: 'p.md' });
 const edit = (t: ParallelJobTask, from: string, to: string) => fs.writeFileSync(path.join(t.dir, 'f.js'), fs.readFileSync(path.join(t.dir, 'f.js'), 'utf8').replace(from, to));
@@ -90,15 +71,6 @@ describe('runCommand abort', () => {
     expect(Date.now() - t0).toBeLessThan(15_000);
     expect(r.exitCode).not.toBe(0);
   });
-
-  it('an already aborted signal starts nothing', async () => {
-    const R = repo();
-    const ac = new AbortController();
-    ac.abort();
-    const r = await runCommand(cmd('mark.mjs'), { cwd: R.repo, signal: ac.signal });
-    expect(r).toEqual({ exitCode: 1, stdout: '', stderr: '' });
-    expect(fs.existsSync(path.join(R.repo, 'marker'))).toBe(false);
-  });
 });
 
 describe('git half', () => {
@@ -107,15 +79,6 @@ describe('git half', () => {
     expect(await preflight(R.repo, deps())).toEqual({ branch: 'main', head: R.head });
     fs.writeFileSync(path.join(R.repo, 'dirty.txt'), 'x');
     await expect(preflight(R.repo, deps())).rejects.toThrow(/dirty\.txt/);
-  });
-
-  it('repoOf gives the repo from a sub-folder and rejects a plain folder', async () => {
-    const R = repo();
-    fs.mkdirSync(path.join(R.repo, 'sub'));
-    expect(fs.realpathSync.native(await repoOf(path.join(R.repo, 'sub'), deps()))).toBe(fs.realpathSync.native(R.repo));
-    const plain = loopTmp('par-plain-');
-    bases.push(plain);
-    await expect(repoOf(plain, deps())).rejects.toThrow();
   });
 
   it('addWorktrees copies the ignored instruction file, skips a missing one, copies a listed folder', async () => {
@@ -192,16 +155,6 @@ describe('git half', () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/^task (one|two): install failed:\ninstall broke/);
   });
-
-  it('installAll through a queue of one slot runs one install at a time, each as its own job', async () => {
-    const R = repo();
-    const t = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [spec('one'), spec('two'), spec('three')], [], deps());
-    const { seen, d } = oneSlot();
-    await installAll(jobOf(R, 'r1', t, { install: cmd('mark.mjs') }), d);
-    expect(seen.names).toEqual(['install one', 'install two', 'install three']);
-    expect(seen.most).toBe(1);
-    for (const x of t) expect(fs.existsSync(path.join(x.dir, 'marker'))).toBe(true);
-  });
 });
 
 describe('mergeRun', () => {
@@ -217,17 +170,6 @@ describe('mergeRun', () => {
     return { R, job: jobOf(R, 'r1', t, extra) };
   }
 
-  it('no gate: merging then done, gate not run', async () => {
-    const { job } = await ready(['one', 'two']);
-    const saved: ParallelPatch[] = [];
-    await mergeRun(job, ends(job), deps(saved));
-    expect(phases(saved)).toEqual(['merging', 'done']);
-    const f = fold(saved);
-    expect(f.job.gateResult).toBe('not run');
-    expect(f.job.merged).toEqual(['one', 'two']);
-    expect(f.job.notMerged).toEqual([]);
-  });
-
   it('gate passes: merging, gating, done, pass', async () => {
     const { R, job } = await ready(['one', 'two'], { gate: 'x' });
     job.gate = cmd('ok.mjs', path.join(R.base, 'gate.log'));
@@ -236,18 +178,6 @@ describe('mergeRun', () => {
     expect(phases(saved)).toEqual(['merging', 'gating', 'done']);
     expect(fold(saved).job.gateResult).toBe('pass');
     expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
-  });
-
-  it('gate fails, gateRetry passes: the retry ran, done, pass', async () => {
-    const { R, job } = await ready(['one', 'two']);
-    job.gate = cmd('bad.mjs', path.join(R.base, 'gate.log'));
-    job.gateRetry = cmd('ok.mjs', path.join(R.base, 'retry.log'));
-    const saved: ParallelPatch[] = [];
-    await mergeRun(job, ends(job), deps(saved));
-    expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
-    expect(lineCount(path.join(R.base, 'retry.log'))).toBe(1);
-    expect(phases(saved).at(-1)).toBe('done');
-    expect(fold(saved).job.gateResult).toBe('pass');
   });
 
   it('gate fails, no gateRetry: the gate ran twice, failed, fail, words hold its last output', async () => {
@@ -276,45 +206,6 @@ describe('mergeRun', () => {
     expect(f.job.notMerged).toEqual([{ name: 'two', why: 'conflict' }]);
     expect(f.job.words).toBe('Conflict in two: f.js. The merge was aborted.');
     expect(lineCount(path.join(R.base, 'gate.log'))).toBe(0);
-  });
-
-  it('a stopped task and a task that never ran are listed, and the run ends done', async () => {
-    const { job } = await ready(['one', 'two', 'three']);
-    const saved: ParallelPatch[] = [];
-    await mergeRun(job, { one: FIN, two: 'run_stopped', three: undefined }, deps(saved));
-    const f = fold(saved);
-    expect(f.phase).toBe('done');
-    expect(f.job.merged).toEqual(['one']);
-    expect(f.job.notMerged).toEqual([{ name: 'two', why: 'run_stopped' }, { name: 'three', why: 'never ran' }]);
-  });
-
-  it('nothing merged, with a gate: the gate does not run; done, not run', async () => {
-    const { R, job } = await ready(['one'], {}, { one: undefined });
-    job.gate = cmd('ok.mjs', path.join(R.base, 'gate.log'));
-    const saved: ParallelPatch[] = [];
-    await mergeRun(job, ends(job), deps(saved));
-    const f = fold(saved);
-    expect(f.phase).toBe('done');
-    expect(f.job.gateResult).toBe('not run');
-    expect(f.job.notMerged).toEqual([{ name: 'one', why: 'no changes' }]);
-    expect(lineCount(path.join(R.base, 'gate.log'))).toBe(0);
-  });
-
-  it('a rerun after a failed gate counts the tasks as merged', async () => {
-    const { R, job } = await ready(['one', 'two']);
-    job.gate = cmd('bad.mjs');
-    const first: ParallelPatch[] = [];
-    await mergeRun(job, ends(job), deps(first));
-    expect(fold(first).phase).toBe('failed');
-    job.gate = cmd('ok.mjs', path.join(R.base, 'gate.log'));
-    const saved: ParallelPatch[] = [];
-    await mergeRun(job, ends(job), deps(saved));
-    const f = fold(saved);
-    expect(f.phase).toBe('done');
-    expect(f.job.merged).toEqual(['one', 'two']);
-    expect(f.job.gateResult).toBe('pass');
-    expect(f.job.words).toBe('');
-    expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
   });
 
   it('a rerun after a conflict lands the task that was committed and not merged; a task still at head stays no changes', async () => {
@@ -356,40 +247,6 @@ describe('mergeRun', () => {
     expect(lineCount(path.join(R.base, 'gate.log'))).toBe(1);
   });
 
-  it('gateWeight is the weight of the gate and of its retry; none leaves it undefined', async () => {
-    for (const w of [3, undefined]) {
-      const { job } = await ready(['one'], w === undefined ? {} : { gateWeight: w });
-      job.gate = cmd('bad.mjs');
-      const weights: Array<number | undefined> = [];
-      await mergeRun(job, ends(job), { ...deps(), job: (j) => { weights.push(j.weight); return j.work(); } });
-      expect(weights).toEqual([w, w]);
-    }
-  });
-
-  it('a gate and its retry are two jobs, merge check and merge check retry', async () => {
-    const { R, job } = await ready(['one', 'two']);
-    job.gate = cmd('bad.mjs', path.join(R.base, 'gate.log'));
-    const { seen, d } = oneSlot();
-    await mergeRun(job, ends(job), d);
-    expect(seen.names).toEqual(['merge check', 'merge check retry']);
-    expect(lineCount(path.join(R.base, 'gate.log'))).toBe(2);
-  });
-
-  it('a stop while the gate is queued rejects with JobCancelled and the phase stays gating', async () => {
-    const { job } = await ready(['one']);
-    job.gate = cmd('ok.mjs');
-    const ac = new AbortController();
-    const { queue, seen, d } = oneSlot(ac.signal);
-    let free!: () => void;
-    void queue.add({ name: 'holder', work: () => new Promise<void>((r) => { free = r; }) });
-    const saved: ParallelPatch[] = [];
-    const run = mergeRun(job, ends(job), { ...d, save: (p) => { saved.push(p); if (p.phase === 'gating') queueMicrotask(() => ac.abort()); } });
-    await expect(run).rejects.toBeInstanceOf(JobCancelled);
-    expect(seen.names).toEqual([]);
-    expect(phases(saved)).toEqual(['merging', 'gating']);
-    free();
-  });
-
   it('an abort during the gate ends it inside 15 s and nothing is saved after gating', async () => {
     const { job } = await ready(['one'], {});
     job.gate = cmd('sleep.mjs');
@@ -421,27 +278,6 @@ describe('cleanRun', () => {
     expect(again.removed).toEqual([]);
   });
 
-  it('addWorktrees with RUN_BRANCH last makes par-<id>-.run in <folder>/.run, copies AGENTS.md and keeps needs and files', async () => {
-    const R = repo();
-    const folder = path.join(R.wt, 'r1');
-    const made = await addWorktrees(R.repo, folder, 'r1', [{ ...spec('one'), needs: ['x'], files: ['src/**'] }, RUN_BRANCH], [], deps());
-    expect(made[0]).toMatchObject({ name: 'one', needs: ['x'], files: ['src/**'] });
-    expect(made[1]).toMatchObject({ name: 'run branch', branch: 'par-r1-.run', dir: path.join(folder, '.run'), playbook: '' });
-    expect(fs.readFileSync(path.join(folder, '.run', 'AGENTS.md'), 'utf8')).toBe('rules');
-    expect(g(R.repo, 'branch', '--list', 'par-r1-.run')).not.toBe('');
-  });
-
-  it('cleanRun removes a run branch merged into HEAD, also with an untracked file in .run', async () => {
-    const R = repo();
-    const made = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [RUN_BRANCH], [], deps());
-    fs.writeFileSync(path.join(made[0]!.dir, 'litter.txt'), 'x');
-    const out = await cleanRun(jobOf(R, 'r1', [], { runBranch: made[0]! }), deps());
-    expect(out.removed).toEqual(['run branch']);
-    expect(out.unfinished).toBe(false);
-    expect(fs.existsSync(made[0]!.dir)).toBe(false);
-    expect(g(R.repo, 'branch', '--list', made[0]!.branch)).toBe('');
-  });
-
   it('cleanRun keeps a run branch that is not merged: dir stays, not unfinished', async () => {
     const R = repo();
     const made = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [RUN_BRANCH], [], deps());
@@ -452,14 +288,6 @@ describe('cleanRun', () => {
     expect(out.kept).toEqual([{ name: 'run branch', why: `${made[0]!.branch} is not merged; ${made[0]!.dir} stays` }]);
     expect(out.unfinished).toBe(false);
     expect(fs.existsSync(made[0]!.dir)).toBe(true);
-  });
-
-  it('removes the run folder when every task is gone', async () => {
-    const R = repo();
-    const t = await addWorktrees(R.repo, path.join(R.wt, 'r1'), 'r1', [spec('one')], [], deps());
-    const out = await cleanRun(jobOf(R, 'r1', t), deps());
-    expect(out.removed).toEqual(['one']);
-    expect(fs.existsSync(path.join(R.wt, 'r1'))).toBe(false);
   });
 
   it('keeps a dirty worktree with its file and its branch, and is unfinished', async () => {

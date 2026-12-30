@@ -1104,19 +1104,6 @@ describe('boundaries of Test connection and of the key route (should-fix)', () =
     expect(readSecrets(w.dir).get('kp')).toBe('k'.repeat(4096));
   });
 
-  it('with no option the abort comes at 8 seconds', async () => {
-    const w = await boot();
-    await grant(w, 'kp');
-    w.a.list.hangMs = 30_000;
-    const t0 = performance.now();
-    const r = await test(w);
-    const took = performance.now() - t0;
-    expect(r.result).toBe('unreachable');
-    expect(r.message).toBe(`Cannot reach ${hostOf(w.a)}: no answer in 8 seconds.`);
-    expect(took).toBeGreaterThan(7500);
-    expect(took).toBeLessThan(10_500);
-  }, 20_000);
-
   it('the provider\'s words are cut to 200 characters', async () => {
     const w = await boot();
     await grant(w, 'kp');

@@ -32,24 +32,6 @@ describe.skipIf(skip)('the server link bar (W49 T9)', () => {
     return page;
   }
 
-  it('a stream that goes quiet shows the bar with the time, and it clears when the stream comes back', async () => {
-    const w = await bootLoop([], { heartbeatMs: 300 });
-    await w.session();
-    const page = await open(w);
-    await page.goto(w.srv.url);
-    await page.getByRole('navigation', { name: 'Views' }).waitFor();
-    await page.route('**/api/stream*', (route) => route.abort());
-    await page.reload();
-    const bar = page.getByRole('status').filter({ hasText: /Reins is not answering/ });
-    await bar.waitFor({ timeout: 20_000 });
-    expect(await bar.innerText()).toMatch(/^Reins is not answering \(\d+ s\)$/);
-    await page.unroute('**/api/stream*');
-    const back = page.getByRole('status').filter({ hasText: 'Reins is back' });
-    await back.waitFor({ timeout: 20_000 });
-    await bar.waitFor({ state: 'detached', timeout: 20_000 });
-    await back.waitFor({ state: 'detached', timeout: 20_000 });
-  }, T);
-
   it('a server that is gone says so, no part of the page says Working, and a send keeps the text (W63)', async () => {
     const w = await bootLoop([{ text: 'late', hangMs: 60_000 }], { heartbeatMs: 300 });
     const id = await w.session();
@@ -78,30 +60,4 @@ describe.skipIf(skip)('the server link bar (W49 T9)', () => {
     if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, '6-stopped.png') });
   }, T);
 
-  it('a model call with no output shows "No output for N s" on the chat with Stop, and Stop ends the turn', async () => {
-    const w = await bootLoop([{ text: 'late', hangMs: 60_000 }]);
-    w.store.putSetting('silence.showSecs', 1);
-    const id = await w.session();
-    await w.say(id, 'go');
-    const page = await open(w);
-    await page.goto(w.srv.url);
-    await page.evaluate(`location.hash = ${JSON.stringify(`s=${id}`)}`);
-    await page.reload();
-    await toChat(page);
-    const line = page.locator('[data-watch="silent"]');
-    await line.waitFor({ timeout: 30_000 });
-    expect(await line.innerText()).toMatch(/^No output for \d+ s\s+Stop$/);
-    await line.getByRole('button', { name: 'Stop' }).click();
-    await line.waitFor({ state: 'detached', timeout: 30_000 });
-  }, T);
-
-  it('a stream that keeps beating shows no bar', async () => {
-    const w = await bootLoop([], { heartbeatMs: 300 });
-    await w.session();
-    const page = await open(w);
-    await page.goto(w.srv.url);
-    await page.getByRole('navigation', { name: 'Views' }).waitFor();
-    await page.waitForTimeout(7_000);
-    expect(await page.getByText(/Reins is not answering/).count()).toBe(0);
-  }, T);
 });

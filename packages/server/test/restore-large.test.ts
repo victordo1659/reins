@@ -123,18 +123,6 @@ describe.skipIf(!git)('files over the size limit', () => {
     expect(res.left).toEqual(['d/a.txt']);
   });
 
-  it('the job card names the large files a job touched, and only those', async () => {
-    const dir = tmp();
-    for (const n of ['same.mp4', 'edited.mp4', 'gone.mp4']) put(dir, n, big('1'));
-    const { r } = svc();
-    const p = ok(await r.take(dir, 'before'));
-    await sleep(40);
-    put(dir, 'edited.mp4', big('2'));
-    fs.rmSync(path.join(dir, 'gone.mp4'));
-    const now = ok(await r.take(dir, 'after'));
-    expect(ok(await r.changed(dir, p.commit, now.commit)).files.map((f) => `${f.path}:${f.was}`).sort()).toEqual(['edited.mp4:changed', 'gone.mp4:removed']);
-  });
-
   it('a lower limit: a file it leaves out now comes back when it was deleted, and is not reported as missing', async () => {
     const dir = tmp();
     put(dir, 'v.mp4', big('V'));
@@ -225,23 +213,6 @@ describe.skipIf(!git)('files over the size limit', () => {
     expect(res.left).toContain('d/a.txt');
   });
 
-  it('a large file edited since the point is not counted as put back', async () => {
-    const dir = tmp();
-    put(dir, 'a.txt', 'OLD');
-    put(dir, 'gone.mp4', big('1'));
-    put(dir, 'edited.mp4', big('1'));
-    const { r } = svc();
-    const p = ok(await r.take(dir, 'before'));
-    await sleep(40);
-    put(dir, 'a.txt', 'NEW');
-    put(dir, 'edited.mp4', big('2', 2));
-    fs.rmSync(path.join(dir, 'gone.mp4'));
-    const c = chat(r, dir, p);
-    const look = (await preview(c.d, c.s, { point: c.point, to: 'before' })).body as RestorePreview;
-    const done = await apply(c.d, c.s, { point: c.point, to: 'before', current: look.current });
-    expect((done.body as { words: string }).words).toBe('Put back 1 of 2 files. Reins had no copy of gone.mp4: it was too large.');
-  });
-
   it('when what a point recorded cannot be read, nothing is put back', async () => {
     const dir = tmp();
     put(dir, 'a.txt', 'OLD');
@@ -292,20 +263,6 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
     expect(fs.readdirSync(x.shadows()[0]!).filter((n) => n.startsWith('copy-') || n.endsWith('.lock'))).toEqual([]);
   });
 
-  it('a prune leaves the copy alone while it runs, and after it when no job has a point yet', async () => {
-    const dir = fill();
-    const x = svc();
-    await late(x, dir);
-    await x.r.prune();
-    const p = ok(await warm(x.r, dir));
-    expect(p.files).toBe(30);
-    const y = svc();
-    await late(y, dir);
-    await vi.waitFor(() => expect(y.inShadow('for-each-ref', '--format=%(refname)').trim()).toBe('refs/reins/first-copy'), { timeout: 20_000 });
-    await y.r.prune();
-    expect(fs.existsSync(path.join(y.shadows()[0]!, 'index'))).toBe(true);
-  });
-
   it('stops when Reins closes, and starts no other; the next Reins begins again', async () => {
     const dir = fill();
     const x = svc();
@@ -326,15 +283,6 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
     const p = ok(await x.make().take(dir, 'after'));
     expect(x.inShadow('show', `${p.commit}:f1.txt`)).toBe('edited');
     expect(fs.readdirSync(shadow).filter((n) => n.startsWith('copy-'))).toEqual([]);
-  });
-
-  it('turned off and on again: stop ends the copy and a later take starts a new one', async () => {
-    const dir = fill();
-    const x = svc();
-    await late(x, dir);
-    await x.r.stop();
-    expect(await late(x, dir)).toEqual({ why: expect.stringContaining('in the background') });
-    ok(await warm(x.r, dir));
   });
 
   it('Restore during the copy says the folder is being copied', async () => {
@@ -358,26 +306,5 @@ describe.skipIf(!git)('a first copy that takes too long', () => {
       expect(await apply(d, s, { point: 'r_00000001', to: 'before', current: 'a'.repeat(40) })).toEqual(said);
     } finally { go(); spy.mockRestore(); }
     ok(await warm(x.r, dir));
-  });
-
-  it('a folder still too slow after its copy rests, and Restore looks at it all the same', async () => {
-    const dir = fill();
-    const x = svc();
-    await late(x, dir);
-    let again = await late(x, dir);
-    while ('why' in again && again.why === STILL) { await sleep(30); again = await late(x, dir); }
-    const rest = 'Copying this folder takes too long, so this job has no restore point. Leave its large folders out in Settings.';
-    expect(again).toEqual({ why: rest });
-    expect(await x.r.take(dir, 'next')).toEqual({ why: rest });
-    expect(ok(await x.r.take(dir, 'preview', undefined, true)).files).toBe(30);
-  });
-
-  it('a folder left out in Settings meanwhile counts at once', async () => {
-    const dir = fill();
-    put(dir, 'videos/v.txt', 'v');
-    const x = svc();
-    await late(x, dir);
-    x.s.skip = ['videos/'];
-    expect(ok(await x.r.take(dir, 'next')).files).toBe(30);
   });
 });

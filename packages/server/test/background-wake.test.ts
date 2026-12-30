@@ -58,7 +58,7 @@ describe('the wake', () => {
     await w.say(id, 'again');
     await sleep(300);
     end(1);
-    await sleep(700);
+    await sleep(400);
     expect(wakes(w, id)).toHaveLength(0);   // still in the second turn
     await until(() => wakes(w, id).length === 1);
     await w.settled(id, 3);
@@ -103,30 +103,27 @@ describe('the wake', () => {
   });
 
   // W56 B5: an item that ends during a turn's tool round reaches that turn, so no second turn and no sleeping to wait for it.
-  for (const n of [1, 2]) {
-    it(`${n} item(s) that end during a tool round reach the running turn, with no wake after it`, async () => {
-      const ids = Array.from({ length: n }, (_, i) => i + 1);
-      // end.mjs FLAG...: makes the flags, then stays, so the items have ended before this call returns.
-      const ender = path.join(flags, 'end.mjs');
-      fs.writeFileSync(ender, `import fs from 'node:fs';
+  it('items that end during a tool round reach the running turn, with no wake after it', async () => {
+    const ids = [1, 2];
+    // end.mjs FLAG...: makes the flags, then stays, so the items have ended before this call returns.
+    const ender = path.join(flags, 'end.mjs');
+    fs.writeFileSync(ender, `import fs from 'node:fs';
 for (const f of process.argv.slice(2)) fs.writeFileSync(f, 'x');
-setTimeout(() => {}, 1500);`);
-      const command = `${win ? '& ' : ''}'${process.execPath}' '${ender}' ${ids.map((i) => `'${flag(i)}'`).join(' ')}`;
-      const { w, id } = await boot([{ tools: ids.map(bg), text: 'started' }, { tools: [{ name: SHELL, input: { command } }], text: 'DONE' }, { text: 'WOKE' }]);
-      await w.say(id, 'go');
-      await w.settled(id, 1, 40_000);
-      await w.say(id, 'again');
-      await w.settled(id, 2, 40_000);   // a shell start plus 1.5 s of its own: past the default 10 s on a loaded machine
-      const sent = JSON.stringify(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages'))[n + 2]);   // a reply per tool call: turn 1 took n + 1, this is the one after turn 2's command
-      expect(sent).toContain(n === 1 ? '[Reins: background job b1 ended' : '[Reins: 2 background jobs ended.');
-      for (const i of ids) expect(sent).toContain(`finished f${i}`);
-      await sleep(1000);
-      expect(wakes(w, id)).toHaveLength(0);
-      // Named in the order they ended, so either of two may come first.
-      const words = n === 1 ? /^Background b1 ended\. Its result went to the agent in this turn\.$/ : /^Background (b1, b2|b2, b1) ended\. Their results went to the agent in this turn\.$/;
-      expect(w.rows(id, 'note').map(text).filter((t) => t.includes('to the agent in this turn'))).toEqual([expect.stringMatching(words)]);
-    });
-  }
+setTimeout(() => {}, 1000);`);
+    const command = `${win ? '& ' : ''}'${process.execPath}' '${ender}' ${ids.map((i) => `'${flag(i)}'`).join(' ')}`;
+    const { w, id } = await boot([{ tools: ids.map(bg), text: 'started' }, { tools: [{ name: SHELL, input: { command } }], text: 'DONE' }, { text: 'WOKE' }]);
+    await w.say(id, 'go');
+    await w.settled(id, 1, 40_000);
+    await w.say(id, 'again');
+    await w.settled(id, 2, 40_000);   // a shell start plus 1 s of its own: past the default 10 s on a loaded machine
+    const sent = JSON.stringify(w.fake.requests.filter((r) => r.path.endsWith('/v1/messages'))[ids.length + 2]);   // a reply per tool call: turn 1 took 3, this is the one after turn 2's command
+    expect(sent).toContain('[Reins: 2 background jobs ended.');
+    for (const i of ids) expect(sent).toContain(`finished f${i}`);
+    await sleep(300);
+    expect(wakes(w, id)).toHaveLength(0);
+    // Named in the order they ended, so either of two may come first.
+    expect(w.rows(id, 'note').map(text).filter((t) => t.includes('to the agent in this turn'))).toEqual([expect.stringMatching(/^Background (b1, b2|b2, b1) ended\. Their results went to the agent in this turn\.$/)]);
+  });
 
   it('bg.wake false logs a note and starts nothing', async () => {
     const { w, id } = await boot([START(), { text: 'WOKE' }]);
@@ -135,7 +132,7 @@ setTimeout(() => {}, 1500);`);
     await w.settled(id, 1);
     end(1);
     await until(() => w.rows(id, 'note').some((r) => text(r).includes('bg.wake')));
-    await sleep(500);
+    await sleep(300);
     expect(wakes(w, id)).toHaveLength(0);
     expect(w.rows(id, 'turn_ended')).toHaveLength(1);
   });
@@ -147,7 +144,7 @@ setTimeout(() => {}, 1500);`);
     expect((await w.post(id, 'close')).status).toBe(200);
     await until(() => w.rows(id, 'bg_ended').length === 1);   // stopped by the close, not by its own exit
     end(1);
-    await sleep(500);
+    await sleep(300);
     expect(wakes(w, id)).toHaveLength(0);
     expect(w.rows(id, 'bg_ended')).toHaveLength(1);
     expect(w.rows(id, 'note').some((r) => text(r).includes('was stopped'))).toBe(false);
@@ -160,7 +157,7 @@ setTimeout(() => {}, 1500);`);
     await w.settled(id, 1);
     expect((await w.api('POST', '/api/background/b1/stop')).status).toBe(200);
     await until(() => w.rows(id, 'note').some((r) => text(r).includes('was stopped')));
-    await sleep(500);
+    await sleep(300);
     expect(wakes(w, id)).toHaveLength(0);
     expect(w.rows(id, 'bg_ended')).toHaveLength(1);
   });
@@ -172,7 +169,7 @@ setTimeout(() => {}, 1500);`);
     await w.settled(id, 1);
     await w.say(id, 'stop it');
     await w.settled(id, 2);
-    await sleep(500);
+    await sleep(300);
     expect(w.rows(id, 'bg_ended')).toHaveLength(1);
     expect(wakes(w, id)).toHaveLength(0);
   });

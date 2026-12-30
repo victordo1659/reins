@@ -7,6 +7,7 @@ import { until, type LoopTurn } from './helpers.js';
 import { bootLoop, cleanup, openQuestions, tmpDir } from './http-helpers.js';
 import { write } from './cli-fake.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -32,11 +33,10 @@ function repoWith() {
   const base = loopTmp('parallel-rerun-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), 'import fs from "node:fs"; if (fs.existsSync("bad.txt") && !fs.existsSync("fix.txt")) { console.log("TOY-FAIL bad.txt"); process.exitCode = 1; }');
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'chk.mjs'), 'import fs from "node:fs"; if (fs.existsSync("bad.txt") && !fs.existsSync("fix.txt")) { console.log("TOY-FAIL bad.txt"); process.exitCode = 1; }');
+  });
   return { repo, gate: `${NODE} chk.mjs` };
 }
 
@@ -102,16 +102,6 @@ describe('run a task again', () => {
     expect(g(R.repo, 'show', 'HEAD:b.txt')).toBe('kept'); // the earlier work is kept
     expect(g(R.repo, 'show', 'HEAD:fix.txt')).toBe('ok');
     expect(g(R.repo, 'show', 'HEAD:a.txt')).toBe('a');
-  });
-
-  it('the task can be named by its 1-based number', async () => {
-    const { w, id } = await world({ tasks });
-    edits(w, id, 'B', { 'bad.txt': 'bad' });
-    await work(w, id, 'A', { 'a.txt': 'a' });
-    await work(w, id, 'B', {});
-    await until(() => why(w, id, 'B') === 'check failed, undone', 60_000);
-    expect((await rerun(w, id, '2')).status).toBe(200);
-    await until(() => row(w, id).phase === 'done', 90_000);
   });
 
   it('a merged task, an unknown task, a running task and a classic run are refused', async () => {

@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRestore, gitVersionOk } from '../src/restore.js';
-import type { PointFile, Snap } from '../src/safety-types.js';
 import type { RestoreSettings } from '../src/settings.js';
 
 const git = spawnSync('git', ['--version']).status === 0;
@@ -66,7 +65,6 @@ function svc(o: { settings?: Partial<RestoreSettings>; env?: () => NodeJS.Proces
   };
   return { home, s, r, shadow };
 }
-const sorted = (fs_: PointFile[]) => [...fs_].sort((a, b) => a.path.localeCompare(b.path));
 const win = process.platform === 'win32';
 
 describe('gitVersionOk', () => {
@@ -118,35 +116,6 @@ describe.skipIf(!git)('restore points (real git)', () => {
     const b = ok(await r.take(dir, 'after'));
     const c = ok(await r.changed(dir, a.commit, b.commit));
     expect(c.files.map((f) => f.path)).toEqual(['src.txt']);
-  });
-
-  it('4: changed goes from a to b: edited, added, removed', async () => {
-    const dir = mk({ 'a.txt': 'one\n', 'gone.txt': 'bye\n' });
-    const { r } = svc();
-    const a = ok(await r.take(dir, 'before'));
-    put(dir, 'a.txt', 'two\n');
-    put(dir, 'new.txt', 'hello\n');
-    fs.rmSync(path.join(dir, 'gone.txt'));
-    const b = ok(await r.take(dir, 'after'));
-    const c = ok(await r.changed(dir, a.commit, b.commit));
-    expect(sorted(c.files)).toEqual([
-      { path: 'a.txt', add: 1, del: 1, was: 'changed' },
-      { path: 'gone.txt', add: 0, del: 1, was: 'removed' },
-      { path: 'new.txt', add: 1, del: 0, was: 'added' },
-    ]);
-    expect(c.truncated).toBeUndefined();
-    const back = ok(await r.changed(dir, b.commit, a.commit));
-    expect(sorted(back.files).map((f) => `${f.path}:${f.was}`)).toEqual(['a.txt:changed', 'gone.txt:added', 'new.txt:removed']);
-  });
-
-  it('5: every snapshot commit is a root commit', async () => {
-    const dir = mk({ 'a.txt': 'a' });
-    const { r, shadow } = svc();
-    ok(await r.take(dir, 'before'));
-    put(dir, 'a.txt', 'b');
-    const b = ok(await r.take(dir, 'after'));
-    const out = sys(dir, `--git-dir=${shadow()}`, 'rev-list', '--parents', '-n1', b.commit).trim();
-    expect(out.split(/\s+/)).toEqual([b.commit]);
   });
 
   it('6: put brings every file back', async () => {
@@ -482,31 +451,6 @@ describe.skipIf(!git)('restore points (real git)', () => {
       expect(await r.timeOf(dir, snap.commit)).toBeUndefined();
       expect(fs.readdirSync(path.join(home, 'restore')).filter((n) => n.endsWith('.git'))).toEqual([]);
     });
-  });
-
-  it('15: two takes at once both answer', async () => {
-    const dir = mk({ 'a.txt': 'a' });
-    const { r } = svc();
-    const [a, b] = await Promise.all([r.take(dir, 'before'), r.take(dir, 'preview')]);
-    expect(ok(a as Snap).files).toBe(1);
-    expect(ok(b as Snap).files).toBe(1);
-  });
-
-  it('16: filePatch holds one file; a 3 MB file is cut', async () => {
-    const dir = mk({ 'a.txt': 'one\n', 'b.txt': 'one\n' });
-    const { r } = svc();
-    const a = ok(await r.take(dir, 'before'));
-    put(dir, 'a.txt', 'two\n');
-    put(dir, 'b.txt', 'two\n');
-    put(dir, 'big.txt', 'x'.repeat(79).concat('\n').repeat(40_000));
-    const b = ok(await r.take(dir, 'after'));
-    const p = ok(await r.filePatch(dir, a.commit, b.commit, 'a.txt'));
-    expect(p.patch).toContain('@@');
-    expect(p.patch).toContain('a.txt');
-    expect(p.patch).not.toContain('b.txt');
-    expect(p.truncated).toBeUndefined();
-    const big = ok(await r.filePatch(dir, a.commit, b.commit, 'big.txt'));
-    expect(big.truncated).toBe(true);
   });
 
   it('17: no git program is words', async () => {

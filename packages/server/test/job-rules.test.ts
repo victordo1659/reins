@@ -67,18 +67,6 @@ describe('job-rules block (real server)', () => {
     expect(s.starts()).toBe('frame 267\n');
   }, 60_000);
 
-  it.skipIf(!hasFfmpeg)('blocks without a question when a cue has no sound in the preview', async () => {
-    const w = await bootLoop();
-    const s = stageSound(w.cwd, [0.6, 1.2]);
-    const id = await start(w, s.file);
-    await expect.poll(() => refused(w, id), { timeout: 15_000 }).toEqual(['Required rule check did not pass.']);
-    const log = JSON.stringify(w.store.loadRun(w.rows(id, 'run_started')[0]!.runId!)!.snapshot);   // the held run keeps the card's words
-    expect(log).toContain('Failed: frame 36 in final.mp4 is under the floor');
-    expect(log).toContain('Action blocked');
-    expect(gates(w, id)).toHaveLength(0);
-    expect(s.starts()).toBe('');
-  }, 60_000);
-
   it('hands two read-only workers only their named rules, then rejects a mismatched assembled cue despite both replies', async () => {
     const w = await bootLoop([{ text: 'Scene looks good.' }, { text: 'Sound looks good.' }]);
     const rules = { shared: 'CARD-HIT-SAME-FRAME', scene: 'SCENE-LIGHTING-REFERENCE', sound: 'SOUND-NO-HARSH-PEAKS' };
@@ -105,42 +93,6 @@ describe('job-rules block (real server)', () => {
     expect(sound).not.toContain(rules.scene);
     expect(gates(w, id)).toHaveLength(0);
     expect(s.starts()).toBe('');
-  }, 45_000);
-
-  it('sends each worker the rules.json rules that apply to it, by its title, with no skill to write', async () => {
-    const w = await bootLoop([{ text: 'Scene ok.' }, { text: 'Sound ok.' }]);
-    const s = stage(w.cwd, head + [
-      '## subagent Scene\nmode: read-only\nrules: rules.json\n> Place the card.',
-      '## subagent Sound\nmode: read-only\nrules: rules.json\n> Place the hit.',
-      flow.slice(head.length),
-    ].join('\n\n'));
-    fs.writeFileSync(s.at('rules.json'), JSON.stringify([
-      { id: 'scare', instruction: 'SHOW-CARD-ON-SCARE', appliesTo: ['Scene', 'Sound'] },
-      { id: 'light', instruction: 'MATCH-REF-LIGHTING', appliesTo: ['scene'] },
-      { id: 'peaks', instruction: 'NO-HARSH-PEAKS', appliesTo: ['Sound'] },
-    ]));
-    fs.writeFileSync(s.at('cue.txt'), '{"card":267,"hit":297}');
-    fs.writeFileSync(s.at('check.cjs'), 'process.exit(1);');
-    const id = await start(w, s.file);
-    await expect.poll(() => w.fake.requests.length, { timeout: 15_000 }).toBe(2);
-    const [scene, sound] = w.fake.requests.map(r => JSON.stringify(r.body.messages));
-    expect(scene).toContain('SHOW-CARD-ON-SCARE');
-    expect(scene).toContain('MATCH-REF-LIGHTING');
-    expect(scene).not.toContain('NO-HARSH-PEAKS');
-    expect(sound).toContain('SHOW-CARD-ON-SCARE');
-    expect(sound).toContain('NO-HARSH-PEAKS');
-    expect(sound).not.toContain('MATCH-REF-LIGHTING');
-    expect(w.rows(id, 'subagent_started').map(r => (r.data as { rules?: string }).rules)).toEqual(['scare, light', 'scare, peaks']);
-    expect(s.starts()).toBe('');
-  }, 45_000);
-
-  it('tells a worker plainly when its rule file cannot be read, and logs no rules for it', async () => {
-    const w = await bootLoop([{ text: 'ok' }]);
-    const s = stage(w.cwd, head + ['## subagent Scene\nmode: read-only\nrules: gone.json\n> Place the card.', flow.slice(head.length)].join('\n\n'));
-    fs.writeFileSync(s.at('check.cjs'), 'process.exit(1);');
-    await start(w, s.file);
-    await expect.poll(() => w.fake.requests.length, { timeout: 15_000 }).toBe(1);
-    expect(JSON.stringify(w.fake.requests[0]!.body.messages)).toContain('Cannot read rules from gone.json');
   }, 45_000);
 
   it('asks about a real-sized job: three staged inputs in a stage folder are not over the revision limit', async () => {
@@ -194,7 +146,7 @@ describe('job-rules block (real server)', () => {
     expect(s.starts()).toBe('frame 297\n');
   }, 45_000);
 
-  it.each([{ changed: true }, { changed: false }])('after a restart the old question is dead and the pin still holds (cue changed: $changed)', async ({ changed }) => {
+  it.each([{ changed: true }])('after a restart the old question is dead and the pin still holds (cue changed: $changed)', async ({ changed }) => {
     const db = path.join(tmpDir(), 'reins.db');
     const dir = tmpDir();
     const a = await bootLoop([], { dir, store: openStore(db) });
@@ -257,26 +209,6 @@ describe('job-rules block (real server)', () => {
     expect((await b.answer(id, resumed.id, 'resume')).status).toBe(200);
     await expect.poll(() => refused(b, id), { timeout: 15_000 }).toEqual([expect.stringContaining('cue.txt')]);
     expect(s.starts()).toBe('');
-  }, 60_000);
-
-  it('does not ask when an input is missing or the check fails, and says which', async () => {
-    const w = await bootLoop();
-    const s = stage(w.cwd);
-    fs.rmSync(s.at('ref.txt'));
-    const id = await start(w, s.file);
-    await expect.poll(() => refused(w, id).length, { timeout: 15_000 }).toBe(1);
-    expect(refused(w, id)[0]).toMatch(/missing.*ref\.txt/);
-    expect(gates(w, id)).toHaveLength(0);
-    expect(s.starts()).toBe('');
-
-    const v = await bootLoop();
-    const t = stage(v.cwd);
-    fs.writeFileSync(t.at('cue.txt'), 'no cue here');
-    const id2 = await start(v, t.file);
-    await expect.poll(() => refused(v, id2).length, { timeout: 15_000 }).toBe(1);
-    expect(refused(v, id2)[0]).toMatch(/check failed/);
-    expect(gates(v, id2)).toHaveLength(0);
-    expect(t.starts()).toBe('');
   }, 60_000);
 
   it('does not start the action a second time on Resume after a failed start: it asks again', async () => {

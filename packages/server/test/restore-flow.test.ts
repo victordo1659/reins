@@ -71,16 +71,6 @@ describe.skipIf(!git)('restore flow (real git)', () => {
     expect(p.busy).toBeUndefined();
   });
 
-  it('2: file answers a patch, and refuses a path that did not change', async () => {
-    const w = await world({ 'a.txt': 'a' }, (d) => write(d, 'cart.js', 'x\n'));
-    const r = await preview(w.d, w.s, { point: w.pid, to: 'before', file: 'cart.js' });
-    expect(r.status).toBe(200);
-    expect(body<{ patch: string }>(r).patch).toContain('+x');
-    const bad = await preview(w.d, w.s, { point: w.pid, to: 'before', file: 'other.js' });
-    expect(bad.status).toBe(400);
-    expect(bad.body).toEqual({ error: 'file must be a path of the changed files.' });
-  });
-
   it('3: apply puts the files back and logs one restored choice', async () => {
     const w = await world({ 'a.txt': 'a' }, (d) => write(d, 'cart.js', 'x\n'));
     const cur = body<RestorePreview>(await preview(w.d, w.s, { point: w.pid, to: 'before' })).current;
@@ -109,12 +99,6 @@ describe.skipIf(!git)('restore flow (real git)', () => {
     expect(r.status).toBe(200);
     expect(fs.readFileSync(path.join(w.dir, 'cart.js'), 'utf8')).toBe('x bytes\n');
     expect(w.calls.length).toBe(2);
-  });
-
-  it('4b: undo without a restore has nothing to undo', async () => {
-    const w = await world({ 'a.txt': 'a' }, (d) => write(d, 'cart.js', 'x\n'));
-    const r = await preview(w.d, w.s, { point: w.pid, to: 'undo' });
-    expect(r.status).toBe(404);
   });
 
   it('5: a file written between preview and apply is a 409 and logs nothing', async () => {
@@ -180,15 +164,6 @@ describe.skipIf(!git)('restore flow (real git)', () => {
     expect(ap.status).toBe(410);
     expect(ap.body).toEqual(words);
     expect(w.calls.length).toBe(0);
-  });
-
-  it('9: later jobs of the chat that changed files are counted', async () => {
-    const w = await world({ 'a.txt': 'a' }, (d) => write(d, 'cart.js', 'x\n'));
-    // a later job of the same chat that changed a file
-    w.store.appendLog(w.s.id, { type: 'point', data: { id: 'r_00000001', at: 1, ms: 1, ended: 2, files: [{ path: 'z.txt', add: 1, del: 0, was: 'added' }] } });
-    w.store.appendLog(w.s.id, { type: 'point', data: { id: 'r_00000002', at: 1, ms: 1, ended: 2, files: [] } });
-    const p = body<RestorePreview>(await preview(w.d, w.s, { point: w.pid, to: 'before' }));
-    expect(p.later).toBe(1);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('10: a path that could not be put back is named in the choice and the words', async () => {

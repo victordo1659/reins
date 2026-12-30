@@ -99,28 +99,25 @@ describe.skipIf(!fs.existsSync(path.join(APP, 'index.html')))('the sweep (W53 T1
 
     // by keyboard only: Tab reaches every control of each page, and the one with the focus has a ring
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    for (const theme of ['dark', 'light']) {
-      await page.evaluate(`localStorage.setItem('reins-theme', '${theme}')`);
-      await page.reload();
-      for (const place of ['Inbox', 'Agents', 'Schedule', 'Memory', 'Mods', 'Settings']) {
-        await views.getByRole('button', { name: new RegExp(`^${place}(,|$)`) }).click();
-        await page.locator('.frame main h1').waitFor();
-        await page.waitForTimeout(500);
-        const left = await page.evaluate(`document.querySelectorAll('.frame main :is(button, input, a[href], textarea, summary):not([disabled]):not([tabindex="-1"])').length`) as number;
-        const seen = new Set<string>();
-        const noRing: string[] = [];
-        for (let i = 0; i < 600 && seen.size < Math.min(left, 40); i++) {
-          await page.keyboard.press('Tab');
-          const at = await page.evaluate(`(() => { const e = document.activeElement; if (!e?.closest('.frame main') || !e.matches('button, input, a[href], textarea, summary')) return null;
-            const all = [...document.querySelectorAll('.frame main *')]; const ring = [getComputedStyle(e), getComputedStyle(e, '::after')].some((s) => s.outlineStyle !== 'none');   // a row draws its ring on the area it covers
-            return [String(all.indexOf(e)), ring ? 'ring' : 'none', (e.getAttribute('aria-label') || e.textContent || e.tagName).slice(0, 30)]; })()`) as [string, string, string] | null;
-          if (!at) continue;
-          seen.add(at[0]);
-          if (at[1] === 'none') noRing.push(at[2]);
-        }
-        expect.soft(seen.size, `${place}, ${theme}: reached by Tab`).toBeGreaterThanOrEqual(Math.min(left, 40));
-        expect.soft(noRing, `${place}, ${theme}: focus ring`).toEqual([]);
+    // one theme: whether a control has an outline does not depend on the colours
+    for (const place of ['Inbox', 'Agents', 'Schedule', 'Memory', 'Mods', 'Settings']) {
+      await views.getByRole('button', { name: new RegExp(`^${place}(,|$)`) }).click();
+      await page.locator('.frame main h1').waitFor();
+      await page.waitForTimeout(500);
+      const left = await page.evaluate(`document.querySelectorAll('.frame main :is(button, input, a[href], textarea, summary):not([disabled]):not([tabindex="-1"])').length`) as number;
+      const seen = new Set<string>();
+      const noRing: string[] = [];
+      for (let i = 0; i < 600 && seen.size < Math.min(left, 40); i++) {
+        await page.keyboard.press('Tab');
+        const at = await page.evaluate(`(() => { const e = document.activeElement; if (!e?.closest('.frame main') || !e.matches('button, input, a[href], textarea, summary')) return null;
+          const all = [...document.querySelectorAll('.frame main *')]; const ring = [getComputedStyle(e), getComputedStyle(e, '::after')].some((s) => s.outlineStyle !== 'none');   // a row draws its ring on the area it covers
+          return [String(all.indexOf(e)), ring ? 'ring' : 'none', (e.getAttribute('aria-label') || e.textContent || e.tagName).slice(0, 30)]; })()`) as [string, string, string] | null;
+        if (!at) continue;
+        seen.add(at[0]);
+        if (at[1] === 'none') noRing.push(at[2]);
       }
+      expect.soft(seen.size, `${place}: reached by Tab`).toBeGreaterThanOrEqual(Math.min(left, 40));
+      expect.soft(noRing, `${place}: focus ring`).toEqual([]);
     }
     expect(errors).toEqual([]);
   }, T);

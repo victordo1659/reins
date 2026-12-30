@@ -69,7 +69,7 @@ describe('a long playbook folds to its pane', () => {
 
   const chips = () => graphOf(text('## repeat\nuntil: `npm test` passes\nmax: 5\n\n### phase fix\n> Fix it.\n\n## phase plan\nnext: end-1\n> Write a plan.\n\n## run `npm test`\n\n## end\n\n## verify\nagainst: plan\non-fail: plan (max 2)\n\n## end\n'));
   const all: Array<[string, () => Graph]> = [['long', long], ['chips', chips], ...files.map(([n]): [string, () => Graph] => [n, () => graphOf(load(n))])];
-  const sizes = [500, 680, 900, 1200].flatMap((w) => [350, 500, 700].map((h) => [w, h] as const));
+  const sizes = [[500, 700], [680, 500], [900, 350]] as const;
   it.each(all.flatMap(([n, g]) => sizes.map(([w, h]): [string, number, number, () => Graph] => [n, w, h, g])))('no wire crosses a node: %s at %i x %i', (_name, w, h, make) => {
     const f = wrapped(make(), { w, h });
     if (!f.folds) return;

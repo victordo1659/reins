@@ -10,7 +10,7 @@ import type { Server } from '../src/server.js';
 import { browserLoop } from './browser-loop.js';
 import type { LoopTurn } from './helpers.js';
 import { tmpDir, cleanup } from './http-helpers.js';
-import { skipWelcome, toBoard } from './browser-start.js';
+import { skipWelcome, toBoard, toChat } from './browser-start.js';
 
 const APP = fileURLToPath(new URL('../../app/dist/', import.meta.url));
 const INDEX = path.join(APP, 'index.html');
@@ -128,6 +128,18 @@ describe.skipIf(skip)('the plain run form (W11 item 2)', () => {
     const names = await page.locator('.agents .ag .agname').allInnerTexts();
     expect(names.some((n) => n.includes('1. fix the nav'))).toBe(true);
     expect(names.some((n) => n.includes('2. add a footer'))).toBe(true);
+
+    // 7. "Stop all?" on the chat's strip does not stay armed (a made-up run owned by the chat)
+    const id = made.json.id as string;
+    const run = { id: 'p1', title: 'Big run', createdAt: Date.now(), tasks: [], phase: 'running', ended: false, job: { owner: id, words: '', tasks: [], merged: [], notMerged: [] } };
+    await page.route('**/api/parallel', (route) => route.fulfill({ json: { runs: [run] } }));
+    await page.evaluate(`location.hash = 's=${id}'`);
+    await page.reload();
+    await toChat(page);
+    const strip = page.getByRole('region', { name: 'Running in this chat' });
+    await strip.getByRole('button', { name: 'Stop Big run' }).click();
+    await strip.getByText('Stop all?', { exact: true }).waitFor();
+    await strip.getByText('Stop all?', { exact: true }).waitFor({ state: 'detached', timeout: 8000 });
     expect(errors).toEqual([]);
   }, T);
 });

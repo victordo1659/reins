@@ -19,26 +19,31 @@ jobs:
       matrix:
         # GitHub often has no free Mac, so pull requests do not wait for one: Macs run after the merge, on main
         os: ${{ fromJSON(github.ref == 'refs/heads/main' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
-        shard: [1, 2, 3, 4]   # the test files run one at a time, so each system splits them over 4 machines; the other checks run on the first
+        shard: [1, 2, 3, 4]   # each system splits the test files over 4 machines; the other checks run on the first
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
       - uses: ./.github/actions/install
-      - run: npx playwright install --with-deps chromium
+      # only Linux lacks system packages Chromium needs; on Windows that step took minutes
+      - run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - run: npm run typecheck
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os == 'Linux'   # the same answer on every system
       - run: npm run build
       - run: npx tsc -p packages/server/tsconfig.dist-check.json
         if: matrix.shard == 1
       - run: npm run lint
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os == 'Linux'
       - run: npm run selfcheck
         if: matrix.shard == 1
-      - run: npx vitest run --shard=${{ matrix.shard }}/4
+      # fetch-live asks the real search sites, which show GitHub's machines a bot check: run it by hand
+      - run: npx vitest run --exclude "**/*.browser.test.ts" --exclude "**/fetch-live.real.test.ts" --fileParallelism --maxWorkers=3 --shard=${{ matrix.shard }}/4
         env:
           REINS_REQUIRE_REAL: '1'   # the memory REAL groups run against the installed Knowl; a missing one is a failure, not a skip
+      # one at a time: a browser beside other work is slow enough to miss its waits
+      - run: npx vitest run .browser.test.ts --shard=${{ matrix.shard }}/4
+        if: ${{ !cancelled() }}   # also after a red step above, so one run shows every failure
       # the real install route: pack the published package, install it clean, run it
       - run: npm pack --pack-destination "$RUNNER_TEMP" -w packages/server && cd "$RUNNER_TEMP" && npm init -y && npm i -g --prefix "$RUNNER_TEMP/g" ./reins-ai-*.tgz && node "$(find "$RUNNER_TEMP/g" -path '*node_modules/reins-ai/dist/cli.js' | head -1)" check "$GITHUB_WORKSPACE/examples/bug-fix.reins.md" && find "$RUNNER_TEMP/g" -path '*node_modules/@dat999zx/knowl' -type d | grep -q .
         if: matrix.shard == 1

@@ -41,7 +41,7 @@ describe('reins ask: steer from the terminal', () => {
   }, T);
 
   it('with no terminal the line is never read', async () => {
-    const f = await fakeHome([{ on: 'long job', delayMs: 800 }]);
+    const f = await fakeHome([{ on: 'long job', delayMs: 100 }]);
     const r = reins(['long job'], f, false);
     await working(f);
     r.stdin.write('also add tests\n');

@@ -79,17 +79,20 @@ describe.skipIf(skip)('background indicators in the app (W33 U1)', () => {
     await page.context().close();
   }, T);
 
-  for (const [exit, mark, sign] of [[0, 'ok', '✓'], [1, 'bad', '✗']] as const) {
-    it(`a job that ends by itself with exit ${exit} shows ${sign}`, async () => {
-      const { w, id } = await boot(`setTimeout(() => process.exit(${exit}), 10_000);`);
-      const page = await open(w, `s=${id}`);
-      await toChat(page);
-      const done = page.getByRole('region', { name: 'Running in this chat' }).locator(`[data-mark="${mark}"]`);
-      await done.waitFor({ timeout: 30_000 });
-      expect(await done.locator('.strip-dot').innerText()).toBe(sign);
-      await page.context().close();
-    }, T);
-  }
+  // exit 0 takes the same path with the other mark; the job ends when the page has seen it running, not on a clock
+  it('a job that fails by itself shows ✗', async () => {
+    const flag = path.join(tmpDir(), 'go');
+    const { w, id } = await boot(`import fs from 'node:fs'; setInterval(() => { if (fs.existsSync(${JSON.stringify(flag)})) process.exit(1); }, 50);`);
+    const page = await open(w, `s=${id}`);
+    await toChat(page);
+    const strip = page.getByRole('region', { name: 'Running in this chat' });
+    await strip.locator('.strip-open').waitFor();
+    fs.writeFileSync(flag, '');
+    const done = strip.locator('[data-mark="bad"]');
+    await done.waitFor();
+    expect(await done.locator('.strip-dot').innerText()).toBe('✗');
+    await page.context().close();
+  }, T);
 
   it('puts one row per live item on the Agents board and its Stop ends the item', async () => {
     const { w, id } = await boot();

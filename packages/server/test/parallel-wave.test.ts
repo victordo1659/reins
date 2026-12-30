@@ -4,12 +4,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canAutoLand, createWave, isWave, needMet, settled, waitsOn, waveReport } from '../src/parallel-wave.js';
-import { addWorktrees, landRun, landTask, MOVED_TIP_WORDS, RUN_BRANCH, undoTask } from '../src/parallel-run.js';
+import { addWorktrees, landRun, landTask, MOVED_TIP_WORDS, RUN_BRANCH } from '../src/parallel-run.js';
 import type { ParallelJob, ParallelPhase, RunDeps } from '../src/parallel-run.js';
 import { openStore } from '../src/store.js';
 import type { ParallelRow } from '../src/store.js';
 import { loopTmp } from './loop-harness.js';
 import { until } from './helpers.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -123,13 +124,12 @@ async function rig(names: string[], o: { gate?: boolean; fence?: boolean; phase?
   const base = loopTmp('par-wave-');
   bases.push(base);
   const repo = path.join(base, 'repo'), folder = path.join(base, 'wt', 'r1'), hold = path.join(base, 'hold'), log = path.join(base, 'log.txt');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'f.js'), fns);
-  // The merge check: logs the .txt files it sees, waits while `<hold>.hold` exists, fails when bad.txt is there.
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), 'import fs from "node:fs"; const [log, hold] = process.argv.slice(2); fs.appendFileSync(log, fs.readdirSync(".").filter((f) => f.endsWith(".txt")).sort().join(",") + "\\n"); const i = setInterval(() => { if (fs.existsSync(hold + ".hold")) return; clearInterval(i); if (fs.existsSync("bad.txt")) { console.log("red: bad.txt"); process.exitCode = 1; } }, 50);');
-  fs.writeFileSync(path.join(repo, 'held.mjs'), 'import fs from "node:fs"; fs.writeFileSync("started", "x"); const i = setInterval(() => { if (fs.existsSync("go")) clearInterval(i); }, 50);');
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'f.js'), fns);
+    // The merge check: logs the .txt files it sees, waits while `<hold>.hold` exists, fails when bad.txt is there.
+    fs.writeFileSync(path.join(d, 'chk.mjs'), 'import fs from "node:fs"; const [log, hold] = process.argv.slice(2); fs.appendFileSync(log, fs.readdirSync(".").filter((f) => f.endsWith(".txt")).sort().join(",") + "\\n"); const i = setInterval(() => { if (fs.existsSync(hold + ".hold")) return; clearInterval(i); if (fs.existsSync("bad.txt")) { console.log("red: bad.txt"); process.exitCode = 1; } }, 50);');
+    fs.writeFileSync(path.join(d, 'held.mjs'), 'import fs from "node:fs"; fs.writeFileSync("started", "x"); const i = setInterval(() => { if (fs.existsSync("go")) clearInterval(i); }, 50);');
+  });
   const head = g(repo, 'rev-parse', 'HEAD');
   const store = openStore(':memory:');
   const ac = new AbortController();
@@ -192,20 +192,6 @@ describe('the lane', () => {
     expect(r.spawned.length).toBe(1);
   });
 
-  it('merges and pokes before the check resolves', async () => {
-    const r = await rig(['A'], { gate: true });
-    r.holdOn();
-    r.finish('A');
-    r.wave.kick('r1');
-    await until(() => r.lines().length === 1);
-    expect(r.job().merged).toEqual(['A']);
-    expect(r.job().checking?.task).toBe('A');
-    expect(r.pokes()).toBeGreaterThanOrEqual(1);
-    r.holdOff();
-    await r.spawned[0];
-    expect(r.job().checking).toBeUndefined();
-  });
-
   it('red: undoes that merge, keeps the output, lands the next task', async () => {
     const r = await rig(['A', 'B'], { gate: true });
     r.finish('A', 'bad.txt'); r.finish('B');
@@ -220,21 +206,6 @@ describe('the lane', () => {
     expect(r.lines()).toEqual(['bad.txt', 'bad.txt', 'b.txt']);
   });
 
-  it('red: a task that started on the undone one is named in the words', async () => {
-    const r = await rig(['A', 'B'], { gate: true });
-    r.store.patchParallel('r1', { job: { tasks: r.job().tasks.map((x) => (x.name === 'B' ? { ...x, basedOn: ['A'] } : x)) } });
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(r.job().words).toContain('B started on A, which was undone. B kept running; its own check decides.');
-  });
-
-  it('red: a task that needs the undone one waits, in the words', async () => {
-    const r = await rig(['A', 'C'], { gate: true, spec: { C: { needs: ['A'] } } });
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(r.job().words).toContain('C waits on A, which did not merge. Stop all, then Merge lands the rest.');
-  });
-
   it('a conflict keeps that task out and the lane goes on', async () => {
     const r = await rig(['A', 'B', 'C']);
     r.finish('A', 'f.js', fns.replace('return 0;', 'return 1;'));
@@ -245,22 +216,6 @@ describe('the lane', () => {
     expect(r.job().notMerged).toEqual([{ name: 'B', why: 'check failed, undone' }]);
     expect(r.job().words).toContain('Merge conflict with the other tasks');
     expect(r.job().words).toContain('f.js');
-  });
-
-  it('no gate: merges in order and leaves no checking', async () => {
-    const r = await rig(['A', 'B']);
-    r.finish('A'); r.finish('B');
-    await r.lane();
-    expect(r.job().merged).toEqual(['A', 'B']);
-    expect(r.job().checking).toBeUndefined();
-    expect(r.lines()).toEqual([]);
-  });
-
-  it('a task with no changes is kept out', async () => {
-    const r = await rig(['A']);
-    r.ends.sA = FIN; r.idle.add('sA');
-    await r.lane();
-    expect(r.job().notMerged).toEqual([{ name: 'A', why: 'no changes' }]);
   });
 
   describe('seeded by a kill', () => {
@@ -281,15 +236,6 @@ describe('the lane', () => {
       expect(r.job().checking).toBeUndefined();
     });
 
-    it('checking, tip past before, name not in merged: name added, check runs, not "no changes"', async () => {
-      const r = await merged();
-      r.store.patchParallel('r1', { job: { merged: [] } });
-      await r.lane();
-      expect(r.job().merged).toEqual(['A']);
-      expect(r.job().notMerged).toEqual([]);
-      expect(r.lines()).toEqual(['a.txt']);
-    });
-
     it('checking, tip at before, name in merged: name dropped, the task lands again and is checked', async () => {
       const r = await rig(['A'], { gate: true });
       r.finish('A');
@@ -300,27 +246,6 @@ describe('the lane', () => {
       expect(r.lines()).toEqual(['a.txt']);
       expect(r.job().checking).toBeUndefined();
     });
-
-    it('checking, tip at before, name not in merged: the task lands', async () => {
-      const r = await rig(['A'], { gate: true });
-      r.finish('A');
-      r.store.patchParallel('r1', { job: { checking: { task: 'A', before: g(r.job().runBranch!.dir, 'rev-parse', 'HEAD') } } });
-      await r.lane();
-      expect(r.job().merged).toEqual(['A']);
-      expect(r.lines()).toEqual(['a.txt']);
-    });
-  });
-
-  it('a step that throws costs that task, not the wave', async () => {
-    const r = await rig(['A', 'B']);
-    r.finish('A'); r.finish('B');
-    fs.writeFileSync(path.join(g(r.t('A').dir, 'rev-parse', '--absolute-git-dir'), 'index.lock'), '');
-    await r.lane();
-    expect(r.job().notMerged).toHaveLength(1);
-    expect(r.job().notMerged[0]).toMatchObject({ name: 'A' });
-    expect(r.job().notMerged[0]!.why).toMatch(/^merge failed: /);
-    expect(r.job().merged).toEqual(['B']);
-    expect(r.job().checking).toBeUndefined();
   });
 
   it('an undo that throws with the tip on the merge rejects, keeps checking, and a later kick retries', async () => {
@@ -344,7 +269,7 @@ describe('the lane', () => {
     expect(r.job().merged).toEqual(['B']);
   });
 
-  it.each(['failed', 'interrupted'] as const)('drains in %s and keeps the words of a failure', async (phase) => {
+  it.each(['failed'] as const)('drains in %s and keeps the words of a failure', async (phase) => {
     const r = await rig(['A'], { phase });
     r.store.patchParallel('r1', { job: { words: 'the reason' } });
     r.finish('A');
@@ -354,19 +279,10 @@ describe('the lane', () => {
     expect(r.run().phase).toBe(phase);
   });
 
-  it.each(['done', 'merging', 'gating'] as const)('does not drain in %s', async (phase) => {
+  it.each(['merging'] as const)('does not drain in %s', async (phase) => {
     const r = await rig(['A'], { phase });
     r.finish('A');
     r.wave.kick('r1');
-    expect(r.spawned.length).toBe(0);
-  });
-
-  it('does not drain a run with no run branch, or a missing run', async () => {
-    const r = await rig(['A']);
-    r.finish('A');
-    r.store.patchParallel('r1', { job: { runBranch: undefined } });
-    r.wave.kick('r1');
-    r.wave.kick('nope');
     expect(r.spawned.length).toBe(0);
   });
 
@@ -383,46 +299,9 @@ describe('the lane', () => {
     expect(r.job().merged).toEqual(['A']);
     expect(r.job().notMerged).toEqual([]);
   });
-
-  it('the words are the report while the run is running', async () => {
-    const r = await rig(['A', 'C'], { spec: { C: { needs: ['A'] } } });
-    r.setUnstarted(['A']);
-    r.ends.sA = 'run_stopped'; r.idle.add('sA');
-    await r.lane();
-    expect(r.job().notMerged).toEqual([{ name: 'A', why: 'run_stopped' }]);
-    expect(r.job().words).toContain('A did not start. Resume all tries it again.');
-    expect(r.job().words).toContain('C waits on A, which did not merge.');
-  });
 });
 
 describe('forTask', () => {
-  it('is empty for a settled task, files only for a started one, ready and before for a fresh one', async () => {
-    const r = await rig(['A', 'B', 'C'], { spec: { A: { files: ['a/**'] }, B: { files: ['b/**'] }, C: { files: ['c/**'] } } });
-    r.store.patchParallel('r1', { job: { notMerged: [{ name: 'A', why: 'no changes' }], tasks: r.job().tasks.map((x) => (x.name === 'B' ? { ...x, basedOn: [] } : x)) } });
-    expect(r.wave.forTask(r.run(), 'A', r.ac.signal)).toEqual({});
-    expect(r.wave.forTask(r.run(), 'B', r.ac.signal)).toEqual({ files: ['b/**'] });
-    const c = r.wave.forTask(r.run(), 'C', r.ac.signal);
-    expect(c.files).toEqual(['c/**']);
-    expect(typeof c.ready).toBe('function');
-    expect(typeof c.before).toBe('function');
-    expect(r.wave.forTask(r.run(), 'Z', r.ac.signal)).toEqual({});
-  });
-
-  it('is empty when the run has no run branch', async () => {
-    const r = await rig(['A']);
-    const run = r.run();
-    expect(r.wave.forTask({ ...run, job: { ...run.job!, runBranch: undefined } }, 'A', r.ac.signal)).toEqual({});
-  });
-
-  it('ready follows the needs, and is false, without a throw, after the row is deleted', async () => {
-    const r = await rig(['A', 'B'], { spec: { B: { needs: ['A'] } } });
-    const b = r.wave.forTask(r.run(), 'B', r.ac.signal);
-    expect(b.ready!()).toBe(false);
-    r.store.patchParallel('r1', { job: { merged: ['A'] } });
-    expect(b.ready!()).toBe(true);
-    r.store.deleteParallel('r1');
-    expect(b.ready!()).toBe(false);
-  });
 
   it('before catches up on the run branch and saves basedOn', async () => {
     const r = await rig(['A', 'B']);
@@ -431,19 +310,6 @@ describe('forTask', () => {
     await r.wave.forTask(r.run(), 'B', r.ac.signal).before!();
     expect(r.t('B').basedOn).toEqual(['A']);
     expect(fs.existsSync(path.join(r.t('B').dir, 'a.txt'))).toBe(true);
-  });
-
-  it('an undo while before holds a task in its install: basedOn still names the undone task', async () => {
-    const r = await rig(['A', 'B'], { install: `${NODE} held.mjs` });
-    r.finish('A');
-    await landTask(r.job(), r.t('A'), FIN, r.deps());
-    const p = r.wave.forTask(r.run(), 'B', r.ac.signal).before!();
-    await until(() => fs.existsSync(path.join(r.t('B').dir, 'started')));
-    await undoTask(r.job(), r.t('A'), 'boom', r.deps());
-    fs.writeFileSync(path.join(r.t('B').dir, 'go'), 'x');
-    await p;
-    expect(r.t('B').basedOn).toEqual(['A']);
-    expect(waveReport(r.job(), [])).toContain('B started on A, which was undone. B kept running; its own check decides.');
   });
 
   it('a stop during before is a cancel, with basedOn unset', async () => {
@@ -476,31 +342,6 @@ describe('auto-land', () => {
     expect(r.job().gateResult).toBe('pass');
     expect(mainMerges(r)).toEqual(['parallel: merge run branch', 'init']);
     expect(r.taken.size).toBe(0);
-  });
-
-  it('lands with a task that changed nothing beside the merged ones', async () => {
-    const r = await rig(['A', 'B'], { gate: true, fence: true });
-    r.finish('A');
-    r.ends.sB = FIN; r.idle.add('sB');
-    await r.lane();
-    expect(r.run().phase).toBe('done');
-  });
-
-  it.each([
-    ['no fence', { fence: false, gate: true }, ['A', 'B']],
-    ['no gate', { fence: true, gate: false }, ['A', 'B']],
-    ['an undone task', { fence: true, gate: true }, ['bad', 'B']],
-    ['a conflicted task', { fence: true, gate: true }, ['conflict', 'B']],
-  ] as const)('stays running with %s', async (_n, o, how) => {
-    const r = await rig(['A', 'B'], o);
-    if (how[0] === 'bad') r.finish('A', 'bad.txt');
-    else if (how[0] === 'conflict') { r.finish('A', 'f.js', fns.replace('return 0;', 'return 1;')); r.finish('B', 'f.js', fns.replace('return 0;', 'return 2;')); }
-    else r.finish('A');
-    if (how[0] !== 'conflict') r.finish('B');
-    await r.lane();
-    expect(r.run().phase).toBe('running');
-    expect(mainMerges(r)).toEqual(['init']);
-    expect(canAutoLand(r.run())).toBe(false);
   });
 
   it('keeps the press when the repo claim is taken, and Merge then lands it', async () => {

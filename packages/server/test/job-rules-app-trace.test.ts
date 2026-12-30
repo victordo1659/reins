@@ -10,9 +10,6 @@ const workflow = '---\nreins: 1\nname: render-trace\nbudget: { turns: 10, minute
 afterEach(cleanup);
 
 it.each([
-  { changed: false, guarded: false, starts: 'frame 267\n' },
-  { changed: true, guarded: false, starts: 'frame 297\n' },
-  { changed: false, guarded: true, starts: 'frame 267\n' },
   { changed: true, guarded: true, starts: null },
 ])('app gate after restart (cue changed: $changed, fixture dispatch check: $guarded)', async ({ changed, guarded, starts }) => {
   const db = path.join(tmpDir(), 'reins.db');

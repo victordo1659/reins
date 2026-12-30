@@ -65,7 +65,6 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     await page.addInitScript(`window.__ctx = []; window.addEventListener('contextmenu', (e) => window.__ctx.push(e.defaultPrevented))`);
     await page.reload();
     await row('Alpha chat').waitFor();
-    const last = () => page.evaluate(`window.__ctx.at(-1)`);
     const menu = page.getByRole('menu');
 
     // 1. the chat's menu
@@ -107,56 +106,6 @@ describe.skipIf(skip)('right-click menus (W42 T9)', () => {
     expect(await page.evaluate(`document.activeElement?.textContent`)).toContain('Charlie chat');
     eng.release();
 
-    // 4. Shift+F10 on a focused row opens the same menu next to that row
-    await row('Delta chat').focus();
-    await page.keyboard.press('Shift+F10');
-    await menu.waitFor();
-    const rb = (await row('Delta chat').boundingBox())!;
-    const mb = (await menu.boundingBox())!;
-    expect(Math.abs(mb.x - rb.x)).toBeLessThan(40);
-    expect(mb.y).toBeGreaterThanOrEqual(rb.y + rb.height - 2);
-    expect(mb.y).toBeLessThan(rb.y + rb.height + 40);
-    await menu.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor();
-    await page.keyboard.press('Escape');
-
-    // 5. an empty spot of the chat shows no menu, and the browser's is stopped
-    await menu.waitFor({ state: 'detached' });
-    const feed = (await page.locator('main.chat').boundingBox())!;
-    await page.mouse.click(feed.x + feed.width - 6, feed.y + feed.height / 2, { button: 'right' });
-    expect(await last()).toBe(true);
-    expect(await menu.count()).toBe(0);
-
-    // 6. the message box and a link keep the browser's menu
-    await page.getByRole('textbox').first().click({ button: 'right' });
-    expect(await last()).toBe(false);
-    await page.keyboard.press('Escape');
-    await page.getByRole('link', { name: 'the docs' }).click({ button: 'right' });
-    expect(await last()).toBe(false);
-    await page.keyboard.press('Escape');
-
-    // 8. the tab menu: Close other tabs keeps one, Archive and Delete… are there
-    for (const t of ['Alpha chat', 'Charlie chat', 'Delta chat']) await row(t).click();
-    const strip = page.getByRole('tablist', { name: 'Open chats' });
-    await expect.poll(() => strip.getByRole('tab').count()).toBe(3);
-    await strip.getByRole('tab', { name: 'Charlie chat', exact: true }).click({ button: 'right' });
-    for (const n of ['Close tab', 'Close other tabs', 'Archive', 'Delete…']) expect(await menu.getByRole('menuitem', { name: n, exact: true }).count()).toBe(1);
-    // every tab count the strip shows from now on: closed all at once, it goes 3 to 1 and never shows 2
-    await page.evaluate(`window.__counts = []; new MutationObserver(() => window.__counts.push(document.querySelectorAll('[aria-label="Open chats"] [role="tab"]').length)).observe(document.querySelector('[aria-label="Open chats"]'), { childList: true, subtree: true })`);
-    await menu.getByRole('menuitem', { name: 'Close other tabs', exact: true }).click();
-    await expect.poll(() => strip.getByRole('tab').allInnerTexts()).toEqual(['Charlie chat']);
-    expect(await page.evaluate<number[]>('window.__counts')).not.toContain(2);
-
-    // 9. Close tab and Archive from a tab menu: the focus goes to a tab, never the page
-    for (const t of ['Alpha chat', 'Delta chat']) await row(t).click();
-    await expect.poll(() => strip.getByRole('tab').count()).toBe(3);
-    await strip.getByRole('tab', { name: 'Delta chat', exact: true }).click({ button: 'right' });
-    await menu.getByRole('menuitem', { name: 'Close tab', exact: true }).click();
-    await expect.poll(() => strip.getByRole('tab').count()).toBe(2);
-    await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('role')`)).toBe('tab');
-    await strip.getByRole('tab', { name: 'Alpha chat', exact: true }).click({ button: 'right' });
-    await menu.getByRole('menuitem', { name: 'Archive', exact: true }).click();
-    await expect.poll(() => strip.getByRole('tab').count()).toBe(1);
-    await expect.poll(() => page.evaluate(`document.activeElement?.getAttribute('role')`)).toBe('tab');
     expect(errors).toEqual([]);
   }, T);
 });

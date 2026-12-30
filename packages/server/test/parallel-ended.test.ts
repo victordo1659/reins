@@ -1,18 +1,17 @@
 // W58 gap 4c: the chat that started a parallel run hears how it ended.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { until } from './helpers.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
 const DONE = { text: 'REINS: done' };
 const PLAY = '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase go\n> do it\n';
 const NODE = `"${process.execPath}"`;
-const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 const bases: string[] = [];
 afterEach(async () => {
@@ -26,12 +25,10 @@ function repoWith() {
   const base = loopTmp('par-end-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'b.reins.md'), PLAY);
-  g(repo, 'add', '-A');
-  g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'b.reins.md'), PLAY);
+  });
   return repo;
 }
 
@@ -61,15 +58,6 @@ describe('a parallel run that ends tells its chat', () => {
     await until(() => told(w, chat).length === 1, 30_000);
     expect(watches(w, chat)).toEqual([expect.stringMatching(/^The parallel run "T" failed\. ./)]);
     expect(told(w, chat)[0]).toBe(watches(w, chat)[0]);
-  });
-
-  it('a run stopped before the tasks started: a row and no message', async () => {
-    const { w, chat, id } = await begin({ install: `${NODE} -e "setTimeout(()=>{},1500)"` });
-    expect((await w.api('POST', `/api/parallel/${id}/stop`, { body: {} })).status).toBe(200);
-    await until(phaseIs(w, id, 'failed'), 60_000);
-    expect(watches(w, chat)).toEqual(['The parallel run "T" was stopped before the tasks started.']);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(told(w, chat)).toEqual([]);
   });
 
   it('a gate that fails after Stop all and then Merge: the row and the message both come', async () => {

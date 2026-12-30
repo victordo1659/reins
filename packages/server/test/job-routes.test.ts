@@ -1,12 +1,12 @@
 // Pipeline speed S1 T8: the job routes over real HTTP, with a fake machine.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineSample } from '../src/job-limits.js';
 import { until } from './helpers.js';
 import { bootLoop, cleanup, type LoopWorld } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -30,12 +30,10 @@ function repoWith() {
   const base = loopTmp('job-routes-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) execFileSync('git', ['config', k!, v!], { cwd: repo });
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase go\n> do it\n');
-  fs.writeFileSync(path.join(repo, 'ok.mjs'), 'console.log("fine");');
-  execFileSync('git', ['add', '-A'], { cwd: repo });
-  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repo });
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), '---\nreins: 1\nname: t\nbudget: { turns: 30, minutes: 30 }\nalways: []\n---\n\n## phase go\n> do it\n');
+    fs.writeFileSync(path.join(d, 'ok.mjs'), 'console.log("fine");');
+  });
   return repo;
 }
 

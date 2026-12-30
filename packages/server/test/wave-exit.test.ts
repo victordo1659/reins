@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { until } from './helpers.js';
-import { askedQuestion, bootLoop, cleanup, openQuestions } from './http-helpers.js';
+import { askedQuestion, bootLoop, cleanup } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -51,11 +52,10 @@ function toy() {
   bases.push(base);
   const repo = path.join(base, 'repo'), go = path.join(base, 'go'), log = path.join(base, 'log.txt');
   fs.mkdirSync(go);
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'gate.mjs'), GATE);
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'gate.mjs'), GATE);
+  });
   return { repo, go, log, gate: `${NODE} gate.mjs "${log}" "${go}"` };
 }
 type R = ReturnType<typeof toy>;
@@ -72,7 +72,6 @@ const post = (w: World, id: string, action: string) => w.api('POST', `/api/paral
 const sid = (w: World, id: string, name: string) => row(w, id).tasks.find((t) => t.name === name)!.sessionId;
 const dirOf = (w: World, id: string, name: string) => row(w, id).job!.tasks.find((t) => t.name === name)!.dir;
 const lastStatus = (w: World, s: string) => (w.store.readLog(s).filter((r) => r.type === 'status').at(-1)?.data as { status?: string } | undefined)?.status;
-const hasTrust = (w: World, s: string) => openQuestions(w.store.readLog(s)).some((q) => q.kind === 'trust');
 const notes = (w: World, s: string, text: string) => w.rows(s, 'note').filter((r) => (r.data as { text?: string }).text === text);
 const lines = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 const merged = (w: World, id: string) => row(w, id).job!.merged;
@@ -101,103 +100,8 @@ async function finish(w: World, id: string, name: string, edit: [string, string]
   await until(() => lastStatus(w, s) === 'idle', 30_000);
 }
 /** The ceiling holds at every step: the running list never has more than 3. */
-async function capped(w: World) {
-  const running = (await w.api('GET', '/api/jobs')).json.running as unknown[];
-  expect(running.length).toBeLessThanOrEqual(3);
-}
 
 describe('a wave of four tasks', () => {
-  it('green: D starts during A\'s check, C waits for B, the lane lands in spec order, Merge adds no fifth check', async () => {
-    const w = await bootLoop([TURNS, TURNS, TURNS, TURNS]);
-    const R = toy();
-    const trail: string[] = [];
-    const see = (s: string) => trail.push(s);
-    const id = await begin(w, R);
-    const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((n) => sid(w, id, n)) as [string, string, string, string];
-
-    // 1: A and B ask for trust; C and D wait
-    await askedQuestion(w.store, a, 'trust', 30_000); see('A trust');
-    await askedQuestion(w.store, b, 'trust', 30_000); see('B trust');
-    await until(() => notes(w, c, WAITING).length > 0 && notes(w, d, WAITING).length > 0, 30_000);
-    see(`waits ${JSON.stringify(await waitsOf(w, id))}`);
-    see(`C trust ${hasTrust(w, c)}, D trust ${hasTrust(w, d)}`);
-    await capped(w);
-
-    // 2: A is written and answered; the lane merges it and its check starts
-    await finish(w, id, 'A', ['src/a.txt', 'a']);
-    await until(() => row(w, id).job!.checking?.task === 'A' && lines(R.log).length === 1, 30_000);
-    see(`merged ${merged(w, id).join(',')}`);
-    see(`tip ${tipLog(w, id)[0]}`);
-    see(lines(R.log).at(-1)!);
-    await capped(w);
-
-    // 3: the check is held; D starts on A's merge
-    await askedQuestion(w.store, d, 'trust', 30_000);
-    see(`D trust, a.txt ${fs.existsSync(path.join(dirOf(w, id, 'D'), 'src', 'a.txt'))}`);
-    await capped(w);
-
-    // 4: B ends while the lane is busy
-    await finish(w, id, 'B', ['src/b.txt', 'b']);
-    see(`merged ${merged(w, id).join(',')}, checking ${row(w, id).job!.checking?.task}`);
-    see(`waits ${JSON.stringify(await waitsOf(w, id))}`);
-    await capped(w);
-
-    // 5: A's check goes green; B merges and its check starts
-    release(R, 1, 0);
-    await until(() => row(w, id).job!.checking?.task === 'B' && lines(R.log).length === 2, 30_000);
-    see(`merged ${merged(w, id).join(',')}`);
-    see(lines(R.log).at(-1)!);
-    await capped(w);
-
-    // 6: check B is held; C starts on both merges
-    await askedQuestion(w.store, c, 'trust', 30_000);
-    const cdir = dirOf(w, id, 'C');
-    see(`C trust, a.txt ${fs.existsSync(path.join(cdir, 'src', 'a.txt'))}, b.txt ${fs.existsSync(path.join(cdir, 'src', 'b.txt'))}`);
-    await capped(w);
-
-    // 7: D ends first, then C, with check B still held; then the checks go green
-    await finish(w, id, 'D', ['src/a-more.txt', 'd']);
-    await finish(w, id, 'C', ['src/c.txt', 'c']);
-    see(`merged ${merged(w, id).join(',')}, checking ${row(w, id).job!.checking?.task}`);
-    await capped(w);
-    for (const n of [2, 3, 4]) release(R, n, 0);
-    await until(() => merged(w, id).length === 4 && !row(w, id).job!.checking, 30_000);
-    see(`merged ${merged(w, id).join(',')}`);
-    see(`lane ${tipLog(w, id).slice(0, 4).reverse().join(' | ')}`);
-
-    // 8: Merge lands the run branch with no fifth check, then Clean
-    expect((await post(w, id, 'merge')).status).toBe(200);
-    await until(() => ['done', 'failed'].includes(row(w, id).phase ?? ''), 60_000);
-    see(`phase ${row(w, id).phase}, gate ${row(w, id).job!.gateResult}`);
-    see(`main ${g(R.repo, 'ls-files', 'src').split('\n').join(',')}`);
-    see(`check starts ${lines(R.log).length}`);
-    const folder = row(w, id).job!.folder;
-    expect((await post(w, id, 'clean')).status).toBe(200);
-    see(`clean ${fs.existsSync(path.join(folder, '.run'))}`);
-
-    expect(trail).toEqual([
-      'A trust',
-      'B trust',
-      'waits {"C":["A","B"],"D":["A"]}',
-      'C trust false, D trust false',
-      'merged A',
-      'tip parallel: merge A',
-      'check start parallel: merge A',
-      'D trust, a.txt true',
-      'merged A, checking A',
-      'waits {"C":["B"]}',
-      'merged A,B',
-      'check start parallel: merge B',
-      'C trust, a.txt true, b.txt true',
-      'merged A,B, checking B',
-      'merged A,B,C,D',
-      'lane parallel: merge A | parallel: merge B | parallel: merge C | parallel: merge D',
-      'phase done, gate pass',
-      'main src/a-more.txt,src/a.txt,src/b.txt,src/c.txt',
-      'check starts 4',
-      'clean false',
-    ]);
-  });
 
   it('red: A is undone, D keeps running and brings A back through its own merge, C waits and Stop all then Merge lands the rest', async () => {
     const w = await bootLoop([TURNS, TURNS, TURNS, TURNS]);

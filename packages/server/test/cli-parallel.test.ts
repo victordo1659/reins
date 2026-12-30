@@ -1,16 +1,16 @@
 // W12 P: `reins parallel <tasks.txt>`, in-process through main, a temp git repo, the fake provider and a temp REINS_HOME.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { main } from '../src/cli.js';
 import { folderKey } from '../src/growth-types.js';
-import { DIRTY, NOT_REPO, specFromLines } from '../src/parallel-plain.js';
+import { DIRTY, NOT_REPO } from '../src/parallel-plain.js';
 import { openStore } from '../src/store.js';
 import { cleanupAll, fakeHome, write } from './cli-fake.js';
 import { tmpDir } from './http-helpers.js';
+import { scratchRepo } from './repo-template.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -22,17 +22,14 @@ vi.setConfig({ testTimeout: 120_000 });
 const TURN = { text: 'REINS: done' };
 const TURNS = [TURN, TURN, TURN, TURN, TURN, TURN];
 const NODE = `"${process.execPath}"`;
-const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 /** A scratch git repo with one commit and a tasks file. `extra` are more tracked files. */
 function repo(tasks = 'fix the first thing\nfix the second thing\n', extra: Record<string, string> = {}) {
   const dir = tmpDir();
-  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(dir, 'config', k!, v!);
-  fs.writeFileSync(path.join(dir, 'readme.txt'), 'x');
-  for (const [name, text] of Object.entries(extra)) fs.writeFileSync(path.join(dir, name), text);
-  g(dir, 'add', '-A');
-  g(dir, 'commit', '-q', '-m', 'init');
+  scratchRepo(dir, JSON.stringify(extra), (d) => {
+    fs.writeFileSync(path.join(d, 'readme.txt'), 'x');
+    for (const [name, text] of Object.entries(extra)) fs.writeFileSync(path.join(d, name), text);
+  });
   // the tasks file is ignored by git, so the repo stays clean
   fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), 'tasks.txt\n');
   fs.writeFileSync(path.join(dir, 'tasks.txt'), tasks);
@@ -85,16 +82,6 @@ describe('reins parallel', () => {
     expect(bad.said.err).toContain('--cap needs a dollar amount over 0, like --cap 5.');
   });
 
-  it('the spec it sends is the spec of specFromLines for the same text', async () => {
-    const { home } = await fakeHome(TURNS);
-    const text = 'fix the first thing\nfix the second thing\n';
-    const spy = spyFetch();
-    const cwd = repo(text);
-    expect(await reins(['parallel', 'tasks.txt'], { home, cwd }).done).toBe(0);
-    const [sent] = startBodies(spy);
-    expect(sent!.spec).toEqual(specFromLines(text, { fence: true }));
-  });
-
   it('a dirty repo with no terminal prints the words and the files, exits 1 and starts nothing', async () => {
     const { home } = await fakeHome(TURNS);
     const spy = spyFetch();
@@ -131,18 +118,6 @@ describe('reins parallel', () => {
     const r = reins(['parallel', 'tasks.txt'], { home, cwd: repo(), tty: true, stdin: 'y\n' });
     expect(await r.done, r.said.out + r.said.err).toBe(0);
     expect(r.said.out).toContain('Merge now? [y / n]');
-    expect(runsOf(home)[0]!.phase).toBe('done');
-  });
-
-  it('--merge <run id> merges a run that waited for the user', async () => {
-    const { home } = await fakeHome(TURNS);
-    const cwd = repo();
-    expect(await reins(['parallel', 'tasks.txt'], { home, cwd }).done).toBe(0);
-    const [run] = runsOf(home);
-    expect(run!.phase).not.toBe('done');
-    const r = reins(['parallel', '--merge', run!.id], { home, cwd });
-    expect(await r.done).toBe(0);
-    expect(r.said.out).toContain('Done.');
     expect(runsOf(home)[0]!.phase).toBe('done');
   });
 

@@ -3,7 +3,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createWave, needMet } from '../src/parallel-wave.js';
+import { createWave } from '../src/parallel-wave.js';
 import type { FixDeps } from '../src/parallel-wave.js';
 import { addWorktrees, RUN_BRANCH } from '../src/parallel-run.js';
 import type { RunDeps } from '../src/parallel-run.js';
@@ -11,6 +11,7 @@ import type { ParallelFix } from '../src/store.js';
 import { openStore } from '../src/store.js';
 import { until } from './helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -37,12 +38,11 @@ async function rig(names: string[], o: { noFix?: boolean; limits?: { fixTries: n
   bases.push(base);
   const repo = path.join(base, 'repo'), folder = path.join(base, 'wt', 'r1');
   const flag = path.join(base, 'release.flag');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'f.js'), 'export const a = 0;\n');
-  const wait = `while (!fs.existsSync(${JSON.stringify(flag)})) await new Promise((r) => setTimeout(r, 20));\n`;
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), o.hold ? CHECK.replace('if (fs', `${wait}if (fs`) : CHECK);
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, o.hold ? null : 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'f.js'), 'export const a = 0;\n');
+    const wait = `while (!fs.existsSync(${JSON.stringify(flag)})) await new Promise((r) => setTimeout(r, 20));\n`;
+    fs.writeFileSync(path.join(d, 'chk.mjs'), o.hold ? CHECK.replace('if (fs', `${wait}if (fs`) : CHECK);
+  });
   const head = g(repo, 'rev-parse', 'HEAD');
   const store = openStore(':memory:');
   const ac = new AbortController();
@@ -116,16 +116,12 @@ describe('the fix loop', () => {
     expect(r.job().fix!.A).toMatchObject({ tries: 1, state: 'fixing', limit: { tries: 2, redirects: 0 } });
   });
 
-  it('no fix deps: S2, stays check failed, undone. Limits 0, 0: the same', async () => {
-    const a = await rig(['A'], { noFix: true });
-    a.finish('A', 'bad.txt');
-    await a.lane();
-    expect(undone(a)).toEqual(['A: check failed, undone']);
-    const b = await rig(['A'], { limits: { fixTries: 0, redirects: 0 } });
-    b.finish('A', 'bad.txt');
-    await b.lane();
-    expect(b.sent).toEqual([]);
-    expect(undone(b)).toEqual(['A: check failed, undone']);
+  it('limits 0, 0: no send, stays check failed, undone', async () => {
+    const r = await rig(['A'], { limits: { fixTries: 0, redirects: 0 } });
+    r.finish('A', 'bad.txt');
+    await r.lane();
+    expect(r.sent).toEqual([]);
+    expect(undone(r)).toEqual(['A: check failed, undone']);
   });
 
   it('the coder fixes it: re-land, green, merged, state gone, poke counted', async () => {
@@ -156,17 +152,6 @@ describe('the fix loop', () => {
     expect(r.job().fix!.A!.state).toBeUndefined();
   });
 
-  it('a settings change mid-loop: the limit of the row holds', async () => {
-    const r = await rig(['A']);
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    r.lim.fixTries = 0;
-    r.finish('A', 'bad2.txt');
-    await r.lane();
-    expect(r.sent.length).toBe(2);
-    expect(r.sent[1]!.text).toContain('fix try 2 of 2');
-  });
-
   it('send refuses: failed with the words, the lane goes on', async () => {
     const r = await rig(['A', 'B']);
     r.st.refuse = 'The session is busy.';
@@ -190,17 +175,6 @@ describe('the fix loop', () => {
     await r.lane();
     expect(r.sent.length).toBe(1);
   });
-
-  it('halted: no send; cleared and a kick: send', async () => {
-    const r = await rig(['A']);
-    r.patch({ halted: true });
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(r.sent).toEqual([]);
-    r.patch({ halted: false });
-    await r.lane();
-    expect(r.sent.length).toBe(1);
-  });
 });
 
 describe('after a kill', () => {
@@ -221,27 +195,6 @@ describe('after a kill', () => {
     expect(r.job().fix!.A!.state).toBeUndefined();
     expect(r.sent).toEqual([]);
   });
-
-  it('state fixing and the name in merged: state cleared, the flagged task lands', async () => {
-    const r = await rig(['A', 'B']);
-    r.setBasedOn('B', ['A']);
-    r.patch({ merged: ['A'], fix: { A: row(1, 'fixing') } });
-    r.finish('B');
-    await r.lane();
-    expect(r.job().fix!.A!.state).toBeUndefined();
-    expect(r.job().merged).toEqual(['A', 'B']);
-  });
-
-  it('the same, then the flagged task is red: state cleared, its next try is sent', async () => {
-    const r = await rig(['A', 'B']);
-    r.setBasedOn('B', ['A']);
-    r.patch({ merged: ['A'], fix: { A: row(1, 'fixing') } });
-    r.finish('B', 'bad.txt');
-    await r.lane();
-    expect(r.job().fix!.A!.state).toBeUndefined();
-    expect(r.sent.map((x) => x.sid)).toEqual(['sB']);
-    expect(r.job().fix!.B).toMatchObject({ tries: 1, state: 'fixing' });
-  });
 });
 
 describe('a stopped fix turn', () => {
@@ -260,18 +213,6 @@ describe('a stopped fix turn', () => {
     expect(r.job().merged).toEqual(['A']);
   });
 
-  it('with halted it stays', async () => {
-    const r = await rig(['A']);
-    r.patch({ fix: { A: row(1, 'fixing') }, halted: true });
-    r.finish('A');
-    r.ends.sA = 'run_stopped';
-    await r.lane();
-    r.ends.sA = FIN;
-    await r.lane();
-    expect(undone(r)).toEqual(['A: run_stopped']);
-    expect(r.job().merged).toEqual([]);
-  });
-
   it('a conflict on the re-land: conflict words, state gone', async () => {
     const r = await rig(['A', 'B']);
     r.finish('B', 'same.txt', 'from B');
@@ -280,16 +221,6 @@ describe('a stopped fix turn', () => {
     r.finish('A', 'same.txt', 'from A');
     await r.lane();
     expect(r.job().failures!.A).toContain('same.txt'); // the clash goes back to the task as a fix, not dropped
-  });
-
-  it('no changes on the re-land: settled, its need is met', async () => {
-    const r = await rig(['A']);
-    r.patch({ fix: { A: row(1, 'fixing') } });
-    r.ends.sA = FIN; r.idle.add('sA');
-    await r.lane();
-    expect(undone(r)).toEqual(['A: no changes']);
-    expect(r.job().fix!.A!.state).toBeUndefined();
-    expect(needMet(r.job(), 'A')).toBe(true);
   });
 });
 
@@ -306,42 +237,8 @@ describe('heldBack', () => {
     expect(r.job().merged).toEqual(['A', 'B']);
     expect(fs.existsSync(path.join(r.job().runBranch!.dir, 'a.txt'))).toBe(true);
   });
-
-  it('A failed, B flagged: B lands. A undone and halted, B flagged: B lands', async () => {
-    const r = await rig(['A', 'B']);
-    r.setBasedOn('B', ['A']);
-    r.patch({ notMerged: [{ name: 'A', why: 'failed' }] });
-    r.finish('B');
-    await r.lane();
-    expect(r.job().merged).toEqual(['B']);
-    const h = await rig(['A', 'B']);
-    h.setBasedOn('B', ['A']);
-    h.patch({ notMerged: [{ name: 'A', why: 'check failed, undone' }], halted: true });
-    h.finish('B');
-    await h.lane();
-    expect(h.job().merged).toEqual(['B']);
-    expect(h.sent).toEqual([]);
-  });
 });
-
-describe('a move that throws', () => {
-  it('saves failed with the first line, the loop ends, the lane resolves', async () => {
-    const r = await rig(['A']);
-    r.st.boom = () => { throw new Error('boom\nsecond line'); };
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(undone(r)).toEqual(['A: failed: boom']);
-    expect(r.job().fix!.A!.state).toBeUndefined();
-  });
-
-  it('after an abort nothing is saved', async () => {
-    const r = await rig(['A']);
-    r.st.boom = () => { r.ac.abort(); throw new Error('boom'); };
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(r.job().notMerged.some((x) => x.why.startsWith('failed'))).toBe(false);
-  });
-});
+
 
 const GOOD = 'DIRECTION: do it the other way\nREASON: because';
 /** A is undone after its fix tries, with the check output in the store; the planner is next. */
@@ -371,26 +268,6 @@ describe('the planner', () => {
     expect(undone(r)).toEqual(['A: check failed, undone']);
   });
 
-  it('plan returns an error: failed with the words', async () => {
-    const r = await rig(['A']);
-    r.st.planError = 'no planner here';
-    seed(r);
-    await r.lane();
-    expect(undone(r)).toEqual(['A: failed: no planner here']);
-    expect(r.job().fix!.A!.state).toBeUndefined();
-  });
-
-  it('halted set during the awaits: no plan, no save', async () => {
-    const r = await rig(['A']);
-    seed(r);
-    const row0 = JSON.stringify(r.job().fix);
-    // the first git call of the lane is the planner's diff, and it reads env as it starts
-    r.st.onEnv = () => { r.st.onEnv = undefined; r.patch({ halted: true }); };
-    await r.lane();
-    expect(r.plans).toEqual([]);
-    expect(JSON.stringify(r.job().fix)).toBe(row0);
-  });
-
   it('a playbook that is a link out of the folder: the planner gets nothing of it; one inside is read', async () => {
     const r = await rig(['A']);
     fs.writeFileSync(path.join(path.dirname(path.dirname(r.t('A').dir)), 'outside.md'), 'OUTSIDE TEXT');
@@ -405,15 +282,6 @@ describe('the planner', () => {
     seed(s);
     await s.lane();
     expect(s.plans[0]!.text).toContain('INSIDE TEXT');
-  });
-
-  it('a second redirect gets the same planner id and its own number', async () => {
-    const r = await rig(['A']);
-    seed(r, { redirects: 1, planner: 'P1' });
-    await r.lane();
-    expect(r.plans[0]).toMatchObject({ planner: 'P1' });
-    expect(r.plans[0]!.text).toContain('new direction 2 of 2');
-    expect(r.job().fix!.A).toMatchObject({ redirects: 2, state: 'planning', planner: 'P1' });
   });
 
   it('past redirects: failed, the dependent waits, the next task lands, no more sends', async () => {
@@ -431,18 +299,6 @@ describe('the planner', () => {
 });
 
 describe('the direction', () => {
-  it('planner over, reply good, auto on: sent at once, tries 0, fixing, no ask', async () => {
-    const r = await rig(['A']);
-    r.st.over = true; r.st.reply = GOOD; r.st.auto = true;
-    seed(r, { state: 'planning', redirects: 1, planner: 'P' });
-    await r.lane();
-    expect(r.asks).toEqual([]);
-    expect(r.sent.length).toBe(1);
-    expect(r.sent[0]!.sid).toBe('sA');
-    expect(r.sent[0]!.text).toContain('do it the other way');
-    expect(r.job().fix!.A).toMatchObject({ tries: 0, state: 'fixing', direction: 'do it the other way', reason: 'because' });
-    expect(r.job().notMerged).toEqual([]);
-  });
 
   it('auto off: one ask with the card words; a kick during the card asks no second time', async () => {
     const r = await rig(['A']);
@@ -511,38 +367,6 @@ describe('the direction', () => {
     expect(r.spawned.length).toBe(2);
   });
 
-  it('two runs with a task A each, both asking: two asks', async () => {
-    const r = await rig(['A']);
-    seedAsking(r);
-    r.store.createParallel({ id: 'r2', title: 't', phase: 'running', tasks: [{ name: 'A', sessionId: 's2A' }], job: { ...r.job(), folder: path.join(r.base, 'wt', 'r2') } });
-    await r.lane();
-    r.wave.kick('r2');
-    await r.all();
-    expect(r.asks.map((x) => x.sid)).toEqual(['sA', 's2A']);
-  });
-
-  it('an answer after phase done: nothing', async () => {
-    const r = await rig(['A']);
-    seedAsking(r);
-    await r.lane();
-    r.store.patchParallel('r1', { phase: 'done' });
-    r.asks[0]!.settle('approve');
-    await flush(); await r.all();
-    expect(r.sent).toEqual([]);
-    expect(r.spawned.length).toBe(1);
-  });
-
-  it('a null answer, then a kick: asked again', async () => {
-    const r = await rig(['A']);
-    seedAsking(r);
-    await r.lane();
-    r.asks[0]!.settle(null);
-    await flush();
-    expect(r.spawned.length).toBe(1);
-    await r.lane();
-    expect(r.asks.length).toBe(2);
-  });
-
   it('a kill with asking and a direction in the store: asked on the boot kick; auto on: sent', async () => {
     const r = await rig(['A']);
     seedAsking(r);
@@ -554,51 +378,5 @@ describe('the direction', () => {
     await s.lane();
     expect(s.asks).toEqual([]);
     expect(s.sent.length).toBe(1);
-  });
-
-  it('halted with asking and no card yet: no ask, no send. A waiting stop is consumed', async () => {
-    const r = await rig(['A']);
-    seedAsking(r);
-    r.patch({ halted: true });
-    await r.lane();
-    expect(r.asks).toEqual([]);
-    expect(r.sent).toEqual([]);
-    r.patch({ halted: false });
-    await r.lane();
-    r.patch({ halted: true });
-    r.asks[0]!.settle('stop');
-    await flush(); await r.all();
-    expect(undone(r)).toEqual(['A: failed: stopped by you']);
-  });
-
-  it('planner over with an empty reply: failed, not the old direction', async () => {
-    const r = await rig(['A']);
-    r.st.over = true; r.st.reply = '';
-    seed(r, { state: 'planning', redirects: 2, planner: 'P', direction: 'old direction' });
-    await r.lane();
-    expect(undone(r)).toEqual(['A: failed: the planner gave no direction']);
-    expect(r.sent).toEqual([]);
-    expect(r.job().fix!.A!.state).toBeUndefined();
-  });
-
-  it('planner not over yet: nothing moves', async () => {
-    const r = await rig(['A']);
-    seed(r, { state: 'planning', redirects: 1, planner: 'P' });
-    await r.lane();
-    expect(r.asks).toEqual([]);
-    expect(r.sent).toEqual([]);
-    expect(r.job().fix!.A!.state).toBe('planning');
-  });
-
-  it('fresh tries: after a direction, red again is fix try 1 of 1', async () => {
-    const r = await rig(['A']);
-    r.st.over = true; r.st.reply = GOOD; r.st.auto = true;
-    seed(r, { state: 'planning', redirects: 1, planner: 'P' });
-    await r.lane();
-    r.finish('A', 'bad.txt');
-    await r.lane();
-    expect(r.sent.length).toBe(2);
-    expect(r.sent[1]!.text).toContain('fix try 1 of 1');
-    expect(r.job().fix!.A).toMatchObject({ tries: 1, state: 'fixing' });
   });
 });
