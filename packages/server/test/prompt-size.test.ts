@@ -79,7 +79,8 @@ describe('the first request of a plain "yo"', () => {
     const inBody = JSON.stringify(JSON.stringify(cwd).slice(1, -1)).slice(1, -1);
     const text = JSON.stringify(body);
     expect(text).toContain(inBody);
-    const total = Math.ceil(text.replaceAll(inBody, '.').length / 4);
+    // So are the line ends: a Windows checkout can turn those of the guidance files into two characters.
+    const total = Math.ceil(text.replaceAll(inBody, '.').replace(/(?<!\\)\\r\\n/g, '\\n').length / 4);
     console.log(`prompt tokens (chars/4): total ${total}\n${rows.map(([n, t]) => `${String(t).padStart(6)}  ${n}`).join('\n')}`);
     expect(total).toBeLessThanOrEqual(BUDGET);
   }, 60_000);
