@@ -721,7 +721,7 @@ export default function activate(api) {
 }
 ```
 
-The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting, unless the job carries its own `autoApprove` (true or false). That rule holds in that chat only, never changes the setting, and ends when a person acts in the chat or the run ends. The host may also have `release(id)`, called when a run ends. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
+The host has `startChat(job)` (a new chat, answers `{ sessionId }` or `{ error }`), `chatState(id)` (running, idle or waiting, the open question, the last answer text, the cost), `stop(id)`, `note(id, text)`, `dir` (the home), `now()`, `every(ms, fn)`, `setting(key)`, and `mods` and `redact`. A run is a normal chat, so it follows the one auto-approve setting, unless the job carries its own `autoApprove` (true or false). That rule holds in that chat only, never changes the setting, and ends when a person acts in the chat or the run ends. The host may also have `release(id)`, called when a run ends, and `runScript({ file, cwd, ms, signal })`, which runs a job's script and answers `{ ok, text, why }`. The bundled `scheduler` is the one that comes with Reins: see "Schedule a job" in the main README.
 
 A `delivery` mod says where the end of a scheduled run goes. A job lists `deliver` entries: `"<id>"` or `"<id>:<target>"`. The id is the text before the first colon, and the target is passed on as written, so one delivery can serve many channels. Two forms:
 
@@ -741,6 +741,8 @@ export default function activate(api) {
 - `job` is `{ id, name, schedule, cwd }`. `run` is `{ status, text, costUsd, sessionId, at, endedAt, why, count }`; `text` is the last answer, redacted.
 - Delivery is at most once. Before each send the entry is written to the run's `delivered` list, so a restart never sends it again. Each send is cut at 30 seconds. A delivery that throws or hangs costs only itself and is named in the run's `why`; the next entry still runs.
 - Sends happen when a run ends (`done`, `failed`, `stopped`, `needs-you`) and on a `skipped` or `missed` row. A `skipped`, `missed` or `failed` row is sent once per streak.
+- A channel mod can take results too: it calls `api.registerDelivery(fn)` next to `api.registerChannel`. The bundled `discord` mod does, as `discord:<channel or thread id>`.
+- `run.text` of a script job is what the script printed. A script that went well and printed nothing is not delivered, and it has no `sessionId`.
 - Bundled: `delivery-app` and `delivery-file`. The default list is the setting `cron.deliver`.
 
 ## Channel mods: Discord

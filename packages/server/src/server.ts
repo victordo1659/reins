@@ -42,6 +42,7 @@ import { activeChannels, type Channel, type ChannelAck, type ChannelChat, type C
 import type { Question } from './drive.js';
 import { activeScheduler, type Scheduler, type SchedulerHost } from './scheduler-host.js';
 import { pruneOutput } from './mods/scheduler/run.js';
+import { runJobScript } from './job-script.js';
 import { applyBatch, ensureExclude, moveLines, projectPath, readBlock, userPath } from './memory-files.js';
 import { createDrafts } from './drafts.js';
 import type { DraftFail, DraftPatch, MemoryCost } from './growth-types.js';
@@ -2612,6 +2613,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       const sent = file !== undefined ? s.runFile(file) : s.message(job.prompt!);
       return sent.ok ? { sessionId: id } : { error: sent.error };
     },
+    runScript: (s) => runJobScript({ ...s, env: children, redactStream: sender.redactStream! }),
     hasChat: (id) => sessions.has(id),
     chatState: (id) => {
       const s = sessions.get(id);
@@ -2951,6 +2953,8 @@ export async function startServer(o: ServerOptions): Promise<Server> {
       ...[...sessions.values()].flatMap((s) => { const st = s.status(); return st === 'running' || st === 'waiting' ? [{ id: s.id, title: s.info().title ?? '', status: st }] : st !== 'closed' && background.count(s.id) > 0 ? [{ id: s.id, title: s.info().title ?? '', status: 'running' as const }] : []; }),
       // A run in setup has no session yet: it counts, so release waits for it and stopJobs does not cut it.
       ...o.store.listParallel().filter((r) => r.phase === 'setup').map((r) => ({ id: r.id, title: r.title, status: 'running' as const })),
+      // A job's script has no session either.
+      ...jobsNow().filter((j) => j.script !== undefined && j.runs.some((r) => r.status === 'running')).map((j) => ({ id: j.id, title: j.name, status: 'running' as const })),
     ],
     watchers,
   });

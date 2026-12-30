@@ -10,7 +10,7 @@ vi.mock('../src/api.js', () => {
   return { ApiError, get: go('GET'), post: go('POST'), put: go('PUT'), del: go('DELETE') };
 });
 
-import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, ScheduleForm, scheduleWords, setCatchUp, took, updateJob, type CronJob, type CronRun } from '../src/SchedulePage.js';
+import { act, approvalWords, autoLine, createJob, lastWords, MissedChoice, modeLine, optionFields, ScheduleForm, scheduleWords, setCatchUp, took, updateJob, withDiscord, type CronJob, type CronRun } from '../src/SchedulePage.js';
 import { jobFacts, RunHistory } from '../src/ScheduleJob.js';
 import { Facts } from '../src/parts.js';
 import { isScheduled, Rail } from '../src/Rail.js';
@@ -41,6 +41,28 @@ describe('the edit form clears a field', () => {
         expect(sent, text).not.toBe('');
       }
     }
+  });
+});
+
+describe('a job that runs a script', () => {
+  const script = job({ script: '/w/check.sh', maxMinutes: 5, deliver: ['delivery-file', 'discord:300000000000000003'] });
+  it('the form shows its file, limit and channel, and nothing about a model', () => {
+    const h = form({ job: script, discord: true });
+    for (const t of ['A script, with no AI', 'value="/w/check.sh"', 'value="5"', 'value="300000000000000003"']) expect(h).toContain(t);
+    for (const t of ['Prompt', 'Approvals', 'Most to spend']) expect(h).not.toContain(t);
+    expect(form()).toContain('Prompt');
+    expect(form()).not.toContain('Discord channel');
+  });
+  it('typed Discord ids take the place of the ones it had, the other deliveries stay', () => {
+    expect(withDiscord(script.deliver, '1, 2')).toEqual(['delivery-file', 'discord:1', 'discord:2']);
+    expect(withDiscord(script.deliver, ' ')).toEqual(['delivery-file']);
+  });
+  it('its page says when it is stopped and where results go; a run shows what it printed', () => {
+    const facts = Object.fromEntries(jobFacts(script, [{ id: 'delivery-file', label: 'To a file' }], () => {}));
+    expect(facts).toMatchObject({ 'Stopped after': '5 minutes', 'Send results to': 'To a file, Discord (300000000000000003)' });
+    expect(facts).not.toHaveProperty('Approvals');
+    const h = renderToStaticMarkup(createElement(RunHistory, { runs: [{ at: 1, endedAt: 2, status: 'failed', why: 'The script ended with exit code 2.', said: 'no disk' }], onOpen: () => {} }));
+    expect(h).toContain('The script ended with exit code 2. no disk');
   });
 });
 

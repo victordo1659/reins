@@ -5,6 +5,7 @@ import type { CliCommand, CliCtx } from '../cli-command.js';
 import { connect, type Host } from '../cli-host.js';
 import { hermesHome, mapJob, readHermesJobs, readHermesMemory, sameJob } from '../hermes-import.js';
 import { applyBatch, userPath } from '../memory-files.js';
+import { Links } from '../mods/discord/links.js';
 import { SETTINGS } from '../settings.js';
 import { findSkills } from '../skills.js';
 
@@ -140,7 +141,10 @@ async function cron(c: CliCtx, host: Host | undefined, home: string): Promise<bo
     if ('error' in got) { c.err(`Jobs: ${got.error}`); return true; }
     if (!got.jobs.length) { c.out('Jobs: none in Hermes.'); return false; }
     const folder = typeof c.flags.folder === 'string' ? path.resolve(c.cwd, c.flags.folder) : undefined;
-    let have: Array<{ name: unknown; prompt: unknown }> = [];
+    let have: Array<{ name: unknown; prompt?: unknown; script?: unknown }> = [];
+    let links: Links | undefined;
+    try { links = Links.load(path.join(c.dir, 'discord')); } catch { /* damaged: the bridge says so, and no channel counts as linked */ }
+    const linked = (id: string) => !!links && (links.cwdOf(id) !== undefined || links.bindingOf(id) !== undefined);
     if (host) {
       const r = await host.call<{ error?: string; jobs?: typeof have }>('GET', '/api/cron');
       if (r.status >= 300) { c.err(`Jobs: ${r.json?.error ?? `the scheduler answered ${r.status}.`}`); return true; }
@@ -150,15 +154,16 @@ async function cron(c: CliCtx, host: Host | undefined, home: string): Promise<bo
     let added = 0;
     let refused = false;
     for (const raw of got.jobs) {
-      const m = mapJob(raw, { ...(folder ? { folder } : {}) });
+      const m = mapJob(raw, { ...(folder ? { folder } : {}), home, linked });
       const label = m.name || '(no name)';
       if ('skip' in m) { c.out(`  ${label}: skip: ${m.skip}`); continue; }
-      if (!host) { c.out(`  ${label}: add (${String(m.body.schedule)}, folder ${String(m.body.cwd)})`); continue; }
-      if (have.some((j) => sameJob(j, m.body as { name: unknown; prompt: unknown }))) { c.out(`  ${label}: already`); continue; }
+      const note = m.notes ? `; ${m.notes.join('; ')}` : '';
+      if (!host) { c.out(`  ${label}: add (${String(m.body.schedule)}, folder ${String(m.body.cwd)})${note}`); continue; }
+      if (have.some((j) => sameJob(j, m.body as { name: unknown }))) { c.out(`  ${label}: already`); continue; }
       const r = await host.call<{ error?: string }>('POST', '/api/cron', m.body);
       if (r.status >= 300) { refused = true; c.out(`  ${label}: skip: ${r.json?.error ?? `the scheduler answered ${r.status}.`}`); continue; }
       added++;
-      c.out(`  ${label}: added`);
+      c.out(`  ${label}: added${note}`);
     }
     if (added) c.out('Imported jobs are paused. Resume one with reins cron resume <id>.');
     return refused;

@@ -4,9 +4,11 @@ import { logLine } from '../../server-log.js';
 import { graceOf,nextAfter, parseSchedule, periodOf, wallText } from './schedule.js';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'stopped' | 'needs-you' | 'skipped' | 'missed';
-export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[]; caughtUp?: boolean }
+export interface Run { at: number; endedAt?: number; sessionId?: string; status: RunStatus; costUsd?: number; why?: string; count?: number; delivered?: string[]; caughtUp?: boolean; /** A script run has no chat: a piece of what it printed. */ said?: string }
 export interface Job {
   id: string; name: string; schedule: string; prompt?: string; playbook?: string; cwd: string;
+  /** A script file to run instead of a chat, with no model. Only a person sets it. `maxMinutes`: its time limit (10 when not set). */
+  script?: string; maxMinutes?: number;
   provider?: string; model?: string; effort?: string; role?: string; capUsd?: number; autoApprove?: boolean; deliver: string[];
   catchUp?: boolean; graceMinutes?: number; repeat?: number; paused: boolean; ended?: boolean;
   by: 'user' | 'agent'; nextAt: number; lastFire?: string; runs: Run[];
@@ -68,7 +70,7 @@ export function writeJobs(dir: string, jobs: Job[]): void {
   renameSync(tmp, f); // one writer per home, and the rename leaves no half file
 }
 
-const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
+const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'script', 'maxMinutes', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);
 const DELIVER = /^[\w.-]+(:[^\r\n]{1,200})?$/;
 
 // The shape rules that need no server. The schedule text and the folder are the caller's to check.
@@ -79,12 +81,16 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
     if (!KEYS.has(k)) return no(`\`${k}\` is not a job field.`);
   }
   const text = (k: string): string | undefined => (typeof raw[k] === 'string' ? (raw[k] as string) : undefined);
-  const { name, schedule, prompt, playbook, cwd } = { name: text('name'), schedule: text('schedule'), prompt: text('prompt'), playbook: text('playbook'), cwd: text('cwd') };
+  const { name, schedule, prompt, playbook, script, cwd } = { name: text('name'), schedule: text('schedule'), prompt: text('prompt'), playbook: text('playbook'), script: text('script'), cwd: text('cwd') };
+  const by = raw.by === 'agent' ? 'agent' : 'user';
+  if (by === 'agent') for (const k of ['script', 'maxMinutes']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);
   if (!name || name.length > 80 || /[\r\n]/.test(name)) return no('the name is 1 to 80 characters on one line.');
   if (!schedule?.trim()) return no('the job needs a schedule.');
-  if (!!prompt?.trim() === !!playbook?.trim()) return no('give a prompt or a playbook, one of them.');
+  if ([prompt, playbook, script].filter((x) => x?.trim()).length !== 1) return no('give a prompt, a playbook or a script, one of them.');
+  if (script) for (const k of ['provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove']) if (raw[k] !== undefined) return no(`a script uses no model, so it cannot have ${k}.`);
+  if (raw.maxMinutes !== undefined && !script) return no('maxMinutes is for a script.');
+  if (raw.maxMinutes !== undefined && !(Number.isInteger(raw.maxMinutes) && (raw.maxMinutes as number) >= 1 && (raw.maxMinutes as number) <= 1440)) return no('the time limit of a script is a whole number of minutes, 1 to 1440.');
   if (!cwd || !isAbsolute(cwd)) return no('the folder must be a full path.');
-  const by = raw.by === 'agent' ? 'agent' : 'user';
   if (by === 'agent') for (const k of ['model', 'effort', 'provider']) if (raw[k] !== undefined) return no(`a job made by the agent cannot set ${k}.`);
   if (by === 'agent' && raw.autoApprove !== undefined) return no('a job made by the agent cannot set autoApprove.');
   // A role is a kind of work, not a model: an agent may name one (the map stays the user's). An unknown id falls through to the default at run time.
@@ -99,14 +105,14 @@ export function checkJob(raw: Record<string, unknown>, o: { has(s: string): bool
     if (!Array.isArray(raw.deliver) || !raw.deliver.every((d) => typeof d === 'string' && DELIVER.test(d))) return no('each delivery is `<id>` or `<id>:<target>` on one line.');
     deliver = raw.deliver as string[];
   }
-  for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {
+  for (const [k, v] of [['name', name], ['prompt', prompt], ['playbook', playbook], ['script', script], ['folder', cwd], ...(deliver ?? []).map((d) => ['delivery', d])]) {
     if (v && o.has(v)) return no(`the ${k} holds a saved key.`);
   }
   for (const k of ['catchUp', 'paused', 'autoApprove'] as const) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return no(`${k} is true or false.`);
   if (raw.graceMinutes !== undefined && !(typeof raw.graceMinutes === 'number' && raw.graceMinutes >= 0)) return no('graceMinutes is a number, 0 or more.');
   if (raw.repeat !== undefined && !(Number.isInteger(raw.repeat) && (raw.repeat as number) >= 1)) return no('repeat is a whole number, 1 or more.');
   const str = (k: string): string | undefined => (typeof raw[k] === 'string' && raw[k] ? (raw[k] as string) : undefined);
-  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, autoApprove: raw.autoApprove as boolean | undefined, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
+  const job = { name, schedule: schedule.trim(), prompt: prompt?.trim() ? prompt : undefined, playbook: playbook?.trim() ? playbook.trim() : undefined, script: script?.trim() ? script.trim() : undefined, maxMinutes: raw.maxMinutes as number | undefined, cwd, provider: str('provider'), model: str('model'), effort: str('effort'), role: str('role'), capUsd, autoApprove: raw.autoApprove as boolean | undefined, deliver, catchUp: raw.catchUp as boolean | undefined, graceMinutes: raw.graceMinutes as number | undefined, repeat: raw.repeat as number | undefined, paused: raw.paused as boolean | undefined, by } as JobInput;
   return { job: Object.fromEntries(Object.entries(job).filter(([, v]) => v !== undefined)) as unknown as JobInput };
 }
 

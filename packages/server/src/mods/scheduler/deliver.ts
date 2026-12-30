@@ -20,8 +20,10 @@ type How = { via: 'app' } | { via: 'file'; path: string } | { via: 'code'; fn: D
 /** The data row or the function an entry id names. Without mods only the two built-in rows exist. */
 function resolve(id: string, mods: Mods | undefined): How {
   if (!mods) return id === 'delivery-app' ? { via: 'app' } : id === 'delivery-file' ? { via: 'file', path: FILE_PATH } : { missing: `delivery ${id} is not installed` };
-  const m = mods.mods.find((x) => x.kind === 'delivery' && x.id === id);
-  if (!m || !m.enabled || m.problems.length) return { missing: `delivery ${id} is not installed` };
+  // A chat channel can take results too: `discord:<channel>`.
+  const m = mods.mods.find((x) => (x.kind === 'delivery' || x.kind === 'channel') && x.id === id);
+  if (m && !m.enabled) return { missing: `delivery ${id} is off` };
+  if (!m || m.problems.length) return { missing: `delivery ${id} is not installed` };
   const raw = (m.manifest ?? {}) as { via?: string; path?: string };
   if (raw.via === 'app') return { via: 'app' };
   if (raw.via === 'file' && typeof raw.path === 'string') return { via: 'file', path: raw.path };
@@ -41,15 +43,16 @@ function patchRun(dir: string, jobId: string, at: number, fn: (r: Run) => Run): 
 
 const header = (job: Job, run: Run) => [
   `# ${job.name}`, '',
-  `- Job: ${job.id}`, `- Schedule: ${job.schedule}`, `- Folder: ${job.cwd}`, `- Model: ${job.model ?? 'default'}`,
+  `- Job: ${job.id}`, `- Schedule: ${job.schedule}`, `- Folder: ${job.cwd}`, job.script !== undefined ? `- Script: ${job.script}` : `- Model: ${job.model ?? 'default'}`,
   `- Status: ${run.status}`, ...(run.costUsd !== undefined ? [`- Cost: $${run.costUsd.toFixed(2)}`] : []), ...(run.sessionId ? [`- Chat: ${run.sessionId}`] : []), '',
 ].join('\n');
 
 /**
  * Sends a run's result to each of the job's deliveries, in order, at most once each (spec D5). Never throws: a failed delivery is a `why` on the run row.
- * `run` is the row as it was at the end; the file's row is the one that says what was delivered already.
+ * `run` is the row as it was at the end; the file's row is the one that says what was delivered already. `output`: what a script printed; one that
+ * went well and printed nothing has nothing to tell.
  */
-export async function deliver(job: Job, run: Run, host: SchedulerHost, env: DeliverEnv = {}): Promise<void> {
+export async function deliver(job: Job, run: Run, host: SchedulerHost, env: DeliverEnv = {}, output?: string): Promise<void> {
   const redact = env.redact ?? ((s: string) => s);
   // A streak of one bad kind is told once: not again until a run ends another way.
   if (STREAK.has(run.status)) {
@@ -63,7 +66,8 @@ export async function deliver(job: Job, run: Run, host: SchedulerHost, env: Deli
     host.watch?.(job.from, redact(`The scheduled job "${job.name}" failed: ${why}.`));
   }
   const st = run.sessionId ? host.chatState(run.sessionId) : undefined;
-  const text =redact(run.status === 'needs-you' ? (st?.question?.line ?? run.why ?? '') : (st?.text ?? run.why ?? ''));
+  const text = redact(output !== undefined ? output : run.status === 'needs-you' ? (st?.question?.line ?? run.why ?? '') : (st?.text ?? run.why ?? ''));
+  if (job.script !== undefined && run.status === 'done' && !text.trim()) return;
   const out = path.join(host.dir, 'cron', 'output');
 
   for (const entry of job.deliver) {

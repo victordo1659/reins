@@ -85,6 +85,7 @@ describe('mapJob', () => {
       [{ name: '  ' }, SKIP.noName],
       [{ script: 'run.sh' }, SKIP.script],
       [{ no_agent: true }, SKIP.noAgent],
+      [{ no_agent: true, script: 'run.sh' }, SKIP.noScript],
       [{ monitor_script: 'm.sh' }, SKIP.monitor],
       [{ monitor_url: 'http://x' }, SKIP.monitor],
       [{ model: 'm1' }, skipModel('m1')],
@@ -92,7 +93,13 @@ describe('mapJob', () => {
       [{ base_url: 'http://b' }, skipModel('http://b')],
       [{ enabled_toolsets: ['web'] }, SKIP.toolsets],
       [{ context_from: ['other'] }, SKIP.context],
-      [{ schedule: { kind: 'cron', expr: '0 9 * * *' } }, skipKind('cron')],
+      [{ schedule: { kind: 'once', run_at: '2026-10-01T10:00:00Z' } }, skipKind('once')],
+      [{ schedule: { kind: 'cron', expr: '0 9 * * MON' } }, SKIP.cron],
+      [{ schedule: { kind: 'cron', expr: '30m' } }, SKIP.cron],
+      [{ schedule: { kind: 'cron', expr: '0 9 * * *' }, timezone: 'Pacific/Kiritimati' }, SKIP.zone],
+      [{ schedule: { kind: 'cron', expr: '0 9 * * *' }, timezone: 'No/Where' }, SKIP.zone],
+      [{ deliver: 'discord:100000000000000001' }, SKIP.notLinked],
+      [{ deliver: 'origin', origin: { platform: 'telegram', chat_id: '100000000000000001' } }, SKIP.origin],
       [{ schedule: { kind: 'interval', minutes: 0 } }, SKIP.minutes],
       [{ schedule: { kind: 'interval', minutes: 1.5 } }, SKIP.minutes],
       [{ repeat: { times: 5, completed: 5 } }, SKIP.finished],
@@ -110,7 +117,34 @@ describe('mapJob', () => {
   it('maps the fixture jobs', () => {
     const jobs = jobsOf(FIX);
     expect(skipOf(jobs[1], '/f')).toBe(SKIP.script);
-    expect(skipOf(jobs[2], '/f')).toBe(skipKind('cron'));
+    expect(bodyOf(jobs[2], '/f')).toMatchObject({ schedule: '0 9 * * *', paused: true });
+  });
+  it('a cron line with a time zone of the same clock maps, and catch_up false stays', () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const b = bodyOf(on({ schedule: { kind: 'cron', expr: '15 8,20 * * 2,5' }, timezone: zone, catch_up: false }), '/f');
+    expect(b).toMatchObject({ schedule: '15 8,20 * * 2,5', catchUp: false, paused: true });
+  });
+  it('a script job maps to its file in the scripts folder, paused, with what changes said', () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, 'scripts', 'sub'), { recursive: true });
+    for (const f of ['scripts/check.sh', 'scripts/sub/x.py', 'scripts/a.rb', 'out.sh']) fs.writeFileSync(path.join(home, f), '');
+    const job = (o: Record<string, unknown>) => mapJob({ name: 'made-up check', prompt: 'words nobody reads', no_agent: true, schedule: { kind: 'interval', minutes: 10 }, enabled: true, context_from: null, ...o }, { home }) as { body: Record<string, unknown>; notes?: string[]; skip?: string };
+    const got = job({ script: 'check.sh', deliver: 'local', failure_deliver: 'origin' });
+    expect(got.body).toEqual({ name: 'made-up check', schedule: 'every 10m', paused: true, deliver: ['delivery-file'], cwd: path.join(home, 'scripts'), script: path.join(home, 'scripts', 'check.sh') });
+    expect(got.notes).toEqual(['failures go where its results go', 'it gets no keys of Hermes in its environment']);
+    expect(job({ script: 'sub/x.py', workdir: home }).body).toMatchObject({ cwd: home, script: path.join(home, 'scripts', 'sub', 'x.py') });
+    for (const script of ['../out.sh', path.join(home, 'out.sh'), 'gone.sh', 'sub']) expect(job({ script }).skip, script).toBe(SKIP.noScript);
+    expect(job({ script: 'a.rb' }).skip).toBe(SKIP.scriptKind);
+    expect(job({ script: 'sub/x.py', interpreter: '/v/bin/python' }).skip).toBe(SKIP.python);
+  });
+  it('a Discord place that is linked in Reins maps, by the thread when there is one; `origin` is the place the job came from', () => {
+    const [chan, thread, other] = ['100000000000000001', '100000000000000002', '100000000000000003'];
+    const to = (o: Record<string, unknown>) => { const r = mapJob(on(o), { folder: '/f', linked: (id) => id === chan }) as { body?: Record<string, unknown>; skip?: string }; return r.skip ?? r.body!.deliver; };
+    expect(to({ deliver: `discord:${chan}` })).toEqual([`discord:${chan}`, 'delivery-file']);
+    expect(to({ deliver: `discord:${chan}:${thread}` })).toEqual([`discord:${thread}`, 'delivery-file']);
+    expect(to({ deliver: 'origin', origin: { platform: 'discord', chat_id: chan, thread_id: thread } })).toEqual([`discord:${thread}`, 'delivery-file']);
+    expect(to({ deliver: 'origin', origin: { platform: 'discord', chat_id: other, thread_id: null } })).toBe(SKIP.notLinked);
+    expect(to({ deliver: 'discord:#general' })).toBe(skipDeliver('discord'));
   });
   it('context_from null, "", [], "self" and ["self"] map; ["other"] skips', () => {
     for (const v of [null, '', [], 'self', ['self']]) expect(skipOf(on({ context_from: v }), '/f'), JSON.stringify(v)).toBeUndefined();
@@ -136,6 +170,7 @@ describe('sameJob', () => {
     expect(sameJob({ name: 'a', prompt: 'p' }, { name: 'a', prompt: 'p', schedule: 'x' } as never)).toBe(true);
     expect(sameJob({ name: 'a', prompt: 'p' }, { name: 'a', prompt: 'q' })).toBe(false);
     expect(sameJob({ name: 'a', prompt: 'p' }, { name: 'b', prompt: 'p' })).toBe(false);
+    expect(sameJob({ name: 'a', script: '/a.sh' }, { name: 'a', script: '/b.sh' })).toBe(false);
   });
 });
 

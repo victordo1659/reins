@@ -152,9 +152,9 @@ function under(P: path.PlatformPath, ci: boolean, child: string, parent: string)
 
 /**
  * The names directly in the Reins home that stay closed: what holds a key, a login or the token of the running server, and what the user decided
- * about the agent (trusted mod code, rules). All else is open like any folder outside the project: a write asks unless auto-approve is on.
+ * about the agent (trusted mod code, allowed job scripts, rules). All else is open like any folder outside the project: a write asks unless auto-approve is on.
  */
-export const HOME_CLOSED = ['secrets.json', 'logins', 'card-key', 'serve.lock', 'serve.last', 'open.html', 'browser', 'mod-trust.json', 'mod-cache', 'rules.json'];
+export const HOME_CLOSED = ['secrets.json', 'logins', 'card-key', 'serve.lock', 'serve.last', 'open.html', 'browser', 'mod-trust.json', 'mod-cache', 'rules.json', 'cron-scripts.json'];
 /** True when `p` is, or is below, a closed name of the Reins home (or a temporary copy of one: `serve.lock.12.ab`, `.secrets-12-ab.tmp`). */
 export function homeCloses(p: string, home: string, platform: NodeJS.Platform = process.platform): boolean {
   if (!isUnder(p, home, platform)) return false;

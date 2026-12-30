@@ -532,7 +532,7 @@ function buildApi(kindId: string, raw: Record<string, unknown>, env: NodeJS.Proc
       return registry.register('memory-impl', String(raw.id), f);
     }),
     registerDelivery: live((f: DeliveryFn) => {
-      if (kindId !== 'delivery' || raw.via !== undefined) throw new Error(`\`registerDelivery\` is for delivery mods with code; this is ${kindId === 'delivery' ? 'a data delivery' : `a ${kindId} mod`}.`);
+      if ((kindId !== 'delivery' && kindId !== 'channel') || raw.via !== undefined) throw new Error(`\`registerDelivery\` is for delivery mods with code; this is ${kindId === 'delivery' ? 'a data delivery' : `a ${kindId} mod`}.`);
       if (typeof f !== 'function') throw new Error('registerDelivery needs a function.');
       return registry.register('delivery-impl', String(raw.id), f);
     }),

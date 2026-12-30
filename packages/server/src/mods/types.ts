@@ -334,6 +334,8 @@ export type DeliveryFn = (job: DeliveryJob, run: DeliveryRun, target: string | u
 export interface SchedulerHost {
   /** Starts a chat for a job; answers its session id, or the words why not. */
   startChat(job: Record<string, unknown>): Promise<{ sessionId: string } | { error: string }>;
+  /** Runs a job's script to its end (`signal` ends its whole tree): what it printed, or why it failed. None: script jobs fail with words. */
+  runScript?(s: { file: string; cwd: string; ms: number; signal: AbortSignal }): Promise<{ ok: boolean; text: string; why?: string }>;
   /** The chat's state now: undefined when it is gone. `question` is the open question's kind and first line. */
   /** Is the chat still there? Cheap: reads no log. */
   hasChat?(id: string): boolean;
@@ -487,7 +489,7 @@ export interface ModApi {
   registerRoute(name: string, f: RouteFactory): () => void;
   /** Tool mods: code that checks tool calls before they run (`PreToolUse`) or adds words at the start of a chat (`SessionStart`); the event is in `provides.hooks`. Never another event. */
   registerHook(h: { event: HookEventOfMod; check: HookFactory }): () => void;
-  /** Delivery mods with code: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
+  /** Delivery mods with code, and channel mods: where a finished scheduled run goes. Kept under the mod's id, which is its `via`. */
   registerDelivery(f: DeliveryFn): () => void;
   /** Scheduler mods: the factory the server calls once. Kept under the mod's id. */
   registerScheduler(f: SchedulerFactory): () => void;
