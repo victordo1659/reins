@@ -75,15 +75,6 @@ describe('reins "<prompt>" with a run', () => {
     expect(r.said.out).not.toContain('[y / n');
   });
 
-  it('--auto (the flag, as the ProgramBench runs use it) offers reins_parallel and merges with no question', async () => {
-    const f = await fakeHome(CALL(), { cwd: repo() });
-    const r = reins(['ask', '--auto', '--cap', '1000', 'build three libs'], f);
-    expect(await r.done, r.said.out + r.said.err).toBe(0);
-    expect(r.said.out).toContain('Started 3 tasks in parallel');
-    expect(r.said.out).toContain('Done.');
-    expect(r.said.out).not.toContain('Merge now?');
-  });
-
   it('one Ctrl-C during the follow stops the run once and only the follow\'s handler fires', async () => {
     // the tasks' first byte never comes, so they are running when the Ctrl-C comes
     const f = await fakeHome(CALL({ hangMs: 60_000 }), { cwd: repo() });

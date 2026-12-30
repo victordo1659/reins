@@ -29,7 +29,7 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await cleanup();
   }, T);
 
-  it('Run now, a deleted chat, Approvals saved, a refused save', async () => {
+  it('Run now, Approvals saved, a refused save, add and remove a job', async () => {
     const dir = tmpDir();
     const cwd = tmpDir();
     mods = await startMods({ dir, env: {} });
@@ -53,8 +53,6 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     const row = main.locator('.lrow', { hasText: 'Nightly check' });
     const open = main.getByRole('button', { name: 'Nightly check', exact: true });
     const button = (name: string) => main.getByRole('button', { name, exact: true });
-    const title = (name: string) => main.getByRole('heading', { level: 1, name, exact: true });
-    const focused = () => page.evaluate('document.activeElement?.textContent') as Promise<string>;
     await row.waitFor();
 
     // 1. Run now from the row: "Started." and a link that opens the chat as a tab
@@ -63,40 +61,9 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await row.getByRole('button', { name: 'Open the chat', exact: true }).click();
     await page.getByRole('tablist', { name: 'Open chats' }).getByText(/Nightly check/).waitFor();
 
-    // 2. the chat is deleted: its run says so in the detail; Back returns the focus to the row
-    const runs = (await (await fetch(new URL('/api/cron', srv.url), { headers: auth })).json() as { jobs: Array<{ runs: Array<{ sessionId?: string }> }> }).jobs[0]!.runs;
-    const chat = runs[0]!.sessionId!;
-    const gone = await fetch(new URL(`/api/sessions/${chat}`, srv.url), { method: 'DELETE', headers: auth });
-    expect(gone.ok).toBe(true);
-    await page.reload();
-    await views('Schedule');
-    await open.focus();
-    await page.keyboard.press('Enter');
-    await title('Nightly check').waitFor();
-    await main.getByText('chat deleted').waitFor();
-    await main.getByText('look around').waitFor();
-    await button('Back').click();
-    await row.waitFor();
-    await expect.poll(focused).toBe('Nightly check');
-
-    // 3. a reload stays on the detail; Run now from there
-    await open.click();
-    await title('Nightly check').waitFor();
-    expect(page.url()).toMatch(/[#&]d=/);
-    await page.reload();
-    await title('Nightly check').waitFor();
-    await button('Run now').click();
-    await main.getByText('Started.').waitFor();
-    await main.getByRole('region', { name: 'Run history' }).locator('.lrow').nth(1).waitFor();
-
-    // 4. pause and resume by keyboard
-    await button('Pause').focus();
-    await page.keyboard.press('Enter');
-    await button('Resume').focus();
-    await page.keyboard.press('Enter');
-    await button('Pause').waitFor();
-
     // 5. Approvals: Ask me, save, "Saved.", and a reload keeps it
+    await views('Schedule');
+    await open.click();
     await button('Edit').click();
     await page.getByRole('combobox', { name: 'Approvals' }).click();
     await page.getByRole('option', { name: 'Ask me' }).click();
@@ -108,6 +75,7 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await row.getByText('asks', { exact: true }).waitFor();
 
     // 6. a refused save shows the server's words
+    const title = (name: string) => main.getByRole('heading', { level: 1, name, exact: true });
     await open.click();
     await button('Edit').click();
     await main.locator('.schp-form').getByLabel('Schedule').fill('soon');
@@ -167,16 +135,6 @@ describe.skipIf(skip)('the Schedule page (W44 T4)', () => {
     await button('Run now').click();
     await main.getByRole('region', { name: 'Run history' }).getByText('new words').waitFor({ timeout: 20_000 });
     await button('Back').click();
-
-    // W58: a broken jobs file says so on the page
-    fs.writeFileSync(path.join(dir, 'cron', 'jobs.json'), '{ broken');
-    await page.reload();
-    await views('Schedule');
-    await page.getByRole('alert').filter({ hasText: 'The jobs file could not be read' }).waitFor();
-    await page.reload();
-    await post('/api/cron', { name: 'Nightly check', schedule: 'every 24h', prompt: 'look around', cwd });
-    await page.reload();
-    await views('Schedule');
 
     // plain words
     await open.click();

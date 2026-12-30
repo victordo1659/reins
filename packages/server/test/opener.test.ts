@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { takeLock } from '../src/lock.js';
 import { URL_PATTERN, openUrl } from '../src/opener.js';
@@ -12,7 +12,10 @@ import { until } from './helpers.js';
 import { tmpDir } from './http-helpers.js';
 import { cleanupAll } from './cli-fake.js';
 
-afterEach(cleanupAll);
+afterEach(async () => {
+  vi.useRealTimers();
+  await cleanupAll();
+});
 
 const TOKEN = 'ab'.repeat(32);
 const URL_OK = `http://127.0.0.1:4242/#token=${TOKEN}`;
@@ -142,7 +145,16 @@ describe('bare reins', () => {
     const home = tmpDir();
     const file = deadLock(home);
     const opened: string[] = [];
+    // The 10 s wait for an answer runs on a fake clock; the requests to the dead port are real.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
     const s = run([], home, (u) => opened.push(u));
+    let over = false;
+    void s.done.then(() => { over = true; });
+    while (!over) {
+      await vi.advanceTimersByTimeAsync(250);
+      await new Promise((r) => setImmediate(r));
+    }
+    vi.useRealTimers();
     expect(await s.done).toBe(1);
     expect(opened).toEqual([]);
     expect(s.err()).toContain('does not answer');
@@ -154,7 +166,7 @@ describe('bare reins', () => {
     const file = deadLock(home);
     const opened: string[] = [];
     const s = run([], home, (u) => opened.push(u));
-    setTimeout(() => fs.rmSync(file), 1500);
+    setTimeout(() => fs.rmSync(file), 400);
     await until(() => opened.length === 1);
     expect(opened[0]).not.toContain(':9/');
     s.stop();

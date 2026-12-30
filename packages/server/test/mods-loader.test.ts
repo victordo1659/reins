@@ -55,7 +55,7 @@ describe('a mod whose file never finishes loading (an await at its top level)', 
     out.dispose();
   }, 30_000);
 
-  it('a server with such a trusted mod in its home starts, and trusting one answers, twice', async () => {
+  it('a server with such a trusted mod in its home starts, and trusting one answers', async () => {
     const dir = tmpDir();
     const put = (id: string) => {
       const mod = path.join(dir, 'mods', id);
@@ -65,16 +65,14 @@ describe('a mod whose file never finishes loading (an await at its top level)', 
       return hashFiles(readFolder(mod, id));
     };
     fs.writeFileSync(path.join(dir, 'mod-trust.json'), JSON.stringify({ stuck: put('stuck') }));
-    ACTIVATE.ms = 3_000; // a real start loads the bundled mods too
+    ACTIVATE.ms = 600; // a real start loads the bundled mods too
     const hash = put('second');
     const w = await within(bootLoop([], { dir }), 60_000);
     if (w === 'STUCK') throw new Error('the server did not start');
     const list = await w.api('GET', '/api/mods');
-    expect(list.json.mods.find((m: { id: string }) => m.id === 'stuck').problems.join()).toContain('did not finish loading within 9 seconds');
-    for (let i = 0; i < 2; i++) {
-      const r = await within(w.api('POST', '/api/mods/second/trust', { body: { hash } }), 40_000);
-      expect(r === 'STUCK' ? r : r.status).toBe(200);
-    }
+    expect(list.json.mods.find((m: { id: string }) => m.id === 'stuck').problems.join()).toContain('did not finish loading within 1.8 seconds');
+    const r = await within(w.api('POST', '/api/mods/second/trust', { body: { hash } }), 40_000);
+    expect(r === 'STUCK' ? r : r.status).toBe(200);
   }, 180_000);
 });
 

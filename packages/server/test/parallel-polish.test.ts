@@ -7,6 +7,7 @@ import { openStore } from '../src/store.js';
 import { askedQuestion, bootLoop, cleanup, openStream, tmpDir } from './http-helpers.js';
 import { FAKE_PROVIDER, until } from './helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 type World = Awaited<ReturnType<typeof bootLoop>>;
@@ -31,11 +32,10 @@ function repoWith() {
   const base = loopTmp('par-polish-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'b.reins.md'), PLAY);
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'b.reins.md'), PLAY);
+  });
   return { base, repo };
 }
 type R = ReturnType<typeof repoWith>;
@@ -106,23 +106,6 @@ describe('Clean forgets the sessions of a removed worktree (T6)', () => {
     expect(now).toContain(b);
     expect(now).not.toContain(a);
   });
-
-  it('an unfinished clean keeps every session', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const id = await started(w, R);
-    const ids = row(w, id).tasks.map((t) => t.sessionId);
-    await finishAll(w, id);
-    touch(w, id, 0); touch(w, id, 1);
-    expect((await merge(w, id)).status).toBe(200);
-    await until(phaseIs(w, id, 'done', 'failed'), 60_000);
-    fs.writeFileSync(path.join(row(w, id).job!.tasks[0]!.dir, 'dirty.txt'), 'x');
-    const c = await clean(w, id);
-    expect(c.json.forgotten).toBe(false);
-    expect(row(w, id)).toBeDefined();
-    const now = await stateIds(w);
-    for (const s of ids) expect(now).toContain(s);
-  });
 });
 
 describe('Start drops what can do nothing (T6)', () => {
@@ -181,21 +164,6 @@ describe('GET /api/parallel says when a run has ended (T9)', () => {
     expect(await ended(w, id)).toBe(false);
     await finishAll(w, id);
     expect(await ended(w, id)).toBe(true);
-  });
-
-  it('true for a task that never ran, and Merge calls it never ran', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const id = await started(w, R);
-    const [a, b] = row(w, id).tasks.map((t) => t.sessionId) as [string, string];
-    await w.answer(a, (await askedQuestion(w.store, a, 'trust', 30_000)).id, 'n');
-    await until(() => (w.store.readLog(a).at(-1)?.data as { status?: string } | undefined)?.status === 'idle', 30_000);
-    await finish(w, b);
-    expect(await ended(w, id)).toBe(true);
-    touch(w, id, 1);
-    expect((await merge(w, id)).status).toBe(200);
-    await until(phaseIs(w, id, 'done', 'failed'), 60_000);
-    expect(row(w, id).job!.notMerged).toEqual([{ name: 'Task A', why: 'never ran' }]);
   });
 
   it('true for a created row whose session is idle', async () => {

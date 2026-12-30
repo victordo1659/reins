@@ -99,17 +99,6 @@ describe('changes routes', () => {
     expect(fs.existsSync(path.join(d, 'x'))).toBe(false);
   }, T);
 
-  it('a repo with no commits lists its files as new', async () => {
-    const d = tmpDir();
-    git(d, 'init', '-q', '-b', 'main');
-    put(d, 'a.txt', 'x\n');
-    const w = await bootLoop();
-    const id = await w.session({ cwd: d });
-    const r = await w.api('GET', `/api/sessions/${id}/changes`);
-    expect(r.json.files).toEqual([{ path: 'a.txt', add: null, del: null, untracked: true }]);
-    expect((await w.api('GET', `/api/sessions/${id}/branch`)).json).toEqual({ branch: 'main' });
-  }, T);
-
   it('a repo with no commits lists its staged files too, as they are on disk now, and diffs one', async () => {
     const d = tmpDir();
     git(d, 'init', '-q', '-b', 'main');

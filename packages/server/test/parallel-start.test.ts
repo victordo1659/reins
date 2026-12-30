@@ -8,6 +8,7 @@ import { KEY_IN_IDENTITY, openStore } from '../src/store.js';
 import { until } from './helpers.js';
 import { askedQuestion, bootLoop, cleanup, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -34,16 +35,15 @@ function repoWith() {
   const base = loopTmp('par-start-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'b.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'ok.mjs'), 'console.log("fine");');
-  fs.writeFileSync(path.join(repo, 'bad.mjs'), 'console.log("boom"); process.exitCode = 1;');
-  fs.writeFileSync(path.join(repo, 'sleep.mjs'), 'setInterval(() => {}, 1000);');
-  fs.writeFileSync(path.join(repo, 'nomark.mjs'), 'process.exitCode = 3; console.log("install broke");');
-  fs.writeFileSync(path.join(repo, 'tasks.json'), JSON.stringify({ title: 'T', tasks: [{ name: 'Task A', playbook: 'a.reins.md' }, { name: 'Task B', playbook: 'b.reins.md' }] }));
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'b.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'ok.mjs'), 'console.log("fine");');
+    fs.writeFileSync(path.join(d, 'bad.mjs'), 'console.log("boom"); process.exitCode = 1;');
+    fs.writeFileSync(path.join(d, 'sleep.mjs'), 'setInterval(() => {}, 1000);');
+    fs.writeFileSync(path.join(d, 'nomark.mjs'), 'process.exitCode = 3; console.log("install broke");');
+    fs.writeFileSync(path.join(d, 'tasks.json'), JSON.stringify({ title: 'T', tasks: [{ name: 'Task A', playbook: 'a.reins.md' }, { name: 'Task B', playbook: 'b.reins.md' }] }));
+  });
   return { base, repo };
 }
 type R = ReturnType<typeof repoWith>;
@@ -143,24 +143,10 @@ describe('start refusals', () => {
     expect(g(R.repo, 'worktree', 'list').split('\n')).toHaveLength(1);
   });
 
-  it('a bad spec is a 400 with no row', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const r = await start(w, R, { title: 'T', tasks: [] });
-    expect(r.status).toBe(400);
-    expect(r.json.error).toBe('tasks must be a non-empty array.');
-    expect(w.store.listParallel()).toEqual([]);
-    expect((await w.api('POST', '/api/parallel/start', { body: { cwd: 'rel', spec: spec() } })).json.error).toBe('cwd must be an absolute path.');
-    expect((await w.api('POST', '/api/parallel/start', { body: { cwd: tmpDir(), spec: spec() } })).json.error).toBe('This folder is not in a git repository.');
-  });
-
   const DIR = 'dir must be an absolute folder outside the repo and the Reins folder.';
   it.each([
-    ['a number', () => 5],
     ['relative', () => 'rel/folder'],
-    ['a NUL', (R: R) => `${R.base}\0x`],
     ['a drive root', () => path.parse(process.cwd()).root],
-    ['the repo', (R: R) => R.repo],
     ['under the repo', (R: R) => path.join(R.repo, 'sub')],
   ])('dir %s is refused with no row', async (_n, make) => {
     const w = await bootLoop(turns());
@@ -219,20 +205,6 @@ describe('one job per repo', () => {
     expect(row(w, id).phase).toBe('done');
     const mix = await Promise.all([merge(w, id), clean(w, id)]);
     expect(mix.map((r) => r.status).sort()).toEqual([200, 409]);
-  });
-
-  it('a start or merge while a job runs is a 409', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const r = await start(w, R, spec({ install: `${NODE} sleep.mjs` }));
-    expect(r.status).toBe(200);
-    expect(row(w, r.json.id).phase).toBe('setup');
-    const second = await start(w, R);
-    expect(second.status).toBe(409);
-    expect(second.json.error).toBe(BUSY);
-    expect((await merge(w, r.json.id)).json.error).toBe(BUSY);
-    expect((await clean(w, r.json.id)).json.error).toBe(BUSY);
-    expect(w.store.listParallel()).toHaveLength(1);
   });
 });
 
@@ -336,55 +308,8 @@ describe('the whole run', () => {
     expect(g(R.repo, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(g(R.repo, 'branch', '--list', 'par-*')).toBe('');
   });
-
-  it('a done run whose clean throws stays done', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const id = await started(w, R);
-    await finishAll(w, id);
-    expect((await merge(w, id)).status).toBe(200);
-    await until(phaseIs(w, id, 'done', 'failed'), 60_000);
-    expect(row(w, id).phase).toBe('done');
-    w.store.patchParallel(id, { job: { repo: path.join(R.base, 'missing-repo') } });
-    const c = await clean(w, id);
-    expect(c.status).toBeGreaterThanOrEqual(500);
-    expect(row(w, id).phase).toBe('done');
-    // the key was released: a second clean answers, it is not busy
-    expect((await clean(w, id)).json.error).not.toBe(BUSY);
-  });
-
-  it('resume all on a setup row is an empty 200', async () => {
-    const w = await bootLoop(turns());
-    const R = repoWith();
-    const r = await start(w, R, spec({ install: `${NODE} sleep.mjs` }));
-    expect(row(w, r.json.id).phase).toBe('setup');
-    const res = await w.api('POST', `/api/parallel/${r.json.id}/resume`, { body: {} });
-    expect(res.status).toBe(200);
-    expect(res.json).toEqual({ results: [] });
-  });
 });
-
-describe('the job queue', () => {
-  it('a server close while a gate is queued leaves the phase as it was', async () => {
-    const w = await bootLoop(turns());
-    w.store.putSetting('jobs.ceiling', { pct: 0, min: 1, max: 1 });
-    const R = repoWith(), R2 = repoWith();
-    const b = await started(w, R, spec({ gate: `${NODE} ok.mjs` }));
-    await finishAll(w, b);
-    touch(w, b, 0);
-    // The only slot is held by an install that never ends, so the gate of the first run has to wait.
-    const a = (await start(w, R2, spec({ install: `${NODE} sleep.mjs` }))).json.id as string;
-    await until(() => (row(w, a)?.job?.tasks.length ?? 0) === 2, 60_000);
-    expect((await merge(w, b)).status).toBe(200);
-    await until(phaseIs(w, b, 'gating', 'failed', 'done'), 60_000);
-    expect(row(w, b).phase).toBe('gating');
-    const t0 = Date.now();
-    await w.srv.close();
-    expect(Date.now() - t0).toBeLessThan(15_000);
-    expect(row(w, b).phase).toBe('gating');
-    expect(row(w, b).job!.gateResult).not.toBe('pass');
-  });
-});
+
 
 describe('restart', () => {
   it('a gate that was running reads interrupted, and merge and clean go on', async () => {

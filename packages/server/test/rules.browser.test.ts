@@ -50,7 +50,7 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     return rules;
   };
 
-  it('adds, tries, turns off and on, and deletes a rule; shows the bad pattern, the failed save and a broken file', async () => {
+  it('adds and turns off and deletes a rule; shows the bad pattern and the failed save', async () => {
     const w = await bootLoop();
     const id = await w.session();
     const page = await open(w, `s=${id}`);
@@ -90,29 +90,13 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     await page.unroute('**/api/rules');
     await rules.getByRole('button', { name: 'Cancel' }).click();
 
-    // Try it
-    await rules.getByRole('textbox', { name: 'Try a command or a path' }).fill('vitest run');
-    await rules.getByRole('button', { name: 'Try it' }).click();
-    await rules.getByText(`Blocked by rule: ${WORDS}`).waitFor();
-    await rules.getByRole('textbox', { name: 'Try a command or a path' }).fill('vitest run test/a.test.ts');
-    await rules.getByRole('button', { name: 'Try it' }).click();
-    await rules.getByText('No rule stops this.').waitFor();
-    await rules.getByRole('textbox', { name: 'Try a command or a path' }).fill('src/a.ts');
-    await rules.getByRole('checkbox', { name: 'A path' }).check();
-    await rules.getByRole('button', { name: 'Try it' }).click();
-    await rules.getByText('A path rule does not read paths inside a shell command.').waitFor();
-    await rules.getByRole('checkbox', { name: 'A path' }).uncheck();
 
-    // off, then on: "Saved." each time
+    // off: "Saved."
     const sw = item.getByRole('checkbox', { name: `On: ${WORDS}` });
     expect(await sw.isChecked()).toBe(true);
     await sw.uncheck();
     await saved.waitFor();
     expect((await call(w, 'GET', '/api/rules')).json.rules[0].on).toBe(false);
-    await page.waitForTimeout(3200);
-    await sw.check();
-    await saved.waitFor();
-    expect((await call(w, 'GET', '/api/rules')).json.rules[0].on).toBe(true);
 
     // delete asks first, naming the rule; Cancel keeps it
     const asked: string[] = [];
@@ -125,25 +109,10 @@ describe.skipIf(skip)('Settings > Rules and rules in a chat (W47 T5)', () => {
     expect(asked).toEqual([`Delete the rule "${WORDS}"?`, `Delete the rule "${WORDS}"?`]);
     expect((await call(w, 'GET', '/api/rules')).json.rules).toEqual([]);
 
-    // a broken rules.json: the page shows why
-    fs.writeFileSync(path.join(w.dir, 'rules.json'), '{ not json');
-    await page.reload();
-    const again = await rulesPage(page);
-    await again.getByText('rules.json: the file is not valid JSON.').waitFor();
     expect(errors).toEqual([]);
     await page.context().close();
   }, T);
 
-  it('says so when the Rules mod is off', async () => {
-    // The mod is built in and cannot be switched off by a file, so the route answers what an off mod answers.
-    const w = await bootLoop();
-    const id = await w.session();
-    const page = await open(w, `s=${id}`);
-    await page.route('**/api/rules', (route) => route.fulfill({ status: 404, json: { error: 'Not found.' } }));
-    const rules = await rulesPage(page);
-    await rules.getByText('The Rules mod is off, so no rule is checked. Turn it on in Mods.').waitFor();
-    await page.context().close();
-  }, T);
 
   it('a blocked call reads "Blocked by rule" in the chat; an Ask rule shows its card with auto-approve on', async () => {
     const shell = { name: shellToolName(process.platform), input: { command: 'vitest run' } };

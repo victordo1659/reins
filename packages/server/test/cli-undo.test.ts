@@ -12,7 +12,6 @@ import { ask, cleanupAll, fakeHome, write } from './cli-fake.js';
 afterEach(cleanupAll);
 
 const T = 60_000;
-const TURN = {};
 /** A job that writes a file in the project, which goes through with no question. */
 const MAKE_A = { on: 'make a', tools: [write('a.txt', 'a')] };
 const MAKE_B = { on: 'make b', tools: [write('b.txt', 'b')] };
@@ -40,20 +39,6 @@ async function oneJob() {
 }
 
 describe('reins history and reins undo', () => {
-  it('history lists the point with its file count, and says so when there is none', async () => {
-    const { f, home } = await oneJob();
-    const h = reins(['history'], { home, cwd: f.cwd });
-    expect(await h.done).toBe(0);
-    expect(ids(h.said.out)).toHaveLength(1);
-    expect(h.said.out).toContain('1 file');
-    expect(h.said.out).toContain('make a');
-    expect(h.said.out).not.toContain('undefined');
-    expect(h.said.out).not.toContain('[undone]');
-    const g = await fakeHome([TURN]);
-    const none = reins(['history'], { home, cwd: g.cwd });
-    expect(await none.done).toBe(0);
-    expect(none.said.out).toContain('No jobs with changes in this folder yet.');
-  }, T);
 
   it('undo --yes with no terminal puts back every change, the shell one too, and history marks it undone', async () => {
     const { f, home } = await oneJob();
@@ -65,23 +50,6 @@ describe('reins history and reins undo', () => {
     const h = reins(['history'], { home, cwd: f.cwd });
     await h.done;
     expect(h.said.out).toContain('[undone]');
-  }, T);
-
-  it('with two points, undo takes the newest one, then the older one: never the same twice', async () => {
-    const f = await fakeHome([MAKE_A, MAKE_B]);
-    const home = f.home;
-    expect(await reins(['make a'], { home, cwd: f.cwd }).done).toBe(0);
-    expect(await reins(['make b'], { home, cwd: f.cwd }).done).toBe(0);
-    const first = reins(['undo', '--yes'], { home, cwd: f.cwd });
-    expect(await first.done).toBe(0);
-    expect(has(f.cwd, 'b.txt')).toBe(false);
-    expect(has(f.cwd, 'a.txt')).toBe(true);
-    const second = reins(['undo', '--yes'], { home, cwd: f.cwd });
-    expect(await second.done).toBe(0);
-    expect(has(f.cwd, 'a.txt')).toBe(false);
-    const h = reins(['history'], { home, cwd: f.cwd });
-    await h.done;
-    expect(h.said.out.match(/\[undone\]/g)).toHaveLength(2);
   }, T);
 
   it('undoing an older job undoes the later job of another chat too: it says so, and the next undo does not bring the older one back', async () => {

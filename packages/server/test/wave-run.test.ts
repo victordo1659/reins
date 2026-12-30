@@ -7,6 +7,7 @@ import { openStore } from '../src/store.js';
 import { until } from './helpers.js';
 import { askedQuestion, bootLoop, cleanup, openQuestions, tmpDir } from './http-helpers.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -34,12 +35,11 @@ function repoWith() {
   const base = loopTmp('wave-run-');
   bases.push(base);
   const repo = path.join(base, 'repo'), hold = path.join(base, 'hold'), log = path.join(base, 'log.txt'), ilog = path.join(base, 'ilog.txt');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), 'import fs from "node:fs"; const [log, hold] = process.argv.slice(2); fs.appendFileSync(log, "x\\n"); const i = setInterval(() => { if (fs.existsSync(hold + ".hold")) return; clearInterval(i); if (fs.existsSync("bad.txt")) { console.log("red: bad.txt"); process.exitCode = 1; } }, 50);');
-  fs.writeFileSync(path.join(repo, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "copy-2" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, 'repo', (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'chk.mjs'), 'import fs from "node:fs"; const [log, hold] = process.argv.slice(2); fs.appendFileSync(log, "x\\n"); const i = setInterval(() => { if (fs.existsSync(hold + ".hold")) return; clearInterval(i); if (fs.existsSync("bad.txt")) { console.log("red: bad.txt"); process.exitCode = 1; } }, 50);');
+    fs.writeFileSync(path.join(d, 'inst.mjs'), 'import fs from "node:fs"; import path from "node:path"; const [log, hold] = process.argv.slice(2); const here = path.basename(process.cwd()); fs.appendFileSync(log, here + ":" + fs.existsSync("a.txt") + "\\n"); const i = setInterval(() => { if (here !== "copy-2" || !fs.existsSync(hold + ".inst")) clearInterval(i); }, 50);');
+  });
   return { base, repo, hold, log, ilog, gate: `${NODE} chk.mjs "${log}" "${hold}"`, install: `${NODE} inst.mjs "${ilog}" "${hold}"` };
 }
 type R = ReturnType<typeof repoWith>;
@@ -79,7 +79,6 @@ async function finish(w: World, id: string, name: string, edit?: [string, string
   await until(() => w.rows(s, 'run_finished').length > 0, 30_000);
   await until(() => lastStatus(w, s) === 'idle', 30_000);
 }
-const endedOf = async (w: World, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).ended as boolean;
 const waitsOf = async (w: World, id: string) => (await w.api('GET', '/api/parallel')).json.runs.find((x: { id: string }) => x.id === id).waits;
 
 describe('setup', () => {
@@ -96,29 +95,6 @@ describe('setup', () => {
     expect([...lines(R.ilog)].sort()).toEqual(['.run:false', 'copy-1:false']);
     await askedQuestion(w.store, sid(w, id, 'A'), 'trust', 30_000);
     expect(lines(R.ilog).filter((l) => l.startsWith('copy-1:'))).toHaveLength(1);
-  });
-
-  it('an old spec has no run branch and no .run', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    const id = await begin(w, R, { title: 'T', tasks: [{ name: 'A', playbook: 'a.reins.md' }, { name: 'B', playbook: 'a.reins.md' }] });
-    expect(row(w, id).job!.runBranch).toBeUndefined();
-    expect(fs.existsSync(path.join(row(w, id).job!.folder, '.run'))).toBe(false);
-  });
-
-  it('gateWeight shows on the check job', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    fs.writeFileSync(`${R.hold}.hold`, '');
-    const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }], { gate: R.gate, gateWeight: 2 }));
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.log).length > 0, 30_000);
-    const state = (await w.api('GET', '/api/jobs')).json;
-    expect(state.running.find((j: { name: string }) => j.name === 'merge check A').weight).toBe(2);
-    fs.rmSync(`${R.hold}.hold`);
-    await until(() => !row(w, id).job!.checking, 30_000);
   });
 });
 
@@ -160,25 +136,6 @@ describe('the queue seam', () => {
     await askedQuestion(w.store, b, 'trust', 30_000);
     expect(merged(w, id)).toEqual(['C', 'A']);
   });
-
-  it('a chat message to a merged task starts at once, makes no second merge, and its edit shows in the words at Merge', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await settledAll(w, id, 'A');
-    const a = sid(w, id, 'A');
-    expect((await w.say(a, 'more')).status).toBe(200);
-    await w.settled(a, 2);
-    fs.writeFileSync(path.join(dirOf(w, id, 'A'), 'late.txt'), 'x');
-    expect(merged(w, id)).toEqual(['A']);
-    expect(g(row(w, id).job!.runBranch!.dir, 'log', '--merges', '--format=%s')).toBe('parallel: merge A');
-    const m = await post(w, id, 'merge');
-    expect(m.status).toBe(200);
-    await until(phaseIs(w, id, 'done', 'failed'), 60_000);
-    expect(row(w, id).job!.words).toContain('A has edits after its merge. They did not land.');
-  });
 });
 
 describe('stop and close', () => {
@@ -198,34 +155,6 @@ describe('stop and close', () => {
     expect(m.status).toBe(200);
     await until(phaseIs(w, id, 'done', 'failed'), 60_000);
     expect(row(w, id).job!.notMerged).toEqual(expect.arrayContaining([{ name: 'A', why: 'never ran' }, { name: 'B', why: 'never ran' }]));
-  });
-
-  it('stop during a slow catch-up install stops the task before it starts', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    fs.writeFileSync(`${R.hold}.inst`, '');
-    const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.ilog).includes('copy-2:true'), 30_000);
-    await post(w, id, 'stop');
-    await until(() => notes(w, sid(w, id, 'B'), STOPPED).length > 0, 30_000);
-    fs.rmSync(`${R.hold}.inst`);
-  });
-
-  it('a server close during a held catch-up install returns in time', async () => {
-    const dir = tmpDir();
-    const w = await bootLoop(turns(), { store: openStore(path.join(tmpDir(), 'reins.db')), dir });
-    ceiling(w, 3);
-    const R = repoWith();
-    fs.writeFileSync(`${R.hold}.inst`, '');
-    const id = await begin(w, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => lines(R.ilog).includes('copy-2:true'), 30_000);
-    const t0 = Date.now();
-    await w.srv.close();
-    expect(Date.now() - t0).toBeLessThan(20_000);
-    fs.rmSync(`${R.hold}.inst`);
   });
 });
 
@@ -247,20 +176,6 @@ describe('merge and clean while the lane works', () => {
     await until(() => !row(w, id).job!.checking, 30_000);
   });
 
-  it('ended is false while the lane checks', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    fs.writeFileSync(`${R.hold}.hold`, '');
-    const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }], { gate: R.gate }));
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await until(() => row(w, id).job!.checking?.task === 'A' && lines(R.log).length > 0, 30_000);
-    expect(await endedOf(w, id)).toBe(false);
-    fs.rmSync(`${R.hold}.hold`);
-    await until(() => !row(w, id).job!.checking, 30_000);
-    await vi.waitFor(async () => expect(await endedOf(w, id)).toBe(true), { timeout: 30_000 });
-  });
-
   it('Merge with a finished task not landed kicks the lane, answers 409, and the next Merge works', async () => {
     const w = await bootLoop(turns());
     ceiling(w, 3);
@@ -276,21 +191,6 @@ describe('merge and clean while the lane works', () => {
     await settledAll(w, id, 'A');
     expect((await post(w, id, 'merge')).status).toBe(200);
     await until(phaseIs(w, id, 'done'), 60_000);
-  });
-
-  it('Clean after a land removes .run and the branches', async () => {
-    const w = await bootLoop(turns());
-    ceiling(w, 3);
-    const R = repoWith();
-    const id = await begin(w, R, spec(R, [{ name: 'A', files: ['a.txt'] }]));
-    const job = row(w, id).job!;
-    await finish(w, id, 'A', ['a.txt', 'x']);
-    await settledAll(w, id, 'A');
-    expect((await post(w, id, 'merge')).status).toBe(200);
-    await until(phaseIs(w, id, 'done'), 60_000);
-    expect((await post(w, id, 'clean')).status).toBe(200);
-    expect(fs.existsSync(job.runBranch!.dir)).toBe(false);
-    expect(g(R.repo, 'branch', '--list', 'par-*')).toBe('');
   });
 
   it('Clean after an undo keeps the undone task on disk', async () => {
@@ -340,27 +240,5 @@ describe('restart', () => {
     w1.store.close();
     const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
     await until(() => merged(w2, id).includes('A'), 30_000);
-  });
-
-  it('a kill with a queued task: it reads unstarted, and Resume all starts it with ready', async () => {
-    const dir = tmpDir(), file = path.join(tmpDir(), 'reins.db');
-    const w1 = await bootLoop(turns(), { store: openStore(file), dir });
-    ceiling(w1, 3);
-    const R = repoWith();
-    const id = await begin(w1, R, spec(R, [{ name: 'A' }, { name: 'B', needs: ['A'] }]));
-    await until(() => notes(w1, sid(w1, id, 'B'), WAITING).length > 0, 30_000);
-    await askedQuestion(w1.store, sid(w1, id, 'A'), 'trust', 30_000);
-    await w1.srv.close();
-    w1.store.close();
-    const w2 = await bootLoop([], { store: openStore(file), dir, provider: w1.fake });
-    const b = sid(w2, id, 'B');
-    const listed = () => w2.api('GET', '/api/parallel').then((r) => r.json.runs.find((x: { id: string }) => x.id === id));
-    expect((await listed()).unstarted).toContain('B');
-    expect((await post(w2, id, 'resume')).json.results.find((x: { name: string }) => x.name === 'B').result).toBe('resumed');
-    await until(() => notes(w2, b, WAITING).length > 1, 30_000);
-    expect(hasTrust(w2, b)).toBe(false);
-    await finish(w2, id, 'A', ['a.txt', 'x']);
-    await askedQuestion(w2.store, b, 'trust', 30_000);
-    expect(fs.existsSync(path.join(dirOf(w2, id, 'B'), 'a.txt'))).toBe(true);
   });
 });

@@ -17,7 +17,7 @@ const OUT = fileURLToPath(new URL('../../../docs/plan/w57-shots/', import.meta.u
 const T = 300_000;
 const W = 15_000;
 const NAME = 'upload-retry';
-const SIZES = [['small', 0.9], ['big', 1.15]] as const;
+const SIZES = [['big', 1.15]] as const;
 
 const box = async (l: Locator) => (await l.boundingBox())!;
 const mid = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });

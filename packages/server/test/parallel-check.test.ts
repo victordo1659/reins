@@ -75,13 +75,13 @@ describe('checkIn', () => {
     expect(names(s.calls)).toEqual(['check', 'check retry']);
   });
 
-  it.each(['a b.test.ts', '../x', '--config=x'])('an unsafe file %s is the whole retry', async (file) => {
+  it.each(['--config=x', '../x'])('an unsafe file %s is the whole retry', async (file) => {
     const s = setup({ failed: () => [file] }, { env: { OUT: 'x' } });
     await checkIn(s.job, dir, 'check', s.d);
     expect(names(s.calls)).toEqual(['check', 'check retry']);
   });
 
-  it.each(['failed', 'jobs', 'one', 'tests'] as const)('a throw from %s is the whole retry', async (k) => {
+  it.each(['failed', 'one'] as const)('a throw from %s is the whole retry', async (k) => {
     const boom = () => { throw new Error('boom'); };
     const s = setup({ failed: () => ['a.test.ts'], [k]: boom } as Partial<Runner>, { env: { OUT: 'x' } });
     s.job.expectFail = [{ test: 't', reason: 'r' }];

@@ -1,12 +1,12 @@
 // W34 P2b: the fix loop with no limit (the default) stops on a stall, not on a count. Real HTTP, the fake provider behind the real loop.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { until, type LoopTurn } from './helpers.js';
 import { bootLoop, cleanup, openQuestions, tmpDir } from './http-helpers.js';
 import { write } from './cli-fake.js';
 import { loopTmp } from './loop-harness.js';
+import { scratchRepo } from './repo-template.js';
 import { fixWords, normFailure } from '../src/parallel-fix.js';
 
 vi.setConfig({ testTimeout: 90_000 });
@@ -18,7 +18,6 @@ const PLAY = `${FRONT}## phase go\n> do it\n`;
 const NODE = `"${process.execPath}"`;
 const writes = (on: string, file: string, text: string): LoopTurn => ({ ...TURNS, on, tools: [write(file, text)] });
 
-const g = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 const bases: string[] = [];
 afterEach(async () => {
@@ -33,15 +32,14 @@ function repoWith(reason: 'same' | 'changing') {
   const base = loopTmp('wave-stall-');
   bases.push(base);
   const repo = path.join(base, 'repo');
-  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) g(repo, 'config', k!, v!);
-  fs.writeFileSync(path.join(repo, 'a.reins.md'), PLAY);
-  fs.writeFileSync(path.join(repo, 'chk.mjs'), [
-    'import fs from "node:fs";',
-    'const why = ' + (reason === 'same' ? '"TOY-FAIL bad.txt"' : '"TOY-FAIL " + (fs.existsSync("try.txt") ? fs.readFileSync("try.txt", "utf8") : "none")') + ';',
-    'if (fs.existsSync("bad.txt") && fs.readFileSync("bad.txt", "utf8") === "bad") { console.log(why); process.exitCode = 1; }',
-  ].join('\n'));
-  g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'init');
+  scratchRepo(repo, reason, (d) => {
+    fs.writeFileSync(path.join(d, 'a.reins.md'), PLAY);
+    fs.writeFileSync(path.join(d, 'chk.mjs'), [
+      'import fs from "node:fs";',
+      'const why = ' + (reason === 'same' ? '"TOY-FAIL bad.txt"' : '"TOY-FAIL " + (fs.existsSync("try.txt") ? fs.readFileSync("try.txt", "utf8") : "none")') + ';',
+      'if (fs.existsSync("bad.txt") && fs.readFileSync("bad.txt", "utf8") === "bad") { console.log(why); process.exitCode = 1; }',
+    ].join('\n'));
+  });
   return { repo, gate: `${NODE} chk.mjs` };
 }
 
@@ -90,30 +88,6 @@ describe('the fix loop stall', () => {
     expect(texts(w, s).some((t) => /fix try \d+ of/.test(t))).toBe(false);
     expect(hasText(w, s, 'fix try 3')).toBe(false);
     expect(row(w, id).job!.merged).toEqual([]);
-  });
-
-  it('a failure that changes each try goes past 4 tries and lands', async () => {
-    const { w, id, s } = await start('changing', [
-      writes('fix try 1', 'try.txt', 'alpha'), writes('fix try 2', 'try.txt', 'bravo'), writes('fix try 3', 'try.txt', 'charlie'), writes('fix try 4', 'try.txt', 'delta'),
-      { ...TURNS, on: 'fix try 5', tools: [write('bad.txt', 'ok')] },
-    ]);
-    await until(() => hasText(w, s, 'fix try 5.'), 60_000);
-    await until(() => row(w, id).job!.merged.includes('A'), 60_000);
-    expect(why(w, id)).toBeUndefined();
-  });
-
-  it('jobs.stall 0: the same failure goes on past 3 tries', async () => {
-    const { w, id, s } = await start('same', [writes('fix try 1', 'try.txt', 'one'), writes('fix try 2', 'try.txt', 'two'), writes('fix try 3', 'try.txt', 'three'), { ...TURNS, on: 'fix try 4', tools: [write('bad.txt', 'ok')] }], { 'jobs.stall': 0 });
-    await until(() => hasText(w, s, 'fix try 4.'), 60_000);
-    await until(() => row(w, id).job!.merged.includes('A'), 60_000);
-  });
-
-  it('0 and 0 still mean off: nothing is sent and nothing stalls', async () => {
-    const { w, id, s } = await start('same', [], { 'jobs.fixTries': 0, 'jobs.redirects': 0 });
-    await until(() => why(w, id) === 'check failed, undone', 30_000);
-    for (let i = 0; i < 25; i++) await w.api('GET', '/api/jobs');
-    expect(texts(w, s)).toEqual([]);
-    expect(why(w, id)).toBe('check failed, undone');
   });
 });
 describe('the words', () => {

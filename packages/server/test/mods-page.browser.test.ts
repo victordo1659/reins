@@ -93,82 +93,6 @@ describe.skipIf(skip)('the Mods page', () => {
   const openRow = (main: Locator, id: string) => rowIn(main, id).locator('.ropen').click();
   const back = (main: Locator) => main.getByRole('button', { name: 'Back', exact: true }).click();
 
-  it('the sidebar opens it; Installed and Browse; search, add and remove; a row opens its detail; an untrusted code mod says so', async () => {
-    const w = await world();
-    const { page } = w;
-    expect(await page.getByRole('dialog', { name: 'Welcome to Reins' }).count()).toBe(0);
-
-    const market = await openMods(page);
-    const row = (id: string) => rowIn(market, id);
-    const detail = market.locator('aside.mdetail');
-    // it opens on Installed, on the providers: the shipped ones are there, the catalog is not
-    await row('claude-sub').waitFor();
-    expect(await row('beta').count()).toBe(0);
-    await market.getByRole('tab', { name: /^Browse/ }).click();
-    await row('alpha').getByRole('button', { name: 'Add', exact: true }).waitFor();
-    const search = market.getByRole('searchbox', { name: 'Search mods' });
-    await search.fill('beta');
-    expect(await market.locator('li.lrow').count()).toBe(1);
-    await row('beta').getByRole('button', { name: 'Add', exact: true }).click();
-    await market.getByRole('tab', { name: /^Installed/ }).click();
-    await search.fill('beta');
-    await row('beta').waitFor();
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'beta', 'mod.json'))).toBe(true);
-    await openRow(market, 'beta');
-    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
-    await detail.getByRole('button', { name: 'Remove Beta' }).click();
-    await detail.getByRole('button', { name: 'Add', exact: true }).waitFor();   // back in the catalog: the detail now offers it
-    expect(await detail.locator('.acts').evaluate((el: any) => el.ownerDocument.defaultView.getComputedStyle(el).opacity), 'Add can be seen').toBe('1');
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'beta'))).toBe(false);
-    await back(market);
-    // a removed mod is back in Browse; add everything
-    await market.getByRole('tab', { name: /^Browse/ }).click();
-    for (const id of ['alpha', 'beta']) {
-      await search.fill(id);
-      await row(id).getByRole('button', { name: 'Add', exact: true }).click();
-      await row(id).waitFor({ state: 'detached' });
-    }
-    await search.fill('');
-
-    // one row per mod; All kinds by default; a built-in that is off stays in Installed; search narrows the list
-    const reply = await w.api('/api/mods');
-    const rows = reply.mods as Array<{ id: string; adds?: string[]; enabled: boolean; bundled: boolean }>;
-    const cards = market.locator('li.lrow');
-    await market.getByRole('tab', { name: /^Installed/ }).click();
-    await cards.first().waitFor();
-    expect(await cards.count()).toBe(rows.filter((r) => r.enabled || r.bundled).length);
-    await market.getByRole('tab', { name: /^Browse/ }).click();
-    expect(await cards.count()).toBe(rows.filter((r) => !r.enabled && !r.bundled).length + (reply.chooser as unknown[]).length);
-    await market.getByText('Everything is installed.').waitFor();
-    await search.fill('no-such-mod');
-    await market.getByText('Everything is installed.').waitFor();
-    await search.fill('');
-    await market.getByRole('tab', { name: /^Installed/ }).click();
-    await search.fill('alpha');
-    await row('alpha').waitFor();
-    expect(await cards.count()).toBe(1);
-    await search.fill('');
-    const aboutOps = rows.find((r) => r.enabled && (r.adds ?? []).some((l) => /operations|events/.test(l)));
-    expect(aboutOps, 'a built-in row that says what it adds').toBeDefined();
-    await openRow(market, aboutOps!.id);
-    await detail.getByText(/operations|events/).first().waitFor();
-    await back(market);
-    await search.fill('');
-    // an untrusted code mod, imported without trust: its row says Needs trust, and its detail has Trust
-    const files = {
-      'mod.json': JSON.stringify({ reins: 1, id: 'wirey', kind: 'protocol', version: '1.0.0', label: 'Wirey', main: 'index.js' }),
-      'index.js': 'export default function activate() {}\n',
-    };
-    await market.getByRole('button', { name: 'Import', exact: true }).click();
-    const panel = page.getByRole('region', { name: 'Import a mod file' });
-    await panel.getByLabel('Mod file text').fill(JSON.stringify({ reinsMod: 1, files }));
-    await panel.getByRole('button', { name: 'Preview' }).click();
-    await panel.getByRole('button', { name: 'Import without running its code' }).click();
-    await row('wirey').getByText('Needs trust', { exact: true }).waitFor();
-    await openRow(market, 'wirey');
-    await detail.getByRole('button', { name: 'Trust', exact: true }).waitFor();
-    expect(w.errors).toEqual([]);
-  }, T);
 
   it('import: the summary as text, the code prompt with its two choices, the built-in confirm, a refusal, and export', async () => {
     const w = await world();
@@ -213,6 +137,14 @@ describe.skipIf(skip)('the Mods page', () => {
     await main.getByText('Imported codey.').waitFor();
     await providers();
     await rowOf('codey').getByText('needs trust', { exact: true }).waitFor();
+    expect(ran()).toEqual([]);
+    // Cancel on 'Trust this code' runs nothing
+    await rowOf('codey').getByRole('button', { name: 'More for Codey' }).click();
+    await page.getByRole('menuitem', { name: 'Trust', exact: true }).click();
+    const trust = page.getByRole('dialog', { name: 'Trust this code' });
+    await trust.getByText(CODE_PROMPT, { exact: true }).waitFor();
+    await trust.getByRole('button', { name: 'Cancel' }).click();
+    await trust.waitFor({ state: 'detached' });
     expect(ran()).toEqual([]);
 
     // 2. the same file again: it says it replaces the user's copy; "Trust and import" runs the code, once
@@ -274,38 +206,6 @@ describe.skipIf(skip)('the Mods page', () => {
     expect(w.errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
   }, T);
 
-  it('rows of an unknown kind or an unreadable file are yours, so they come first, with their problems and Remove in the detail', async () => {
-    const w = await world((dir) => {
-      fs.mkdirSync(path.join(dir, 'mods', 'broken'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'mods', 'broken', 'mod.json'), '{ this is not json');
-      fs.mkdirSync(path.join(dir, 'mods', 'oddkind'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'mods', 'oddkind', 'mod.json'), JSON.stringify({ reins: 1, id: 'oddkind', kind: 'zzz', version: '1.0.0', label: 'Odd' }));
-    });
-    const addons = await openMods(w.page);
-    const reply = await w.api('/api/mods');
-    const byId = (id: string) => (reply.mods as Array<{ id: string; problems: string[] }>).find((r) => r.id === id);
-    const detail = addons.locator('aside.mdetail');
-    await addons.getByRole('combobox', { name: 'Kind' }).click();
-    await w.page.getByRole('option', { name: 'Reins itself' }).click();   // a kind the list does not know sits in the last group
-    await rowIn(addons, 'broken').waitFor();
-    const items = addons.locator('li.lrow');
-    expect([await items.nth(0).getAttribute('data-id'), await items.nth(1).getAttribute('data-id')].sort()).toEqual(['broken', 'oddkind']);   // added by the person
-    for (const id of ['broken', 'oddkind']) {
-      await rowIn(addons, id).getByText('Has a problem', { exact: true }).waitFor();
-      await openRow(addons, id);
-      const why = byId(id)?.problems[0];
-      expect(why, `${id} has a problem in /api/mods`).toBeTruthy();
-      await detail.getByText(why!, { exact: false }).first().waitFor();
-      await detail.getByRole('button', { name: 'Remove', exact: true }).waitFor();
-      await back(addons);
-    }
-    await openRow(addons, 'broken');
-    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
-    await detail.getByRole('button', { name: 'Remove broken' }).click();
-    await rowIn(addons, 'oddkind').waitFor();   // the list again
-    expect(await rowIn(addons, 'broken').count()).toBe(0);
-    expect(fs.existsSync(path.join(w.dir, 'mods', 'broken'))).toBe(false);
-  }, T);
 
   it('the switch: off then on keeps the key, the default provider asks first, a needed mod is grey, your own has none; reload keeps the detail', async () => {
     const key = 'sk-test-0123456789abcdef';

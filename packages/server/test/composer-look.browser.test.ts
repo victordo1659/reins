@@ -96,7 +96,7 @@ describe.skipIf(skip)('composer look (W50)', () => {
     expect.soft(bad).toEqual([]);
     expect(stopped).toBe(true);
     await page.locator('.statusbar [data-status="idle"]').waitFor();
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(1200);   // longer than one tick of the seconds counter
     const rein = await page.locator('.sx-rein').innerText();
     const head = await page.locator('.sx-turn').first().innerText();
     await shot(page, 'stopped');

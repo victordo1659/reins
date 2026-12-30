@@ -57,7 +57,6 @@ const makeHome = () => {
   return h;
 };
 const under = (p: string, dir: string) => path.resolve(p).toLowerCase().startsWith(path.resolve(dir).toLowerCase());
-const nap = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 const rigs: Rig[] = [];
 const make = async (o: Parameters<typeof rig>[1] = {}) => {
@@ -236,15 +235,13 @@ describe('fix 4: one deadline for a Glob or Grep call', () => {
   it('110 slow small reads: the call stops near 10 s with what it found', async () => {
     for (let i = 0; i < 110; i++) put(`f${String(i).padStart(3, '0')}.txt`, 'needle\n');
     const real = fs.readSync;
-    vi.spyOn(fs, 'readSync').mockImplementation(((...a: Parameters<typeof real>) => (nap(50), real(...a))) as typeof real);
-    const began = Date.now();
-    const out = await run('Grep', { pattern: 'needle', output_mode: 'files_with_matches' });
-    const took = Date.now() - began;
+    // every read takes 200 ms on the call's clock
+    let at = 1_000_000;
+    vi.spyOn(fs, 'readSync').mockImplementation(((...a: Parameters<typeof real>) => (at += 200, real(...a))) as typeof real);
+    const out = await run('Grep', { pattern: 'needle', output_mode: 'files_with_matches' }, ctxOf({ now: () => at }));
     expect(out.text).toContain('f000.txt');
     expect(out.text).toContain('Grep stopped: it ran longer than 10 s');
     expect(out.text).not.toContain('f109.txt');
-    expect(took).toBeGreaterThanOrEqual(9900);
-    expect(took).toBeLessThan(10_900);
   }, 30_000);
 
   it('the deadline shortens the time one file may take: 0.5 s left means 0.5 s, not 2 s', async () => {

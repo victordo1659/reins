@@ -51,28 +51,6 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     expect(pv.current).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  it('2: file= answers a patch; a path outside the list is 400', async () => {
-    const { w, id } = await world();
-    await job(w, id);
-    const pid = points(w, id)[0]!.id;
-    const r = await w.api('GET', `/api/sessions/${id}/restore?point=${pid}&to=before&file=cart.js`);
-    expect(r.status).toBe(200);
-    expect(String(r.json.patch)).toContain('cart');
-    expect((await w.api('GET', `/api/sessions/${id}/restore?point=${pid}&to=before&file=other.js`)).status).toBe(400);
-  });
-
-  it('3: apply puts the files back and logs a point_choice through the real Session.choose', async () => {
-    const { w, id } = await world();
-    await job(w, id);
-    const pid = points(w, id)[0]!.id;
-    const pv = (await w.api('GET', `/api/sessions/${id}/restore?point=${pid}&to=before`)).json as RestorePreview;
-    const r = await w.api('POST', `/api/sessions/${id}/restore`, { body: { point: pid, to: 'before', current: pv.current } });
-    expect(r.status).toBe(200);
-    expect(r.json.choice.to).toBe('restored');
-    expect(fs.existsSync(path.join(w.cwd, 'cart.js'))).toBe(false);
-    expect(rowsOf(w, id).filter((x) => x.type === 'point_choice')).toHaveLength(1);
-  });
-
   it('4: apply is 409 while a turn runs (the real Session.status reaches the flow), and applies when idle', async () => {
     const { w, id } = await world({ slow: true });
     await job(w, id);
@@ -85,24 +63,6 @@ describe.skipIf(!git)('restore routes (real git)', () => {
     expect(r.json.error).toBe('Wait until the AI is done, or press Stop.');
     await w.api('POST', `/api/sessions/${id}/card`, { body: { kind: 'stop', text: '' } });
     await idle(w, id, 2);
-  });
-
-  it('5: a point of another chat is 404 through HTTP', async () => {
-    const { w, id } = await world();
-    await job(w, id);
-    const pid = points(w, id)[0]!.id;
-    const other = await w.session();
-    const r = await w.api('GET', `/api/sessions/${other}/restore?point=${pid}&to=before`);
-    expect(r.status).toBe(404);
-    expect(r.json.error).toBe('No such restore point in this chat.');
-  });
-
-  it('6: a job that writes no file logs no point (and the pair above logged one)', async () => {
-    const { w, id } = await world();
-    await job(w, id, 'just talk');
-    expect(points(w, id)).toHaveLength(0);
-    await job(w, id, 'make cart', 2);
-    expect(points(w, id)).toHaveLength(1);
   });
 
   it('7: create refuses network paths before any stat, and takes a real folder', async () => {

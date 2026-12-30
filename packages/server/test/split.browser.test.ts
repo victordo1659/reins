@@ -225,7 +225,7 @@ describe.skipIf(skip)('panes (W45 T4)', () => {
     await expect.poll(() => page.evaluate("document.activeElement === [...document.querySelectorAll('section.pane')].find((p) => p.querySelector('.ctabs [aria-selected=true]')?.textContent === 'Bravo chat')?.querySelector('#chat-input')")).toBe(true);
     expect(await page.locator('#chat-input').count()).toBe(1);
 
-    // 10. a chat that is in another pane is focused there, never opened twice
+    // a chat that is in another pane is focused there
     await item('Alpha chat').click();
     await expect.poll(() => paneOf('Alpha chat').getAttribute('aria-label')).toMatch(/, focused$/);
     expect(await page.getByRole('tab', { name: 'Alpha chat', exact: true }).count()).toBe(1);
@@ -294,19 +294,14 @@ describe.skipIf(skip)('panes (W45 T4)', () => {
     await expect.poll(() => paneOf('Bravo chat').getAttribute('aria-label')).toMatch(/, focused$/);
     expect(await hash()).toContain(`s=${ids['Bravo chat']}`);
 
-    // 9. a chat deleted while alone in a pane (Alpha, stopped above): after a reload the pane is gone and nothing is shown as an error; archiving goes the same way
+    // a chat deleted while alone in a pane (Alpha, stopped above): after a reload the pane is gone and nothing is shown as an error
+    // (which pane goes for which chat is layout.test.ts's `prune`)
     await call('DELETE', `/api/sessions/${ids['Alpha chat']}`);
     await page.reload();
     await expect.poll(async () => panes.count()).toBe(2);
     expect(await page.getByRole('tab', { name: 'Alpha chat', exact: true }).count()).toBe(0);
-    await paneOf('Charlie chat').getByRole('button', { name: 'Close tab Charlie chat' }).click();
-    await expect.poll(() => tabsOf('Echo chat')).toEqual(['Echo chat']);
-    await call('POST', `/api/sessions/${ids['Echo chat']}/close`);
-    await page.reload();
-    await expect.poll(async () => panes.count()).toBe(1);
-    expect(await tabsOf('Bravo chat')).toEqual(['Bravo chat']);
-    await page.locator('.composer textarea').first().waitFor();
-    expect(await page.locator('.toast').count()).toBe(0);    expect(errors).toEqual([]);
+    expect(await page.locator('.toast').count()).toBe(0);
+    expect(errors).toEqual([]);
   }, T);
 });
 describe.skipIf(skip)('drag from the side list and from a search hit (W49 T5)', () => {

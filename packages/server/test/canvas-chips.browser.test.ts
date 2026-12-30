@@ -74,10 +74,8 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
   }, T);
 
   // `late`: the run is logged AFTER the canvas first painted, so the chips arrive as new text in a page already measured.
-  it.each([[false], [true]])('keeps each cost chip off the blocks beside it, and every arrow ends on its own target (chips arrive after first paint: %s)', async (late) => {
-    await browser?.close();
-    await srv?.close();
-    store?.close();
+  // The run is logged AFTER the canvas first painted (the harder case: the chips arrive as new text in a page already measured).
+  it('keeps each cost chip off the blocks beside it, and every arrow ends on its own target', async () => {
     const folder = tmpDir();
     fs.mkdirSync(path.join(folder, '.reins', 'workflows'), { recursive: true });
     fs.writeFileSync(path.join(folder, '.reins', 'workflows', 'chips.reins.md'), WORKFLOW);
@@ -99,8 +97,6 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
       }
       add('run_finished', {});
     };
-    if (!late) seed();
-
     browser = await chromium.launch();
     const page: Page = await (await browser.newContext()).newPage();
     await skipWelcome(page);
@@ -118,16 +114,13 @@ describe.skipIf(skip)('canvas cost chips and arrows (M2 Task 22)', () => {
     await page.locator('.wflist button', { has: page.locator('.sx-wfname', { hasText: /^chips$/ }) }).click();
     await page.locator('.ebar b', { hasText: 'chips.reins.md' }).waitFor();
     await page.getByRole('tab', { name: 'Visual', exact: true }).click();
-    if (late) {
-      await page.locator('.blk[data-id="plan"]').waitFor();
-      expect(await page.locator('.sx-st .sstate').count()).toBe(0);
-      // The server pushes only what a live session writes, so the app is made to reconnect: it replays the rows it has not seen.
-      seed();
-      await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
-    }
+    await page.locator('.blk[data-id="plan"]').waitFor();
+    expect(await page.locator('.sx-st .sstate').count()).toBe(0);
+    // The server pushes only what a live session writes, so the app is made to reconnect: it replays the rows it has not seen.
+    seed();
+    await page.evaluate('window.__es.at(-1).dispatchEvent(new Event("error"))');
     await page.locator('.sx-st .sstate').first().waitFor();
-    if (late) await expect.poll(() => page.locator('.sx-st .sstate').count()).toBe(CHIPS.length);
-    expect(await page.locator('.sx-st .sstate').count()).toBe(CHIPS.length);
+    await expect.poll(() => page.locator('.sx-st .sstate').count()).toBe(CHIPS.length);
     await page.waitForTimeout(500); // let the re-measure settle
 
     // 1. no state chip covers a block (screen pixels). A chip of a block inside a loop sits in that loop's frame: the frame
