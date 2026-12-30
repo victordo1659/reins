@@ -115,7 +115,7 @@
         "const MODS: Record<string, number> = { alt: 1, ctrl: 2, control: 2, meta: 4, cmd: 4, win: 4, shift: 8 };"
       ],
       "packages/server/src/proc.ts": [
-        "export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+        "export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
       ],
       "packages/server/src/mods/park/login.ts": [
         "export type Cmd = { cmd: string; args: string[] };",
@@ -1095,6 +1095,9 @@
       "packages/server/src/mods/scheduler/run.ts": [
         "export function pruneOutput(dir: string, now: number, days = 14): void {"
       ],
+      "packages/server/src/mods/scheduler/scripts.ts": [
+        "export function heldBack(dir: string, id: string, now: number): Partial<Job> | undefined {"
+      ],
       "packages/server/src/mods/scheduler/schedule.ts": [
         "export function parseSchedule(text: string, now: number, allowPast = false): Schedule {"
       ],
@@ -1363,6 +1366,7 @@
         "const KEYS = new Set(['name', 'schedule', 'prompt', 'playbook', 'script', 'maxMinutes', 'cwd', 'provider', 'model', 'effort', 'role', 'capUsd', 'autoApprove', 'deliver', 'catchUp', 'graceMinutes', 'repeat', 'paused', 'by']);"
       ],
       "packages/server/src/mods/scheduler/run.ts": [
+        "const held: Partial<Job> = no.unread ? { ...move, repeat: job.repeat, ...(move.ended && move.nextAt !== job.nextAt ? { ended: false } : {}) } : { ...move, ...(no.changed ? { paused: true } : {}) };",
         "const move: Partial<Job> = { nextAt: d.nextAt, ...(d.ended ? { ended: true } : {}), ...(d.lastFire !== undefined ? { lastFire: d.lastFire } : {}), ...(d.repeat !== undefined ? { repeat: d.repeat } : {}) };"
       ]
     }
@@ -1570,8 +1574,8 @@
         "export async function runHooks(hooks: Hook[], o: HookCall, run: typeof runCommand = runCommand): Promise<HookAnswer> {"
       ],
       "packages/app/src/SchedulePage.tsx": [
-        "export const act = (id: string, what: 'run' | 'pause' | 'resume') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
-        "const doAct = (id: string, what: 'run' | 'pause' | 'resume') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
+        "export const act = (id: string, what: 'run' | 'pause' | 'resume' | 'allow') => post(`/api/cron/${encodeURIComponent(id)}/${what}`);",
+        "const doAct = (id: string, what: 'run' | 'pause' | 'resume' | 'allow') => void run(act(id, what).then((r) => { if (what === 'run') { const sid = (r as { sessionId?: string } | undefined)?.sessionId; if (sid) setStarted((s) => ({ ...s, [id]: sid })); } }));",
         "{ label: 'Run now', go: () => doAct(j.id, 'run') },",
         "actions={<button type=\"button\" onClick={() => doAct(j.id, 'run')}>Run now</button>}>",
         "s === 'failed' ? 'bad' : s === 'stopped' || s === 'needs-you' || s === 'missed' ? 'need' : s === 'running' ? 'run' : undefined;",
@@ -1665,7 +1669,7 @@
       ],
       "packages/app/src/ScheduleJob.tsx": [
         "<button type=\"button\" className=\"primary\" onClick={() => onAct('run')}>Run now</button>",
-        "onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume') => void; onEdit: () => void; onRemove: () => void;"
+        "onBack: () => void; onAct: (what: 'run' | 'pause' | 'resume' | 'allow') => void; onEdit: () => void; onRemove: () => void;"
       ],
       "packages/app/src/InboxPage.tsx": [
         "{r.job && <button type=\"button\" onClick={() => { act(r.job!, 'run').then(() => { say('Started.', { calm: true }); read(); }, fail); }}>Run again</button>}"
