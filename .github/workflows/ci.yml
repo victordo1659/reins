@@ -26,17 +26,19 @@ jobs:
         with:
           node-version: 22
       - uses: ./.github/actions/install
-      - run: npx playwright install --with-deps chromium
+      # only Linux lacks system packages Chromium needs; on Windows that step took minutes
+      - run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - run: npm run typecheck
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os == 'Linux'   # the same answer on every system
       - run: npm run build
       - run: npx tsc -p packages/server/tsconfig.dist-check.json
         if: matrix.shard == 1
       - run: npm run lint
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && runner.os == 'Linux'
       - run: npm run selfcheck
         if: matrix.shard == 1
-      - run: npx vitest run --exclude "**/*.browser.test.ts" --fileParallelism --maxWorkers=3 --shard=${{ matrix.shard }}/4
+      # fetch-live asks the real search sites, which show GitHub's machines a bot check: run it by hand
+      - run: npx vitest run --exclude "**/*.browser.test.ts" --exclude "**/fetch-live.real.test.ts" --fileParallelism --maxWorkers=3 --shard=${{ matrix.shard }}/4
         env:
           REINS_REQUIRE_REAL: '1'   # the memory REAL groups run against the installed Knowl; a missing one is a failure, not a skip
       # one at a time: a browser beside other work is slow enough to miss its waits
