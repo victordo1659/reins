@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
 - Fixed: the first parallel run in a project could refuse to merge with "The main tree changed while merging". Memory was making its `.knowl` folder at that moment, and git saw it as changes.
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
+- Fixed: in a folder with large files, each message waited 30 seconds and got no restore point. Files over 20 MB are left out now (Settings > Safety > Largest file to copy), and Restore leaves them alone and says so. A first copy that takes too long goes on in the background, so later messages do not wait and then have restore points.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
 - Reins lives on GitHub now (`victordo1659/reins`): the desktop app looks there for a new version.
 - Discord: `/project` links public channels too, not only private ones. Its reply says who can see the channel.
