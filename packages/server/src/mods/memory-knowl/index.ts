@@ -445,11 +445,13 @@ export function knowlBackend(host: MemoryHost): MemoryBackend {
     const s: Slot = { root: r.root, key: r.key, scaffold: !has(path.join(r.root, '.knowl', 'config.json')), state: 'starting', can: [], kinds: [], statuses: [], stopping: false, used: Date.now(), failures, retryAt: 0 };
     pool.set(r.key, s);
     // Knowl starts a store by itself only in a git repository; an empty config is all it needs elsewhere (its `init` would write AGENTS.md and more there).
-    if (s.scaffold && !has(path.join(r.root, '.git'))) {
+    // In a git repository Knowl writes its .gitignore last, so git sees the new store as changes for a moment and a merge of a parallel run is refused: the ignore file goes in first.
+    if (s.scaffold) {
+      const [name, text] = has(path.join(r.root, '.git')) ? ['.gitignore', '*\n'] : ['config.json', '{}\n'];
       try {
         fs.mkdirSync(path.join(r.root, '.knowl'), { recursive: true });
-        fs.writeFileSync(path.join(r.root, '.knowl', 'config.json'), '{}\n', { flag: 'wx' });
-      } catch { /* the first call says that there is no store */ }
+        fs.writeFileSync(path.join(r.root, '.knowl', name!), text!, { flag: 'wx' });
+      } catch { /* there already, or the first call says that there is no store */ }
     }
     s.starting = handshake(s);
     const live = [...pool.values()].filter((o) => o.state === 'starting' || o.state === 'ready');
