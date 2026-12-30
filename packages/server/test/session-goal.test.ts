@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { EngineSession, OpenOptions } from '@reins/core';
+import type { EngineEvent, EngineSession, OpenOptions } from '@reins/core';
 import { openSession, type MakeEngine, type SessionDeps } from '../src/session.js';
 import { openStore } from '../src/store.js';
 import { usePack } from './pack-helper.js';
@@ -20,14 +20,14 @@ vi.setConfig({ testTimeout: 90_000 });
 const J = (verdict: string, missing = '') => JSON.stringify({ verdict, missing });
 
 /** `answers`: what each judge call says (the last one repeats); a function runs instead and may wait. */
-function setup(answers: Array<string | (() => Promise<string>)>, extra: Partial<SessionDeps> = {}) {
+function setup(answers: Array<string | (() => Promise<string>)>, extra: Partial<SessionDeps> = {}, during: EngineEvent[] = []) {
   const store = openStore(':memory:');
   const cwd = tmp();
   const calls: string[] = [];
   const judged: string[] = [];
   const opens: OpenOptions[] = [];
   let ctl = new AbortController();   // the signal the fake engine gives onDone
-  const makeEngine: MakeEngine = () => ({
+  const makeEngine: MakeEngine = (a) => ({
     id: 'fake',
     probe: async () => ({ installed: true, loggedIn: true, capabilities: { midTurnSteer: 'hook', preToolDeny: true, resume: true }, problems: [] }),
     open: async (opts) => {
@@ -43,6 +43,7 @@ function setup(answers: Array<string | (() => Promise<string>)>, extra: Partial<
           }
           calls.push(String(t));
           ctl = new AbortController();
+          for (const e of during) a.onLive(e);
           for (let next = await opts.onDone?.('reply', ctl.signal); next; next = await opts.onDone?.('reply', ctl.signal)) calls.push(next);
           return { text: 'ok', events: [] };
         },
@@ -104,6 +105,19 @@ describe('the goal loop with the real judge', () => {
     await w.send();
     expect(w.judged[0]).toContain('keep-guard changed: You replaced ./executable, the reference you cannot read; it is gone.');
     expect(w.judged[1]).not.toContain('it is gone.');   // only the rows since the last check
+  });
+
+  it('the judge sees that a command failed, with the end of its output and no key in it', async () => {
+    const redactor = { redact: (t: string) => t.replaceAll('sk-live-1', '[hidden]'), has: () => false } as unknown as NonNullable<SessionDeps['redactor']>;
+    const w = setup([J('continue', 'x'), J('done')], { redactor }, [
+      { type: 'tool_call', tool: 'Bash', input: { command: 'npm test' }, id: 'c1' }, { type: 'tool_call', tool: 'Read', input: { file_path: 'a' }, id: 'c2' },
+      { type: 'tool_result', tool: 'Read', output: 'fine', id: 'c2' }, { type: 'tool_result', tool: 'Bash', output: 'key sk-live-1\n3 tests failed\nexit 1', id: 'c1', error: true },
+    ]);
+    w.s.setGoal('make the tests pass', false);
+    await w.send();
+    expect(w.judged[0]).toContain('Bash: {"command":"npm test"} -> failed, its output ends with "key [hidden]\\n3 tests failed\\nexit 1"');
+    expect(w.judged[0]).toContain('Read: {"file_path":"a"} -> ok');
+    expect(w.judged[1]).not.toContain('3 tests failed');   // only the calls since the last check
   });
 
   it('after blocked, a wake turn runs without the judge until the user says go on (F3)', async () => {

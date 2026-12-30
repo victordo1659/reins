@@ -26,6 +26,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Discord shows the tool calls between two texts as one line that counts them ("Worked: 12 reads, 3 commands"), not one line for each (W67).
 - A job that changed no file shows no Keep card any more, and "Save as playbook" is under "..." on the others (W67).
 - A question you steer into a running turn: the AI is told to answer it as a reply, because it sometimes answered in its reasoning only (W67).
+- Fixed: the judge of a chat goal saw which commands the agent ran, not whether they worked, so "All tests pass" after a failed test run could end the goal. It sees ok or failed for each call now, and the end of a failed command's output. And a goal no longer pauses with "nothing changed" while the agent works in new files git does not track yet.
 - The background review saves far less (W67): it runs after 50 tool calls, not 10, an error alone no longer starts it, "nothing to save" is its normal answer, and it makes one skill change at most. A background fix adds at most 500 characters to a skill, and none to one that is over 8,000.
 - Each chat has its own Park button in its title bar, and the one at the bottom says Park all (W67). A message in a parked chat goes on with it; it was refused.
 - xAI (Grok), Groq and Mistral are in the list of providers to add (W67). Untested with a real key.
