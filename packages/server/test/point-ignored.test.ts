@@ -24,7 +24,7 @@ describe.skipIf(!git)('a point of a folder with many ignored files', () => {
     const s = await r.take(dir, 'before');
     expect(s).toMatchObject({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), files: 2 });
     const had = await r.had(dir, (s as { commit: string }).commit);
-    expect([...had].sort()).toEqual([...logs].sort());
+    expect([...had!].sort()).toEqual([...logs].sort());
   });
 
   it('is written byte for byte as before, so an older point reads the same', async () => {
