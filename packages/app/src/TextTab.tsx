@@ -48,7 +48,7 @@ interface Preview {
   for?: string; // the text this preview was made for
 }
 
-export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true };
+export type EditOpts = { lay?: (l: Layout) => Layout; then?: (applied: boolean) => void; structural?: true; typed?: true };
 
 /** The templates New playbook offers: all of them, Blank (order 0) first. A broken one is listed and cannot be picked. */
 export const templateChoices = (list: TemplateInfo[]): Array<{ id: string; label: string; title: string; disabled: boolean }> =>
@@ -228,7 +228,8 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           setStepId((cur) => cur ?? keep);
           setRestored(true);
         }
-      }).catch(() => {
+      }).catch((e: Error) => {
+        if (!stale && waiting.current.length) { saveAfter.current = false; setMsg(`Your last change is not in the playbook yet: ${e.message}`); }
         if (!stale && wantStep.current !== undefined) { wantStep.current = undefined; setRestored(true); }
       });
     }, 300);
@@ -245,12 +246,19 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const got = useRef<Got>(undefined); // what the last edit reply already previewed
   const saveAfter = useRef(false); // Ctrl+S while a draft was committing: save the text that edit produces
   const confirmed = useRef(new Set<string>());
+  // What was typed into a field while another change was still on its way: sent when that one has landed, never dropped. Canvas gestures are not kept: they were made on the older picture.
+  const waiting = useRef<{ file: string; fn: (w: Workflow) => Workflow; o: EditOpts }[]>([]);
+  const [landed, setLanded] = useState(0);
   // Canvas edits go model -> server print -> this same buffer. One at a time; a reply for another file or text is dropped.
   // `o.lay` changes the layout in the same undo step; `o.then` hears whether the reply landed.
   const edit = (fn: (w: Workflow) => Workflow, o?: EditOpts) => {
     const sent = (() => {
       if (file === null || !prev?.workflow) return false;
-      if (busy.current || prev.for !== text) { setMsg(WAIT); return false; }
+      if (busy.current || prev.for !== text) {
+        if (o?.typed) { waiting.current.push({ file, fn, o }); return true; }
+        setMsg(WAIT);
+        return false;
+      }
       const stop = o?.structural ? blocked(prev.diagnostics) : undefined; // a file that already has an error takes no structural edit
       if (stop) { setMsg(stop); return false; }
       if (prev.reformats && !confirmed.current.has(file)) {
@@ -279,15 +287,24 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
           setLay(after);
           if (o?.structural) { const warned = newWarnings(at.prev.diagnostics, r.diagnostics); if (warned.length) setMsg((m) => [m, ...warned].filter(Boolean).join(' ')); }
           o?.then?.(true);
-          if (saveAfter.current) { saveAfter.current = false; void save(r.text); }
+          if (saveAfter.current && !waiting.current.length) { saveAfter.current = false; void save(r.text); }
         })
         .catch((e) => { saveAfter.current = false; setMsg((e as Error).message); o?.then?.(false); })
-        .finally(() => { busy.current = false; });
+        .finally(() => { busy.current = false; setLanded((n) => n + 1); });
       return true;
     })();
     if (!sent) o?.then?.(false);
     return sent;
   };
+  useEffect(() => {
+    if (!waiting.current.length || busy.current || prev?.for !== text) return;
+    while (waiting.current.length && !busy.current) {
+      const e = waiting.current.shift()!;
+      if (e.file === file) edit(e.fn, e.o);
+    }
+    // the last one changed nothing, so no reply will do the save that waits
+    if (saveAfter.current && !busy.current) { saveAfter.current = false; void save(); }
+  }, [prev, text, landed]);
   // The editor state may not cross the server's cap; a layout that shrinks is always allowed.
   const tooBig = (next: Layout) => file !== null && stateBytes({ ...canvas.current, [file]: { ...canvas.current?.[file], ...next } }) > STATE_MAX && stateBytes(next) > stateBytes(lay);
   // A layout-only change: refused while an edit is in flight, nothing to do when it changes nothing.
@@ -362,7 +379,7 @@ export function TextTab({ slot, problems = null, view, onView, sess, models, eff
   const saveWithDraft = () => {
     const a = document.activeElement;
     if (a instanceof HTMLElement && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) a.blur();
-    if (busy.current) saveAfter.current = true;
+    if (busy.current || waiting.current.length) saveAfter.current = true;
     else void save();
   };
   const create = async () => {

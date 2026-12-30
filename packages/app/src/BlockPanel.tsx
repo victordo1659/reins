@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react';
 import type { Step, Workflow } from '@reins/core';
 import { CARD_KINDS, CARD_LABEL, viewOf, type Field } from './canvasKinds.js';
 import { commitBudget } from './blocks.js';
@@ -29,8 +29,10 @@ export function useDraft(value: string, rev: unknown, hold?: () => boolean) {
 
 // The draft + commit-when-changed + Enter-commits of a one-line field.
 export function useLine(value: string, rev: unknown, commit: (v: string) => void, hold?: () => boolean) {
-  const [v, setV] = useDraft(value, rev, hold);
-  const done = () => { if (v !== value) commit(v); };
+  const dirty = useRef(false); // typed and not committed yet: a preview that lands now must not wipe it
+  const [v, set] = useDraft(value, rev, hold ?? (() => dirty.current));
+  const setV = (s: string) => { dirty.current = true; set(s); };
+  const done = () => { if (dirty.current && v !== value) commit(v); dirty.current = false; };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') done(); };
   return { v, setV, done, onKeyDown };
 }
@@ -61,10 +63,10 @@ const INPUTS: Record<Field['input'], (p: InputProps) => JSX.Element> = {
   mono: line('text', true),
   number: line('number'),
   textarea: ({ label, value, rev, commit }) => {
-    const [v, setV] = useDraft(value, rev);
+    const { v, setV, done } = useLine(value, rev, commit);
     return (
       <label className="bfield">{label}
-        <textarea rows={4} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => { if (v !== value) commit(v); }} />
+        <textarea rows={4} value={v} onChange={(e) => setV(e.target.value)} onBlur={done} />
       </label>
     );
   },

@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 - Fixed: the menu beside New chat drew its rows over each other, because no menu could grow past its smallest width. Menus are as wide as their words now, a row is one line, and a folder's full path shows when you point at it.
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
 - Fixed: the first parallel run in a project could refuse to merge with "The main tree changed while merging". Memory was making its `.knowl` folder at that moment, and git saw it as changes.
+- Fixed: text typed into a playbook field (Rules, Budget, a step) could vanish when the change before it was still being applied. It waits its turn now, and Save waits for it.
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
 - Fixed: in a folder with large files, each message waited 30 seconds and got no restore point. Files over 20 MB are left out now (Settings > Safety > Largest file to copy), and Restore leaves them alone and says so. A first copy that takes too long goes on in the background, so later messages do not wait and then have restore points.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
