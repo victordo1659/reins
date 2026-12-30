@@ -19,8 +19,12 @@ function verdictOf(text: string, reinsStatus: ModApi['core']['reinsStatus']): { 
   const all = reinsStatus(text);
   if (all?.word === 'fail' || all?.word === 'blocked') return { word: all.word, reason: all.reason };
   const last = reinsStatus(text.replace(/[\s`]+$/, '').split(/\r?\n/).at(-1)!);
-  return last?.word === 'pass' && !/\b(?:fail\w*|but|not|missing|except|however)\b|n't\b/i.test(last.reason) ? { word: 'pass', reason: last.reason } : undefined;
+  return last?.word === 'pass' && !DOUBT.test(last.reason.replace(NONE_WRONG, '')) ? { word: 'pass', reason: last.reason } : undefined;
 }
+
+/** "nothing is missing", "no failures", "0 errors": says nothing is wrong, so it is left out before the doubt words are looked for. */
+const NONE_WRONG = /\b(?:nothing|none|no|zero|0|without)\s+(?:(?:is|was|are|were|any)\s+)?(?:fail\w*|missing|incomplete|errors?)\b/gi;
+const DOUBT = /\b(?:fail\w*|but|not|missing|incomplete|unfinished|pending|except|however)\b|n't\b/i;
 
 const verifyOp = (reinsStatus: ModApi['core']['reinsStatus']): OpType<Extract<Instr, { op: 'VERIFY' }>> => ({
   async exec(i, vm) {
@@ -47,6 +51,7 @@ const verifyOp = (reinsStatus: ModApi['core']['reinsStatus']): OpType<Extract<In
     // Blocked is no answer: it pauses, as for a phase. Only the last status line counts, since a check may quote another step's.
     let status = verdictOf(result.text, reinsStatus);
     if (!status) {
+      if (vm.usdOver()) return;   // the first reply used up the dollar limit: its card asks before more is spent
       // No clear verdict is never a pass: the same checker is asked once more, for the line only, then the person decides.
       const again = await vm.turn(session, i.step, (handed) => [...handed, ASK_AGAIN].join('\n\n'), result.text);
       if (!again) return;

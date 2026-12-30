@@ -8,7 +8,7 @@ import {
   type AgentToolSpec, type Decision, type Diagnostic, type Engine, type EngineEvent, type EngineSession, type Media, type OpenOptions, type Policy,
   type Receipt, type WatchRow, type RunEventRecord, type RunOptions, type RunSnapshot, type SubagentOpen, type SubagentOpened, type SwitchOutcome, type ToolRequest, type TurnResult, type Workflow,
 } from '@reins/core';
-import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type Question } from './drive.js';
+import { askTool, driveRun, parseAnswer, questionId, runOptions, type DriveIo, type ModelJudge, type Question } from './drive.js';
 import { WORDS, type Change } from './memory-files.js';
 import { noLoneSurrogate } from './cards.js';
 import { USD_EPSILON } from './loop/cost.js';
@@ -1781,9 +1781,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       ...(deps.env ? { env: deps.env } : {}),
       ...(deps.kinds ? { kinds: deps.kinds() } : {}),
       skills: { find: () => deps.agentTools?.skills?.(cwd) ?? [], redact: redactSkill },
-      judge: {
+      // The person may keep `llm says` and `reviewer approves` for themselves (Settings): then there is no model judge.
+      ...(readSetting(store, 'playbook.conditions') === 'you' ? {} : { judge: {
         task: () => store.readLog(id).filter((x) => x.type === 'message' && (x.data as { role?: unknown } | null)?.role === 'user').map((x) => String((x.data as { text?: unknown }).text ?? '')).at(-1),
-        ask: (prompt) => stoppable(async (signal) => {
+        ask: (prompt, charge) => stoppable(async (signal) => {
           const asker = run;
           const left = asker?.usdLeft();
           if (left !== undefined && left <= USD_EPSILON) throw new Error("the playbook's budget is used up");
@@ -1791,7 +1792,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           // Between two turns there is no open turn to carry the cost: it goes to the run's budget, and to the chat's spend on a row of its own.
           const onPaid = (p: { cost?: number; unknownCost?: boolean }) => {
             if (closed || (!p.cost && !p.unknownCost)) return;
-            if (run === asker) asker?.charge(p);   // a cost that comes after a Stop is not the next run's
+            if (run === asker) charge?.(p);   // a cost that comes after a Stop is not the next run's
             log('media_spent', { what: 'judge', ...(p.cost ? { cost: p.cost } : {}), ...(p.unknownCost ? { unknown: true } : {}) }, rid);
           };
           const asked = askQuiet({ prompt, instructions: false, judge: true, ...(model ? { model } : {}), onPaid }, signal).then((a) => a.text);
@@ -1799,7 +1800,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
           const stopped = new Promise<undefined>((ok) => { signal.addEventListener('abort', () => ok(undefined), { once: true }); });
           try { return await Promise.race([asked, stopped]); } catch (e) { if (signal.aborted) return undefined; throw e; }
         }),
-      },
+      } satisfies ModelJudge }),
       onEvent: (ev) => {
         store.appendEvent(rid, ev);
         if (run) store.saveSnapshot(rid, withChose(run.snapshot()));

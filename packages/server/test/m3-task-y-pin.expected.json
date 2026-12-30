@@ -7380,22 +7380,15 @@
    "counter": 1
   },
   "verifyDeep": {
-   "status": "paused",
+   "status": "done",
    "pauses": [
-    [
-     {
-      "type": "budget-used",
-      "stepId": "repeat-1",
-      "limit": 2
-     }
-    ]
+    []
    ],
    "commands": [],
    "texts": [
     "[Reins · playbook \"verify-deep\" · step 1 of 2: plan]\n\nplan\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
     "[Reins · playbook \"verify-deep\" · step 2 of 2: verify]\n\nCompare what you built against step \"plan\":\nplan\nList anything missing or extra.\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: pass | fail: <what is missing>\n",
     "[Reins · playbook \"verify-deep\" · step 1 of 2: plan]\n\nplan\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: done | blocked: <reason>\n",
-    "[Reins · playbook \"verify-deep\" · step 2 of 2: verify]\n\nCompare what you built against step \"plan\":\nplan\nList anything missing or extra.\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: pass | fail: <what is missing>\n",
     "[Reins · playbook \"verify-deep\" · step 2 of 2: verify]\n\nCompare what you built against step \"plan\":\nplan\nList anything missing or extra.\n\nWhen you finish this step, end your reply with exactly one line:\nREINS: pass | fail: <what is missing>\n"
    ],
    "events": [
@@ -7603,99 +7596,32 @@
     {
      "id": "ev-22",
      "timestamp": 22000,
-     "type": "loop_iteration",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 1
-     }
-    },
-    {
-     "id": "ev-23",
-     "timestamp": 23000,
-     "type": "step_started",
-     "data": {
-      "step": "verify-1",
-      "parents": [
-       "repeat-1"
-      ]
-     }
-    },
-    {
-     "id": "ev-24",
-     "timestamp": 24000,
-     "type": "turn_started",
-     "data": {
-      "step": "verify-1"
-     }
-    },
-    {
-     "id": "ev-25",
-     "timestamp": 25000,
-     "type": "engine_cost",
-     "data": {
-      "usd": 0.01
-     }
-    },
-    {
-     "id": "ev-26",
-     "timestamp": 26000,
-     "type": "turn_ended",
-     "data": {
-      "step": "verify-1",
-      "text": "ok\nREINS: pass",
-      "cost": 0.01
-     }
-    },
-    {
-     "id": "ev-27",
-     "timestamp": 27000,
-     "type": "verify_result",
-     "data": {
-      "pass": true
-     }
-    },
-    {
-     "id": "ev-28",
-     "timestamp": 28000,
-     "type": "loop_iteration",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 2
-     }
-    },
-    {
-     "id": "ev-29",
-     "timestamp": 29000,
-     "type": "loop_budget_exceeded",
-     "data": {
-      "step": "repeat-1",
-      "attempts": 2,
-      "max": 2
-     }
+     "type": "run_finished",
+     "data": {}
     }
    ],
    "receipt": {
     "workflow": "verify-deep",
-    "status": "running",
-    "totalTurns": 5,
-    "totalTimeMs": 28000,
-    "totalCostUsd": 0.05,
+    "status": "done",
+    "totalTurns": 4,
+    "totalTimeMs": 21000,
+    "totalCostUsd": 0.04,
     "gatesHeld": 0,
     "guardRefusals": 0,
     "readOnlyRefusals": 0,
     "totalRefusals": 0,
-    "loopAttempts": 2,
+    "loopAttempts": 0,
     "autoCardsFired": 0,
     "liveCardsDelivered": 0,
     "verifyResults": {
-     "passed": 2,
+     "passed": 1,
      "failed": 1
     },
     "knowlRecalls": 0,
     "knowlStores": 0,
     "knowlSkipped": 0
    },
-   "counter": 3
+   "counter": 4
   }
  },
  "stops": {

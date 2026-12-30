@@ -59,7 +59,7 @@ async function record() {
         verifyFlow: await drive(WF.verify!, { turns: ['plan', 'REINS: fail: nothing', 'plan again', 'REINS: pass', 'no against\nREINS: pass', 'checked\nREINS: pass', 'later'] }),
         verifyBudget: await drive(WF.verify!, { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: pass', 'reply 9\nREINS: pass', 'reply 10\nREINS: pass'], allow: 1 }),
         verifyHeld: await drive(WF.verify!, { turns: ['plan', 'REINS: fail', 'p', 'REINS: fail', 'p', 'REINS: fail'] }),
-        verifyDeep: await drive(WF.verifyDeep!, { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: pass'] }),
+        verifyDeep: await drive(WF.verifyDeep!, { turns: ['plan', 'REINS: fail: x', 'plan', 'REINS: pass', 'ok\nREINS: done'] }),
       },
       stops: {
         runStopThenSettle: await stopDuring(WF.runFix!, false),

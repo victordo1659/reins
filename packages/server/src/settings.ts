@@ -83,6 +83,8 @@ export const SETTINGS = {
     default: [] as string[],
     valid: (v: unknown) => Array.isArray(v) && v.length <= 10 && v.every((s) => typeof s === 'string' && s.length >= 1 && s.length <= 200 && noControl(s)),
   },
+  // Who answers a playbook's `llm says` and `reviewer approves` in a chat: a model, or the person. `you approve` is always the person.
+  'playbook.conditions': { default: 'model', valid: (v: unknown) => v === 'model' || v === 'you' },
   // W34 goal: the judge's model ('' = the judge role, else the provider's small one), checks with no file change before a pause (0 = off), most rounds (0 = no cap).
   'goal.judgeModel': { default: '', valid: (v: unknown) => typeof v === 'string' && v.length <= 200 && noControl(v) },
   'goal.stall': { default: 3, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },

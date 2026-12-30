@@ -130,6 +130,8 @@ export interface VmCtx {
   claim(step: string): string | undefined;
   /** Judges a condition; the eval context is built when this is called. */
   judge(c: Cond): Promise<boolean>;
+  /** A dollar limit is used up: the run is then paused on its card, and nothing more may be sent. */
+  usdOver(): boolean;
   /** Sets the run `paused` with this reason; logs nothing, so the op decides what to log. */
   pause(p: PauseReason): void;
   /** Replaces the recall context the next turn carries. */

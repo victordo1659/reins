@@ -795,7 +795,11 @@
         "void learnQuiet(prompt, { provider: cur.engine, ...(cur.model ? { model: cur.model } : {}), ...(cur.effort ? { effort: cur.effort } : {}), capped: false }, 0, { calls: 0, usd: 0, unknown: false }, 'btw')",
         "const e = deps.makeEngine({ provider: r.provider, ...(r.model ? { model: r.model } : {}), ...(effort ? { effort } : {}), onApprove: async () => ({ behavior: 'deny', message: 'Not available here.' }), onLive: () => {}, ...hookMembers(), ...callsOf(() => 'chat', true) });"
       ],
+      "packages/app/src/settings/providers.tsx": [
+        "<Dropdown label=\"Who answers llm says and reviewer approves\" value={values['playbook.conditions'] === 'you' ? 'you' : 'model'} options={[{ value: 'model', label: 'A model (the goal judge model)' }, { value: 'you', label: 'You' }]}"
+      ],
       "packages/server/src/settings.ts": [
+        "'playbook.conditions': { default: 'model', valid: (v: unknown) => v === 'model' || v === 'you' },",
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "if (r.type === 'settings' && r.data && 'model' in (r.data as object)) return undefined;",
         "const d = r.data as { window?: unknown; model?: unknown };",
@@ -1780,6 +1784,7 @@
         "export type SwitchOutcome = { to: 'switched' | 'same' | 'kept'; label: string } | { to: 'stop' } | { to: 'closed' };"
       ],
       "packages/core/src/run.ts": [
+        "const held = [this.main, ...this.tracks.values()].find((x) => x.interruptCard?.kind === 'stop')?.interruptCard;",
         "interruptCard?: { text: string; kind: 'now' | 'stop' };",
         "| 'stop';",
         "export type LiveCardKind = 'steer' | 'now' | 'stop';",

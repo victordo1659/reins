@@ -1160,10 +1160,13 @@ export class Run {
         // A turn after that "no" may have changed it (`agent says done`). Asked again only where that is free: no command, no model.
         if (known?.no && !condAtoms(c).every((a) => judgeOf(a) === 'agent' || judgeOf(a) === 'deterministic')) return false;
         const yes = await this.judgeCond(c, false, t, known?.failed);
+        // The judge was stopped before it answered (the run is paused now): the pass keeps what it knew and the question is asked again.
+        if (!this.alive(t)) { if (known) t.answered!.set(at + 1, known); return false; }
         if (!yes && exit !== undefined) pass(exit).no = true;
         return yes;
       },
       pause: (p) => this.pauseTrack(t, p),
+      usdOver: () => this.usdOver(t.openSlice, t),
       setRecall: (ctx) => { t.recall = ctx; },
       tracks: { start: (group, list) => this.startTracks(t, group, list), take: (group) => this.takeTracks(group) },
       handBack: (text) => { t.handback.push(text); },
@@ -1410,10 +1413,12 @@ export class Run {
     return result;
   }
 
-  /** Money the host spent for this run outside its turns (a model that judged a condition): it counts against the playbook's budget, which is checked before the next step. */
-  charge(paid: { cost?: number; unknownCost?: boolean }) {
-    if (paid.cost) { this.runCost += paid.cost; this.logEvent('engine_cost', { usd: paid.cost }, this.main); }
-    if (paid.unknownCost) { this.runUnknown = true; this.logEvent('engine_cost', { unknown: true }, this.main); }
+  /** Money the host spent for this run outside its turns (a model that judged a condition): it counts like a turn of the track that asked, and the limits are checked before the next step. */
+  charge(paid: { cost?: number; unknownCost?: boolean }, t: Track = this.main) {
+    if (!paid.cost && !paid.unknownCost) return;
+    this.countCost({ text: '', ...(paid.cost ? { cost: paid.cost } : {}), ...(paid.unknownCost ? { unknownCost: true as const } : {}) }, undefined, t);
+    if (paid.cost) this.logEvent('engine_cost', { usd: paid.cost }, t);
+    if (paid.unknownCost) this.logEvent('engine_cost', { unknown: true }, t);
   }
 
   /** What a turn spent counts against the run, the subagent's record or the engine totals, and the open slice (or the subagent's); returns that slice. */
@@ -1654,6 +1659,21 @@ export class Run {
   private evalCtx(t: Track, known?: Map<string, CommandOutcome>): EvalCtx {
     const results = () => this.commandResults, logged = () => this.events;
     const mine = t === this.main ? undefined : t.key;   // a track reads only what it recorded and logged; the main line, only what carries no track
+    let cut = false;   // a Stop ended a judge before it answered: nothing more is asked, and no answer is logged
+    const judge = async (cond: Cond, ev: JudgeEvidence): Promise<boolean> => {
+      if (cut) return false;
+      const yes = await this.judge!(cond, {
+        ...ev, results: results().filter((c) => c.track === mine), ...(this.startCommit ? { startCommit: this.startCommit } : {}),
+        charge: (paid) => this.charge(paid, t),
+        stopped: () => { cut = true; },
+      });
+      if (cut && this.status === 'running') {
+        // A stop card held by another branch's turn is the pause that turn would write: written now, once.
+        const held = [this.main, ...this.tracks.values()].find((x) => x.interruptCard?.kind === 'stop')?.interruptCard;
+        this.pauseForStop(this.main, held?.text ?? 'stopped before the judge answered; Resume asks again');
+      }
+      return yes;
+    };
     return {
       lastTurnText: t.lastTurnText,
       // Getters: a condition that records a command result while it is judged (`not tests pass and same error twice`) reads it in its next operand.
@@ -1670,8 +1690,8 @@ export class Run {
       cwd: this.cwd ?? '',
       testCmd: this.workflow.test ?? 'npm test',
       atRun: opOf(this.program[t.pc]?.op)?.ranCommand === true,
-      ...(this.judge ? { judge: (cond, ev) => this.judge!(cond, { ...ev, results: results().filter((c) => c.track === mine), ...(this.startCommit ? { startCommit: this.startCommit } : {}) }) } : {}),
-      logEvent: (type, data) => this.logEvent(type, data, t),
+      ...(this.judge ? { judge } : {}),
+      logEvent: (type, data) => { if (!(cut && type === 'judge')) this.logEvent(type, data, t); },
       diffLines: this.diffLines && (() => this.diffLines!(this.startCommit)),
     };
   }

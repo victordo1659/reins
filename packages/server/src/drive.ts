@@ -231,7 +231,7 @@ export async function askTool(io: DriveIo, req: ToolRequest, title?: string, ful
 /** The host's way to a model that answers `llm says` and `reviewer approves`. */
 export interface ModelJudge {
   /** One question to a model with no tools. Undefined: a Stop ended the wait. Throws when no model can be asked. */
-  ask(prompt: string): Promise<string | undefined>;
+  ask(prompt: string, charge?: JudgeEvidence['charge']): Promise<string | undefined>;
   /** What the person asked for, when the playbook itself does not say. */
   task?(): string | undefined;
 }
@@ -278,8 +278,8 @@ export async function askJudge(io: DriveIo, cond: Cond, ev: JudgeEvidence, by?: 
   if (by) {
     let why: string;
     try {
-      const raw = await by.ask(await judgePrompt(cond, ev, { cwd: by.cwd, task: by.task?.(), env: by.env, redact: io.redact }));
-      if (raw === undefined) return false;   // stopped: the run is over, nobody is asked
+      const raw = await by.ask(await judgePrompt(cond, ev, { cwd: by.cwd, task: by.task?.(), env: by.env, redact: io.redact }), ev.charge);
+      if (raw === undefined) { ev.stopped?.(); return false; }   // stopped: nobody is asked, and the run keeps the condition unanswered
       const a = judgeAnswer(raw);
       if (a.answer !== 'unclear') {
         io.say(`AI judge: ${a.answer} · ${printCond(cond)}${a.why ? ` · ${a.why}` : ''}`);
