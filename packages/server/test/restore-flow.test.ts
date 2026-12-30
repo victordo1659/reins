@@ -32,7 +32,7 @@ async function world(files: Record<string, string>, job: (dir: string) => void, 
   const home = tmp('reins-flow-home-');
   const dir = tmp('reins-flow-dir-');
   for (const [rel, data] of Object.entries(files)) write(dir, rel, data);
-  const restore = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: ['node_modules/'] }) });
+  const restore = createRestore({ home, env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 30000, skip: ['node_modules/'] }) });
   const store = openStore(':memory:');
   store.createSession({ id, cwd: dir, engine: 'fake' });
   const pid = `r_${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;

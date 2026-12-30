@@ -127,7 +127,7 @@ describe('memoryRefusal', () => {
 
 describe('readRestore and the W5 settings', () => {
   it('an empty store reads as the defaults', () => {
-    expect(readRestore(fake())).toEqual({ keepDays: 14, maxFiles: 20000, waitMs: 30000, skip: ['node_modules/'] });
+    expect(readRestore(fake())).toEqual({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 30000, skip: ['node_modules/'] });
   });
 
   it('a stored number outside its range is clamped to the edge', () => {
@@ -136,6 +136,8 @@ describe('readRestore and the W5 settings', () => {
     expect(readRestore(fake({ 'restore.keepDays': 30 })).keepDays).toBe(30);
     expect(readRestore(fake({ 'restore.maxFiles': 50 })).maxFiles).toBe(100);
     expect(readRestore(fake({ 'restore.maxFiles': 300000 })).maxFiles).toBe(200000);
+    expect(readRestore(fake({ 'restore.maxFileMB': 0 })).maxFileMB).toBe(1);
+    expect(readRestore(fake({ 'restore.maxFileMB': 5000 })).maxFileMB).toBe(2000);
     expect(readRestore(fake({ 'restore.waitMs': 1 })).waitMs).toBe(2000);
     expect(readRestore(fake({ 'restore.waitMs': 999999 })).waitMs).toBe(300000);
   });

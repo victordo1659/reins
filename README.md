@@ -2,7 +2,7 @@
 
 **Let the AI code without fear.** Reins lets an AI work in a folder on your computer. You watch each step, see every change, and can put files back.
 
-- **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds, saves older than 14 days, or parallel tasks (they work on copies).
+- **Undo.** Before each job, Reins saves your project folder. Put it back with one click, even after commands. It does not cover the contents of git-ignored files, `node_modules/` (by default), files over 20 MB (changeable in Settings), files outside the folder, folders over 20,000 files (changeable in Settings), a job whose save takes over 30 seconds (Reins goes on copying in the background, so later jobs are covered), saves older than 14 days, or parallel tasks (they work on copies).
 - **Cost.** The cost is always shown. There is no dollar limit unless you set one in Settings > Limits; a chat then stops at it and asks before it spends more. A run can have its own limit. The reply in progress finishes, so the total can go a little over.
 - **Asking.** Reins asks before it runs a shell command. The exceptions: Auto-approve is on; the commands of a playbook you trusted once; the tests of a "run several tasks" job (anything else there is refused); and the check commands of `reins --yes`.
 

@@ -96,7 +96,7 @@ describe('git for restore points', () => {
     const dir = tmp();
     put(dir, 'a.txt', 'A');
     spawned.length = 0;
-    const r = createRestore({ home: tmp(), env: () => ({ ...process.env, LC_ALL: 'de_DE.UTF-8' }), settings: () => ({ keepDays: 14, maxFiles: 20000, waitMs: 60000, skip: [] }) });
+    const r = createRestore({ home: tmp(), env: () => ({ ...process.env, LC_ALL: 'de_DE.UTF-8' }), settings: () => ({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 60000, skip: [] }) });
     ok(await r.take(dir, 'p'));
     expect([...new Set(spawned.map((e) => e.LC_ALL))]).toEqual(['C']);
   });
@@ -110,7 +110,7 @@ async function lock(file: string): Promise<() => Promise<void>> {
 }
 
 describe.runIf(win)('Restore and a file that could not be read', () => {
-  const svc = () => createRestore({ home: tmp(), env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, waitMs: 60000, skip: [] }) });
+  const svc = () => createRestore({ home: tmp(), env: () => ({ ...process.env }), settings: () => ({ keepDays: 14, maxFiles: 20000, maxFileMB: 20, waitMs: 60000, skip: [] }) });
   /** As Edit writes: a temp file and a rename, so the file is born now. */
   const replace = (dir: string, rel: string, text: string) => { put(dir, `${rel}.tmp`, text); fs.renameSync(path.join(dir, `${rel}.tmp`), path.join(dir, rel)); };
 
