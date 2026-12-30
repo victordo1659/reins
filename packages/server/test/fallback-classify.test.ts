@@ -68,12 +68,12 @@ describe('resetMsOf', () => {
 });
 
 describe('the engine final error', () => {
-  it('a 429 usage limit carries cls, status, why and the reset, and the words stay', async () => {
+  it('a 429 usage limit carries cls, status, why and the reset, and the words say when', async () => {
     const r = await make();
     r.push({ status: 429, body: JSON.stringify({ error: { type: 'usage_limit_reached', message: 'plan limit', resets_in_seconds: 18000 } }) });
     const s = await r.open({ cwd: tmp() });
     const e = (await caught(s.turn('go')))!;
-    expect(e.message).toMatch(/^Fake says your plan's usage limit is reached: /);
+    expect(e.message).toMatch(/^Fake says your plan's usage limit is reached\. It resets /);
     expect([e.cls, e.status, e.why, e.resetMs, e.partial]).toEqual(['limit', 429, 'limit', 18_000_000, false]);
   });
 
@@ -102,12 +102,13 @@ describe('the engine final error', () => {
     expect((await s.turn('go on')).cost ?? 0).toBeLessThanOrEqual(paid.cost!);
   });
 
-  it('an in-stream rate_limit_error is a 429 and keeps its reset field', async () => {
+  it('an in-stream rate_limit_error is a 429 and keeps its reset field: an hour away is the plan limit, tried once', async () => {
     const r = await make();
     const frame = 'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"slow","retry_after":3600}}\n\n';
     r.push(stream(frame), stream(frame), stream(frame), stream(frame));
     const e = (await caught((await r.open({ cwd: tmp() })).turn('go')))!;
-    expect([e.cls, e.status, e.resetMs]).toEqual(['rate', 429, 3_600_000]);
+    expect([e.cls, e.status, e.resetMs]).toEqual(['limit', 429, 3_600_000]);
+    expect(r.fake.requests).toHaveLength(1);
   });
 
   it('partial is true once a call of the turn finished, false before', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classify, classifyStatus, retryAfterMs, retryDelay, sleep, WORDS } from '../src/loop/retry.js';
+import { classify, classifyStatus, resetWords, retryAfterMs, retryDelay, sleep, WORDS } from '../src/loop/retry.js';
 import type { Usage, WireEvent } from '../src/loop/types.js';
 import type { EngineHost, Wire } from '../src/mods/types.js';
 import { ConsentNeeded, ProviderError } from '../src/send.js';
@@ -40,6 +40,30 @@ describe('the table as data', () => {
     expect(classify(new ProviderError('Fake answered 500: usage_limit_reached', 500))).toBe('server');
     expect(WORDS.limit.retry).toBe(false);
     expect(WORDS.limit.say('ChatGPT', 429, '{"resets_in_seconds":60}')).toBe("ChatGPT says your plan's usage limit is reached: {\"resets_in_seconds\":60}");
+  });
+  it('a 429 that resets later than all the tries reach is limit; a shorter one is still rate', () => {
+    // The words Claude sends to a subscription login; the same words can stand for a short limit, so the time decides.
+    const claude = `Claude answered 429: {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."}}`;
+    expect(classify(new ProviderError(claude, 429, '11180'))).toBe('limit');
+    expect(classify(new ProviderError(claude, 429, '181'))).toBe('limit');
+    for (const after of ['3', '60', '120', '180', undefined]) expect(classify(new ProviderError(claude, 429, after)), String(after)).toBe('rate');
+    expect(classify(new ProviderError('Fake answered 429: {"error":{"message":"x","resets_in_seconds":7200}}', 429))).toBe('limit');
+    expect(classify(new ProviderError('Fake answered 503: busy', 503, '7200'))).toBe('server');
+  });
+  it('the words of a Claude plan limit are limit with no time given', () => {
+    for (const words of ["You've hit your session limit", 'You\u2019ve hit your weekly limit', "You've hit your 5-hour limit", "You've hit your limit", 'You have reached your usage limit', 'Claude AI usage limit reached|1796828400']) {
+      expect(classify(new ProviderError(`Claude answered 429: {"error":{"type":"rate_limit_error","message":"${words}"}}`, 429)), words).toBe('limit');
+    }
+    for (const words of ['Rate limit reached', "This request would exceed your organization's rate limit.", 'You have reached your requests per minute limit']) {
+      expect(classify(new ProviderError(`Claude answered 429: ${words}`, 429)), words).toBe('rate');
+    }
+  });
+  it('the reset is a clock time here, with the day when it is not today, and never too early', () => {
+    const noon = new Date(2026, 11, 30, 12, 0, 0).getTime();
+    expect(resetWords(5 * 3_600_000 + 10 * 60_000, noon)).toBe('at 17:10');
+    expect(resetWords(61_000, noon)).toBe('at 12:02');
+    expect(resetWords(13 * 3_600_000, noon)).toBe('on Thu 31 Dec at 01:00');
+    expect(resetWords(3 * 24 * 3_600_000, noon)).toBe('on Sat 2 Jan at 12:00');
   });
   it('the two unpaired sentences of the Responses API class as unpaired', () => {
     for (const body of ['No tool output found for function call call_1.', 'No tool call found for function call output with call_id call_1.']) {
@@ -147,9 +171,38 @@ describe('no retry (4.9)', () => {
   it('429 with a plan limit body: one request, the plan words with the body', async () => {
     const r = await make('openai-chat');
     r.push(fail(429, '{"error":{"type":"usage_limit_reached","resets_in_seconds":60}}'), { text: 'unused' });
-    await expect((await r.open()).turn('hi')).rejects.toThrow(/^Fake says your plan's usage limit is reached: .*resets_in_seconds/);
+    await expect((await r.open()).turn('hi')).rejects.toThrow(/^Fake says your plan's usage limit is reached\. It resets .*at \d\d:\d\d\. The provider said: .*resets_in_seconds/);
     expect(r.fake.requests).toHaveLength(1);
     expect(r.slept).toEqual([]);
+  });
+
+  it.each<[string, () => Record<string, string>]>([
+    ['Retry-After', () => ({ 'retry-after': '11180' })],
+    ['only the reset header', () => ({ 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) + 11180), 'anthropic-ratelimit-unified-representative-claim': 'five_hour' })],
+  ])('a Claude plan limit with %s: one request, and the words say when it resets', async (_name, headers) => {
+    const r = await make('anthropic-messages');
+    r.push(fail(429, '{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account\'s rate limit. Please try again later."}}', headers()), { text: 'unused' });
+    const err = await (await r.open()).turn('hi').catch((e: Error) => e) as Error & { why?: string; resetMs?: number };
+    expect(err.message).toMatch(/^Fake says your plan's usage limit is reached\. It resets (on \w{3} \d{1,2} \w{3} )?at \d\d:\d\d\. The provider said: .*exceed your account's rate limit/);
+    expect(err.why).toBe('limit');
+    expect(err.resetMs).toBeGreaterThan(11_100_000);
+    expect(err.resetMs).toBeLessThanOrEqual(11_180_000);
+    expect(r.fake.requests).toHaveLength(1);
+    expect(r.slept).toEqual([]);
+  });
+
+  it('a short 429 while the plan still has room keeps its tries: the window\'s reset is not this limit\'s', async () => {
+    const r = await make('anthropic-messages');
+    r.push(fail(429, 'slow down', { 'anthropic-ratelimit-unified-status': 'allowed_warning', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) + 11180) }), { text: 'ok' });
+    expect((await (await r.open()).turn('hi')).text).toBe('ok');
+    expect(r.slept).toEqual([1000]);
+  });
+
+  it('a window end that has passed (this clock runs ahead) is no wait of 0: the normal back-off stays', async () => {
+    const r = await make('anthropic-messages');
+    r.push(fail(429, 'slow down', { 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) - 60) }), { text: 'ok' });
+    expect((await (await r.open()).turn('hi')).text).toBe('ok');
+    expect(r.slept).toEqual([1000]);
   });
 
   it('a redirect: the words, one request', async () => {

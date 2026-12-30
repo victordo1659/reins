@@ -79,8 +79,12 @@ export const isContextTooLong = (body: string): boolean => {
   return CONTEXT.some((re) => re.test(t));
 };
 
-// A 429 is the plan's own limit (not a burst to wait out) when its body says so: the usage window is reached, or the plan has no access.
-const LIMIT = /usage_limit_reached|usage_not_included|insufficient_quota/;
+// A 429 is the plan's own limit (not a burst to wait out) when its body says so: the usage window is reached, or the plan has no access. Some
+// providers send a code, some a sentence ("You've hit your session limit", "usage limit reached"). Matched on the body in lower case.
+// "This request would exceed your account's rate limit" is sent for plan windows too, but it can be a short limit, so there the time decides.
+const LIMIT = /usage_limit_reached|usage_not_included|insufficient_quota|usage limit reached|(hit|reached) your ((session|weekly|usage|5-hour|opus|sonnet) )?limit/;
+/** All the waits the tries can make. A 429 that resets later than this fails on every try, so it is a limit to tell of, not a burst to wait out. */
+const LONGEST_WAIT_MS = (TRIES - 1) * MAX_RETRY_AFTER_S * 1000;
 
 /** The class of a thrown error: a ProviderError by its status; the redirect and consent refusals by what send.ts makes of them; anything else is a network failure. */
 export function classify(err: unknown): ErrorClass {
@@ -92,7 +96,7 @@ export function classify(err: unknown): ErrorClass {
       if (isUnpaired(body)) return 'unpaired';
       if (isContextTooLong(body)) return 'context';
     }
-    if (err.status === 429 && LIMIT.test(bodyOf(err.message).toLowerCase())) return 'limit';
+    if (err.status === 429 && (LIMIT.test(bodyOf(err.message).toLowerCase()) || (resetMsOf(err) ?? 0) > LONGEST_WAIT_MS)) return 'limit';
     return classifyStatus(err.status);
   }
   // send.ts rewrites a refused redirect to this one sentence.
@@ -162,6 +166,14 @@ export function resetMsOf(err: unknown, now: number = Date.now()): number | unde
     }
   }
   return ms === undefined ? undefined : Math.max(ms, 0);
+}
+
+/** When a limit resets, for a person: the clock time here, with the day when it is not today. Rounded up to the minute, so it is never too early. */
+export function resetWords(ms: number, from: number = Date.now()): string {
+  const at = new Date(Math.ceil((from + ms) / 60_000) * 60_000);
+  const clock = `at ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const [weekday, month, day] = at.toDateString().split(' ');
+  return at.toDateString() === new Date(from).toDateString() ? clock : `on ${weekday} ${Number(day)} ${month} ${clock}`;
 }
 
 /** The reset fields of an error object from a wire, to copy onto the error it throws (`resetMsOf` reads them there). */

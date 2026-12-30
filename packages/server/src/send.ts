@@ -34,7 +34,7 @@ export const isSendRefusal = (e: unknown): boolean => typeof e === 'object' && e
 
 /** The provider answered with an error status. `message` holds the status and the redacted body. */
 export class ProviderError extends Error {
-  /** `retryAfter`: the reply's Retry-After header as sent (seconds or a date), for the loop's back-off; never shown. */
+  /** `retryAfter`: the reply's Retry-After header as sent (seconds or a date), else the end of the plan window as a date, for the loop's back-off and the reset time. */
   constructor(message: string, public status: number, public retryAfter?: string) {
     super(message);
     this.name = 'ProviderError';
@@ -351,6 +351,10 @@ export function makeSend(o: {
         let retryAfter: string | undefined;
         try {
           retryAfter = res.headers.get('retry-after')?.slice(0, 100); // a fetch that hands over odd headers has no Retry-After
+          // A plan window can say its end (epoch seconds) in a header of its own, `<provider>-ratelimit-unified-reset`. While the plan still has room (`allowed`), it is not what refused this call.
+          const plan = (what: string) => [...res.headers].find(([name]) => name.endsWith(`-ratelimit-unified-${what}`))?.[1];
+          const ends = Number(plan('reset'));
+          if (!retryAfter && status === 429 && ends * 1000 > Date.now() && ends < 1e11 && !plan('status')?.startsWith('allowed')) retryAfter = new Date(ends * 1000).toUTCString();
         } catch { /* none */ }
         throw new Local(token, { kind: 'provider', status, message, cap: sanitize(head).length + 2 + MAX_ERROR_TEXT, ...(retryAfter ? { retryAfter } : {}) });
       }
