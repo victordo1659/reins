@@ -578,6 +578,15 @@ The owner's rules live in `rules.json` in the Reins home and are edited on Setti
 - Playbook command steps and conditions are not tool calls, so no rule checks them. `reins run` gets no rule words in its prompt.
 - A path rule does not read paths inside a shell command, and does not see files under a folder that Glob or Grep is given.
 
+### The disaster guard (the bundled `disaster-guard` mod)
+
+A `PreToolUse` check that answers `block`, never `ask`, for the agent's shell tool in every chat, helper, parallel task, Discord chat and `reins run`, in the background too. Its list is short on purpose (`guard.ts`): a recursive delete of a drive root, the Windows folder, a user folder or the folder of all users; of a `.git` folder outside the temp folder; a force push to `main` or `master` (when no branch is named, only if that branch is checked out); formatting or wiping a disk.
+
+- It splits a command into words as PowerShell, cmd.exe or a POSIX shell does, and follows chains, subshells, `cd`, `bash -c`, `cmd /c`, `powershell -Command`, `eval` and wrappers such as `sudo`. Quoted text, comments, heredoc bodies and search patterns are not commands.
+- It is a seat belt, not a security wall. What it cannot read or work out (an unknown variable, a script file, `find -delete`, a pipe into `Remove-Item`, a program that deletes, a remote machine) runs. Do not lean on it to hold an agent you do not trust.
+- The commands of playbook steps, conditions, hooks and script jobs are not tool calls, so it does not see them.
+- It is on by default and turns off like any mod. It has no settings: use a rule for a list of your own.
+
 ### Opt-in mods and the Reins home
 
 | Name | Rule |

@@ -325,6 +325,7 @@ reins serve [--port <n>]       the local server, without opening a browser
 
 - The server listens on `127.0.0.1` only and needs the token from the link `reins` prints.
 - `run` commands need your OK the first time.
+- The disaster guard stops a very short list of shell commands, also with Auto-approve on: deleting a whole drive, the Windows folder, a whole user folder or the folder of all users; deleting a project's `.git` folder (not in the temp folder); a force push to `main` or `master`; formatting or wiping a disk. You are never asked. The agent reads what was stopped and a safer way, and tells you if you did want it. Everything else runs as before. It is a seat belt against a slip, not a security wall: a command it cannot read runs, and so does the same thing done from a script or another program. Turn it off in Settings > Mods > Disaster guard.
 - State (runs, sessions) is one SQLite file in `~/.reins/`.
 
 ## Limits
