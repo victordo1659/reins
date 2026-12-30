@@ -444,6 +444,14 @@ describe('8 the store root', () => {
     expect(second.notice).toBeUndefined();
     expect(w.spawns).toHaveLength(1);
   });
+  it('a new store in a git repo is ignored before Knowl writes to it, so git never sees it as changes', async () => {
+    const root = project({ config: false });
+    const w = world();
+    const h = w.backend.start({ cwd: root }, new AbortController().signal);
+    expect(fs.readdirSync(path.join(root, '.knowl'))).toEqual(['.gitignore']);   // before the first answer of Knowl
+    expect(fs.readFileSync(path.join(root, '.knowl', '.gitignore'), 'utf8')).toBe('*\n');
+    await h;
+  });
   it('a folder with no repo is unsupported and nothing is spawned', async () => {
     const w = world();
     const h = await w.backend.start({ cwd: tmp() }, new AbortController().signal);
