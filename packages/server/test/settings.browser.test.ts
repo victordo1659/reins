@@ -259,6 +259,7 @@ describe.skipIf(skip)('Settings page (W9)', () => {
     const NUM: Array<[string, string, string, unknown]> = [
       ['Keep points for (days)', 'restore.keepDays', '30', 30],
       ['Most files in a folder', 'restore.maxFiles', '5000', 5000],
+      ['Largest file to copy (MB)', 'restore.maxFileMB', '50', 50],
       ['Most time for a copy (seconds)', 'restore.waitMs', '45', 45_000],
       ['Most time for the check (seconds)', 'check.timeoutMs', '700', 700_000],
       ['Stop a tool that prints nothing for (seconds, 0 is never)', 'silence.stopSecs', '90', 90],

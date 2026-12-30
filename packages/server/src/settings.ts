@@ -136,6 +136,8 @@ export const SETTINGS = {
   'restore.on': { default: true, valid: (v: unknown) => typeof v === 'boolean' },
   'restore.keepDays': { default: 14, valid: Number.isInteger },
   'restore.maxFiles': { default: 20_000, valid: Number.isInteger },
+  // A file over this many MB is not copied: Restore leaves it alone.
+  'restore.maxFileMB': { default: 20, valid: Number.isInteger },
   'restore.waitMs': { default: 30_000, valid: Number.isInteger },
   'restore.skip': {
     default: ['node_modules/'] as string[],
@@ -269,14 +271,15 @@ export function readMemory(db: Store): MemoryCore {
     storeChats: readSetting(db, 'memory.storeChats'), askFolder: readSetting(db, 'memory.askFolder'),
   };
 }
-export interface RestoreSettings { keepDays: number; maxFiles: number; waitMs: number; skip: string[] }
-const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.waitMs', lo: number, hi: number): number =>
+export interface RestoreSettings { keepDays: number; maxFiles: number; maxFileMB: number; waitMs: number; skip: string[] }
+const clampRestore = (store: Store, key: 'restore.keepDays' | 'restore.maxFiles' | 'restore.maxFileMB' | 'restore.waitMs', lo: number, hi: number): number =>
   Math.min(Math.max(readSetting(store, key), lo), hi);
 /** The restore settings, each number clamped into its range. */
 export function readRestore(store: Store): RestoreSettings {
   return {
     keepDays: clampRestore(store, 'restore.keepDays', 1, 365),
     maxFiles: clampRestore(store, 'restore.maxFiles', 100, 200_000),
+    maxFileMB: clampRestore(store, 'restore.maxFileMB', 1, 2000),
     waitMs: clampRestore(store, 'restore.waitMs', 2000, 300_000),
     skip: readSetting(store, 'restore.skip'),
   };

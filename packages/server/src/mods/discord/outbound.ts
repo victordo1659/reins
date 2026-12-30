@@ -68,6 +68,8 @@ export function makeOutbound(o: OutboundOpts) {
   const reactions = new Map<string, Reaction>();
   const ours = new Set<string>(); // `<chat>:<seq>` of what Discord itself did
   const queue: LogRow[] = [];
+  const newest = new Map<string, string>(); // thread -> the newest message in it that was posted here or taken from there
+  const saw = (id: string, message: string) => { if (/^\d+$/.test(message) && BigInt(message) > BigInt(newest.get(id) ?? 0)) newest.set(id, message); };
   let catching: Promise<unknown> = Promise.resolve();
   let stopped = false;
 
@@ -85,6 +87,7 @@ export function makeOutbound(o: OutboundOpts) {
 
   function send(t: Thread, body: Parameters<Sender['post']>[1]): Promise<Result> {
     t.lastPost = sender.post(t.id, body);
+    void t.lastPost.then((r) => { if (!isFail(r)) saw(t.id, r.id); });
     return t.lastPost;
   }
 
@@ -449,6 +452,7 @@ export function makeOutbound(o: OutboundOpts) {
       if (queue.push(row) === 1) setImmediate(drain);
     },
     received(id: string, chat: string, channel: string, message: string): () => void {
+      if (channel === id) saw(id, message);
       const old = reactions.get(id);
       old?.cancel?.();
       const status = host.chat(chat)?.status;
@@ -458,6 +462,8 @@ export function makeOutbound(o: OutboundOpts) {
       react(id, r, 'reading');
       return () => { if (reactions.get(id) === r) react(id, r, 'failed'); };
     },
+    /** The newest message of the thread that the bridge knows. */
+    newestIn: (id: string): string | undefined => newest.get(id),
     fromDiscord(chat: string, seqs: number[]): void {
       for (const seq of seqs) ours.add(`${chat}:${seq}`);
       for (const k of ours) { if (ours.size <= 1000) break; ours.delete(k); }

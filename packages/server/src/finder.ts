@@ -124,7 +124,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
       const looked = playbookLookup(item.name, { templates: [], workflows: ctx.playbooks(), chatLeft: ctx.check?.chatLeft, hasCheck: ctx.check?.hasCheck ?? true });
       if ('refused' in looked) throw new Refuse(looked.refused);
       const p = looked.entry;
-      // A skill folder's know-how is its SKILL.md body (the 20,000 cap), without the file list: those paths are in the folder the shell refuses, and the temp copies come below.
+      // A skill folder's know-how is its SKILL.md body (bounded as a skill is), without the file list: those paths are in the folder the shell refuses, and the temp copies come below.
       let know = p.skill ? await ctx.readSkill(p.id) : undefined;
       if (know !== undefined && know.includes('\n\nFiles in ')) know = know.slice(0, know.lastIndexOf('\n\nFiles in '));
       const have = new Set(ctx.skills().map((s) => s.name));

@@ -15,7 +15,7 @@ import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/ty
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { keepWatch } from '../keep.js';
 import { SETTINGS } from '../settings.js';
-import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, skillLimit, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -24,7 +24,7 @@ import { confine, type FsLike } from './paths.js';
 import { bodyOf, classify, fallbackWhy, resetMsOf, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { bodyLine, countLine, sizeLines } from './sizes.js';
-import { readInstructions, systemPrompt, type PromptParts } from './system.js';
+import { LOAD_MAX, readInstructions, systemPrompt, type PromptParts } from './system.js';
 import { loneFile } from './shell-guard.js';
 import { checkInput, cutText, noTool, offered, shellToolName, toolSpecs, type Target, type ToolCtx, type ToolOut } from './tools.js';
 import type { Block, Extra, ModelRequest, Msg, NativeOpen, ToolSpec, Usage, WireEvent } from './types.js';
@@ -1081,14 +1081,19 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           return out === 'aborted' || signal.aborted ? undefined : out;
         };
         const results: Block[] = [];
+        /** A long result that is a loaded skill or playbook. */
+        const rules = (c: Call, text: string): boolean => {
+          if (text.length <= SPILL_AT) return false;
+          try { const x = opts.itemOf?.(c.name, c.args); return !!x?.load && !x.unloadable; } catch { return false; }
+        };
         /**
          * A result over SPILL_AT (redacted) goes whole to `<outDir>/<call id>.txt`; the agent gets its head, its tail and the path. A tool that pages
-         * itself is left as it is. undefined: not spilled (small, pages, or the file could not be written), so the usual cut applies.
+         * itself is left as it is, and so is a loaded skill or playbook (`rules`): the agent has to follow all of it, and its loader has bounded it. undefined: not spilled (small, pages, or the file could not be written), so the usual cut applies.
          * `out`: a tool that cut its own text (the shell) gives the whole of it here, or says how much is gone; `text` may have a hook's words after it.
          */
         const spill = (c: Call, text: string, out?: ToolOut): string | undefined => {
           const full = redAll(out?.full !== undefined ? out.full + text.slice(out.text.length) : text);
-          if (full.length <= SPILL_AT || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
+          if (full.length <= (rules(c, full) ? LOAD_MAX : SPILL_AT) || (toolsOn ? offered(platform).find((t) => t.name === c.name) : undefined)?.pages) return undefined;
           try {
             const file = path.join(outDir, `${c.id.replace(/[^\w.-]/g, '_')}.txt`);
             fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -1111,7 +1116,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         /** The result enters the conversation and the events once, redacted and capped (spec 8.3 choke point 3). A refusal also says so as events. */
         const settle = (c: Call, text: string, isError: boolean, denied = false, out?: ToolOut) => {
           const { media, show } = out ?? {};
-          const shown = spill(c, text, out) ?? cutText(red, redAll, text);
+          const shown = spill(c, text, out) ?? cutText(red, redAll, text, rules(c, text) ? LOAD_MAX : undefined);
           if (denied) {
             emit({ type: 'refusal', reason: shown });
             emit({ type: 'hook', event: 'pre-tool', tool: c.name, decision: 'deny', reason: shown });
@@ -1326,6 +1331,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   return {
     sessionId,
     holdsSpend: () => kept,
+    // With clearing off the window still bounds a skill, so the default setting stands in.
+    skillMax: () => skillLimit(clearPoint(h.settings?.clearResultsAt || SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput)),
     async turn(text, media) {
       const ac = begin();
       try {

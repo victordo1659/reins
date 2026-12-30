@@ -7,6 +7,10 @@ import { confine, type FsLike } from './paths.js';
 export const AGENTS_MAX = 20_000;
 /** Bytes read from the file: four per character is the most UTF-8 spends, so the first AGENTS_MAX characters are always inside. */
 export const AGENTS_BYTES = AGENTS_MAX * 4;
+/** How much of a skill the agent loads or is sent for a job, in characters. Real ones reach 100,000, and the end of one cut off is rules nobody follows. What sits in every request (a pin) keeps AGENTS_MAX. */
+export const SKILL_MAX = 120_000;
+/** The most a loaded skill or playbook comes to as a tool result: its text, and the list of its files. */
+export const LOAD_MAX = SKILL_MAX + 40_000;
 export const AGENTS_CUT = '\n[AGENTS.md cut]';
 /** The files read when the provider names none. */
 export const DEFAULT_INSTRUCTIONS = ['AGENTS.md'];

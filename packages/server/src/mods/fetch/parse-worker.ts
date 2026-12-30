@@ -41,10 +41,17 @@ export function parse(kind: string, bytes: Uint8Array, url: string, o: Opts): Pr
 export const metaCharset = (bytes: Uint8Array): string | undefined =>
   /<meta[^>]+charset=["']?([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.subarray(0, 2048)))?.[1];
 
+/**
+ * windows-1252 (which `iso-8859-1` means too) as text. Some Node versions (24.13 is one) read bytes 80 to 9F as control characters, so the euro sign and curly quotes were lost.
+ * A Node that reads them right never gives a character of this list, so nothing changes there. A space in the list: windows-1252 has no character for that byte.
+ */
+const W1252 = '€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–\u2014˜™š›œ žŸ';
+const fix1252 = (text: string): string => text.replace(/[\x80-\x9f]/g, (c) => { const to = W1252[c.charCodeAt(0) - 0x80]!; return to === ' ' ? c : to; });
+
 /** The bytes as text. `cs` is the charset of the Content-Type header, which beats the page's own `<meta charset>`; a wrong one falls back to UTF-8. */
 export function decode(bytes: Uint8Array, cs = metaCharset(bytes)): string {
   if (cs && !/^utf-?8$/i.test(cs)) {
-    try { return new TextDecoder(cs).decode(bytes); } catch { /* an unknown label: read it as UTF-8 */ }
+    try { const d = new TextDecoder(cs); return d.encoding === 'windows-1252' ? fix1252(d.decode(bytes)) : d.decode(bytes); } catch { /* an unknown label: read it as UTF-8 */ }
   }
   return new TextDecoder().decode(bytes);
 }
