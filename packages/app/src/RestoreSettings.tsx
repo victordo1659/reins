@@ -92,7 +92,7 @@ export function RestoreSettingsView({ values, home, save, saved, desktop }: { va
             <Dropdown label="Shell the agent uses on Windows" value={String(values['shell.windows'] ?? 'powershell')} onChange={(v) => void save('shell.windows', v)}
               options={[{ value: 'powershell', label: 'Windows PowerShell' }, { value: 'bash', label: values.gitBash ? 'Git Bash' : 'Git Bash (not found on this computer)' }]} />
           </div>
-          <p className="hint">Read when a chat opens, so a change shows in new chats, and in open ones after Reins restarts. Git Bash comes with Git for Windows. The run and check commands of a playbook stay as they are.{values['shell.windows'] === 'bash' && !values.gitBash ? ' Git Bash was not found, so the agent cannot run commands: install Git for Windows, or choose Windows PowerShell.' : ''}</p>
+          <p className="hint">A chat keeps the shell it first opened with, so a change shows in new chats. Git Bash comes with Git for Windows. The run and check commands of a playbook stay as they are.{values['shell.windows'] === 'bash' && !values.gitBash ? ' Git Bash was not found, so the agent cannot run commands: install Git for Windows, or choose Windows PowerShell.' : ''}</p>
         </>
       )}
       {flag('browser.show', 'Show the browser Reins drives')}

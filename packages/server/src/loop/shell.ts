@@ -18,7 +18,7 @@ export interface ShellCtx {
   /** A new redactor for one output stream. Undefined: the output cannot be made safe, and nothing is run. */
   redactStream?: (() => { push(text: string): string; end(): string }) | undefined;
   platform: NodeJS.Platform;
-  /** Windows only: the command runs in Git Bash, not in PowerShell (the setting `shell.windows`, read when the chat's engine opened). */
+  /** Windows only: the command runs in Git Bash, not in PowerShell (the setting `shell.windows` as it was when the chat first opened). */
   gitBash?: boolean | undefined;
   signal: AbortSignal;
   /** W49 T9: called for every chunk of output (the silence watch of the call). */

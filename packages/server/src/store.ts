@@ -24,6 +24,8 @@ export interface SessionRow {
   archivedAt?: number;
   /** When the person pinned the chat; Unpin clears it. */
   pinnedAt?: number;
+  /** The Windows shell this chat opened with first; it keeps it. None: the chat has not opened yet, or is older than this. */
+  shell?: 'powershell' | 'bash';
 }
 export interface LogRow { sessionId: string; seq: number; ts: number; runId?: string; type: string; data: unknown }
 export interface ParallelTask { name: string; sessionId: string }
@@ -70,6 +72,7 @@ const toSession = (r: any): SessionRow => ({
   createdAt: r.created_at, updatedAt: r.updated_at,
   ...(r.archived_at != null ? { archivedAt: r.archived_at } : {}),
   ...(r.pinned_at != null ? { pinnedAt: r.pinned_at } : {}),
+  ...(r.shell != null ? { shell: r.shell } : {}),
 });
 
 const toLog = (r: any): LogRow => ({
@@ -388,7 +391,7 @@ function storeOn(db: DatabaseSync) {
   }
   // W6: the automatic-memory columns (a database made before W6 has none).
   const hasCol = (table: string, col: string) => (db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === col);
-  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text'], ['sessions', 'archived_at', 'integer'], ['sessions', 'pinned_at', 'integer']]) {
+  for (const [table, col, type] of [['memory_ledger', 'from_session', 'text'], ['memory_ledger', 'from_seq', 'integer'], ['memory_ledger', 'replaced', 'text'], ['memory_ledger', 'what', 'text'], ['preferences', 'by', 'text'], ['sessions', 'archived_at', 'integer'], ['sessions', 'pinned_at', 'integer'], ['sessions', 'shell', 'text']]) {
     if (!hasCol(table, col)) db.exec(`alter table ${table} add column "${col}" ${type}`);
   }
   const insRun = db.prepare('insert into runs (id, workflow_path, cwd, created_at) values (?, ?, ?, ?)');
@@ -510,6 +513,10 @@ function storeOn(db: DatabaseSync) {
     /** W57: `at` pins the chat, `null` unpins it. Does not touch `updated_at`. */
     setPinned(id: string, at: number | null) {
       db.prepare('update sessions set pinned_at = ? where id = ?').run(at, id);
+    },
+    /** The chat's Windows shell. Does not touch `updated_at`. */
+    setShell(id: string, shell: 'powershell' | 'bash' | null) {
+      db.prepare('update sessions set shell = ? where id = ?').run(shell, id);
     },
     /**
      * The conversation files that are this chat's alone: its own, and those of its helpers, steps, reviews and learning passes, by the calls they

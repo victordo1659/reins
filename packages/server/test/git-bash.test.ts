@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkTool, globMatcher, isValidGlob, relPath, type Policy } from '@reins/core';
+import { checkTool, globMatcher, isValidGlob, msysPath, relPath, type Policy } from '@reins/core';
 import { fenceAnswer, gitSafe, shellOk } from '../src/approve-fence.js';
 import { createBackground } from '../src/background.js';
 import { matches } from '../src/hooks.js';
@@ -139,6 +139,95 @@ describe('the setting, from Settings to a chat (server)', () => {
   }, 60_000);
 });
 
+describe('a chat keeps the shell it first opened with', () => {
+  afterEach(async () => { await cleanup(); });
+  type World = Awaited<ReturnType<typeof bootLoop>>;
+  const shellsIn = (req: unknown) => (req as { body: { tools?: Array<{ name: string }> } }).body.tools?.map((t) => t.name).filter((n) => n === 'Bash' || n === 'PowerShell') ?? [];
+  const put = (w: World, value: string) => w.api('PUT', '/api/restore/settings', { body: { key: 'shell.windows', value } });
+  const turn = async (w: World, id: string, n: number) => {
+    await w.say(id, `go ${n}`);
+    await w.settled(id, n, 30_000);
+    return shellsIn(w.fake.requests.at(-1));
+  };
+  const restart = async (w: World) => { await w.srv.close(); return bootLoop([{ text: 'ok' }, { text: 'ok' }], { store: w.store, dir: w.dir, provider: w.fake }); };
+
+  it.skipIf(!win)('a reopen, a chat from before and a branch keep it; a new chat takes the setting', async () => {
+    let w = await bootLoop([{ text: 'ok' }, { text: 'ok' }]);
+    const id = await w.session();
+    const old = await w.session();
+    expect(await turn(w, id, 1)).toEqual(['PowerShell']);
+    await turn(w, old, 1);
+    w.store.setShell?.(old, null);   // as a chat saved before the shell was stored
+    await put(w, 'bash');
+    w = await restart(w);
+    expect(await turn(w, id, 2)).toEqual(['PowerShell']);
+    expect(await turn(w, old, 2)).toEqual(['PowerShell']);
+    const seq = w.rows(id, 'message')[0]!.seq;
+    const branch = (await w.post(id, 'branch', { seq })).json.id as string;
+    w.fake.push({ text: 'ok' });
+    expect(await turn(w, branch, 1)).toEqual(['PowerShell']);
+    w.fake.push({ text: 'ok' });
+    expect(await turn(w, await w.session(), 1)).toEqual(['Bash']);
+  }, 90_000);
+
+  it.skipIf(!win)('a subagent has its chat\'s shell', async () => {
+    const tasks = [{ name: 'look', prompt: 'Look around.' }, { name: 'more', prompt: 'Look again.' }];
+    const w = await bootLoop([{ text: 'ok' }]);
+    w.store.putSetting('autoApprove', true);
+    await put(w, 'bash');
+    const id = await w.session();
+    await turn(w, id, 1);
+    await put(w, 'powershell');
+    const before = w.fake.requests.length;
+    w.fake.push({ toolCalls: [{ id: 'toolu_h', name: 'reins_helpers', args: JSON.stringify({ tasks }) }] }, { text: 'ok' }, { text: 'ok' }, { text: 'ok' }, { text: 'ok' }, { text: 'ok' });
+    await w.say(id, 'go 2');
+    const helper = () => w.fake.requests.slice(before).find((r) => JSON.stringify((r.body as { messages: unknown[] }).messages[0]).includes('Look around.'));
+    await until(() => !!helper(), 30_000);
+    expect(shellsIn(helper())).toEqual(['Bash']);
+    await w.settled(id, 2, 30_000);
+  }, 90_000);
+});
+
+describe('the file tools read a Git Bash path', () => {
+  const posix = (p: string) => `/${p[0]!.toLowerCase()}${p.slice(2).replace(/\\/g, '/')}`;
+  const call = (id: string, name: string, args: unknown) => ({ id, name, args: JSON.stringify(args) });
+  const results = async (windowsShell: 'bash' | 'powershell', calls: (cwd: string, home: string) => Array<ReturnType<typeof call>>) => {
+    const r = await rig('anthropic-messages', { host: { settings: { maxCallsPerTurn: 0, windowsShell } } });
+    try {
+      const cwd = tmp();
+      fs.writeFileSync(path.join(cwd, 'a.ts'), 'const found = 1;\n');
+      fs.writeFileSync(path.join(r.host.home, 'card-key'), 'closed');
+      const s = await r.open({ cwd, policy: () => ({ mode: 'write', guards: ['migrations/**'], allowShell: true, inside: true }) });
+      r.push({ toolCalls: calls(cwd, r.host.home) }, { text: 'done' });
+      await s.turn('go');
+      return toolResults(r.fake.requests[1]!.body).map((x) => String(x.content));
+    } finally { await r.cleanup(); }
+  };
+
+  it.skipIf(!win)('Read, Write, Grep and Glob, with the guards on the same path', async () => {
+    const out = await results('bash', (cwd, home) => [
+      call('a', 'Read', { file_path: `${posix(cwd)}/a.ts` }),
+      call('b', 'Grep', { pattern: 'found', path: posix(cwd) }),
+      call('c', 'Glob', { pattern: '*.ts', path: posix(cwd) }),
+      call('d', 'Write', { file_path: `${posix(cwd)}/new.txt`, content: 'x' }),
+      call('e', 'Write', { file_path: `/.${posix(cwd)}/migrations/a.sql`, content: 'x' }),
+      call('f', 'Read', { file_path: `${posix(home)}/card-key` }),
+    ]);
+    expect(out[0]).toContain('const found = 1;');
+    expect(out[1]).toContain('a.ts');
+    expect(out[2]).toContain('a.ts');
+    expect(out[3]).not.toMatch(/Blocked|failed/);
+    expect(out[4]).toMatch(/guarded/);
+    expect(out[5]).not.toContain('closed\n');
+    expect(out[5]).toMatch(/Blocked|closed to/);
+  }, 60_000);
+
+  it.skipIf(!win)('a PowerShell chat reads it as before', async () => {
+    const out = await results('powershell', (cwd) => [call('a', 'Read', { file_path: `${posix(cwd)}/a.ts` })]);
+    expect(out[0]).not.toContain('const found = 1;');
+  }, 60_000);
+});
+
 describe('the closed files of the Reins home, as bash spells them', () => {
   const at = { home: 'C:\\Users\\x\\.reins', platform: 'win32' as const, gitBash: true };
   it.each(['cat /c/Users/x/.reins/card-key', 'cat /cygdrive/c/Users/x/.reins/card-key', 'cat $HOME/.reins/card-key', 'cat ~/.reins/card-key', 'cat "C:\\Users\\x\\.reins\\card-key"', 'cat ~/.re\\ins/card-key', 'cat ~/.reins/secr\\ets.json', 'cat ~/.rei\\\nns/card-key', 'cd /c/Users/x/.reins && cat card-key'])('%j is refused', (c) => {
@@ -161,6 +250,21 @@ describe('the guards of a step read bash paths', () => {
   it('outside the folder, and not', () => {
     for (const command of ['rm /c/other/a', 'rm .\\./other/a', 'cat --f=/d/x/y', 'cat "/c/other dir/a"']) expect(checkTool(fenced, 'Bash', { command }, cwd), command).toMatch(/outside/);
     for (const command of ['cat /c/proj/a.txt', 'tasklist //v', 'ls src/a']) expect(checkTool(fenced, 'Bash', { command }, cwd), command).toBeNull();
+  });
+  it.each(['rm ///c/proj/migrations/a.sql', 'rm /./c/proj/migrations/a.sql', 'rm /x/../c/proj/migrations/a.sql'])('%j is normalised first', (command) => {
+    expect(checkTool(guarded, 'Bash', { command }, cwd)).toMatch(/guarded/);
+  });
+  it('two leading slashes stay a UNC path; a `..` out of the drive is followed', () => {
+    expect(msysPath('//c/proj/a')).toBe('//c/proj/a');
+    expect(msysPath('/c')).toBe('/c');
+    expect(msysPath('/c/proj/..')).toBe('c:/');
+    expect(msysPath('/c/../tmp/a')).toBe('/tmp/a');
+  });
+  it('a root folder of one part is outside; a flag is not', () => {
+    for (const command of ['cd /tmp && rm -rf x', 'cd /c && rm -rf x', 'pushd "/d"; rm x', 'cd / && ls', 'rm -rf /tmp', 'ls /usr/', 'bash -c "cd /tmp && rm x"']) {
+      for (const tool of ['Bash', 'PowerShell']) expect(checkTool(fenced, tool, { command }, cwd), command).toMatch(/outside/);
+    }
+    for (const command of ['cmd /c dir', 'cmd //c dir', 'cmd /c "cd /d C:\\proj"', 'cd /d C:\\proj', 'cd /c/proj && ls', 'taskkill /IM a.exe /F', 'git commit -m "clean /tmp now"']) expect(checkTool(fenced, 'Bash', { command }, cwd), command).toBeNull();
   });
   it('a workdir and Linux folders are read as before', () => {
     expect(checkTool({ ...fenced }, 'Bash', { command: 'cat /c/proj/a' }, '/c/proj')).toBeNull();
@@ -189,6 +293,7 @@ describe('the fence reads the command as the shell of the tool', () => {
     const posix = `/${cwd[0]!.toLowerCase()}${cwd.slice(2).replace(/\\/g, '/')}`;
     expect(say('Bash', `cd ${posix} && npm test`)).toBe('y');
     expect(say('Bash', 'cd /c/ && npm test')).toBeUndefined();
+    expect(say('Bash', `npx eslint ${posix}/x/../a.ts`)).toBeUndefined();
     expect(say('PowerShell', `cd ${posix} && npm test`)).toBeUndefined();
     expect(gitSafe('git commit -m x\\; git stash', cwd, home, 'sh')).toBe(false);
     expect(shellOk('cat x', cwd, home, undefined, 'sh')).toBe(false);
@@ -221,6 +326,7 @@ describe('ending a Git Bash command ends all of it (real)', () => {
     ['a program in the background', 'sleep TOKEN & sleep TOKEN', 2],
     ['a script that runs a program', "bash -c 'sleep TOKEN; :' | cat", 2],
     ['bash under node', node("require('child_process').spawn(process.env.B,['-c','sleep TOKEN; :'],{stdio:'ignore'});").replace(/^/, 'export B="$(cygpath -w /usr/bin/bash.exe)"; '), 3],
+    ['a program with a cleared environment', 'env -i /usr/bin/sleep TOKEN & sleep TOKEN', 2],
     ['nohup and disown', 'nohup sleep TOKEN >/dev/null 2>&1 & disown; sleep TOKEN', 2],
   ];
   const kind = (i: number) => { const token = `3000.${String(Math.random()).slice(2, 12)}`; return { token, command: KINDS[i]![1].replaceAll('TOKEN', token), n: KINDS[i]![2] }; };

@@ -7,7 +7,9 @@ import path from 'node:path';
 // The pipe is fd 3, so the command keeps the holder's stdin, stdout and stderr: the server's own pipes to the command (an MCP server speaks over them).
 // argv: the command line (run by a shell), or with a second argument the JSON `{ file, args }` (run with no shell). No pid is stored, so none can be reused.
 // `msys`: the file is Git for Windows' bash. For Windows, a program it starts is a child of a process that has ended already, so `taskkill /T` does not find
-// it. The holder marks the command's env, which all it starts inherits, and at the end asks that same bash which of its processes (`/proc`) carry the mark.
+// it. The holder marks the command's env, which all it starts inherits, and at the end asks that same bash which of its processes (`/proc`) carry the mark, or are children of one that does (`env -i` drops the mark), before anything is
+// killed: a child whose parent has ended can no longer be told apart. All searches together stay under `MSYS_FIND_MS`, so the holder is done before its grace ends.
+export const MSYS_FIND_MS = 12_000;
 export const HOLDER = `
 const { spawn, spawnSync } = require('child_process');
 const net = require('net');
@@ -23,13 +25,20 @@ const end = () => {
   const sys = path.win32.join(process.env.SystemRoot ?? 'C:\\\\Windows', 'System32');
   const kill = (pids) => spawnSync(path.win32.join(sys, 'taskkill.exe'), [...pids.flatMap((p) => ['/pid', p]), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: sys });
   if (process.platform === 'win32') {
-    kill([String(c.pid)]);
-    // Again until none is left: one may have been starting another just then.
-    for (let i = 0; a && a.msys && i < 5; i++) {
-      const find = 'for f in $(grep -lzxF REINS_COMMAND=' + mark + ' /proc/[0-9]*/environ 2>/dev/null); do read -r p 2>/dev/null < "\${f%environ}winpid" && echo "$p"; done';
-      const left = (spawnSync(a.file, ['-c', find], { env: { SystemRoot: process.env.SystemRoot }, encoding: 'utf8', windowsHide: true, cwd: sys, timeout: 10000 }).stdout || '').split(/\\s+/).filter((p) => /^\\d+$/.test(p));
-      if (!left.length) break;
-      kill(left);
+    if (!(a && a.msys)) kill([String(c.pid)]);
+    else {
+      const find = 'k=" "; for f in $(grep -lzxF REINS_COMMAND=' + mark + ' /proc/[0-9]*/environ 2>/dev/null); do f=\${f#/proc/}; k+="\${f%/environ} "; done; '
+        + 'n=1; while [ $n ]; do n=; for d in /proc/[0-9]*; do p=\${d#/proc/}; [[ $k != *" $p "* ]] && read -r q 2>/dev/null < $d/ppid && [[ $k == *" $q "* ]] && k+="$p " && n=1; done; done; '
+        + 'for p in $k; do read -r w 2>/dev/null < /proc/$p/winpid && echo "$w"; done';
+      const until = Date.now() + ${MSYS_FIND_MS};
+      // Again until none is left: one may have been starting another just then.
+      for (let i = 0; i < 5; i++) {
+        const ms = until - Date.now();
+        const left = ms > 0 ? (spawnSync(a.file, ['-c', find], { env: { SystemRoot: process.env.SystemRoot }, encoding: 'utf8', windowsHide: true, cwd: sys, timeout: ms }).stdout || '').split(/\\s+/).filter((p) => /^\\d+$/.test(p)) : [];
+        const pids = i ? left : [String(c.pid), ...left];
+        if (pids.length) kill(pids);
+        if (!left.length) break;
+      }
     }
   } else process.kill(0, 'SIGKILL');
   process.exit(1);
@@ -53,7 +62,7 @@ export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: b
 }
 export const STOP_GRACE_MS = 3000;
 /** The holder of a Git Bash command looks for its processes first, and must not be killed while it does. */
-const MSYS_GRACE_MS = 15_000;
+export const MSYS_GRACE_MS = 15_000;
 /**
  * Ends a held command the way `commands.ts` does: the life link is destroyed (the holder ends its tree), and a tree kill follows after the grace
  * period for a holder that does not end. Answers the cancel of that kill (call it when the child has closed).

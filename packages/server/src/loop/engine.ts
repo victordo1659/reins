@@ -150,7 +150,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   const info = p.models.find((m) => m.id === model);
   const platform = deps.platform ?? process.platform;
   // Taken once: the tool list and the way every guard reads a command must not change under an open chat.
-  const gitBash = platform === 'win32' && h.settings?.windowsShell === 'bash';
+  const gitBash = platform === 'win32' && (opts.windowsShell ?? h.settings?.windowsShell) === 'bash';
   const toolsOn = info?.tools !== false;
   // ponytail: core's OpenOptions has no `native` yet, so it is read through `NativeOpen`; the session's `ask` (K1a) sets it, and the result's `sources` is typed the same way.
   const native = (opts as OpenOptions & NativeOpen).native;
@@ -731,6 +731,18 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   }
 
   /**
+   * Git Bash prints `/c/x` for `c:/x`, so a file tool's path argument is read that way there. Done to the parsed input, so the rules, the hooks,
+   * the guards, the question and the tool all see one path; the history keeps what the model wrote.
+   */
+  function winPaths(name: string, input: unknown): unknown {
+    const arg = gitBash ? offered(platform, gitBash).find((t) => t.name === name)?.path?.arg : undefined;
+    const v = arg ? (input as Record<string, unknown> | null)?.[arg] : undefined;
+    if (typeof v !== 'string') return input;
+    const to = /^\/[a-z]$/i.test(v) ? `${v[1]}:/` : msysPath(v);   // a bare `/c` is the drive here, not a flag
+    return to === v ? input : { ...(input as object), [arg!]: to.replace(/^[a-z](?=:)/, (d) => d.toUpperCase()) };
+  }
+
+  /**
    * Spec 4.1 and 6.3, asked before each model call: why this call must not be sent, or undefined. The room is the run's now (`usdRoom`) less
    * what this turn has spent; `maxUsd` is what this session may spend since it opened. A limit with a model that has no price, or a total
    * that is unknown (an unpriced call, a lost reply), cannot be held, so the call is not sent: unknown is never counted as zero.
@@ -976,7 +988,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           try {
             const input: unknown = JSON.parse(b.args as string);
             const parsedBlock = { ...b, args: input };
-            parsed.set(parsedBlock, { input, ...(b === lastCall && b.args === '{}' ? { bad: CALL_CUT } : {}) });
+            parsed.set(parsedBlock, { input: winPaths(b.name, input), ...(b === lastCall && b.args === '{}' ? { bad: CALL_CUT } : {}) });
             return parsedBlock;
           } catch (e) {
             parsed.set(b, { input: b.args, bad: reply.limited ? CALL_CUT : `Your arguments were not valid JSON: ${(e as Error).message}. Call the tool again.` });

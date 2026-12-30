@@ -1208,6 +1208,7 @@ export async function startServer(o: ServerOptions): Promise<Server> {
     // What was said and done, with no cost (the old chat paid) and none of what belongs to the old chat: runs, restore points, open questions, reviews.
     const kept = rows.filter((r) => r.seq > 1 && (before === undefined || r.seq < before) && !r.runId && BRANCHED.has(r.type) && !(r.type === 'turn_ended' && (r.data as { by?: unknown }).by !== undefined))
       .map((r) => { if (r.type !== 'turn_ended') return r; const { unknown: _, ...d } = r.data as Record<string, unknown>; return { ...r, data: { ...d, cost: 0 } }; });
+    if (info.shell || info.engineSessionId) o.store.setShell(row.id, info.shell ?? 'powershell');   // the branch holds the same calls, so it keeps the shell
     o.store.copyLog(row.id, [{ sessionId: row.id, seq: 1, ts: Date.now(), type: 'session_created', data: row }, ...kept]);
     if (copied === 'ok') {
       o.store.updateSession(row.id, { engineSessionId: conv });

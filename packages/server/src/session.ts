@@ -985,6 +985,18 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     if (live?.holdsSpend?.() && !store.getSession(id)!.engineSessionId) store.updateSession(id, { engineSessionId: live.sessionId });
   }
 
+  /**
+   * The shell of this chat, stored at its first open: a reopen must not swap the shell tool under a history full of the other one's calls. A chat
+   * from before this was stored is a PowerShell chat when it has a conversation.
+   */
+  function chatShell(): 'powershell' | 'bash' {
+    const row = store.getSession(id)!;
+    if (row.shell) return row.shell;
+    const shell = row.engineSessionId ? 'powershell' : readSetting(store, 'shell.windows');
+    store.setShell(id, shell);
+    return shell;
+  }
+
   /** `cut`: the first open after an edit. */
   async function openEngine(cut = false): Promise<EngineSession | undefined> {
     cancelOpen = false;
@@ -1055,7 +1067,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const text of block?.skipped ?? []) log('note', { text });
     const cuts = sid ? cutsOf(store.readLog(id)) : [];
     const s = await getEngine().open({
-      cwd, ...(sid ? { sessionId: sid } : {}),
+      cwd, ...(sid ? { sessionId: sid } : {}), windowsShell: chatShell(),
       ...(cuts.length ? { cuts } : {}),
       mark: () => lastMessage,
       ...(guidance ? { guidance } : {}),
@@ -1283,7 +1295,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
-      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, windowsShell: chatShell(), pendingCards: () => [], policy: () => fence(o.policy()),
       ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs, itemOf } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }

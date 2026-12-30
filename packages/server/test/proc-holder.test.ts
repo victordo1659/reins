@@ -21,7 +21,7 @@ vi.mock('node:child_process', async (orig) => {
 });
 
 const { runCommand } = await import('../src/commands.js');
-const { HOLDER, spawnHeld, stopHeld } = await import('../src/proc.js');
+const { HOLDER, MSYS_GRACE_MS, spawnHeld, stopHeld } = await import('../src/proc.js');
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -182,5 +182,33 @@ describe('the holder', () => {
     fs.writeFileSync(path.join(dir, 'a b.mjs'), 'console.log("spaced");');
     const r = await runCommand(`"${process.execPath}" "${path.join(dir, 'a b.mjs')}"`, { cwd: dir });
     expect(r.stdout.trim()).toBe('spaced');
+  });
+});
+
+describe('the holder of a Git Bash command', () => {
+  // A fake bash whose search always takes its whole time limit and finds one more process: the worst case.
+  it('looks before it kills, and is done before its grace ends', () => {
+    let now = 0;
+    const seen: string[] = [];
+    let end = () => {};
+    const fakes: Record<string, unknown> = {
+      child_process: {
+        spawn: () => ({ pid: 77, on: () => {} }),
+        spawnSync: (file: string, args: string[], o: { timeout?: number }) => {
+          if (file !== 'bash') { seen.push(`kill ${args.filter((a) => /^\d+$/.test(a)).join(' ')}`); return {}; }
+          seen.push('find');
+          now += o.timeout!;
+          return { stdout: '88\n' };
+        },
+      },
+      net: { Socket: class { on(e: string, f: () => void) { if (e === 'end') end = f; return this; } resume() {} } },
+      path,
+      crypto: { randomUUID: () => 'mark' },
+    };
+    const proc = { env: {}, versions: {}, platform: 'win32', argv: ['node', '', JSON.stringify({ file: 'bash', args: [], msys: true })], exit: () => {} };
+    new Function('require', 'process', 'console', 'Date', HOLDER)((m: string) => fakes[m], proc, console, { now: () => now });
+    end();
+    expect(seen.slice(0, 2)).toEqual(['find', 'kill 77 88']);
+    expect(now).toBeLessThan(MSYS_GRACE_MS);
   });
 });

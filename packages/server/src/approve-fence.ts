@@ -350,7 +350,8 @@ function pathToken(raw: string, cwd: string, home: string, shell: Shell): boolea
   const t = gitBash ? msysPath(raw) : raw;
   // bash drops a `\`: `.\./x` is `../x` there. PowerShell puts a variable's words in place of `@name`.
   const bare = t.replace(/\\/g, '');
-  if ([t.replace(/\\/g, '/'), bare].some((s) => s.split('/').includes('..')) || /^~|^@\w+$/.test(t) || t.startsWith('\\\\')) return false;
+  // `raw` too: `msysPath` resolves a `..` that must still refuse.
+  if ([t.replace(/\\/g, '/'), bare, raw.replace(/\\/g, '/')].some((s) => s.split('/').includes('..')) || /^~|^@\w+$/.test(t) || t.startsWith('\\\\')) return false;
   if (bare !== t && bare.startsWith('/')) return false;
   if (process.platform === 'win32' && t.startsWith('/')) return false;
   if (t.includes(':') && !/^[A-Za-z]:[\\/]/.test(t)) return false;

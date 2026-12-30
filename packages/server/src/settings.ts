@@ -40,7 +40,7 @@ export const SETTINGS = {
   clearResultsAt: { default: 150_000, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 0 },
   // The shell tool refuses a command that writes file content itself (a heredoc into a file, sed -i) and names Write or Edit. false: no check.
   shellWriteGuard: { default: true, valid: (v: unknown) => typeof v === 'boolean' },
-  // Windows: the shell the agent gets, Windows PowerShell or the bash of Git for Windows. Read when a chat's engine opens; no effect on other systems.
+  // Windows: the shell the agent gets, Windows PowerShell or the bash of Git for Windows. A chat keeps the one it first opened with; no effect on other systems.
   'shell.windows': { default: 'powershell' as 'powershell' | 'bash', valid: (v: unknown) => v === 'powershell' || v === 'bash' },
   // A subagent's tool request: a card on the parent run (ask), or refused with a note and a hook row (deny, Hermes's default).
   // The provider a new session uses when the request names none. '' = the provider whose manifest says `default`, else the first installed.
