@@ -250,7 +250,8 @@ describe('a script job', () => {
     expect(await error({ script: path.join(x.dir, 'nope.mjs') })).toBe('Not saved: the script file is not there.');
     expect(await error({ script: x.dir })).toBe('Not saved: the script file is not there.');
     expect(await error({ script: x.file('', 'a.txt') })).toBe('Not saved: a script is a .sh, .py, .js, .mjs, .cjs or .ps1 file.');
-    expect(await error({ script: '\\\\server\\share\\a.sh' })).toMatch(/network/);
+    // A Windows network path. On Linux and macOS it is not a full path at all, so it is refused one check earlier.
+    expect(await error({ script: '\\\\server\\share\\a.sh' })).toMatch(WIN ? /network/ : /full path/);
     expect(await error({ script, model: 'm' })).toBe('Not saved: a script uses no model, so it cannot have model.');
     expect(await error({ prompt: 'x', maxMinutes: 5 })).toBe('Not saved: maxMinutes is for a script.');
     expect(readJobs(x.dir).jobs).toEqual([]);
