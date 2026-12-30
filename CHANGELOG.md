@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Fixed: the menu beside New chat drew its rows over each other, because no menu could grow past its smallest width. Menus are as wide as their words now, a row is one line, and a folder's full path shows when you point at it.
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
 - Fixed: on a Mac, Shift+F10 and the menu key open the menus of chats and tabs.
 - The agent can work in the Reins folder (`~/.reins`): chats, the log, settings files. Only keys, logins, the server's token, trusted mods and your rules stay closed.
