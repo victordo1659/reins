@@ -78,6 +78,24 @@ describe('skills: on a phase step', () => {
   });
 });
 
+describe("skills: the session's limit", () => {
+  it('a step and a subagent step ask for the text with the skillMax of the session it goes to', async () => {
+    const sized = (e: FakeEngine, max: number) => async (o: Parameters<FakeEngine['open']>[0]) => Object.assign(await e.open(o), { skillMax: () => max });
+    const main = new FakeEngine();
+    const sub = new FakeEngine();
+    const asked: Array<number | undefined> = [];
+    const open = sized(sub, 7000);
+    const run = new Run({
+      workflow: wf('## phase one\nskills: a\n> 1\n\n## subagent two\nskills: a\n> 2\n'),
+      engine: Object.assign(main, { open: sized(new FakeEngine(), 5000) }),
+      openSubagent: async (o: SubagentOpen): Promise<SubagentOpened> => ({ session: await open({ policy: o.policy }), model: 'm' }),
+      skillText: async (n, _used, max) => { asked.push(max); return TEXTS[n]; },
+    });
+    expect(await drive(run)).toBe('done');
+    expect(asked).toEqual([5000, 7000]);
+  });
+});
+
 describe('skills: on a subagent step', () => {
   it('every subagent turn gets the text (a fresh session each)', async () => {
     const parent = new FakeEngine();

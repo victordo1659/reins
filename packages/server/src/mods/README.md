@@ -482,7 +482,7 @@ An `mcp-server` mod with `paths` is a finder: it says which files of other tools
 
 ### Big tool output goes to a file
 
-A tool result over 20,000 characters (not Read, which pages itself, and not a loaded skill or playbook, which comes whole up to 120,000) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
+A tool result over 20,000 characters (not Read, which pages itself, and not a loaded skill or playbook, which comes whole up to 120,000, less for a model with a small window; a support file of a skill is a result like any other) is saved in `<home>/conversations/<chat id>.out/<call id>.txt`, redacted. The agent gets the first 8,000 and the last 4,000 characters and the path. It reads the rest with Read (offset and limit), Glob or Grep: those three may open files in that chat's `.out` folder, and nothing else under the home. Folders older than 14 days are deleted when the server starts. The chat's own file is never deleted.
 
 ### Pinned items
 

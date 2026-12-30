@@ -214,8 +214,8 @@ export interface RunOptions {
   now?: () => number;
   judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   recall?: (topics: string[]) => Promise<string[]>;
-  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. `used`: the characters of the skills already given to this step. */
-  skillText?: (name: string, used?: number) => Promise<string | undefined>;
+  /** The text of the installed skill `name` for a step that lists it in `skills:`; undefined when there is none. `used`: the characters of the skills already given to this step; `max`: the session's `skillMax`. */
+  skillText?: (name: string, used?: number, max?: number) => Promise<string | undefined>;
   /** The job rules a subagent step's `rules:` files hold for the worker named by its title: the text it is sent and the rule ids (logged on `subagent_started`). */
   ruleText?: (files: string[], worker: string) => { text: string; ids: string[] };
   store?: (what: string, summary: string) => Promise<void>;
@@ -480,7 +480,7 @@ export class Run {
   private currentPolicy: Policy = { mode: 'write', guards: [], allowShell: true };
   private judge?: (cond: Cond, evidence: { lastText: string }) => Promise<boolean>;
   private recall?: (topics: string[]) => Promise<string[]>;
-  private skillText?: (name: string, used?: number) => Promise<string | undefined>;
+  private skillText?: (name: string, used?: number, max?: number) => Promise<string | undefined>;
   private ruleText?: RunOptions['ruleText'];
   /** `sessionId\0name` of each skill text the main line sent: a session holds it already. ponytail: not in the snapshot, so a resumed run sends a skill once more. */
   private skillsSent = new Set<string>();
@@ -1175,12 +1175,14 @@ export class Run {
 
   // ponytail: steer cards typed while a subagent works wait for the parent's next turn (or go with a Resume); now and stop cards interrupt the subagent; a now card typed while it is still opening goes to the parent. An interrupt kill reports no total: that spend is counted only if the subagent is resumed, and a reply cut off by a kill or a crash is not counted (the provider drops it); after Stop it is never counted.
   /** The texts of the skills a step names. With `sessionId`, only those that session was not sent yet (and they are marked sent). */
-  private async skillTexts(step: Step, sessionId?: string): Promise<string[]> {
+  private async skillTexts(step: Step, session: EngineSession, sessionId?: string): Promise<string[]> {
     const out: string[] = [];
-    for (const name of skillNames(step)) {
+    const names = skillNames(step);
+    const max = names.length ? await session.skillMax?.() : undefined;
+    for (const name of names) {
       const key = `${sessionId}\0${name}`;
       if (sessionId !== undefined) { if (this.skillsSent.has(key)) continue; this.skillsSent.add(key); }
-      out.push((await this.skillText?.(name, out.join('').length)) ?? `The skill ${name} is not installed here.`);
+      out.push((await this.skillText?.(name, out.join('').length, max)) ?? `The skill ${name} is not installed here.`);
     }
     return out;
   }
@@ -1236,7 +1238,7 @@ export class Run {
     try {
       const top = this.program[t.pc]?.top ?? 0;
       // A fresh session each turn (a resumed one holds the text already): every named skill.
-      const skills = resumed ? [] : [...await this.skillTexts(step), ...(rules?.text ? [rules.text] : [])];
+      const skills = resumed ? [] : [...await this.skillTexts(step, s), ...(rules?.text ? [rules.text] : [])];
       result = await this.runTurn(t, s, id, resumed ? CARRY_ON + notes.map((n) => `\n\n[Reins · a note from the user]\n${n}`).join('')
         : compileTurn(step, { workflowName: this.workflow.name, stepIndex: top, totalSteps: this.workflow.steps.length, always: this.workflow.always,
           ...(skills.length > 0 ? { skills } : {}),
@@ -2181,7 +2183,7 @@ export class Run {
         const recallCtx = [...t.recall];
         t.recall = [];
 
-        const skills = await this.skillTexts(stepModel, session.sessionId);
+        const skills = await this.skillTexts(stepModel, session, session.sessionId);
 
         const result = await this.handedTurn(t, session, instr.step, (handed) => compileTurn(stepModel, {
           workflowName: this.workflow.name,

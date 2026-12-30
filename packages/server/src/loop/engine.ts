@@ -15,7 +15,7 @@ import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/ty
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { keepWatch } from '../keep.js';
 import { SETTINGS } from '../settings.js';
-import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, skillLimit, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -1331,6 +1331,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
   return {
     sessionId,
     holdsSpend: () => kept,
+    // With clearing off the window still bounds a skill, so the default setting stands in.
+    skillMax: () => skillLimit(clearPoint(h.settings?.clearResultsAt || SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput)),
     async turn(text, media) {
       const ac = begin();
       try {
