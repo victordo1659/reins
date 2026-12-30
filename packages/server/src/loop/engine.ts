@@ -21,7 +21,7 @@ import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
 import { callsOf, flattenRounds, INTERRUPTED, pairUp, resultBlock, type Call } from './pairs.js';
 import { confine, type FsLike } from './paths.js';
-import { bodyOf, classify, fallbackWhy, resetMsOf, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
+import { bodyOf, classify, fallbackWhy, resetMsOf, resetWords, retryDelay, sleep as realSleep, STALL_MS, TRIES, WORDS, type ErrorClass } from './retry.js';
 import { openConversation, type StoreFs } from './store.js';
 import { bodyLine, countLine, sizeLines } from './sizes.js';
 import { LOAD_MAX, readInstructions, systemPrompt, type PromptParts } from './system.js';
@@ -349,6 +349,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     }
     else if (cls === 'notFound') what = model;
     else if (cls === 'context') return new Error(`${WORDS.context.say(p.label, status, model)} The provider said: ${red(bodyOf(err.message), 500)}`);
+    else if (cls === 'limit' && resetMsOf(e)) return new Error(`${p.label} says your plan's usage limit is reached. It resets ${resetWords(resetMsOf(e)!)}. The provider said: ${red(bodyOf(err.message), 500)}`);
     else if (cls === 'bad' || cls === 'unpaired' || cls === 'limit') what = red(bodyOf(err.message), 500);
     return new Error(WORDS[cls].say(p.label, status, what));
   };
