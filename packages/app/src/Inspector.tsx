@@ -16,7 +16,7 @@ import type { Sess } from './state.js';
 import type { PickOption } from './usage.js';
 import './inspector.css';
 
-type Edit = (fn: (w: Workflow) => Workflow, o?: { structural?: true }) => boolean | void;
+type Edit = (fn: (w: Workflow) => Workflow, o?: { structural?: true; typed?: true }) => boolean | void;
 const LOOK = { code: 'code', str: 'pill', num: 'num', pill: 'pill' } as const satisfies Record<CondParam['look'], string>;
 
 /** The members of a kind's family that tell who does it (they carry a `variant`), in served order. */
@@ -77,7 +77,7 @@ function CondEdit({ id, c, path, rev, onEdit, loops }: { id: string; c: Cond | u
       {c && param && (
         <Pill label={`Value of ${id} condition${at}`} value={val === undefined ? '' : String(val)} look={LOOK[param.look]} rev={rev}
           valid={(v) => applyParam(c, v) !== undefined}
-          commit={(v) => { const n = applyParam(c, v); return n !== undefined && onEdit((m) => setCond(m, id, path, n)) !== false; }} />
+          commit={(v) => { const n = applyParam(c, v); return n !== undefined && onEdit((m) => setCond(m, id, path, n), { typed: true }) !== false; }} />
       )}
       {kids.map((k) => <CondEdit key={k} id={id} c={(c as unknown as Record<string, Cond | undefined>)[k]} path={[...path, k]} rev={rev} onEdit={onEdit} loops={loops} />)}
     </>
@@ -92,7 +92,7 @@ function Rules({ w, rev, onEdit }: { w: Workflow; rev: unknown; onEdit: Edit }) 
   return (
     <label className="always">Rules
       <textarea ref={ref} rows={Math.max(2, w.always.length + 1)} value={v} onChange={(e) => { dirty.current = true; setV(e.target.value); }}
-        onBlur={() => { if (dirty.current && v !== value) onEdit((m) => setAlways(m, v)); else setV(value); dirty.current = false; }} />
+        onBlur={() => { if (dirty.current && v !== value) onEdit((m) => setAlways(m, v), { typed: true }); else setV(value); dirty.current = false; }} />
     </label>
   );
 }
@@ -132,7 +132,7 @@ function StartPart({ w, rev, modelPicker, onEdit, onEditInText }: Props) {
       <h3>Start</h3>
       {modelPicker && <label className="bfield">Model{modelPicker}</label>}
       {w.task && <div className="bfield">Task<span className="sx-faint">{w.task}</span></div>}
-      {!w.block && <BudgetFields w={w} rev={rev} onEdit={(fn) => onEdit(fn)} />}
+      {!w.block && <BudgetFields w={w} rev={rev} onEdit={(fn) => onEdit(fn, { typed: true })} />}
       <Rules w={w} rev={rev} onEdit={onEdit} />
       <details className="insp-more">
         <summary>More</summary>
@@ -148,7 +148,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
   const k = viewOf(step.kind);
   const id = step.id;
   const others = all.filter((s) => s.id !== id).map((s) => s.id);
-  const change = (fn: (s: Step) => void | boolean) => onEdit((m) => editStep(m, id, fn));
+  const change = (fn: (s: Step) => void | boolean, o?: { typed: true }) => onEdit((m) => editStep(m, id, fn), o);
   const incoming = all.flatMap((s) => s.links.filter((l) => l.to === id).map((l) => ({ from: s.id, kind: l.kind })));
   const who = whoChoices(step.kind);
   const cardKind = CARD_KINDS[0];
@@ -169,7 +169,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
 
       {k.fields.map((f) => (
         <PanelField key={`${id}/${f.key}`} f={f} step={step} ids={others} models={models} efforts={efforts} sessionModel={sessionModel} sessionEffort={sessionEffort} rev={rev} {...(sess?.cwd ? { cwd: sess.cwd } : {})}
-          onCommit={(v) => change((s) => applyField(s, f.key, v))} />
+          onCommit={(v) => change((s) => applyField(s, f.key, v), { typed: true })} />
       ))}
 
       {k.line.includes('cond') && (
@@ -195,7 +195,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
           <h4>{card.section}</h4>
           {step.cards.map((c, i) => (
             <CardRow key={`${id}/${i}`} kind={c.kind} text={c.text} rev={rev}
-              commit={(v) => change((s) => { s.cards[i]!.text = v; })}
+              commit={(v) => change((s) => { if (!s.cards[i]) return false; s.cards[i].text = v; }, { typed: true })}
               remove={() => change((s) => { s.cards.splice(i, 1); })} />
           ))}
           <button onClick={() => change((s) => { s.cards.push({ kind: cardKind, text: '' }); })}>{card.add}</button>
@@ -207,7 +207,7 @@ function StepPart({ w, step, all = [], cond, turn, rev, models, efforts, session
         {step.links.map((l, i) => (
           <div className="brow" key={`${id}/${i}/${l.kind}/${l.to}`}>
             <span>{l.kind} → {l.to}</span>
-            <Max value={l.max === undefined ? '' : String(l.max)} rev={rev} commit={(v) => change((s) => applyLinkMax(s.links[i]!, v))} />
+            <Max value={l.max === undefined ? '' : String(l.max)} rev={rev} commit={(v) => change((s) => { if (!s.links[i]) return false; applyLinkMax(s.links[i], v); }, { typed: true })} />
             <button aria-label={`Remove link ${l.kind} to ${l.to}`} onClick={() => removeLinkEdit(onEdit, id, i)}>×</button>
           </div>
         ))}

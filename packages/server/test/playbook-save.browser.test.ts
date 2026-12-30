@@ -37,6 +37,30 @@ describe.skipIf(skip)('saving a playbook', () => {
     await save.click();
     await until(() => disk() !== WF, 15_000);
     expect(disk()).toContain('budget: { turns: 20, minutes: 33, usd: 1.00 }');
+    await page.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+
+    // Typed while the change before it is still on its way: it waits its turn, and Save waits for it.
+    await field('Turns').fill('21');
+    await field('Turns').press('Enter');
+    const rules = page.getByRole('textbox', { name: 'Rules' });
+    await rules.fill('Never: touch prod');
+    await rules.blur();
+    await save.click();
+    await until(() => disk().includes('touch prod'), 15_000);
+    expect(disk()).toContain('turns: 21');
+    await expect.poll(() => rules.inputValue(), { timeout: 15_000 }).toBe('Never: touch prod');
+
+    // Typing goes on while a reply lands: the reply does not wipe it.
+    await field('Turns').fill('20');
+    const reply = page.waitForResponse('**/preview');
+    await field('Turns').press('Enter');
+    await field('Minutes').fill('44');
+    await reply;
+    await page.waitForTimeout(300);
+    expect(await field('Minutes').inputValue()).toBe('44');
+    await field('Minutes').press('Enter');
+    await save.click();
+    await until(() => disk().includes('turns: 20, minutes: 44'), 15_000);
     await page.unroute('**/preview');
 
     // Someone else writes the file while it is open here.
