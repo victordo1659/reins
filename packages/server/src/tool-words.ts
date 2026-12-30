@@ -30,9 +30,9 @@ export function firstSentence(text: string, max = CUT): string {
   return (end < 0 ? text : text.slice(0, end)).slice(0, max);
 }
 
-/** An array's strings, or its items' string `name`s, each through `piece`, joined by a comma. */
+/** A list of strings as it is, or else the items' string `name`s, each through `piece`, joined by a comma. */
 const names = (items: unknown[], redact?: (s: string) => string): string =>
-  items.map((i) => (typeof i === 'string' ? i : fields(i).name)).filter((n): n is string => typeof n === 'string').map((n) => piece(n, redact).text).join(', ');
+  (items.every((i) => typeof i === 'string') ? items : items.map((i) => fields(i).name)).filter((n): n is string => typeof n === 'string').map((n) => piece(n, redact).text).join(', ');
 
 /** Fills `{field}` with the input's string field (cut to 120), empty when missing; an array field fills as its strings, or its items' `name`s, joined by a comma. A template with a stray brace is returned as is. */
 export function fillWords(template: string, input: unknown, redact?: (s: string) => string): string {
