@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { blocksNote, filesCheck, notSavedWords, playbookFile, saveCheck, stepsIn } from './agent-tools.js';
-import { AGENTS_MAX } from './loop/system.js';
+import { SKILL_MAX } from './loop/system.js';
 import { isUnder } from './loop/paths.js';
 import { DEVICE_NAME } from './run-cli.js';
 import { KEY_IN_SKILL } from './secrets.js';
@@ -103,7 +103,7 @@ const skillMd = (name: string, description: string, body: string) => `---\n${str
 function mdProblem(text: string, folder: string): string | undefined {
   const bad = skillTextProblem(text, folder);
   if (bad) return bad;
-  return text.length > AGENTS_MAX ? `SKILL.md would be over ${AGENTS_MAX} characters, so the agent would get it cut` : undefined;
+  return text.length > SKILL_MAX ? `SKILL.md would be over ${SKILL_MAX} characters, so the agent would get it cut` : undefined;
 }
 
 export function saveSkill(input: unknown, o: Opts): SkillSaved {

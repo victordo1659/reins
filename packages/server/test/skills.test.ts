@@ -220,11 +220,11 @@ describe('readSkill', () => {
   });
 
   it('a long file ends with the cut words and the absolute path', async () => {
-    own('rn', fm('rn', 'Notes.'), { 'big.txt': 'y'.repeat(30_000) });
+    own('rn', fm('rn', 'Notes.'), { 'big.txt': 'y'.repeat(130_000) });
     const r = await readSkill(get('rn'), 'big.txt');
     const abs = path.join(fs.realpathSync(path.join(home, 'skills', 'rn')), 'big.txt');
-    expect(r.text.endsWith(`[cut: the rest is in ${abs}; read it with your shell]`)).toBe(true);
-    expect(r.text.length).toBeLessThan(21_000);
+    expect(r.text.endsWith(`[cut: about 10,000 more characters, from line 1 of 1, are in ${abs}. Read that file with offset 1 before you rely on what is missing.]`)).toBe(true);
+    expect(r.text.length).toBeLessThan(121_000);
   });
 
   it('text goes through the redaction function when one is given', async () => {
