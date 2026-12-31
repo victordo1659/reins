@@ -123,6 +123,36 @@ describe('the holder', () => {
     expect(out.trim()).toBe('got:hello');
   }, 30_000);
 
+  // Blender shows its console again when a render ends: with a hidden window an empty PowerShell window then stood on the screen.
+  it.runIf(process.platform === 'win32')('spawnHeld noWindow: the command has no window a program could show, and its streams and exit code arrive whole', async () => {
+    const ps = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const script = `Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();'; "window=$([W.U]::GetConsoleWindow())"; [Console]::In.ReadToEnd(); 'x' * 300000; [Console]::Error.WriteLine('err'); exit 7`;
+    const h = spawnHeld({ file: ps, args: ['-NoProfile', '-NonInteractive', '-Command', script], noWindow: true }, { cwd: process.cwd(), env: process.env });
+    let out = '', err = '';
+    h.child.stdout.on('data', (d) => (out += d));
+    h.child.stderr.on('data', (d) => (err += d));
+    h.child.stdin.end('hello');
+    const code = await new Promise((r) => h.child.on('close', r));
+    expect([code, err.trim(), /window=0\b/.test(out), out.includes('hello'), out.split('x').length > 300_000]).toEqual([7, 'err', true, true, true]);
+  }, 60_000);
+
+  it('spawnHeld noWindow: a program left running that prints on does not hold the command', async () => {
+    const dir = loopTmp('held-chatty-');
+    dirs.push(dir);
+    const chatty = path.join(dir, 'chatty.mjs');
+    fs.writeFileSync(chatty, 'process.stdout.on("error", () => process.exit()); setInterval(() => console.log("tick"), 50); setTimeout(() => process.exit(), 15000);');
+    const main = path.join(dir, 'main.mjs');
+    fs.writeFileSync(main, 'import { spawn } from "node:child_process"; spawn(process.execPath, [process.argv[2]], { stdio: "inherit", detached: true }).unref(); setTimeout(() => process.exit(3), 500);');
+    const h = spawnHeld({ file: process.execPath, args: [main, chatty], noWindow: true }, { cwd: dir, env: process.env });
+    h.child.stdout.resume();
+    const started = Date.now();
+    expect(await new Promise((r) => h.child.on('exit', r))).toBe(3);
+    expect(Date.now() - started).toBeLessThan(8000);
+    h.child.stdout.destroy();
+    h.child.stderr.destroy();
+    await new Promise((r) => setTimeout(r, 500));   // it stops at its next line, so its folder can go
+  }, 30_000);
+
   // The life link is fd 3, not stdin: stdin belongs to the command (the MCP pipes). Closing the link ends the tree, grandchild too.
   it('spawnHeld: the life link closed ends the command and its grandchild', async () => {
     const dir = loopTmp('held-link-');

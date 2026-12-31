@@ -767,7 +767,8 @@ describe('a call does not hang', () => {
       expect(alive(pid)).toBe(true);
       expect(exitedAt).toBeGreaterThan(0);
       // The drain is 200 ms (written as a number here on purpose, so changing the source turns this red).
-      expect(returnedAt - exitedAt).toBeGreaterThanOrEqual(150);
+      // On Windows the holder waits them out before it exits (it passes the output on itself, see `noWindow` in proc.ts).
+      if (process.platform !== 'win32') expect(returnedAt - exitedAt).toBeGreaterThanOrEqual(150);
       expect(returnedAt - exitedAt).toBeLessThan(450);
     } finally {
       if (pid || fs.existsSync(file)) {

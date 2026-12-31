@@ -37,6 +37,11 @@ const REPLY_TOO_LONG = 'The reply was longer than Reins accepts and was cut off.
 /** W66: the shortest time between two pieces of a reply shown while it is written. */
 const LIVE_TEXT_MS = 80;
 const REPLY_TOO_SLOW = 'The reply took longer than Reins waits and was cut off.';
+/** See `keepWarm`: how often, the last moment it still helps, how many times in one wait (36 minutes), and the smallest cached prompt worth it. */
+export const WARM_EVERY_MS = 4.5 * 60_000;
+const WARM_LATEST_MS = 4.9 * 60_000;
+export const WARM_MAX = 8;
+const WARM_MIN_TOKENS = 20_000;
 const NO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
 const DENIED = 'Denied by the user in Reins.';
 const CARD_CUT = ' […cut]';
@@ -520,6 +525,43 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
 
   /** What the last whole reply left in the provider's cache, for the estimate below; nothing after a compaction (the prompt is new). */
   let cached = { model: '', tokens: 0 };
+  /** The last request that got a whole reply, as it went out, and when it was sent. */
+  let lastSent: { req: ModelRequest; at: number } | undefined;
+  let warmOff = false;
+  /**
+   * The provider forgets a prompt 5 minutes after its last use, and a tool often works longer (a render, a test run, helpers): the next call then paid for
+   * the whole chat again, at 25 times the price of a read. So while the turn waits, the last request goes again for 0 tokens just before that.
+   * Any failure ends it quietly for this chat: the next real call says what is wrong. Gives the stop.
+   */
+  function keepWarm(signal: AbortSignal, noRoom: () => string | undefined): () => void {
+    const sent = lastSent;
+    if (!sent || warmOff || !wire.warm || p.keepWarm !== true || cached.tokens < WARM_MIN_TOKENS) return () => {};
+    const by = model;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let used = sent.at;
+    let left = WARM_MAX;
+    let over = false;
+    const wait = () => {
+      if (over || left-- <= 0) return;
+      t = setTimeout(() => void ping(), Math.max(0, used + WARM_EVERY_MS - Date.now()));
+      t.unref?.();
+    };
+    const ping = async () => {
+      // Too late (the computer slept, the reply itself took long): it would pay for the whole prompt, maybe for nothing.
+      if (over || signal.aborted || model !== by || Date.now() - used > WARM_LATEST_MS || noRoom()) return;
+      used = Date.now();
+      try {
+        const usage = await wire.warm!(sent.req, p, h, signal);
+        const spent = charge(usage);
+        const at = report(spent, usage);
+        save(() => convo.appendSpend({ model, ...usage, ...(spent !== undefined ? { cost: spent } : {}), at }));
+        if (usage.cacheRead > usage.cacheWrite) wait();
+        else warmOff = true;   // it wrote the prompt instead of reading it: that is what this is meant to save
+      } catch { if (!signal.aborted) warmOff = true; }
+    };
+    wait();
+    return () => { over = true; clearTimeout(t); };
+  }
   /** The size the last clear of old results left, so the next one waits for the chat to grow (`nextClear`). 0: none since the chat opened or was compacted. */
   let clearedTo = 0;
   /**
@@ -586,7 +628,10 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       try {
         // Inside the retry, so every try (after a flatten or a compaction too) is built from the history as it is now. The history keeps refs.
         wired = await forWire(req.messages, accepts, { read: (sha) => readMedia(h.home, sha, signal), red, redAll, cache: b64, noted: forced ? new Set([...refused, ...forced]) : refused });
-        out = await callOnce({ ...req, messages: wired.msgs }, signal, seen, how.live);
+        const whole = { ...req, messages: wired.msgs };
+        const at = Date.now();
+        out = await callOnce(whole, signal, seen, how.live);
+        if (how.live && typeof out === 'object') lastSent = { req: whole, at };
       } catch (e) {
         if (seen.started) loseSpend();
         const cls = classify(e);
@@ -910,8 +955,10 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
     };
 
     let closingAsked = false;
+    let cool = () => {};
     try {
       for (;;) {
+        cool();
         if (signal.aborted) {
           stubUnanswered(signal);
           keepUser();
@@ -1060,6 +1107,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
           continue;
         }
 
+        cool = keepWarm(signal, usdStop);
         // The event shows a redacted copy of the input; the tool is given the arguments as they came.
         for (const c of asked) emit({ type: 'tool_call', tool: c.name, input: publicInput(parsed.get(c)!.input), id: c.id });
         if (signal.aborted) {
@@ -1339,6 +1387,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       // Spend nobody knows (a call that failed after the provider began to answer) rides on the error: a Run counts it, and a second engine
       // (a subagent) does not start as if nothing was spent. A known sum is carried by the next turn's cost, as before.
       throw carryUnknown(e, unknownAtStart);
+    } finally {
+      cool();
     }
   }
 

@@ -10,6 +10,7 @@
   "protocol": "anthropic-messages",
   "baseUrl": "https://api.anthropic.com",
   "dropOldThinking": true,
+  "keepWarm": true,
   "auth": { "style": "header", "header": "x-api-key", "keyEnv": ["ANTHROPIC_API_KEY"] },
   "instructions": ["AGENTS.md", "CLAUDE.md"],
   "body": { "cache_control": { "type": "ephemeral" } },
