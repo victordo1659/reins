@@ -49,11 +49,12 @@ describe('parseAnswer (one grammar, the terminal words)', () => {
   it('budget: allow <n>, stop; resume: resume [note], stop', () => {
     expect(parseAnswer('budget', 'allow 3 more')).toEqual({ t: 'allow', n: 3 });
     expect(parseAnswer('budget', 'stop')).toEqual({ t: 'stop' });
-    expect(parseAnswer('budget', 'x')).toEqual({ t: 'invalid', hint: 'Type allow <n> more, or stop.' });
+    expect(parseAnswer('budget', 'x')).toEqual({ t: 'invalid', hint: 'Type allow <n> more, skip, or stop.' });
+    expect([parseAnswer('budget', 'skip'), parseAnswer('resume', 'skip')]).toEqual([{ t: 'skip' }, { t: 'skip' }]);
     expect(parseAnswer('resume', 'resume')).toEqual({ t: 'resume', note: '' });
     expect(parseAnswer('resume', 'resume carry on')).toEqual({ t: 'resume', note: 'carry on' });
     expect(parseAnswer('resume', 'stop')).toEqual({ t: 'stop' });
-    expect(parseAnswer('resume', 'x')).toEqual({ t: 'invalid', hint: 'Type resume [note], or stop.' });
+    expect(parseAnswer('resume', 'x')).toEqual({ t: 'invalid', hint: 'Type resume [note], skip, or stop.' });
   });
 });
 

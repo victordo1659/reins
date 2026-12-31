@@ -42,6 +42,7 @@
       "kind": "repeat",
       "ops": [
         "LOOP_IN",
+        "LOOP_OUT",
         "LOOP_BK"
       ]
     },

@@ -73,9 +73,9 @@ export default function activate(api: Pick<ModApi, 'registerCondition'>): void {
     print() { return 'agent says done'; },
     judge: 'agent',
     evalSync(_c, ctx) {
-      if (!ctx.lastTurnText) return false;
-      const verdict = judgeBefore(ctx.events);
+      const verdict = judgeBefore(ctx.events);   // first: a run that starts with a judge has no turn of its own yet
       if (verdict !== undefined) return passed(verdict);
+      if (!ctx.lastTurnText) return false;
       return lastLine(ctx.lastTurnText) === 'REINS: done' || verified(ctx.events);
     },
   };

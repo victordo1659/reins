@@ -372,7 +372,7 @@ const workerAttrs = (text: string): string => {
 /** What a step of a saved playbook can be besides a plain step. Said when the agent loads a block, and when it saves a playbook of plain steps only. */
 export const STEP_KINDS = [
   'Steps in the numbered list of a playbook can be more than a plain step. Write it inside the step:',
-  '- `by: judge`: a fresh subagent that did not make the work checks it and cannot edit; the role of the step before fixes what it refuses, then a new judge looks, 3 rounds at most. Add `role: review` for that role\'s model. For looks, writing, a review. Name in the step the files to open, the example to compare with and the points to judge: the judge sees nothing else of the chat.',
+  '- `by: judge`: a fresh subagent that did not make the work checks it and cannot edit; the role of the step before fixes what it refuses, then a new judge looks. PASS goes on at once; after 2 rounds the run goes on with the work as it is and the report says what is still open (`max: 2`, `at-max: go on` in playbook.reins.md; `at-max: ask` stops for the user, for work that must not go out unpassed). Never raise max to get past a judge: a third rewrite rarely helps, drop that item. Ask for the 3 to 5 points that matter, not a dozen, and one judge for the finished work, not one per draft. Add `role: review` for that role\'s model. For looks, writing, a review. Name in the step the files to open, the example to compare with and the points to judge: the judge sees nothing else of the chat.',
   '- `role: build` (or plan, review, easy): a fresh subagent does the step on the model the user set for that role, and hands back a short report. Use it for all heavy work, so it does not fill the chat. It sees only its step and the rules above the list: name the files to read and write, and write skill:<name> for a skill it needs.',
   '- no role, or `role: orchestrator`: the step runs in the chat, on the chat\'s model. For picking the next item, talking to the user, and starting and waiting for a job of hours.',
   '- check: `command`: Reins runs the command after the step and sends the step again while it fails, 3 times at most. For all a script can measure. The command runs as written, so no <name> in it.',
@@ -428,8 +428,9 @@ export function playbookFile(name: string, text: string): string {
     const fixer = maker
       ? `subagent Fix what the judge refused\nid: fix-${i + 1}\n${workerAttrs(maker)}${JUDGED}\n>\n> The work was made by this step. Do not do it all again, only what the judge refused:\n>\n${quote(maker)}\n${WORKER}\n>\n> The last line of the report is REINS: done or REINS: again, as said above.`
       : `phase Fix what the judge refused\nid: fix-${i + 1}\n${JUDGED}`;
-    const loop = (until: string, body: string) => `${h} repeat\nid: loop-${i + 1}\nuntil: ${until}\nmax: 3\n\n${body}`;
-    if (by === 'judge') return `${loop('agent says done', `${work(`${h}#`)}\n${h}# ${fixer}\n`)}${gate}`;
+    const loop = (until: string, body: string, limit = 'max: 3') => `${h} repeat\nid: loop-${i + 1}\nuntil: ${until}\n${limit}\n\n${body}`;
+    // A judge gives an opinion: two rounds, then on, with what is open in the report. A command that fails is a fact: that loop stops for the person.
+    if (by === 'judge') return `${loop('agent says done', `${work(`${h}#`)}\n${h}# ${fixer}\n`, 'max: 2\nat-max: go on')}${gate}`;
     if (cmd) return `${loop(`\`${cmd}\` passes`, `${work(`${h}#`)}\n${h}# run \`${cmd}\`\nid: check-${i + 1}\n`)}${gate}`;
     return work(h) + gate;
   });

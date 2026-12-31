@@ -78,6 +78,9 @@ button.chip, a.chip { height: auto; }
 .runline { display: flex; align-items: center; gap: var(--s3); height: 38px; padding: 0 10px 0 var(--s5); flex: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; font-size: var(--fs-sm); }
 .runline .what { display: flex; gap: var(--s2); align-items: center; white-space: nowrap; min-width: 0; }
 .runline .what b { font-weight: 500; }
+.runline .what > * { flex: none; }
+.runline .what .doing { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.runline > .num, .runline > .rlbtn { flex: none; white-space: nowrap; }
 .runline .what b[data-need] { color: var(--need); }
 .runline .prog { position: absolute; left: 0; bottom: -1px; height: 1px; background: var(--run); opacity: .7; transition: width var(--slow); }
 .runline[data-need] .prog { background: var(--need); }

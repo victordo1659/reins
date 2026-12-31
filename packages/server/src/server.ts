@@ -323,7 +323,8 @@ const actions: Record<string, (s: Session, b: Body, ctx: Ctx) => Reply | Promise
   },
   goal: (s, b) => (str(b.text) && (b.send === undefined || typeof b.send === 'boolean') ? fromAck(s.setGoal(b.text, b.send !== false)) : fail(400, 'text must be a string; send true or false.')),
   card: (s, b, { command }) => {
-    if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now' or 'stop'.");
+    if (b.kind === 'skip') return fromAck(s.skip());
+    if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, "kind must be 'steer', 'now', 'skip' or 'stop'.");
     if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');
     return fromAck(s.card(b.text, b.kind, command));
   },

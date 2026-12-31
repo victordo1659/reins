@@ -448,7 +448,7 @@ export function Composer({ id, cwd, busy, locked, takeRefill, bar, runLine, temp
       )}
       <textarea
         ref={box} id={focused ? 'chat-input' : undefined} aria-label="Message" rows={1} value={text} disabled={locked}
-        placeholder={hint ?? (runLine ? 'Steer the run: it reads this at its next step' : busy ? 'Steer the agent: it reads this at its next step' : 'Message, or / for commands and skills')}
+        placeholder={hint ?? (runLine ? 'Tell the agent something, or type skip or stop' : busy ? 'Steer the agent: it reads this at its next step' : 'Message, or / for commands and skills')}
         {...(placeholder === undefined ? {} : { placeholder })}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setIdx(0); setDismissed(false); setHelp(false); }}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}

@@ -42,6 +42,7 @@ export function endOf(sess: Sess, run: RunView, runs: ParallelView[], item: Runn
     return end(phase === 'done' || phase === 'failed' || phase === 'interrupted' ? phase : 'ended');
   }
   const newest = (type: string, is: (d: { bg?: string; step?: string }) => boolean) => [...sess.rows].reverse().find((r) => r.type === type && is(r.data as { bg?: string; step?: string }));
+  if (item.source === 'helper' && newest('step_skipped', (d) => d.step === item.id.slice(sess.id.length + 1))) return end('skipped');
   if (item.source === 'helper') return newest('subagent_result', (d) => d.step === item.id.slice(sess.id.length + 1)) ? DONE : runEnd(run);
   if (item.source !== 'background') return DONE;
   const last = newest('bg_ended', (d) => d.bg === item.id)?.data as { exit?: number; failed?: boolean } | undefined;

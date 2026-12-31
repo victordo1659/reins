@@ -14,10 +14,10 @@ import { tempHome } from './mods-harness.js';
 
 // What the eight files under packages/app/src/questions held at HEAD 2b011c3, as data: the app's pin (app/test/questionsPin.test.ts) checks the answers.
 const WANT = [
-  { kind: 'budget', actions: [{ label: 'Allow', primary: true, answer: 'allow {text}', field: { placeholder: 'more turns', initial: '2', check: 'count' } }, { label: 'Stop', answer: 'stop' }] },
+  { kind: 'budget', actions: [{ label: 'Allow', primary: true, answer: 'allow {text}', field: { placeholder: 'more turns', initial: '2', check: 'count' } }, { label: 'Skip and go on', answer: 'skip' }, { label: 'Stop', answer: 'stop' }] },
   { kind: 'gate', actions: [{ label: 'Approve', primary: true, answer: 'approve' }, { label: 'Request changes', answer: 'changes {text}', field: { placeholder: 'what to change' } }, { label: 'Stop', answer: 'stop' }] },
   { kind: 'judge', actions: [{ label: 'Yes', primary: true, answer: 'y' }, { label: 'No', answer: 'n' }] },
-  { kind: 'resume', actions: [{ label: 'Resume', primary: true, answer: 'resume {text}', field: { placeholder: 'note (optional)', empty: 'resume' } }, { label: 'Stop', answer: 'stop' }] },
+  { kind: 'resume', actions: [{ label: 'Resume', primary: true, answer: 'resume {text}', field: { placeholder: 'note (optional)', empty: 'resume' } }, { label: 'Skip this step', answer: 'skip' }, { label: 'Stop', answer: 'stop' }] },
   { kind: 'switch', actions: [{ label: 'Switch', primary: true, answer: 'switch' }, { label: 'Keep the current model', answer: 'keep' }] },
   { kind: 'tool', detail: 'json', actions: [{ label: 'Allow', primary: true, answer: 'y' }, { label: 'Deny', answer: 'n {text}', field: { placeholder: 'reason (optional)', empty: 'n' } }] },
   { kind: 'trust', actions: [{ label: 'Trust', primary: true, answer: 'y' }, { label: "Don't trust", answer: 'n' }] },

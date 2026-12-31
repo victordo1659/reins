@@ -203,7 +203,8 @@
         "type Ended = { state: 'done' | 'stopped' | 'paused' | 'failed'; why?: string; ts: number };",
         "const ENDED: Record<Ended['state'], KnotState> = { done: 'done', stopped: 'stopped', paused: 'paused', failed: 'failed' };",
         "done: { words: STATE_WORDS.done, open: false, mark: 'dot' },",
-        "const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;",
+        "const words = (k.skipped && k.state === 'done' ? 'skipped' : KNOT[k.state].words) + (k.why ? ` (${k.why})` : '');",
+        "const state = !dur ? words : k.state === 'done' && worked && !k.skipped ? `${words} in ${dur}` : `${words} · ${dur}`;",
         "run_finished: endOf('done'),",
         "else k.state = next ? 'done' : live ? 'running' : 'stopped';",
         "closePlain(w, row.ts, x.stopped === true ? 'stopped' : 'done');",
@@ -652,7 +653,7 @@
         "model?: string;",
         "switchModel?: (model: string, step: string) => Promise<SwitchOutcome>;",
         "private switchModel?: (model: string, step: string) => Promise<SwitchOutcome>;",
-        "return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };",
+        "return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: o.pendingCards ?? (() => []) }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };",
         "...(step.attrs.model ? { model: step.attrs.model } : {}),",
         "...(usage ? { model: usage.model } : {}),",
         "this.logEvent('subagent_started', { step: id, title, ...(opened.model ? { model: opened.model } : {}), ...(opened.role ? { role: opened.role } : {}), ...(opened.label ? { label: opened.label } : {}), ...(resumed ? { resumed: true } : {}), ...(rules?.ids.length ? { rules: rules.ids.join(', '), ruleCount: rules.ids.length } : {}) }, t);"
@@ -1073,7 +1074,7 @@
         "else if (line.startsWith('/now ')) run.queueCard(line.slice(5).trim(), 'now');"
       ],
       "packages/server/src/server.ts": [
-        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
+        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now', 'skip' or 'stop'.\");",
         "now: o.schedulerClock?.now ?? Date.now,",
         "now: Date.now,",
         "now: Date.now,",
@@ -1120,7 +1121,7 @@
       ],
       "packages/app/src/api.ts": [
         "export function changeSetting<T>(key: string, change: (now: T | undefined) => T): Promise<unknown> {",
-        "export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
+        "export const sendCard = (id: string, kind: 'steer' | 'now' | 'skip' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/server/src/mods/media/index.ts": [
         "export interface MediaDeps { get?: MediaGet; spawn?: typeof spawnHeld; which?: (program: string) => boolean; backoff?: Map<string, number>; now?: () => number }",
@@ -1809,7 +1810,11 @@
         "} else if (kind === 'stop' && held?.kind === 'stop') {",
         "if (held?.kind === 'stop') continue;   // already stopping: its interrupt is in flight",
         "t.interruptCard = { text, kind: 'stop' };",
-        "return this.interruptCard?.kind === 'stop' || this.status === 'stopped' || [...this.tracks.values()].some((t) => t.interruptCard?.kind === 'stop');",
+        "if (kind === 'stop' && this.skipTo !== undefined) {   // Stop wins over a Skip whose interrupt is in flight",
+        "if (paused && !['stop', 'budget-used', 'link-budget-used', 'agent-blocked'].includes(this.pauseReason?.type ?? '')) return 'The run waits for your answer, and Skip cannot answer it. Answer the question, or use Stop.';",
+        "if (t.interruptCard?.kind === 'stop') return this.skipTo === undefined ? 'The run is stopping.' : undefined;",
+        "t.interruptCard = { text: '', kind: 'stop' };",
+        "return (this.interruptCard?.kind === 'stop' && this.skipTo === undefined) || this.status === 'stopped' || [...this.tracks.values()].some((t) => t.interruptCard?.kind === 'stop');",
         "this.pauseTrack(t, { type: 'stop', text, ...(stepId ? { stepId } : {}) });",
         "this.logEvent('run_paused', { reason: 'stop', text, ...(stepId ? { stepId } : {}) }, t);",
         "stop: () => this.stop(),",
@@ -1870,7 +1875,7 @@
         "stop: Promise<string | void>;"
       ],
       "packages/server/src/server.ts": [
-        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now' or 'stop'.\");",
+        "if (b.kind !== 'steer' && b.kind !== 'now' && b.kind !== 'stop') return fail(400, \"kind must be 'steer', 'now', 'skip' or 'stop'.\");",
         "if (!str(b.text) || (!b.text.trim() && b.kind !== 'stop')) return fail(400, 'text must be a non-empty string.');",
         "if (s?.status() === 'running' || s?.status() === 'waiting') { s.card('', 'stop'); stopped.push(t.sessionId); } else idle.push(t.sessionId);",
         "if (pm[2] === 'stop') return ok(stopRun(run));",
@@ -1883,6 +1888,8 @@
         "if (stopping || intent?.kind === 'stop' || run?.stopHeld) {",
         "if (intent?.kind === 'stop') return undefined;",
         "if (kind !== 'stop' && !by) deps.wrote?.(id);",
+        "const ordered = kind !== 'stop' && !by && !command ? orderIn(text) : undefined;",
+        "return order === 'skip' ? skip() : order === 'stop' ? card('', 'stop') : undefined;",
         "intent = { kind: 'stop' };",
         "if (kind === 'stop') stopOpening();",
         "else if (kind === 'stop') void applyStop();",
@@ -1952,7 +1959,7 @@
         "hold(name: string, words: string, stop: () => void): () => void;"
       ],
       "packages/app/src/api.ts": [
-        "export const sendCard =(id: string, kind: 'steer' | 'now' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
+        "export const sendCard = (id: string, kind: 'steer' | 'now' | 'skip' | 'stop', text = '') => post(`/api/sessions/${id}/card`, { kind, text });"
       ],
       "packages/app/src/voice.ts": [
         "return { stop: () => r.stop() };"

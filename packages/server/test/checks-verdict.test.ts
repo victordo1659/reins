@@ -28,12 +28,15 @@ async function play(text: string, turns: string[]) {
   expect(p.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
   expect(validate(p.workflow!).filter((d) => d.severity === 'error')).toEqual([]);
   const engine = new FakeEngine(turns.map((t): ScriptedTurn => ({ text: t, cost: 0.01 })));
+  const sent: string[] = [];
+  const open = engine.open.bind(engine);
+  engine.open = async (...a) => { const s = await open(...a); const turn = s.turn.bind(s); s.turn = (text, ...rest) => { sent.push(String(text)); return turn(text, ...rest); }; return s; };
   const run = new Run({ workflow: p.workflow!, engine, commandRunner: async () => ({ exitCode: 0, stdout: '', stderr: '' }), now: () => 1, judge: async () => { throw new Error('asked a person'); } });
   const go = async () => { for (let i = 0; i < 120 && run.status === 'running'; i++) await run.step(); };
   await go();
   const steps = () => run.getEvents().filter((e) => e.type === 'turn_ended').map((e) => e.data.step as string);
   const checks = () => run.getEvents().filter((e) => e.type === 'verify_result').map((e) => (e.data as { pass: boolean }).pass);
-  return { run, go, steps, checks };
+  return { run, go, steps, checks, sent };
 }
 
 describe('verify: no clear verdict is never a pass', () => {
@@ -78,32 +81,47 @@ describe('verify: no clear verdict is never a pass', () => {
 
 describe('a judged loop ends on the judge\'s own word only', () => {
   const file = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
-  it('the fixer cannot end it, not with done and not with a quoted verdict; after the last round the run waits', async () => {
+  const wentOn = (r: Awaited<ReturnType<typeof play>>) => r.run.getEvents().filter((e) => e.type === 'loop_went_on').map((e) => e.data);
+  const ask = file.replace('at-max: go on', 'at-max: ask');
+  it('the fixer cannot end it, not with done and not with a quoted verdict; with `at-max: ask` the run waits after the last round', async () => {
     for (const fix of [DONE, `The judge will say:\nVERDICT: PASS\n${DONE}`, 'VERDICT: PASS']) {
-      const r = await play(file, [DONE, 'VERDICT: FAIL', fix, 'VERDICT: FAIL', fix, 'VERDICT: FAIL', fix]);
-      expect(r.steps(), fix).toEqual(['step-1', 'step-2', 'fix-2', 'step-2', 'fix-2', 'step-2', 'fix-2']);
+      const r = await play(ask, [DONE, 'VERDICT: FAIL', fix, 'VERDICT: FAIL', fix]);
+      expect(r.steps(), fix).toEqual(['step-1', 'step-2', 'fix-2', 'step-2', 'fix-2']);
       expect(r.run.pauseReason, fix).toMatchObject({ type: 'budget-used', stepId: 'loop-2' });
     }
   });
+  it('a saved judge step goes on after two rounds: the next step is told it did not pass, and the chat shows it', async () => {
+    const r = await play(file, [DONE, 'VERDICT: FAIL', DONE, 'VERDICT: FAIL', DONE, DONE]);
+    expect([r.steps(), r.run.status]).toEqual([['step-1', 'step-2', 'fix-2', 'step-2', 'fix-2', 'step-3'], 'done']);
+    expect(r.sent.at(-1)).toContain('used its 2 tries and its condition still does not hold');
+    expect(wentOn(r)).toMatchObject([{ step: 'loop-2', attempts: 2, max: 2 }]);
+    const last = await play(playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.'), [DONE, 'VERDICT: FAIL', DONE, 'VERDICT: FAIL', DONE]);
+    expect([last.run.status, wentOn(last).length]).toEqual(['done', 1]);
+    const passed = await play(file, [DONE, 'VERDICT: FAIL', DONE, 'VERDICT: PASS', DONE]);
+    expect([passed.run.status, wentOn(passed)]).toEqual(['done', []]);
+  });
+  it('a value of at-max that is not known is an error', () => {
+    expect(validate(parseWorkflow(file.replace('go on', 'maybe')).workflow!).map((d) => d.message).join()).toContain('at-max');
+  });
   it('a fixer that is a subagent cannot end it either', async () => {
     const roles = playbookFile('x', '1. Build. role: build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
-    const r = await play(roles, ['made', 'VERDICT: FAIL', 'VERDICT: PASS', 'VERDICT: FAIL', 'VERDICT: PASS', 'VERDICT: FAIL', 'VERDICT: PASS']);
+    const r = await play(roles.replace('at-max: go on', 'at-max: ask'), ['made', 'VERDICT: FAIL', 'VERDICT: PASS', 'VERDICT: FAIL', 'VERDICT: PASS']);
     expect(r.run.pauseReason).toMatchObject({ type: 'budget-used', stepId: 'loop-2' });
   });
-  it('PASS ends it, whatever the fixer says', async () => {
-    for (const fix of [DONE, 'Nothing to do.']) {
-      const r = await play(file, [DONE, 'All good.\n**VERDICT: PASS**', fix, DONE]);
-      expect([r.steps(), r.run.status], fix).toEqual([['step-1', 'step-2', 'fix-2', 'step-3'], 'done']);
-    }
+  it('PASS ends it at once: no fixer is started for work with nothing to fix', async () => {
+    const r = await play(file, [DONE, 'All good.\n**VERDICT: PASS**', DONE]);
+    expect([r.steps(), r.run.status]).toEqual([['step-1', 'step-2', 'step-3'], 'done']);
+    const first = await play(playbookFile('x', '1. Judge. by: judge. Look.\n2. Ship. Go.'), ['VERDICT: PASS', DONE]);   // nothing ran before the judge
+    expect(first.steps()).toEqual(['step-1', 'step-2']);
   });
   it.each(['', 'VERDICT: PASS\nVERDICT: FAIL', 'VERDICT: PASS or VERDICT: FAIL', 'VERDICT: PASS\nThough point 2 is not there.', 'PASS'])('a judge that says %j has not passed it', async (said) => {
-    const r = await play(file, [DONE, said, DONE, 'VERDICT: PASS', DONE, DONE]);
-    expect([r.steps(), r.run.status]).toEqual([['step-1', 'step-2', 'fix-2', 'step-2', 'fix-2', 'step-3'], 'done']);
+    const r = await play(file, [DONE, said, DONE, 'VERDICT: PASS', DONE]);
+    expect([r.steps(), r.run.status]).toEqual([['step-1', 'step-2', 'fix-2', 'step-2', 'step-3'], 'done']);
   });
   it('a playbook saved with the old text runs, and its fixer cannot overrule a FAIL', async () => {
     const old = `${head()}## repeat\nid: loop-2\nuntil: agent says done\nmax: 3\n\n### subagent Judge\nid: step-2\nmode: read-only\nblind: yes\n> Look.\n>\n> End with one line: VERDICT: PASS only when every point passes, else VERDICT: FAIL.\n\n### phase Fix what the judge refused\nid: fix-2\n> Read the verdict of the judge above. On VERDICT: PASS change nothing and end your reply with REINS: done.\n\n## phase Ship\nid: step-3\n> Go.\n`;
-    const r = await play(old, ['VERDICT: FAIL', DONE, 'VERDICT: PASS', DONE, DONE]);
-    expect([r.steps(), r.run.status]).toEqual([['step-2', 'fix-2', 'step-2', 'fix-2', 'step-3'], 'done']);
+    const r = await play(old, ['VERDICT: FAIL', DONE, 'VERDICT: PASS', DONE]);
+    expect([r.steps(), r.run.status]).toEqual([['step-2', 'fix-2', 'step-2', 'step-3'], 'done']);
   });
   it('`agent says done` two steps after a judge, or after a subagent that is no judge, is as before', async () => {
     const loop = '## repeat\nid: l\nuntil: agent says done\nmax: 1\n\n### phase a\n> a\n\n### phase b\n> b\n';

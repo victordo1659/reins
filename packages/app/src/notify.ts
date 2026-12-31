@@ -24,6 +24,8 @@ export function changes(prev: State, next: State): Note[] {
     if (!was) continue;
     const t = title(s);
     if (stateOf(s) === 'need' && stateOf(was) !== 'need') { notes.push({ sessionId: s.id, title: t, body: 'Needs you' }); continue; }
+    const warned = s.rows.slice(was.rows.length).filter((r) => r.type === 'budget_warning').at(-1);   // a step that works far too long, or money
+    if (warned) { notes.push({ sessionId: s.id, title: t, body: String((warned.data as { text?: unknown } | undefined)?.text ?? '') }); continue; }
     const run = runOf(s), before = runOf(was);
     if (PHASE[run.phase].ended && !PHASE[before.phase].ended && before.phase !== 'busy') { notes.push({ sessionId: s.id, title: t, body: PHASE[run.phase].words(run) }); continue; }
     if (stateOf(was) === 'running' && s.status === 'idle') notes.push({ sessionId: s.id, title: t, body: endWords(s) });

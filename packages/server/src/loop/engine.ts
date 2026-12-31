@@ -15,7 +15,7 @@ import type { EngineHost, ProviderManifest, SendWithKey, Wire } from '../mods/ty
 import { canLogIn, noKeyWords } from '../run-checks.js';
 import { keepWatch } from '../keep.js';
 import { SETTINGS } from '../settings.js';
-import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, skillLimit, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
+import { CHARS_PER_TOKEN, chooseCut, clearOldResults, clearPoint, type LoadInfo, nextClear, skillLimit, stubOldResults, SUMMARY_SYSTEM, tokensOf, transcript, withSummary } from './compact.js';
 import { read as readMedia, put as putMedia } from '../media.js';
 import { callCost, priceOf, USD_EPSILON } from './cost.js';
 import { forWire } from './media.js';
@@ -520,6 +520,8 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
 
   /** What the last whole reply left in the provider's cache, for the estimate below; nothing after a compaction (the prompt is new). */
   let cached = { model: '', tokens: 0 };
+  /** The size the last clear of old results left, so the next one waits for the chat to grow (`nextClear`). 0: none since the chat opened or was compacted. */
+  let clearedTo = 0;
   /**
    * A call the user stopped after the provider began to answer: it is billed, but the count comes at the end of a stream that was cut. It is counted
    * by estimate (characters / 4; the part known to be cached at that price), not as unknown: then a chat with a USD limit would end at every Stop.
@@ -817,6 +819,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
       if (gone.length) opts.onUnload(gone);
     }
     cached = { model: '', tokens: 0 };
+    clearedTo = 0;
     emit({ type: 'compacted', trigger, before, after });
     return { before, after };
   }
@@ -925,7 +928,10 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         }
         // Kept in memory for the rest of the session (the file still has the whole results), so later calls send the same cleared prefix and stay cached.
         const paired = pairUp(history).msgs;
-        history = clearOldResults(paired, clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput), seen, p.dropOldThinking === true, itemsOfHistory(paired));
+        const point = clearPoint(h.settings?.clearResultsAt ?? SETTINGS.clearResultsAt.default, info?.context, info?.maxOutput);
+        history = clearOldResults(paired, point, seen, p.dropOldThinking === true, itemsOfHistory(paired), nextClear(point, clearedTo, info?.context, info?.maxOutput));
+        const cleared = history !== paired;
+        if (cleared) clearedTo = tokensOf(history);
         if (opts.onUnload && history !== paired) tellUnloaded(paired, history);
         const sentEst = tokensOf(history);
         const req: ModelRequest = {
@@ -973,6 +979,7 @@ function openSession(p: ProviderManifest, wire: Wire, h: EngineHost, opts: OpenO
         lastUnknown = reply.unknownUsage === true;
         cached = { model, tokens: reply.usage.cacheRead + reply.usage.cacheWrite };
         seen = lastUnknown ? undefined : { real: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite, est: sentEst };
+        if (cleared && seen) clearedTo = Math.max(clearedTo, seen.real);
         const spent = charge(reply.usage, reply.unknownUsage, reply.extraUsd);
         const used = sizeOf(reply.usage, lastUnknown);
         if (sized) tellSizes([countLine(lastUnknown ? undefined : reply.usage, bodyChars)]);

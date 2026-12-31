@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { sendCard } from './api.js';
 import { Icon } from './icons.js';
+import { clock, liveLines, stepSince } from './liveLog.js';
 import { runLineOf, showStop, thinkingWords, type RunView } from './runState.js';
 import type { Sess } from './state.js';
 import { runWords, timingOf } from './timeChips.js';
@@ -26,12 +27,13 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
   if (!l) return null;
   const timing = run.live && run.runId ? timingOf(sess.rows, now).runs.find((r) => r.runId === run.runId) : undefined;
   const extra = timing ? runWords(timing) : [];
-  const stop = () => {
-    if (sending) return;
-    setSending(true);
-    setError(undefined);
-    stopSession(sess, onError ?? setError).finally(() => setSending(false));
-  };
+  const act = (go: Promise<unknown>) => { setSending(true); setError(undefined); void go.finally(() => setSending(false)); };
+  const stop = () => { if (!sending) act(stopSession(sess, onError ?? setError)); };
+  const skip = () => { if (!sending) act(sendCard(sess.id, 'skip').catch((e: Error) => (onError ?? setError)(e.message))); };
+  // What the step does this moment, and for how long it has been at it.
+  const step = run.live && run.phase === 'running' ? run.current.at(-1) : undefined;
+  const doing = step === undefined ? undefined : liveLines(sess.rows, run.stepOf, step, 1)[0]?.text;
+  const since = step === undefined ? undefined : stepSince(sess.rows.filter((r) => r.runId === run.runId), step);
   const goToQuestion = onQuestion ?? (() => {
     const el = document.querySelector<HTMLElement>(`.log [data-qid="${CSS.escape((run.open[0]!.data as { id: string }).id)}"] button`);
     el?.scrollIntoView({ block: 'nearest' });
@@ -46,6 +48,8 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
         {live ? <span role="status">{head}</span> : head}
         {l.pos && <span className="t3">{l.pos}</span>}
         {l.attempt && <span className="t2">{l.attempt}</span>}
+        {since !== undefined && <span className="t3 num" title="Time in this step">{clock(now - since)}</span>}
+        {doing && <span className="t3 doing" title={doing}>{doing}</span>}
       </span>
       <span className="grow" />
       {error && <span className="bad" role="alert">{error}</span>}
@@ -54,6 +58,7 @@ export function RunLine({ run, sess, live, onQuestion, onError }: { run: RunView
       {extra.length > 0 && <span className="t3 num">{extra.join(' · ')}</span>}
       {run.live && <span className="t3 num">{l.tail}</span>}
       {l.asking && <button className="rlbtn" onClick={goToQuestion}>Go to the question</button>}
+      {run.live && showStop(run, sess) && <button className="rlbtn" title="Leave this step, or the loop it is in, and go on" disabled={sending} onClick={skip}>Skip step</button>}
       {showStop(run, sess) && <button className="rlbtn stop" title="Stop (Esc)" disabled={sending} onClick={stop}><Icon name="stop" />Stop</button>}
       {l.progress !== undefined && <span className="prog" style={{ width: `${Math.round(l.progress * 100)}%` }} />}
     </section>

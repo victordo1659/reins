@@ -58,18 +58,19 @@ function lineOf(s: Sess, v: RunView): string {
 
 // The subagents of the newest run, first started first. A restart of the same block (resumed) is the same row again.
 function subsOf(s: Sess, v: RunView, tail: Pick<AgentRow, 'runGroup'>): AgentRow[] {
-  const by = new Map<string, { title: string; result?: Data }>();
+  const by = new Map<string, { title: string; result?: Data; skipped?: true }>();
   for (const r of runRows(s.rows).rows) {
     const x = data(r);
     if (typeof x.step !== 'string') continue;
     if (r.type === 'subagent_started' && typeof x.title === 'string') by.set(x.step, { title: x.title });
     else if (r.type === 'subagent_result') { const b = by.get(x.step); if (b) b.result = x; }
+    else if (r.type === 'step_skipped') { const b = by.get(x.step); if (b) b.skipped = true; }
   }
   return [...by].map(([step, b]) => {
     const spent = b.result ? [b.result] : s.rows.filter((r) => r.type === 'turn_ended' && v.stepOf.get(r.seq) === step).map(data);
     const unknown = spent.some((x) => x.unknown === true || typeof x.cost !== 'number');
     const kindOf = v.stepsAtStart?.find((st) => st.id === step)?.kind ?? '';
-    const at = !b.result && v.live;   // a run that ended leaves no subagent at work
+    const at = !b.result && !b.skipped && v.live;   // a run that ended leaves no subagent at work
     return {
       key: `${s.id}/${step}`, role: 'sub', sessionId: s.id, parent: s.id, ...tail, name: b.title, project: s.cwd,
       state: at ? 'running' : 'over', steps: [{ colour: viewOf(kindOf).colour, at: at ? 'live' : 'past' }],

@@ -125,6 +125,7 @@ export interface RunEvents {
   turn_started: unknown;
   turn_ended: unknown;
   step_started: unknown;
+  step_skipped: unknown;
   command_result: unknown;
   tool_call: unknown;
   refusal: unknown;
@@ -162,6 +163,8 @@ export interface CommandResult {
 }
 
 export interface SubagentOpen {
+  /** Takes the cards the user typed meanwhile; absent: this session gets none. */
+  pendingCards?: () => QueuedCard[];
   step: string;
   title: string;
   model?: string;
@@ -615,6 +618,13 @@ export class Run {
     return cards;
   }
 
+  /** The cards for a subagent at work. The parent's next turn hears of them too: "from now on ..." must outlive the step. */
+  private cardsFor(t: Track, title: string): QueuedCard[] {
+    const cards = this.takeCards();
+    for (const c of cards) if (textOfCard(c) && !textOfCard(c).startsWith('[Reins]')) t.handback.push(`[Reins · a note from the user]\nWhile "${title}" worked, the user wrote this to it. Follow it too where it still applies:\n${textOfCard(c)}`);
+    return cards;
+  }
+
   /** Resolves on the next change the scheduler must see: a pause, a stop, a settled instruction, or a `poke()`. What `step()` sleeps on. */
   changed(): Promise<void> {
     return new Promise((r) => { this.waiters.push(r); });
@@ -850,6 +860,10 @@ export class Run {
    */
   queueCard(cardText: string, kind: LiveCardKind = 'steer', source: 'live' | 'auto' = 'live', media?: Media[], mark: { by?: string; command?: string } = {}) {
     this.logEvent('card_queued', { card: cardText, kind, source, ...(media?.length ? { media } : {}), ...mark }, this.main);
+    if (kind === 'stop' && this.skipTo !== undefined) {   // Stop wins over a Skip whose interrupt is in flight
+      this.skipTo = undefined;
+      if (this.interruptCard) this.interruptCard.text = cardText;
+    }
     if (kind === 'steer') {
       this.pendingCards.push(media?.length ? { text: cardText, media } : cardText);   // media rides on a steer only
     } else if (kind === 'stop' && this.tracks.size) {
@@ -872,6 +886,68 @@ export class Run {
     }
   }
 
+  /** The name the person knows a step by; its id when it has none. */
+  stepTitle(id: string): string {
+    return this.findStepById(this.workflow.steps, id)?.title || id;
+  }
+
+  /** Where a Skip goes once the turn it interrupted has returned. */
+  private skipTo?: number;
+
+  /**
+   * The user's Skip: the run leaves the loop it is in (the innermost one, when no other loop is inside it), else this one step, and goes on. An approval on the way is never skipped: the run goes to it.
+   * Returns why it cannot, or undefined when it is done (or done as soon as the turn in flight has stopped).
+   */
+  skip(): string | undefined {
+    const t = this.main;
+    if (this.tracks.size) return 'Several branches are at work, so there is no one step to skip. Use Stop.';
+    const paused = this.status === 'paused';
+    if (paused && !['stop', 'budget-used', 'link-budget-used', 'agent-blocked'].includes(this.pauseReason?.type ?? '')) return 'The run waits for your answer, and Skip cannot answer it. Answer the question, or use Stop.';
+    const holds = (at: number) => opOf(this.program[at]?.op ?? '')?.noSkip === true;
+    if ((paused && this.pauseReason?.review) || holds(t.pc)) return 'This step waits for your approval, and Skip cannot give it. Answer the question, or use Stop.';
+    if (!paused && this.status !== 'running') return 'The run has ended.';
+    if (!paused && !(t.turnInFlight && t.turnSession)) return 'No agent is at work this moment (a command runs, or the next step is starting). Try again in a moment, or use Stop.';
+    if (t.interruptCard?.kind === 'stop') return this.skipTo === undefined ? 'The run is stopping.' : undefined;
+    let to = t.pc + 1;
+    for (let at = t.pc; at < this.program.length; at++) {
+      const i = this.program[at]!;
+      const start = opOf(i.op)?.allowMore?.(i);   // only the end of a loop has one: the start of its body
+      if (start === undefined || start > t.pc) continue;
+      // A loop that holds other loops is the rounds of a whole playbook: only the step is skipped there, unless the run waits at that loop's own end.
+      const rounds = this.program.slice(start, at).some((x) => opOf(x.op)?.allowMore?.(x) !== undefined);
+      if (at === t.pc || !rounds) to = at + 1;
+      break;
+    }
+    for (let at = t.pc + 1; at < to; at++) if (holds(at)) { to = at; break; }
+    this.skipTo = to;
+    if (paused) {
+      this.unpause(t);
+      this.takeSkip(t);
+      return undefined;
+    }
+    const held = t.interruptCard;
+    if (held) this.pendingCards.push(held.text);   // a now card: its interrupt is in flight already
+    t.interruptCard = { text: '', kind: 'stop' };
+    if (!held) t.turnSession!.interrupt().catch(() => {});
+    return undefined;
+  }
+
+  /** A Skip that waits is taken: the run stands after the skipped part, and the next turn is told. */
+  private takeSkip(t: Track): boolean {
+    if (this.skipTo === undefined || t !== this.main) return false;
+    const i = this.program[t.pc];
+    const step = i && 'step' in i ? String(i.step) : undefined;
+    t.pc = this.skipTo;
+    this.skipTo = undefined;
+    t.interruptCard = undefined;
+    const rec = step === undefined ? undefined : this.subagents[step];
+    if (rec) rec.done = true;   // a later pass of the step starts a fresh subagent
+    const title = step ? this.stepTitle(step) : 'this step';
+    t.handback.push(`[Reins] The user skipped "${title}" before it was finished. Do not go back to it and do not call it done or passed; work with what is there.`);
+    this.logEvent('step_skipped', { step, title }, t);
+    return true;
+  }
+
   /** A stop card while tracks are live: every turn in flight, on any track, is interrupted and holds the card; with none in flight the run pauses at once. The pause itself is written once, by the first turn that returns (`runTurn`). */
   private stopCard(text: string) {
     let any = false;
@@ -889,7 +965,7 @@ export class Run {
 
   /** A stop is held for the turn in flight (on any track), or has already ended the run. */
   get stopHeld(): boolean {
-    return this.interruptCard?.kind === 'stop' || this.status === 'stopped' || [...this.tracks.values()].some((t) => t.interruptCard?.kind === 'stop');
+    return (this.interruptCard?.kind === 'stop' && this.skipTo === undefined) || this.status === 'stopped' || [...this.tracks.values()].some((t) => t.interruptCard?.kind === 'stop');
   }
 
   /** Every open pause: the run's own first, then each paused track in start order, as plain objects with the track's key and card title on a track's. */
@@ -1177,10 +1253,10 @@ export class Run {
   /** No host opener (the terminal): the run's own engine opens the subagent's session. */
   private async ownSubagent(o: SubagentOpen): Promise<SubagentOpened> {
     const { step: _s, title: _t, asks: _a, reasoning, ...open } = o;
-    return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: () => [] }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };
+    return { session: await this.engine.open({ ...open, ...(reasoning ? { effort: reasoning } : {}), pendingCards: o.pendingCards ?? (() => []) }), ...(o.model ? { model: o.model, label: o.model } : {}), cap: 'process' };
   }
 
-  // ponytail: steer cards typed while a subagent works wait for the parent's next turn (or go with a Resume); now and stop cards interrupt the subagent; a now card typed while it is still opening goes to the parent. An interrupt kill reports no total: that spend is counted only if the subagent is resumed, and a reply cut off by a kill or a crash is not counted (the provider drops it); after Stop it is never counted.
+  // ponytail: steer cards typed while a subagent works reach it after its next tool round (`cardsFor`); with none left, or for a judge, they wait for the next turn (or go with a Resume); now and stop cards interrupt the subagent; a now card typed while it is still opening goes to the parent. An interrupt kill reports no total: that spend is counted only if the subagent is resumed, and a reply cut off by a kill or a crash is not counted (the provider drops it); after Stop it is never counted.
   /** The texts of the skills a step names. With `sessionId`, only those that session was not sent yet (and they are marked sent). */
   private async skillTexts(step: Step, session: EngineSession, sessionId?: string): Promise<string[]> {
     const out: string[] = [];
@@ -1220,6 +1296,8 @@ export class Run {
       ...(resumed ? { sessionId: resumed.sessionId, costBase: resumed.total ?? 0,
         ...(resumed.total === undefined ? { costBaseByModel: {} } : resumed.totals ? { costBaseByModel: resumed.totals } : {}) } : {}),
       ...(room.length ? { maxUsd: capOf(Math.min(...room)) } : {}),
+      // What the user types while it works goes to it, not to a turn hours later. A judge is told nothing (blind), and a track's cards wait for the main line.
+      ...(t === this.main && !step.attrs.blind ? { pendingCards: () => this.cardsFor(t, title) } : {}),
     };
     const why = (e: unknown) => String((e as Error)?.message ?? e);
     let opened: SubagentOpened;
@@ -1502,6 +1580,7 @@ export class Run {
           if (paid.unknownCost) this.logEvent('engine_cost', { unknown: true, step: stepId }, t);
           this.countCost({ text: '', ...paid }, sub, t);
         }
+        if (this.status === 'running' && this.takeSkip(t)) return undefined;   // an engine may end an interrupted turn by throwing
         throw e;
       } finally {
         t.turnInFlight = false;
@@ -1547,6 +1626,7 @@ export class Run {
       }
       const card = t.interruptCard;
       if (!card) return result;
+      if (this.takeSkip(t)) return undefined;
       t.interruptCard = undefined;
       this.logEvent('card_delivered', { card: card.text, kind: card.kind, channel: 'interrupt' }, t);
       if (card.kind === 'stop') {

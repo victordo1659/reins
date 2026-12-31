@@ -315,9 +315,13 @@ function plainWin(cwd: string): string {
   return t.split(/[\\/]/).map(name).join('\\');
 }
 const msg = (e: unknown) => String((e as Error)?.message ?? e);
-// Already in session_log as engine rows, or (cost) in turn_ended (plan 15d 3b.3, line 1405).
+/** Minutes of work in one playbook step before the first warning. */
+const SLOW_STEP_MIN = 20;
+/** A message to a running playbook that is only this is an order to Reins, not words for the agent to weigh. */
+const ORDER = /^(?:(?:pls|please|just|ok|okay)\s+)*(skip|stop)(?:\s+(?:it|this|that|here|now|this step|this one|the step|the run|the playbook))?(?:\s+(?:pls|please|now))?[\s.!]*$/i;
 /** The engine events of a subagent that are kept in the log (with its step). */
-const KEPT = new Set(['text', 'thinking', 'tool_call', 'tool_result', 'refusal', 'error']);
+const KEPT = new Set(['text', 'thinking', 'tool_call', 'tool_result', 'refusal', 'error', 'card_delivered']);
+// Already in session_log as engine rows, or (cost) in turn_ended (plan 15d 3b.3, line 1405).
 const SKIPPED = new Set(['tool_call', 'refusal', 'hook', 'engine_cost']);
 /** Two replies' per-model dollars added; a side that is missing adds nothing, both missing stays missing. */
 const sumModels = (a?: Record<string, number>, b?: Record<string, number>): Record<string, number> | undefined => {
@@ -1296,7 +1300,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const live = o.usdRoom !== undefined;
     const { maxUsd: _c, ...noCap } = rest;
     const s = await e.open({
-      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, windowsShell: chatShell(), pendingCards: () => [], policy: () => fence(o.policy()),
+      ...(live ? noCap : rest), ...((o.model || byRole) && model ? { model } : {}), cwd, windowsShell: chatShell(), pendingCards: o.pendingCards ?? (() => []), policy: () => fence(o.policy()),
       ...(kit ? { onAgentTool: kit.call, agentTools: kit.specs, itemOf } : withMem ? { onAgentTool: async (name: string, args: unknown) => (memTools.has(name) ? callBackend(name, args) : NOT_APPROVED_WORDS) } : {}),
     });
     try { started = announce(o.step, provider, model ?? deps.agents?.defaultModel(provider) ?? provider); } catch { /* a record; it never blocks the run */ }
@@ -1835,9 +1839,25 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     const save = () => store.saveSnapshot(rid, withChose(r.snapshot()));
     save();
     let out: Awaited<ReturnType<typeof driveRun>>;
+    // One step that works far too long is said out loud, to the person and to the agent, after 20 minutes of work and at each doubling. It never stops the run.
+    let slowStep = -1;
+    let worked = 0;
+    let warnAt = SLOW_STEP_MIN;
+    const slow = setInterval(() => {
+      const at = r.getEvents().map((e) => e.type).lastIndexOf('step_started');
+      if (at !== slowStep) { slowStep = at; worked = 0; warnAt = SLOW_STEP_MIN; }
+      if (at < 0 || r.status !== 'running' || pending.size) return;   // waiting for the person is not work
+      if (++worked < warnAt) return;
+      warnAt *= 2;
+      const d = r.getEvents()[at]!.data as { step?: string };
+      log('budget_warning', { text: `"${r.stepTitle(d.step ?? 'This step')}" has worked for ${worked} minutes. Skip goes on without it, Stop ends the run, or type a message to the agent.` }, rid);
+      r.queueCard(`[Reins] This step has worked for ${worked} minutes. If you are redoing the same thing or polishing, stop now: keep the best version, say in one line what is still open, and end the step. If real work is still moving, carry on.`, 'steer', 'auto', undefined, { by: 'reins' });
+    }, 60_000);
+    slow.unref?.();
     try {
       out = await driveRun(r, io, save);
     } finally {
+      clearInterval(slow);
       io.endOutput?.();                    // whatever a command left held back is written under this run, not the next one
     }
     if (out.error) markDead(out.error);
@@ -2201,6 +2221,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       if (tags.length) return tagged(text, tags, by, replaces);
       const notes = () => { for (const s of picked) log('note', { text: `Skill ${s.name} is attached to this message.` }, runId); };
       if (busy) {
+        const ordered = !by && !command && !picked.length && !media.length ? orderIn(text) : undefined;
+        if (ordered) return ordered;
         // A steer is plain text for the agent: one line per skill tells it to load the skill itself (the body never goes into the card row).
         route(`${picked.map((s) => `Load skill:${s.name} with reins_load now and follow it.\n\n`).join('')}${text}`, 'steer', media, command, by);
         notes();
@@ -3263,6 +3285,8 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   function cardIn(text: string, kind: 'steer' | 'now' | 'stop', command: string | undefined, by: 'tool' | undefined, reach: boolean): Ack {
     if (closingP) return closingAck();
     if (kind !== 'stop' && !by) deps.wrote?.(id);
+    const ordered = kind !== 'stop' && !by && !command ? orderIn(text) : undefined;
+    if (ordered) return ordered;
     const attached = kind === 'stop' && reach ? attachedRun() : undefined;
     if (attached) deps.agentTools!.stopRun(attached);
     if (!busy) {
@@ -3284,6 +3308,30 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
       return OK;
     }
     route(text, kind, [], command, by);
+    return OK;
+  }
+
+  /** "skip" or "stop" typed to a running playbook is done here, by Reins; undefined: these are words for the agent. */
+  function orderIn(text: string): Ack | undefined {
+    const order = run ? ORDER.exec(text.trim())?.[1]?.toLowerCase() : undefined;
+    return order === 'skip' ? skip() : order === 'stop' ? card('', 'stop') : undefined;
+  }
+
+  /** Skip: the run leaves the loop or step it is in and goes on. A tool question of the skipped step is answered no; an approval is never skipped. */
+  function skip(): Ack {
+    if (closingP) return closingAck();
+    if (!run) return conflict('No playbook is running, so there is nothing to skip.');
+    const q = [...pending.values()][0]?.q;
+    if (q && (q.kind === 'budget' || q.kind === 'resume')) {
+      if (q.human) return conflict('This step waits for your approval, and Skip cannot give it. Answer the question, or use Stop.');
+      settle(q.id, 'skip');
+      return OK;
+    }
+    if (q && q.kind !== 'tool') return conflict('The run waits for your answer, and Skip cannot answer it. Answer the question, or use Stop.');
+    const no = run.skip();
+    if (no) return conflict(no);
+    store.saveSnapshot(runId!, withChose(run.snapshot()));
+    if (q) settle(q.id, 'n The user skipped this step.');
     return OK;
   }
 
@@ -3447,7 +3495,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     status: () => status,
     /** The questions open now (what the CLI's status and the chat view show). */
     open: () => [...pending.values()].map(({ q }) => ({ id: q.id, kind: q.kind, prompt: q.prompt, ...(q.plain !== undefined ? { plain: q.plain } : {}) })),
-    runTool, message, btw, setGoal, card, parkStop, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
+    runTool, message, btw, setGoal, card, skip, parkStop, answer, settings, compress, runFile, runPrompt, resume, close, shutdown, template, checkNow, choose, warm, coolIfUnused,
     /** A question from outside a turn (the parallel run's redirect). The answer comes back; null when it was closed. */
     question: (q: Omit<Question, 'id'>) => ask({ ...q, id: questionId() }),
     /** Spec 9.4: `ok`, `missing` or `gone`, with the words, for the state the UI reads. */

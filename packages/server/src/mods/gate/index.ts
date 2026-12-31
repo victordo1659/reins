@@ -9,6 +9,7 @@ declare module '@reins/core' {
 }
 
 const GATE: OpType<Extract<Instr, { op: 'GATE' }>> = {
+  noSkip: true,
   async exec(i, vm) {
     if (i.cond.t !== 'approve') {
       const passed = await vm.judge(i.cond);

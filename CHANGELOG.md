@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- New: Skip step, beside Stop on the run bar of a playbook. It leaves the step, or the check-and-fix loop it is in, and the run goes on. It never passes an approval. A question about used-up tries has it too, and a message that says only "skip" or "stop" does the same.
+- New: the run bar says what the step does this moment and for how long. A step that works for 20 minutes gets a warning, in the chat and as a notification, again at 40 and 80, and its agent is told to stop polishing. It is never stopped for you.
+- Fixed: a message typed while a helper worked in a playbook waited for the next step, which could be hours. The helper gets it after its next tool call now. A judge still gets none.
+- Changed: a judge in a playbook gets 2 rounds, then the run goes on and the report says what is still open; `at-max: ask` on the loop asks you as before. A pass leaves the loop at once instead of starting a fixer with nothing to fix.
+- Fixed: a long chat cleared old tool results at almost every step, and each time the whole chat was paid for again. It waits now until the chat has grown.
 - Fixed: a script job whose end could not be written, because the jobs file was locked at that moment, stayed "running" until a restart, skipped its next times and never sent its result. The end is written a moment later now, and the result is sent once. A one-time job, or the last run of a repeat, whose script changed runs after you press Allow; it answered "This job has ended".
 - Fixed: the menu beside New chat drew its rows over each other, because no menu could grow past its smallest width. Menus are as wide as their words now, a row is one line, and a folder's full path shows when you point at it.
 - Fixed: after a shutdown or a restart, every chat that had been open could refuse each message with "This conversation is open in another Reins session". The lock of the old Reins was believed when another program had got its process number.
