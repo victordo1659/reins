@@ -282,6 +282,85 @@ describe('a script job', () => {
   });
 });
 
+describe('the jobs file cannot be written when a script ends', () => {
+  /** The write goes through `jobs.json.tmp-<pid>`: a folder of that name makes each write fail, on every system. */
+  const jam = (x: ReturnType<typeof rig>) => { const d = path.join(x.dir, 'cron', `jobs.json.tmp-${process.pid}`); fs.mkdirSync(d); return () => fs.rmdirSync(d); };
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  /** A job whose script goes until `finish`; its sends are counted by the chat that made it and by the files. */
+  const going = async (o: Record<string, unknown> = {}) => {
+    const x = rig();
+    let finish!: (r: { ok: boolean; text: string; why?: string }) => void;
+    let starts = 0;
+    x.host.runScript = () => { starts++; return new Promise((r) => { finish = r; }); };
+    const id = await x.add('', o);
+    x.h.t += 10 * MIN;
+    await x.runner.tick();
+    expect(x.job().runs).toMatchObject([{ status: 'running' }]);
+    return { ...x, id, starts: () => starts, finish: async (r = { ok: true, text: 'the result' }) => { finish(r); await settle(); } };
+  };
+
+  it('its end is written at a later look and its result is sent once; the next time runs', async () => {
+    const x = await going();
+    const free = jam(x);
+    x.h.t += MIN;
+    await x.finish();
+    x.h.t += MIN;
+    x.runner.watch();
+    expect(x.job().runs).toMatchObject([{ status: 'running' }]);
+    expect(x.out()).toEqual([]);
+    free();
+    x.h.t += MIN;
+    x.runner.watch();
+    expect(x.job().runs).toMatchObject([{ status: 'done', said: 'the result', endedAt: T0 + 11 * MIN }]);
+    await until(() => x.out().length === 1);
+    expect(x.out()[0]).toContain('the result');
+    fs.rmSync(path.join(x.dir, 'cron', 'output'), { recursive: true });
+    for (let i = 0; i < 3; i++) { x.runner.watch(); await settle(); }
+    expect(x.out()).toEqual([]);
+    x.h.t = T0 + 20 * MIN;
+    await x.runner.tick();
+    expect(x.starts()).toBe(2);
+  });
+
+  it('a file that is locked just after the end was written does not lose the result, and it is sent once', async () => {
+    const x = await going();
+    const write = x.book.write;
+    let free: (() => void) | undefined;
+    x.book.write = (jobs) => { write(jobs); free ??= jam(x); };
+    await x.finish();
+    x.book.write = write;
+    expect(x.job().runs).toMatchObject([{ status: 'done' }]);
+    expect(x.out()).toEqual([]);
+    free!();
+    x.runner.watch();
+    await until(() => x.out().length === 1);
+    fs.rmSync(path.join(x.dir, 'cron', 'output'), { recursive: true });
+    for (let i = 0; i < 3; i++) { x.runner.watch(); await settle(); }
+    expect(x.out()).toEqual([]);
+  });
+
+  it('a stop and a new start of the scheduler (Park) keep the result; a pause is written later too', async () => {
+    const x = await going();
+    let free = jam(x);
+    await x.finish();
+    x.runner.stop();
+    x.runner.recover();
+    free();
+    x.runner.recover();
+    expect(x.job().runs).toMatchObject([{ status: 'done', said: 'the result' }]);
+
+    const y = await going();
+    free = jam(y);
+    y.runner.stopScript(y.id);
+    await y.finish({ ok: false, text: '' });
+    free();
+    y.runner.watch();
+    expect(y.job().runs).toMatchObject([{ status: 'stopped', why: 'The job was paused.' }]);
+    await settle();
+    expect(y.out()).toEqual([]);
+  });
+});
+
 describe('only a person decides which script runs', () => {
   it('the agent cannot make a script job, turn a job into one, or change, start or resume one', async () => {
     const x = rig();
@@ -436,6 +515,77 @@ describe('jobs.json alone never makes a script run', () => {
     expect(await x.runner.runNow(id)).toMatchObject({ error: expect.stringContaining('changed') });
     expect(x.ran).toEqual([]);
     expect(x.job()).toMatchObject({ paused: true, runs: [{ status: 'failed' }] });
+  });
+
+  it.each([['one-time job', { schedule: '10m' }], ['one-time job with no catch-up', { schedule: '10m', catchUp: false }], ['last run of a repeat', { repeat: 1 }]])('a changed script of a %s waits for Allow, then runs once', async (_name, o) => {
+    const x = quiet();
+    const id = await x.add('', o);
+    const { script } = x.job();
+    fs.writeFileSync(script!, 'changed');
+    await tick(x, 10);
+    expect(x.job()).toMatchObject({ paused: true, runs: [{ status: 'failed', why: expect.stringContaining('press Allow') }] });
+    // Nothing but Allow lets it run: not time, a resume, Run now, the agent, a jobs.json that says otherwise, or the old file put back.
+    expect((await x.call('POST', `${id}/resume`)).status).toBe(400);
+    expect(await x.runner.runNow(id)).toMatchObject({ error: expect.stringContaining('changed') });
+    expect((await x.call('POST', `${id}/allow`, {}, 'agent')).status).toBe(400);
+    edit(x, { paused: false, nextAt: 0 });
+    await tick(x, 10);
+    fs.writeFileSync(script!, '');
+    edit(x, { paused: false, nextAt: 0 });
+    await tick(x, 10);
+    expect(x.ran).toEqual([]);
+    fs.writeFileSync(script!, 'changed');
+    await tick(x, 24 * 60);
+    expect((await x.call('POST', `${id}/allow`)).body.error).toBeUndefined();
+    await tick(x, 0.5); // a one-time job goes at the next look, a repeat at its next time
+    if (!('schedule' in o)) await tick(x, 10);
+    expect(x.ran).toHaveLength(1);
+    await x.over();
+    expect(x.job()).toMatchObject({ ended: true });
+    edit(x, { ended: false, nextAt: 0, repeat: undefined });
+    await tick(x, 10);
+    expect(x.ran).toHaveLength(1);
+  });
+
+  it('a run refused for a changed script uses none of the repeat', async () => {
+    const x = quiet();
+    const id = await x.add('', { repeat: 2 });
+    fs.writeFileSync(x.job().script!, 'changed');
+    await tick(x, 10);
+    expect(x.job().repeat).toBe(2);
+    await x.call('POST', `${id}/allow`);
+    for (let i = 0; i < 4; i++) { await tick(x, 10); await x.over(); }
+    expect(x.ran).toHaveLength(2);
+  });
+
+  it('Allow on a job that has ended is for Run now only: its schedule stays ended', async () => {
+    const x = quiet();
+    const id = await x.add('', { schedule: '10m' });
+    await tick(x, 10);
+    await x.over();
+    fs.writeFileSync(x.job().script!, 'changed');
+    x.h.t += MIN;
+    expect(await x.runner.runNow(id)).toMatchObject({ error: expect.stringContaining('press Allow') });
+    expect((await x.call('POST', `${id}/allow`)).body.job).toMatchObject({ ended: true, paused: false });
+    edit(x, { ended: false, nextAt: 0 });
+    await tick(x, 10);
+    expect(x.ran).toHaveLength(1);
+    expect(await x.runner.runNow(id)).toEqual({});
+    expect(x.ran).toHaveLength(2);
+    expect((await x.call('POST', `${id}/resume`)).body.error).toBe('This job has ended. Make a new one.');
+  });
+
+  it.each([['one-time job', { schedule: '10m' }], ['last run of a repeat', { repeat: 1 }]])('a script of a %s changed between the check and the start waits for Allow, then runs once', async (_name, o) => {
+    const x = quiet();
+    const id = await x.add('', o);
+    const write = x.book.write;
+    x.book.write = (jobs) => { x.book.write = write; write(jobs); fs.writeFileSync(x.job().script!, 'changed'); };
+    await tick(x, 10);
+    expect(x.ran).toEqual([]);
+    expect(x.job()).toMatchObject({ paused: true, runs: [{ status: 'failed' }] });
+    expect((await x.call('POST', `${id}/allow`)).body.error).toBeUndefined();
+    for (let i = 0; i < 3; i++) await tick(x, 10);
+    expect(x.ran).toHaveLength(1);
   });
 
   it('a script that cannot be read is said so, does not pause the job, and runs the next time', async () => {
