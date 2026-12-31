@@ -96,8 +96,8 @@ describe('a chat on a home with 200 skills', () => {
     expect(atOpen).toBeGreaterThan(0);
     expect(loadTurn).toBe(2 * atOpen);
     expect(JSON.stringify(w.fake.requests[0])).toContain('Begin your answer with ZQMARK-8812');   // the skill pin still went in
-    // the counts line counts from the list: 20 + zq-report + the two bundled skills, the 6 bundled templates
-    expect(String((w.fake.requests[0]!.body as { system?: unknown }).system)).toMatch(/Installed here: 23 skills, 6 playbooks, \d+ Reins tools, \d+ blocks\./);
+    // the counts line counts from the list: 20 + zq-report + the eight bundled skills, the 6 bundled templates
+    expect(String((w.fake.requests[0]!.body as { system?: unknown }).system)).toMatch(/Installed here: 29 skills, 6 playbooks, \d+ Reins tools, \d+ blocks\./);
   }, 30_000);
 
   // W52 F1 (final review non-blocking 2): once the turn holds a reins_load, a tool result reads no playbook file (skillItem looks in the list taken at open)

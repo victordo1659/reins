@@ -6,11 +6,12 @@ type Check = (raw: Record<string, unknown>, id: string, bundled: boolean) => str
 
 const needOrder = (raw: Record<string, unknown>, id: string): string[] => (typeof raw.order !== 'number' || !Number.isFinite(raw.order) ? [`\`${id}\`: \`order\` must be a number.`] : []);
 
-// Where skills are read from: `read` true means the agent reads them, false means they are only offered on Browse. A relative path is in the
+// Where skills are read from: `read` true means the agent reads them, false means they are only offered on Browse. `listed` false keeps their names out of the system prompt. A relative path is in the
 // project; `~/...` is under the home folder, with `dirEnv` naming a variable that moves the folder (the login path form).
 const folders: Check = (raw, id, bundled) => {
   const out = needOrder(raw, id);
   if (typeof raw.read !== 'boolean') out.push(`\`${id}\`: \`read\` must be true or false.`);
+  if (raw.listed !== undefined && typeof raw.listed !== 'boolean') out.push(`\`${id}\`: \`listed\` must be true or false.`);
   return sourcePaths(raw, id, out, 'folder', '.agents/skills', '~/.claude/skills', bundled);
 };
 

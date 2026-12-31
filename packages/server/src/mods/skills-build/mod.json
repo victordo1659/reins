@@ -1,0 +1,12 @@
+{
+  "reins": 1,
+  "id": "skills-build",
+  "kind": "skills",
+  "version": "1.0.0",
+  "label": "Build methods",
+  "description": "The six skills that the Build task and Milestone playbooks load: plans, tests first, debugging, review, helpers and worktrees. A skill of yours with the same name is used instead",
+  "order": 21,
+  "read": true,
+  "listed": false,
+  "paths": [{ "path": "@mod/skills" }]
+}

@@ -8,6 +8,7 @@ import { loopTmp, rig } from './loop-harness.js';
 import { AGENT_TOOL_SPECS, FIXED_TOOLS } from '../src/agent-tools.js';
 import { openSession, type SessionDeps } from '../src/session.js';
 import { findSkills } from '../src/skills.js';
+import { skillSourcesOf } from '../src/mods/actions.js';
 import { forAgent } from '../src/mods/memory-knowl/index.js';
 import { guidanceOf } from '../src/templates.js';
 import { loopEngine } from '../src/loop/engine.js';
@@ -48,7 +49,7 @@ async function world() {
       guidance: () => guidanceOf(r.mods, r.p.protocol),
       mcpLabels: () => [], tools: () => r.mods.registry.list<RegisteredTool>('tool-impl'),
       templates: () => [], templateText: () => ({ error: 'none' }), workflows: () => [], writeWorkflow: () => ({ status: 200, body: {} }),
-      skills: (c) => findSkills({ home, cwd: c, sources: [] }),
+      skills: (c) => findSkills({ home, cwd: c, sources: skillSourcesOf(r.mods) }), // with the ones Reins ships
       blocks: () => [],
     },
     memoryFiles: { block: () => ({ skipped: [], text: user }), move: async () => undefined, apply: async () => ({ answer: 'saved', changes: [] }) },
@@ -78,7 +79,8 @@ describe('the first request of a plain "yo"', () => {
     const inBody = JSON.stringify(JSON.stringify(cwd).slice(1, -1)).slice(1, -1);
     const text = JSON.stringify(body);
     expect(text).toContain(inBody);
-    const total = Math.ceil(text.replaceAll(inBody, '.').length / 4);
+    // So are the line ends: a Windows checkout can turn those of the guidance files into two characters.
+    const total = Math.ceil(text.replaceAll(inBody, '.').replace(/(?<!\\)\\r\\n/g, '\\n').length / 4);
     console.log(`prompt tokens (chars/4): total ${total}\n${rows.map(([n, t]) => `${String(t).padStart(6)}  ${n}`).join('\n')}`);
     expect(total).toBeLessThanOrEqual(BUDGET);
   }, 60_000);

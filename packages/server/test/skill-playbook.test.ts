@@ -42,7 +42,8 @@ describe('the Playbooks page lists a skill folder playbook', () => {
     folder(path.join(w.dir, 'skills'), 'plain-one');
     const p = await palette(w);
     expect(names(p, 'Playbooks').filter((n) => n === 'csv-report')).toEqual(['csv-report']);
-    expect(names(p, 'Skills').filter((n) => !['ffmpeg', 'subtitles'].includes(n))).toEqual(['plain-one']); // the two bundled media skills are also listed
+    expect(names(p, 'Skills')).toContain('plain-one'); // among the bundled ones
+    expect(names(p, 'Skills')).not.toContain('csv-report');
     expect(p.items.find((i) => i.name === 'csv-report')?.call?.body).toEqual({ path: path.join(w.dir, 'skills', 'csv-report', 'playbook.reins.md') });
   });
 

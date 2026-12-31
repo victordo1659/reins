@@ -20,6 +20,8 @@ export interface Item {
   server?: string;
   /** A playbook's skills (its `skills:` lines): the hint and the load name them. */
   uses?: string[];
+  /** Not in the names block: found, suggested and loaded as any other item. */
+  unlisted?: true;
 }
 
 export interface FindCtx {
@@ -109,7 +111,7 @@ const DEFS: Array<Omit<Source, 'list' | 'pin'> & { pin?: Source['pin']; list(ctx
     // A skill folder with a good playbook.reins.md is the one `playbook:` item (below); with a broken file, or a name a workflow or template holds, it stays a skill.
     list: (ctx) => {
       const asPlaybook = new Set(ctx.playbooks().filter((p) => p.skill && !p.broken).map((p) => p.id));
-      return ctx.skills().filter((s) => !s.userOnly && !(s.playbook && asPlaybook.has(s.name))).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }) }));
+      return ctx.skills().filter((s) => !s.userOnly && !(s.playbook && asPlaybook.has(s.name))).map((s) => ({ name: s.name, line: s.description, words: `${s.name} ${s.description}`, ...(s.triggers && { triggers: s.triggers }), ...(s.unlisted && { unlisted: s.unlisted }) }));
     },
     load: async (ctx, item, file) => {
       const text = await ctx.readSkill(item.name, file);
@@ -415,10 +417,10 @@ export function suggest(text: string, list: Item[], skip: ReadonlySet<string>): 
 export const hintOf = (list: Item[], installed?: ReadonlySet<string>): string =>
   `[Reins note, not from the user] The installed items that best fit this message, best first. If one fits even in part, load it with reins_load and use it.\n${list.map((i) => `- ${lineOf(i)}${i.uses?.length ? ` Uses skills: ${usesOf(i.uses, installed)}.` : ''}`).join('\n')}`;
 
-/** The names block of the system prompt: the rule, then every name by row (table order, sorted), none cut. Empty when there is no item. */
+/** The names block of the system prompt: the rule, then every name by row (table order, sorted), none cut but the `unlisted`. Empty when there is no item. */
 export function namesBlock(list: Item[]): string {
   const rows = SOURCES.flatMap((r) => {
-    const mine = list.filter((i) => i.kind === r.kind).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const mine = list.filter((i) => i.kind === r.kind && !i.unlisted).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     if (!mine.length) return [];
     // A server's items (named `mcp__<server>__<tool>`) are listed by server, the prefix written once.
     const groups = new Map<string, string[]>();

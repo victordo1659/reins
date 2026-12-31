@@ -860,7 +860,7 @@ describe('skills in the store list', () => {
     return d;
   };
   const rows = (j: any) => (j.mods as Array<Record<string, any>>).filter((m) => m.kind === 'skill');
-  const BUNDLED_SKILLS = ['skill:ffmpeg', 'skill:subtitles'];
+  const BUNDLED_SKILLS = ['ffmpeg', 'subtitles', 'dispatching-parallel-agents', 'requesting-code-review', 'systematic-debugging', 'test-driven-development', 'using-git-worktrees', 'writing-plans'].map((n) => `skill:${n}`);
   const claude = (w: World) => path.join(w.root, '.claude', 'skills');
 
   it('the list has the skill rows of the home and the kind; ?cwd= adds the project ones', async () => {
@@ -868,7 +868,7 @@ describe('skills in the store list', () => {
     skillDir(path.join(w.dir, 'skills'), 'mine');
     skillDir(path.join(w.proj, '.agents', 'skills'), 'theirs');
     const plain = (await w.call('GET', '/api/mods')).json;
-    const own = (j: any) => rows(j).filter((m) => !BUNDLED_SKILLS.includes(m.id)); // the bundled skills-media mod lists its two (skills-media.test.ts)
+    const own = (j: any) => rows(j).filter((m) => !BUNDLED_SKILLS.includes(m.id)); // the bundled mods list theirs (skills-media.test.ts, skills-build.test.ts)
     expect(own(plain).map((m) => m.id)).toEqual(['skill:mine']);
     expect(own(plain)[0]).toMatchObject({ kind: 'skill', label: 'mine', description: 'Write release notes', installed: true, from: 'Yours' });
     expect(plain.kinds.find((k: { id: string }) => k.id === 'skill')).toMatchObject({ label: 'Skills' });

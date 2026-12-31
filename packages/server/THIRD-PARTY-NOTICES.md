@@ -212,6 +212,10 @@ limitations under the License.
 
 --------------------------------------------------------------------------------
 
+## Superpowers (obra/superpowers, commit 522986dabe61efd8bee711a6ffe30df679cf6195)
+
+The six skills of the bundled `skills-build` mod are shortened and changed copies. License: MIT. Copyright (c) 2025 Jesse Vincent. The license text is in `LICENSE.txt` in that mod's folder.
+
 ## Web page and PDF readers
 
 Reins reads web pages and PDFs with the three packages below (and the small packages linkedom needs: css-select, htmlparser2, dom-serializer, domhandler, domutils, domelementtype, entities, nth-check, css-what, boolbase, uhyphen, html-escaper, cssom-nom; each is MIT, BSD-2-Clause, ISC or Apache-2.0 and keeps its own license file in its folder).
