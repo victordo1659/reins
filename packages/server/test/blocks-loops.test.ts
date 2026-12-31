@@ -109,8 +109,8 @@ describe('a loop keeps its own condition', () => {
     expect(kids[1]!.kids![0]!.attrs).toMatchObject({ role: 'review', mode: 'read-only' });
     expect(kids[3]!.attrs.mode).toBeUndefined();
     const d = 'REINS: done';
-    // build | judge no, fix | judge yes, done | voice (fails), voice (passes) | research | stop
-    const r = await play(text, { turns: [d, 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d, d, 'found', d], exits: { 'node len.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    // build | judge no, fix | judge yes | voice (fails), voice (passes) | research | stop
+    const r = await play(text, { turns: [d, 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d, 'found', d], exits: { 'node len.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
     expect(r.passes('loop-2')).toBe(1);
     expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-4']);
     expect(r.commands).toEqual(['node len.mjs', 'node len.mjs']);
@@ -125,14 +125,14 @@ describe('a loop keeps its own condition', () => {
     expect(text).toContain('role: build\nskills: kit-a\n');
     expect(kids[2]!.kids!.map((s) => [s.kind, s.id, s.attrs.role])).toEqual([['subagent', 'step-3', 'review'], ['subagent', 'fix-3', 'build']]);
     const d = 'REINS: done';
-    // pick | build (check fails), build | judge no, fix | judge yes, fix says done | show
-    const r = await play(text, { turns: [d, 'made', 'made', 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d, d], exits: { 'node ok.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
-    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-3', 'fix-3', 'step-3', 'fix-3']);
+    // pick | build (check fails), build | judge no, fix | judge yes | show
+    const r = await play(text, { turns: [d, 'made', 'made', 'VERDICT: FAIL', 'Fixed.\nREINS: again', 'VERDICT: PASS', d], exits: { 'node ok.mjs': [1, 0] }, judge: async () => { throw new Error('asked a person'); } });
+    expect(r.run.getEvents().filter((e) => e.type === 'subagent_result').map((e) => e.data.step)).toEqual(['step-2', 'step-2', 'step-3', 'fix-3', 'step-3']);
     expect(r.run.pauseReason).toMatchObject({ type: 'gate', stepId: 'ok-4' });
   });
 
-  it('a judge that never passes the work stops the run for the person', async () => {
-    const text = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.');
+  it('a judge that never passes the work stops the run for the person when the loop says `at-max: ask`', async () => {
+    const text = playbookFile('x', '1. Build. Make it.\n2. Judge. by: judge. Look.\n3. Ship. Go.').replace('at-max: go on', 'at-max: ask');
     const again = 'Fixed.\nREINS: again';
     const r = await play(text, { turns: ['REINS: done', 'VERDICT: FAIL', again, 'VERDICT: FAIL', again, 'VERDICT: FAIL', again] });
     expect(r.run.pauseReason).toMatchObject({ type: 'budget-used', stepId: 'loop-2' });

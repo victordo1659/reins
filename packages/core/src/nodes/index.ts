@@ -192,6 +192,8 @@ export interface OpType<I extends Instr> {
   commands?(instr: I): string[];
   /** Where "Allow more" sends the run back to for an instruction that paused for its budget (undefined: nowhere). */
   allowMore?(instr: I): number | undefined;
+  /** It waits for the user's approval: Skip never leaves it or passes over it. */
+  noSkip?: true;
   /** The instruction runs a command whose result the conditions read right after (`EvalCtx.atRun`). */
   ranCommand?: true;
   /**

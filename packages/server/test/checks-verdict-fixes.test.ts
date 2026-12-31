@@ -50,7 +50,7 @@ describe('a judge\'s PASS', () => {
     ['VERDICT: PASS (point 3 is missing)', false],
   ])('%j passes: %s', async (said, passes) => {
     const r = await play(file, [DONE, said, DONE, 'VERDICT: FAIL', DONE, DONE]);
-    expect(r.steps().slice(0, 4)).toEqual(passes ? ['step-1', 'step-2', 'fix-2', 'step-3'] : ['step-1', 'step-2', 'fix-2', 'step-2']);
+    expect(r.steps().slice(0, 4)).toEqual(passes ? ['step-1', 'step-2', 'step-3'] : ['step-1', 'step-2', 'fix-2', 'step-2']);
   });
 });
 

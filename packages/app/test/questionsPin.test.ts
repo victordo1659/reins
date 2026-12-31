@@ -17,7 +17,7 @@ const pick = (kind: string, label: string) => actionsFor(kind).find((a) => a.lab
 describe('the eight question cards equal what HEAD built', () => {
   it.each(KINDS)('%s: buttons, order, primary, field, detail and every answer', (kind) => {
     const want = head[kind]!;
-    const got = actionsFor(kind);
+    const got = actionsFor(kind).filter((a) => !a.label.startsWith('Skip'));   // Skip came after the recording: the test below holds it
     expect(got.map((a) => a.label)).toEqual(want.actions.map((a) => a.label));
     for (const [i, a] of want.actions.entries()) {
       expect(!!got[i]!.primary, `${kind}/${a.label} primary`).toBe(a.primary);
@@ -25,6 +25,10 @@ describe('the eight question cards equal what HEAD built', () => {
       expect(head.INPUTS.map((t) => got[i]!.build(t)), `${kind}/${a.label} answers`).toEqual(a.answers);
     }
     expect(detailFor(kind) ?? null).toBe(want.detail);
+  });
+
+  it('a run that waits at a loop or after a stop can be skipped on; an approval and money cannot', () => {
+    expect(KINDS.filter((k) => actionsFor(k).some((a) => a.build('') === 'skip'))).toEqual(['budget', 'resume']);
   });
 
   it('a kind the list does not hold gets the generic card, as recorded', () => {

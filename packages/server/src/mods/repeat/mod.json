@@ -8,16 +8,17 @@
   "main": "index.js",
   "order": 50,
   "pack": "default",
-  "provides": { "steps": ["repeat"], "ops": ["LOOP_IN", "LOOP_BK"], "attrs": ["max"], "events": ["loop_iteration", "loop_budget_exceeded"] },
+  "provides": { "steps": ["repeat"], "ops": ["LOOP_IN", "LOOP_OUT", "LOOP_BK"], "attrs": ["max", "at-max"], "events": ["loop_iteration", "loop_budget_exceeded", "loop_went_on"] },
   "view": {
     "kind": "repeat",
     "node": { "family": "gate", "ports": { "yes": "yes", "back": "not yet: try again" } },
     "order": 50,
     "colour": "loop",
     "group": "kids",
-    "fields": [{ "key": "max", "label": "Max", "input": "number", "check": "count" }],
+    "fields": [{ "key": "max", "label": "Max", "input": "number", "check": "count" }, { "key": "at-max", "label": "When the tries are used", "input": "text", "ph": "ask, or: go on" }],
     "line": ["repeat until", "cond", "max", { "field": "max" }],
     "card": { "label": "repeat until", "section": "Flow" },
+    "rows": { "loop_went_on": { "text": "{step} used its {max} tries without a pass. The run goes on with the work as it is." } },
     "fresh": { "attrs": { "max": "3" }, "cond": { "t": "tests" } },
     "status": { "loop_iteration": { "attempts": "attempts" }, "loop_budget_exceeded": { "state": "stuck" } }
   }

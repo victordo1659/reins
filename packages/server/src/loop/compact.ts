@@ -45,6 +45,19 @@ export function clearPoint(setting: number, windowTokens?: number, maxOutput?: n
   return Math.min(setting, Math.floor(windowTokens * CLEAR_WINDOW_SHARE), room > 0 ? room : Infinity);
 }
 
+/** After a clear the chat may grow by this share of the clear point before the next one. */
+export const CLEAR_GROW_SHARE = 0.45;
+/**
+ * The size at which the next clear starts. `left` is what the last clear left (0: none yet). A long chat of messages, calls and rules can still be over the
+ * clear point after a clear; without room to grow every call then cleared one more result and sent the whole chat uncached, at 12 to 25 times the price.
+ * Never past what the window allows (`clearPoint`); a window that is not known gets no extra room.
+ */
+export function nextClear(point: number, left: number, windowTokens?: number, maxOutput?: number): number {
+  const cap = clearPoint(Number.MAX_SAFE_INTEGER, windowTokens, maxOutput);
+  if (point <= 0 || left <= 0 || cap === Number.MAX_SAFE_INTEGER) return point;
+  return Math.max(point, Math.min(cap, left + Math.floor(point * CLEAR_GROW_SHARE)));
+}
+
 /** A user message that no tool call is answered in: where a tail may start. */
 const plain = (m: Msg): boolean => m.role === 'user' && !m.blocks.some((b) => b.type === 'tool_result');
 
@@ -113,15 +126,16 @@ export const lostRulesText = (id: string, chars: number): string => `[Reins clea
  * by `clearedText` until the size is at or under trigger * CLEAR_TARGET_SHARE (`seen`: the size the provider reported for the last call, and the estimate of the history it was sent); the newest CLEAR_KEEP_TOKENS of results are never touched. Ids, pairing,
  * calls and every other block stay. With `dropThinking` (the Messages wire, probed against the real API in W29 T: it accepts a tool loop with older thinking
  * missing) the thinking blocks of those same old rounds go too, counted in the same target; the newest rounds keep theirs. Otherwise `msgs` itself. Pure: the caller keeps the result, so later calls share the cleared prefix and stay cached.
+ * `start` (see `nextClear`) is the size a clear waits for when it is over `trigger`; how far it cuts is still measured from `trigger`.
  * `items` (tool call id -> what the host knows of it) adds unloading: a load of an unloadable item (see `LoadInfo`) is skipped while a call in the newest STALE_MESSAGES assistant messages
  * concerns the same item, and is cleared with `unloadedText` when it is stale. When that walk cut at least one block (the cache breaks on this call anyway) every other stale load over
  * STUB_OVER characters is unloaded too, at any age. A walk that cut nothing returns `msgs` itself.
  */
-export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: number; est: number }, dropThinking = false, items?: ReadonlyMap<string, LoadInfo>): Msg[] {
+export function clearOldResults(msgs: Msg[], trigger: number, seen?: { real: number; est: number }, dropThinking = false, items?: ReadonlyMap<string, LoadInfo>, start = trigger): Msg[] {
   const est = tokensOf(msgs);
   // The provider's own count is the truth when known: what the last call reported plus the estimate of what came after it. Never under the plain estimate.
   const real = seen && seen.real > 0 ? Math.max(est, seen.real + Math.max(0, est - seen.est)) : est;
-  if (trigger <= 0 || real <= trigger) return msgs;
+  if (trigger <= 0 || real <= Math.max(trigger, start)) return msgs;
   // Real tokens per estimated token at the last call (code runs near 3 characters per token): the cut is measured in the same unit as the trigger.
   const ratio = seen && seen.real > 0 && seen.est > 0 ? Math.max(1, seen.real / seen.est) : 1;
   let need = (real - Math.floor(trigger * CLEAR_TARGET_SHARE)) / ratio;

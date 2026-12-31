@@ -131,6 +131,7 @@ const FOLD: Record<string, Fold> = {
     if (!a.track && typeof x.step === 'string' && typeof x.title === 'string') v.sub = { step: x.step, title: x.title, ...(typeof x.label === 'string' ? { label: x.label } : {}) };
   },
   subagent_result: (_r, _x, v, a) => { if (!a.track) delete v.sub; },
+  step_skipped: (_r, _x, v, a) => { if (!a.track) delete v.sub; },
   engine_cost: (_r, x, v) => { if (x.unknown === true) v.costUnknown = true; },   // a call that failed with a spend nobody knows
   say: (r, x, v) => { v.last = { seq: r.seq, text: String(x.text ?? '') }; },
   turn_failed: (r, x, v) => { v.last = { seq: r.seq, text: String(x.error ?? '') }; },

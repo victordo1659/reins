@@ -48,6 +48,7 @@ export type Answer =
   | { t: 'allow'; n: number }
   | { t: 'allowUsd'; usd: number }
   | { t: 'resume'; note: string }
+  | { t: 'skip' }
   | { t: 'invalid'; hint: string };
 
 export const questionId = () => randomBytes(6).toString('hex');
@@ -70,11 +71,13 @@ export function parseAnswer(kind: 'gate' | 'budget' | 'resume' | 'usd', a: strin
     const n = /^allow\s+(\d+)/i.exec(a);
     if (n) return { t: 'allow', n: Number(n[1]) };
     if (a === 'stop') return { t: 'stop' };
-    return { t: 'invalid', hint: 'Type allow <n> more, or stop.' };
+    if (a === 'skip') return { t: 'skip' };
+    return { t: 'invalid', hint: 'Type allow <n> more, skip, or stop.' };
   }
+  if (a === 'skip') return { t: 'skip' };
   if (/^resume\b/i.test(a)) return { t: 'resume', note: a.replace(/^resume\s*/i, '') };
   if (a === 'stop') return { t: 'stop' };
-  return { t: 'invalid', hint: 'Type resume [note], or stop.' };
+  return { t: 'invalid', hint: 'Type resume [note], skip, or stop.' };
 }
 
 /** Steps the run and answers its pauses through `io`. Returns 'detached' when the asker went away or the engine failed. */
@@ -163,6 +166,7 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
     if (a === null) return false;
     const ans = parseAnswer('budget', a);
     if (ans.t === 'allow') run.allowMore(ans.n, p.track);
+    else if (ans.t === 'skip') { const no = run.skip(); if (no) io.say(no); }
     else if (ans.t === 'stop') await run.stop();
     else if (ans.t === 'invalid') io.say(ans.hint);
     return true;
@@ -196,6 +200,7 @@ async function onPause(run: Run, io: DriveIo, p: PauseReason): Promise<boolean> 
     if (a === null) return false;
     const ans = parseAnswer('resume', a);
     if (ans.t === 'resume') run.resume(p.track, ans.note || undefined);   // the run's own line queues the note as a steer card; a track carries it in its next turn
+    else if (ans.t === 'skip') { const no = run.skip(); if (no) io.say(no); }
     else if (ans.t === 'stop') await run.stop();
     else if (ans.t === 'invalid') io.say(ans.hint);
     return true;

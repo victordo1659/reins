@@ -13,6 +13,7 @@ export interface Knot {
   key: string;                       // `${runId}:${n}` (n per run id, continues across a resume) or `turn:${seq}`
   type: 'step' | 'turn';
   runId?: string; step?: string; kind?: string; title: string; depth: number; pass: number; // pass 2 = "2nd time"
+  skipped?: true;                    // the user left it with Skip
   state: KnotState; why?: string; asking: boolean; // asking: holds an open question: forced open
   running: boolean;                  // the knot of view.current.at(-1) in the newest live strand, while it runs: working bead, flow
   start: number; end?: number;       // row ts (display only; order is by seq)
@@ -69,14 +70,14 @@ export function ordinal(n: number): string {
 /** The visible words of a knot in three runs, so the component can colour the state: title, ` · state …`, ` · cost · tools · pass`.
  *  `at`: the clock, for a plain turn that is running (it has no end yet); an ended turn keeps its duration. */
 export function knotParts(k: Knot, at?: number): { title: string; state: string; rest: string } {
-  const words = KNOT[k.state].words + (k.why ? ` (${k.why})` : '');
+  const words = (k.skipped && k.state === 'done' ? 'skipped' : KNOT[k.state].words) + (k.why ? ` (${k.why})` : '');
   if (k.type === 'turn') {
     const span = k.end ?? (k.state === 'running' ? at : undefined);
     return { title: k.title, state: ` · ${words}${span === undefined ? '' : ` · ${duration(Math.max(0, span - k.start))}`}`, rest: k.cost > 0 ? ` · ${brief(k.cost)}` : '' };
   }
   const dur = k.end !== undefined ? duration(k.end - k.start) : undefined;
   const worked = k.cost > 0 || k.tools.count > 0;
-  const state = !dur ? words : k.state === 'done' && worked ? `${words} in ${dur}` : `${words} · ${dur}`;
+  const state = !dur ? words : k.state === 'done' && worked && !k.skipped ? `${words} in ${dur}` : `${words} · ${dur}`;
   const rest = [
     ...(k.cost > 0 ? [money(k.cost)] : []),
     ...(k.tools.count === 1 ? [`used ${k.tools.one}`] : k.tools.count > 1 ? [`used ${k.tools.count} tools`] : []),
@@ -227,6 +228,13 @@ export const ROLE: Record<string, Fold> = {
       openKnot(s, row, x.step, Array.isArray(x.parents) ? x.parents : [], typeof x.kind === 'string' ? x.kind : undefined);
     }
     return true;
+  },
+  // beside the steps, not in the skipped one: that folds shut
+  step_skipped: (_w, row, x, s) => {
+    const k = s && latest(s, x.step);
+    if (k) k.skipped = true;
+    s?.piece.items.push({ row });
+    return !!s;
   },
   // older logs have no step_started: the first turn or gate of a step opens its knot
   turn_started: (_w, row, x, s) => { if (s && !s.v2 && typeof x.step === 'string' && s.cur?.step !== x.step) openKnot(s, row, x.step, []); return true; },

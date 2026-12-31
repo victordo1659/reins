@@ -124,7 +124,7 @@ describe('the composer', () => {
     const html = render(sess({ status: 'running', rows: live, lastSeq: 2 }));
     expect(html).toContain('class="runline"');
     expect(stops(html)).toBe(1);
-    expect(html).toContain('placeholder="Steer the run: it reads this at its next step"');
+    expect(html).toContain('placeholder="Tell the agent something, or type skip or stop"');
   });
 });
 

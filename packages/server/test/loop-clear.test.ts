@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, clearPoint, MEDIA_CLEARED, tokensOf, unloadedText, type LoadInfo } from '../src/loop/compact.js';
+import { CLEAR_KEEP_TOKENS, clearedText, clearOldResults, clearPoint, MEDIA_CLEARED, nextClear, tokensOf, unloadedText, type LoadInfo } from '../src/loop/compact.js';
 import type { Msg } from '../src/loop/types.js';
 import { SETTINGS } from '../src/settings.js';
 import { cleanup } from './http-helpers.js';
@@ -152,6 +152,34 @@ describe('clearOldResults', () => {
     const whole = (trigger: number) => bodies(clearOldResults(m, trigger, seen)).filter((x) => x.startsWith('r')).length;
     expect(whole(150_000)).toBe(3); // 30k tokens: unchanged
     expect(whole(48_000)).toBe(1); // 9.6k tokens: the one result that crosses it
+  });
+
+  it('a chat whose own words are over the trigger clears now and then, not at every call: each clear sends the whole chat uncached', () => {
+    const run = (room: boolean) => {
+      // 200k tokens of messages, which a clear never touches, then 60 calls of 10k each
+      let h: Msg[] = [{ role: 'user', blocks: [{ type: 'text', text: 'w'.repeat(800_000) }] }];
+      let left = 0, clears = 0, most = 0;
+      for (let i = 0; i < 60; i++) {
+        h = [...h, call(`c${i}`), res(`c${i}`, 40_000)];
+        const out = clearOldResults(h, 150_000, undefined, false, undefined, room ? nextClear(150_000, left, 1_000_000, 64_000) : undefined);
+        if (out !== h) { clears++; left = tokensOf(out); }
+        h = out;
+        most = Math.max(most, tokensOf(h));
+      }
+      return { clears, most };
+    };
+    expect(run(false).clears).toBeGreaterThan(50);
+    expect(run(true).clears).toBeLessThan(12);
+    expect(run(true).most).toBeLessThan(320_000);
+  });
+
+  it('nextClear: the point itself before the first clear and when a clear got under it, room to grow after that, never past the window', () => {
+    expect(nextClear(150_000, 0, 1_000_000)).toBe(150_000);
+    expect(nextClear(150_000, 80_000, 1_000_000)).toBe(150_000);
+    expect(nextClear(150_000, 200_000, 1_000_000)).toBe(267_500);
+    expect(nextClear(150_000, 200_000, 200_000)).toBe(clearPoint(150_000, 200_000));
+    expect(nextClear(150_000, 200_000)).toBe(150_000);
+    expect(nextClear(0, 200_000, 1_000_000)).toBe(0);
   });
 
   it('the default trigger is 150,000 tokens; 0 is allowed', () => {
