@@ -707,31 +707,30 @@ describe('checkTool and the receipt (6)', () => {
 });
 
 describe('batches (4.4)', () => {
-  /** Makes each Read take `ms[name]` and records when each finished. */
-  function slowReads(ms: Record<string, number>) {
+  /** Makes each Read take `ms[name]` and records when each finished; `live.most` is how many were open at once. */
+  function slowReads(ms: Record<string, number>, live = { now: 0, most: 0 }) {
     const done: string[] = [];
     const real = fs.promises.open.bind(fs.promises);
     vi.spyOn(fs.promises, 'open').mockImplementation((async (p: string, ...rest: unknown[]) => {
       const name = path.basename(String(p));
+      live.most = Math.max(live.most, ++live.now);
       await new Promise((ok) => setTimeout(ok, ms[name] ?? 0));
+      live.now--;
       done.push(name);
       return (real as (...a: unknown[]) => unknown)(p, ...rest);
     }) as typeof fs.promises.open);
     return done;
   }
 
-  it('reads inside the project run at once: two 400 ms reads take about one', async () => {
+  it('reads inside the project run at once', async () => {
     put('a.txt', 'A'); put('b.txt', 'B');
-    const done = slowReads({ 'a.txt': 400, 'b.txt': 400 });
+    const live = { now: 0, most: 0 };   // counted, not timed: a busy machine is slow, not one by one
+    const done = slowReads({ 'a.txt': 400, 'b.txt': 400 }, live);
     const r = await make('openai-chat', { strictPairs: true });
     r.push(calls(call('1', 'Read', { file_path: 'a.txt' }), call('2', 'Read', { file_path: 'b.txt' }), call('3', 'Glob', { pattern: '*.txt' })), { text: 'ok' });
-    const s = await open(r);
-    const started = Date.now();
-    await s.turn('go');
-    const took = Date.now() - started;
+    await (await open(r)).turn('go');
     expect(done).toHaveLength(2);
-    expect(took).toBeGreaterThanOrEqual(380);
-    expect(took).toBeLessThan(700);
+    expect(live.most).toBe(2);
     expect(asked(r).map((x) => x.content)).toEqual(['     1\tA', '     1\tB', expect.stringMatching(/^(a\.txt\nb\.txt|b\.txt\na\.txt)$/)]);
   });
 

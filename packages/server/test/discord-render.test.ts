@@ -173,10 +173,12 @@ describe('card', () => {
   });
 
   it('fills a field with its initial value, and sends a gate change to the app', () => {
-    expect(buttons(q('budget')).map((b) => b.label)).toEqual(['Allow 2', 'Stop']);
+    expect(buttons(q('budget')).map((b) => b.label)).toEqual(['Allow 2', 'Skip and go on', 'Stop']);
     expect(answerOf('budget', 0)).toBe('allow 2');
-    expect(buttons(q('resume')).map((b) => b.label)).toEqual(['Resume', 'Stop']);
+    expect(answerOf('budget', 1)).toBe('skip');
+    expect(buttons(q('resume')).map((b) => b.label)).toEqual(['Resume', 'Skip this step', 'Stop']);
     expect(answerOf('resume', 0)).toBe('resume');
+    expect(answerOf('resume', 1)).toBe('skip');
     expect(buttons(q('gate')).map((b) => b.label)).toEqual(['Approve', 'Request changes in the app', 'Stop']);
     expect(answerOf('gate', 0)).toBe('approve');
     expect(answerOf('gate', 1)).toBeNull();
