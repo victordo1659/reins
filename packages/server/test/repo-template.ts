@@ -19,7 +19,8 @@ function init(dir: string, fill: (d: string) => void, commit: boolean): void {
   const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   fs.mkdirSync(dir, { recursive: true });
   git('init', '-q', '-b', 'main');
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false']]) git('config', k!, v!);
+  // No background upkeep after the commit: its lock file in .git/objects comes and goes while the folder is copied.
+  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['core.autocrlf', 'false'], ['maintenance.auto', 'false'], ['gc.auto', '0']]) git('config', k!, v!);
   fill(dir);
   if (commit) { git('add', '-A'); git('commit', '-q', '-m', 'init'); }
 }
