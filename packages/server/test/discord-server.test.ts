@@ -189,6 +189,19 @@ describe('the Discord bridge in the real server', () => {
     expect(w.posts().map((r) => r.body.content)).not.toContain('App: [Alice] hello from Discord');
   });
 
+  it('the disaster guard stops a command in a Discord chat with no card and no message about it', async () => {
+    // The shell ends before it could get to the push, so nothing would run without the guard either.
+    const w = await boot([{ tools: [shell('exit 0; git push --force nowhere main')], text: 'I DID NOT PUSH' }]);
+    const anchor = await w.project();
+    expect((await w.post(anchor, 'settings', { autoApprove: true })).status).toBe(200);
+    const { id } = await w.startThread('push it');
+    await w.settled(id, 1);
+    await w.waitContent(THREAD, /I DID NOT PUSH/);
+    expect(JSON.stringify(w.fake.requests.at(-1)!.body)).toContain('Blocked by Reins: this force push');
+    expect(w.rows(id, 'question')).toEqual([]);
+    expect(JSON.stringify(w.posts().map((r) => r.body))).not.toMatch(/Blocked|custom_id/);
+  });
+
   it('posts model and effort changes from Discord and the app', async () => {
     const w = await boot([{ text: 'READY' }], { efforts: true });
     await w.project();

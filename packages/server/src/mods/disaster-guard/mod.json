@@ -1,0 +1,11 @@
+{
+  "reins": 1,
+  "id": "disaster-guard",
+  "kind": "tool",
+  "version": "1.0.0",
+  "label": "Disaster guard",
+  "description": "Stops a few commands before they run: deleting a whole drive, user folder or .git, a force push to main, wiping a disk. The agent is told, you are never asked",
+  "main": "index.js",
+  "order": 126,
+  "provides": { "hooks": ["PreToolUse"] }
+}
