@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https
 
 ## Unreleased
 
+- Changed: Claude forgets a chat 5 minutes after the last call, and a longer tool (a render, a test run, helpers) made the next call pay for the whole chat again. While a tool works, Reins sends the last request again for no reply every 4.5 minutes, up to 8 times, which costs a small part of that. These calls are counted in the chat's cost.
+- Fixed: an empty PowerShell window could stand on the screen while an agent worked (Windows): Blender shows its console again when a render ends. Commands have no window at all now.
 - New: Skip step, beside Stop on the run bar of a playbook. It leaves the step, or the check-and-fix loop it is in, and the run goes on. It never passes an approval. A question about used-up tries has it too, and a message that says only "skip" or "stop" does the same.
 - New: the run bar says what the step does this moment and for how long. A step that works for 20 minutes gets a warning, in the chat and as a notification, again at 40 and 80, and its agent is told to stop polishing. It is never stopped for you.
 - Fixed: a message typed while a helper worked in a playbook waited for the next step, which could be hours. The helper gets it after its next tool call now. A judge still gets none.

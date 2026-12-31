@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resetFields } from '../../loop/retry.js';
 import { ProviderError } from '../../send.js';
 import { parseSse } from '../../loop/sse.js';
-import { nativeSearchOf, type Msg, type ModelRequest, type WireEvent, type WireMedia } from '../../loop/types.js';
+import { nativeSearchOf, type Msg, type ModelRequest, type Usage, type WireEvent, type WireMedia } from '../../loop/types.js';
 import { MAX_ARGS, MAX_CALLS, MAX_EXTRA, accumulate, count, failures, given, isObj, listModelIds, merge, mergeBodies, setOwn, type Obj } from '../../loop/wire-util.js';
 import type { EngineHost, ModApi, ProviderManifest, Wire } from '../types.js';
 
@@ -333,11 +333,26 @@ async function* call(req: ModelRequest, p: ProviderManifest, h: EngineHost, sign
   yield { type: 'done', ...(stop ? { stop } : {}), ...(unknownBlocks.length ? { extra: { [UNKNOWN]: unknownBlocks } } : {}), ...(sources.length ? { sources } : {}) };
 }
 
+/** `max_tokens: 0` (documented as cache pre-warming): the prompt is read, its cache lives on, nothing is written. The API refuses it with `stream`. */
+async function warm(req: ModelRequest, p: ProviderManifest, h: EngineHost, signal: AbortSignal): Promise<Usage> {
+  if (!h.send) throw new Error('This host cannot send requests to a provider.');
+  const { stream: _stream, ...body } = requestBody(req, p);
+  const res = await h.send(withKeyHeader(p), endpoint(p.baseUrl, 'messages'), {
+    method: 'POST',
+    headers: { 'anthropic-version': API_VERSION, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ ...body, max_tokens: 0 }),
+    signal,
+  }, 'chat');
+  const j: unknown = await res.json();
+  if (!isObj(j) || !isObj(j.usage)) throw new Error('No usage in the answer.');
+  return { input: count(j.usage.input_tokens), output: count(j.usage.output_tokens), cacheRead: count(j.usage.cache_read_input_tokens), cacheWrite: count(j.usage.cache_creation_input_tokens), reasoning: 0 };
+}
+
 /** `modelsUrl`, or `{baseUrl}/v1/models`; the provider's own page size is raised so one request lists them all. */
 const listRequest = (p: ProviderManifest) => ({ manifest: withKeyHeader(p), url: p.modelsUrl ?? `${endpoint(p.baseUrl, 'models')}?limit=1000`, headers: { 'anthropic-version': API_VERSION, accept: 'application/json' } });
 const listModels = (p: ProviderManifest, h: EngineHost, signal: AbortSignal) => listModelIds(listRequest(p), h, signal);
 
-const wire: Wire = { call, listRequest, listModels };
+const wire: Wire = { call, warm, listRequest, listModels };
 
 export default function activate(api: ModApi): void {
   api.registerProtocol({ id: 'anthropic-messages', wire });

@@ -290,7 +290,7 @@ export function runShell(input: { command: string; timeout?: number; background?
     };
 
     try {
-      held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', gitBash ? GIT_BASH_BOOTSTRAP : input.command], ...(gitBash ? { msys: true } : {}) }, { cwd: ctx.cwd, env });
+      held = spawnHeld({ file: sh.file, args: sh.bootstrap ? ['-NoProfile', '-NonInteractive', '-Command', BOOTSTRAP] : ['-c', gitBash ? GIT_BASH_BOOTSTRAP : input.command], noWindow: true, ...(gitBash ? { msys: true } : {}) }, { cwd: ctx.cwd, env });
       child = held.child;
       // A build or a test run must not slow the person's own programs. Set on the holder before it starts the shell; what they start inherits it.
       try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already, or the system says no */ }

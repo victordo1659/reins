@@ -115,7 +115,7 @@
         "const MODS: Record<string, number> = { alt: 1, ctrl: 2, control: 2, meta: 4, cmd: 4, win: 4, shift: 8 };"
       ],
       "packages/server/src/proc.ts": [
-        "export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
+        "export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean; noWindow?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {"
       ],
       "packages/server/src/mods/park/login.ts": [
         "export type Cmd = { cmd: string; args: string[] };",

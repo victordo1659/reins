@@ -74,7 +74,7 @@ export function runJobScript(o: JobScript): Promise<ScriptEnd> {
       const program = programFor(o.file, env);
       if ('error' in program) return resolve(no(program.error));
       // Python writes to a pipe in the code page of Windows, and stops at the first letter that has none.
-      held = spawnHeld({ ...program, sweep: true }, { cwd: o.cwd, env: { ...env, ...(/\.py$/i.test(o.file) ? { PYTHONIOENCODING: 'utf-8' } : {}) } });
+      held = spawnHeld({ ...program, sweep: true, noWindow: true }, { cwd: o.cwd, env: { ...env, ...(/\.py$/i.test(o.file) ? { PYTHONIOENCODING: 'utf-8' } : {}) } });
     } catch (e) {
       return resolve(no(`The script could not be started: ${e instanceof Error ? e.message : String(e)}`));
     }

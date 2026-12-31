@@ -11,6 +11,8 @@ import path from 'node:path';
 // killed: a child whose parent has ended can no longer be told apart. All searches together stay under `MSYS_FIND_MS`, so the holder is done before its grace ends.
 // `sweep`: when the command ends by itself, what it left running goes too. Windows keeps the ended parent's id on each, so they are looked up by it.
 // ponytail: one whose own parent in between has ended as well is not found (Git Bash's mark finds its own). A Windows job object would get all.
+// `noWindow`: on Windows the command gets a console with no window at all, not a hidden one: Blender shows its console again when a render ends, and an empty
+// PowerShell window then stood on the person's screen. libuv does that only when no pipe is inherited, so the holder passes the three streams on itself.
 export const MSYS_FIND_MS = 12_000;
 export const HOLDER = `
 const { spawn, spawnSync } = require('child_process');
@@ -22,7 +24,8 @@ const a = process.argv[2] ? JSON.parse(process.argv[2]) : undefined;
 const mark = require('crypto').randomUUID();
 if (a && a.msys) env.REINS_COMMAND = mark;
 const since = Date.now() - 1000;
-const c = a ? spawn(a.file, a.args, { env, windowsHide: true, stdio: 'inherit' }) : spawn(process.argv[1], { env, shell: true, windowsHide: true, stdio: 'inherit' });
+const pump = !!a && !!a.noWindow && process.platform === 'win32';
+const c = a ? spawn(a.file, a.args, { env, windowsHide: true, stdio: pump ? 'pipe' : 'inherit' }) : spawn(process.argv[1], { env, shell: true, windowsHide: true, stdio: 'inherit' });
 c.on('error', (e) => { console.error(String(e.message)); process.exit(127); });
 const sys = path.win32.join(process.env.SystemRoot ?? 'C:\\\\Windows', 'System32');
 const kill = (pids) => spawnSync(path.win32.join(sys, 'taskkill.exe'), [...pids.flatMap((p) => ['/pid', p]), '/T', '/F'], { stdio: 'ignore', windowsHide: true, cwd: sys });
@@ -54,7 +57,22 @@ const end = () => {
   } else process.kill(0, 'SIGKILL');
   process.exit(1);
 };
-c.on('exit', (code) => { if (a && a.sweep && process.platform === 'win32') { orphans(); if (a.msys) marked([]); } process.exit(code ?? 1); });
+c.on('exit', (code) => { if (a && a.sweep && process.platform === 'win32') { orphans(); if (a.msys) marked([]); } if (pump) last(code ?? 1); else process.exit(code ?? 1); });
+let last;
+if (pump) {
+  for (const s of [process.stdin, process.stdout, process.stderr, c.stdin]) s.on('error', () => {});
+  process.stdin.pipe(c.stdin);
+  c.stdout.pipe(process.stdout);
+  c.stderr.pipe(process.stderr);
+  // Out when all output is passed on: at the end of both pipes, or once they are quiet, or after a second (a program left running may hold them open, and print on).
+  last = (code) => {
+    const out = () => process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
+    const until = Date.now() + 1000;
+    let t = setTimeout(out, 200);
+    for (const s of [c.stdout, c.stderr]) s.on('data', () => { if (Date.now() < until) { clearTimeout(t); t = setTimeout(out, 200); } });
+    c.on('close', () => { clearTimeout(t); out(); });
+  };
+}
 new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('error', end).resume();
 `;
 
@@ -62,7 +80,7 @@ new net.Socket({ fd: 3, readable: true }).on('end', end).on('close', end).on('er
  * Runs a command line under the holder, in the folder. The child's stdin, stdout and stderr are the command's own; `link` is the life link:
  * ending or destroying it makes the holder end the command's tree (the server dying does the same). Spawn errors arrive on `child`.
  */
-export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {
+export function spawnHeld(cmd: string | { file: string; args: string[]; msys?: boolean; sweep?: boolean; noWindow?: boolean }, o: { cwd: string; env?: NodeJS.ProcessEnv }) {
   const argv = typeof cmd === 'string' ? [cmd] : ['', JSON.stringify(cmd)];
   // Inside the desktop app `execPath` is the app, so the holder runs as Node (it drops the variable again before it starts the command).
   const env = process.versions.electron ? { ...(o.env ?? process.env), ELECTRON_RUN_AS_NODE: '1' } : o.env;

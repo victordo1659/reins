@@ -1,7 +1,7 @@
 import type { Accepts, AgentToolSpec, CardType, CondType, Decision, EngineEvent, Media, NodeType, ToolRequest, checkMode, checkSkills, driftFound, globMatcher, isValidGlob, parseCond, policyOf, printCond, reinsStatus, relPath, turnInstr } from '@reins/core';
 import type { Readable } from 'node:stream';
 import type { Hook } from '../hooks.js';
-import type { ModelRequest, WireEvent } from '../loop/types.js';
+import type { ModelRequest, Usage, WireEvent } from '../loop/types.js';
 import type { Command, Item } from '../palette.js';
 import type { KeyStatus } from '../secrets.js';
 import type { LogRow } from '../store.js';
@@ -88,6 +88,8 @@ export interface EngineHost {
 /** One call to a model API (spec 3.2). The wire turns the neutral request into its protocol and the stream back into events. */
 export interface Wire {
   call(req: ModelRequest, p: ProviderManifest, h: EngineHost, signal: AbortSignal): AsyncIterable<WireEvent>;
+  /** Sends the same request again for no reply, so the provider keeps its cached prompt a while longer. Used only for a provider with `keepWarm`. Throws on any failure. */
+  warm?(req: ModelRequest, p: ProviderManifest, h: EngineHost, signal: AbortSignal): Promise<Usage>;
   /**
    * THE model-list request of this wire: the manifest to send as (the wire's own key-header default included), the address (its fixed query
    * included) and the headers. `listModels`, Test connection and the sender's keyless exemption all read it, so none of them can drift.
@@ -593,6 +595,8 @@ export interface ProviderManifest extends Manifest {
   reasoning?: { field?: string; echo?: boolean };
   /** True only where the API was probed to accept a tool loop whose older thinking blocks are gone: mid-turn clearing may then drop them. */
   dropOldThinking?: boolean;
+  /** For an API that documents a request for 0 tokens and a prompt cache that lives 5 minutes from its last use: the loop keeps the cache alive while a tool works. */
+  keepWarm?: boolean;
   /** Deep-merged into every request body, under each model's `body` and the chosen effort's `body`. */
   body?: Record<string, unknown>;
   usage?: { streamOptions?: boolean };

@@ -39,6 +39,7 @@
     "x-app": "cli"
   },
   "dropOldThinking": true,
+  "keepWarm": true,
   "systemFirst": "You are Claude Code, Anthropic's official CLI for Claude.",
   "instructions": ["AGENTS.md", "CLAUDE.md"],
   "body": { "cache_control": { "type": "ephemeral" }, "thinking": { "type": "adaptive", "display": "summarized" } },
