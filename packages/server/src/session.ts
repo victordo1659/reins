@@ -60,7 +60,7 @@ import { memoryCounts, type MemoryLog, type SessionMemory, type TurnMemory } fro
 import { parseModel } from './models.js';
 import { sharedFallback, type Fallback } from './fallback.js';
 import { fallbackWhy, resetMsOf } from './loop/retry.js';
-import { continueText, factsOf, fingerprint, judgeGoal, oneLine, stalled, type GoalPack } from './goal.js';
+import { callLines, continueText, factsOf, fingerprint, judgeGoal, noteResult, oneLine, stalled, type GoalCall, type GoalPack } from './goal.js';
 import { keepList } from './keep.js';
 import { filesOverlap } from './job-files.js';
 import { missingProviderWords, noKeyWords, providerStatus, resolveSubagent, runChecks, type CheckEnv } from './run-checks.js';
@@ -785,7 +785,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     for (const r of store.readLog(id).reverse()) if (r.type === 'goal') return (r.data as { text?: string } | null)?.text || undefined;
     return undefined;
   };
-  let goalCalls: string[] = [];   // `name: first 80 chars` of the tool calls since the last check
+  let goalCalls: GoalCall[] = [];   // `name: first 80 chars` of the tool calls since the last check, and how each ended
   let goalWrites = 0;             // Write and Edit calls; the print outside git
   let goalPrints: string[] = [];
   let goalRound = 0;
@@ -794,9 +794,10 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
   let goalEnded = false;          // a done or blocked verdict ended the goal: wakes go on without the judge until a new goal or a user message
   const goalReset = () => { goalCalls = []; goalPrints = []; goalRound = 0; goalFails = 0; goalEnded = false; goalSeq = store.readLog(id).at(-1)?.seq ?? 0; };
   const goalSeen = (e: EngineEvent) => {
+    if (e.type === 'tool_result') noteResult(goalCalls, e, redactText);
     if (e.type !== 'tool_call') return;
     if (e.tool === 'Write' || e.tool === 'Edit') goalWrites++;
-    goalCalls.push(`${e.tool}: ${JSON.stringify(e.input ?? '').slice(0, 80)}`);
+    goalCalls.push({ ...(e.id !== undefined ? { id: e.id } : {}), tool: e.tool, text: `${e.tool}: ${JSON.stringify(e.input ?? '').slice(0, 80)}` });
     if (goalCalls.length > 40) goalCalls.shift();
   };
   const goalPack = (): GoalPack | undefined => {
@@ -818,7 +819,7 @@ export function openSession(deps: SessionDeps, row: SessionRow, fresh = false) {
     }
     const pack = goalPack();
     if (!pack) return undefined;
-    const calls = goalCalls;
+    const calls = callLines(goalCalls);
     goalCalls = [];
     const fresh = store.readLog(id, goalSeq);
     goalSeq = fresh.at(-1)?.seq ?? goalSeq;
